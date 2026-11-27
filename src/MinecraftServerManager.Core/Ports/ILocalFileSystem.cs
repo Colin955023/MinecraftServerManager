@@ -14,4 +14,7 @@ public interface ILocalFileSystem
 
     /// <summary>取得目錄最後修改時間；目錄不存在時回傳 null</summary>
     public Task<DateTimeOffset?> GetDirectoryLastWriteTimeAsync(string path, CancellationToken cancellationToken = default);
+
+    /// <summary>取得目錄中最後寫入時間最新的檔案完整路徑；目錄不存在或無檔案時回傳 null</summary>
+    public Task<string?> GetLatestFilePathAsync(string? directoryPath, CancellationToken cancellationToken = default);
 }

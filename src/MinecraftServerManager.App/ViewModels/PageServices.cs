@@ -35,4 +35,5 @@ public sealed record PageServices(
     IMinecraftJavaRequirementService JavaRequirementService,
     IJavaInstaller JavaInstaller,
     IAppUpdateService AppUpdateService,
-    IAccentColorService AccentColorService);
+    IAccentColorService AccentColorService,
+    TimeProvider TimeProvider);

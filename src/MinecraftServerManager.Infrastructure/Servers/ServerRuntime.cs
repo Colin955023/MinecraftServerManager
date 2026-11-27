@@ -9,6 +9,9 @@ public sealed class ServerRuntime : IServerRuntime
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerRuntime));
 
+    // java 啟動器會自動附加這些變數內的 JVM 選項
+    private static readonly string[] InjectedJavaOptionVariables = ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"];
+
     private readonly IProcessRunner _processRunner;
     // 序列化 StartAsync 與 DisposeAsync，避免併發啟動兩個行程或啟動中途被處置
     private readonly SemaphoreSlim _stateGate = new(1, 1);
@@ -90,7 +93,7 @@ public sealed class ServerRuntime : IServerRuntime
             FileName: plan.JavaExecutable,
             Arguments: plan.Arguments,
             WorkingDirectory: stableDir,
-            Environment: plan.Environment);
+            Environment: BuildProcessEnvironment(plan.Environment));
 
         var started = await _processRunner.StartAsync(
             spec,
@@ -302,4 +305,24 @@ public sealed class ServerRuntime : IServerRuntime
     }
     private static string ResolveScriptPath(string stableDir, string scriptExecutable) =>
         Path.GetFullPath(scriptExecutable, stableDir);
+
+    /// <summary>移除 java 啟動器會自動讀入的選項環境變數，避免繞過 JVM 參數檢查；計畫指定的變數優先</summary>
+    internal static IReadOnlyDictionary<string, string?> BuildProcessEnvironment(IReadOnlyDictionary<string, string?>? planEnvironment)
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (string key in InjectedJavaOptionVariables)
+        {
+            environment[key] = null;
+        }
+
+        if (planEnvironment is not null)
+        {
+            foreach (var (key, value) in planEnvironment)
+            {
+                environment[key] = value;
+            }
+        }
+
+        return environment;
+    }
 }

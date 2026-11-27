@@ -111,6 +111,34 @@ export const MODRINTH_CATALOG = [
     mc: "1.21.1",
     desc: "大幅減少伺服器與用戶端方塊狀態記憶體佔用",
     deps: ["cloth-config"]
+  },
+  {
+    id: "luckperms",
+    published: "2017-03-15",
+    updated: "2026-11-02",
+    name: "LuckPerms",
+    author: "Luck",
+    downloads: 4200000,
+    dlText: "4.2M",
+    latest: "5.4.150",
+    loaders: ["Paper"],
+    mc: "1.21.4",
+    desc: "權限群組管理外掛",
+    deps: []
+  },
+  {
+    id: "chunky",
+    published: "2020-05-20",
+    updated: "2026-10-18",
+    name: "Chunky",
+    author: "pop4959",
+    downloads: 3100000,
+    dlText: "3.1M",
+    latest: "1.4.28",
+    loaders: ["Paper"],
+    mc: "1.21.4",
+    desc: "預先生成世界區塊，降低玩家探索時的負載",
+    deps: []
   }
 ];
 
@@ -281,6 +309,23 @@ export function createInitialState() {
       }
     ],
     modsByServer: {
+      "Survival-Paper": [
+        {
+          id: "luckperms",
+          name: "LuckPerms",
+          version: "5.4.141",
+          latestCompat: "5.4.150",
+          fileName: "LuckPerms-Bukkit-5.4.141.jar",
+          author: "Luck",
+          loader: "paper",
+          platform: "Modrinth",
+          size: "2.1 MB",
+          modified: "2026-11-08 21:30",
+          enabled: true,
+          selected: false,
+          desc: "權限群組管理外掛"
+        }
+      ],
       "Modded-Fabric": [
         {
           id: "fabric-api",

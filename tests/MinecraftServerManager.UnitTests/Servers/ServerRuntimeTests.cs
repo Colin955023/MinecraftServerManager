@@ -89,6 +89,32 @@ public sealed class ServerRuntimeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StartAsync_Always_ClearsInjectedJavaOptionVariables()
+    {
+        var runner = new StubProcessRunner(interactive: true);
+        await using var runtime = new ServerRuntime(runner);
+
+        await runtime.StartAsync(CreatePlan("server.jar", "java.exe", 2048), TestContext.Current.CancellationToken);
+
+        var environment = runner.LastSpecification?.Environment;
+        Assert.NotNull(environment);
+        foreach (string key in new[] { "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS" })
+        {
+            Assert.True(environment.ContainsKey(key));
+            Assert.Null(environment[key]);
+        }
+    }
+
+    [Fact]
+    public void BuildProcessEnvironment_PlanVariables_OverrideDefaults()
+    {
+        var environment = ServerRuntime.BuildProcessEnvironment(new Dictionary<string, string?> { ["JAVA_HOME"] = "C:\\jdk" });
+
+        Assert.Equal("C:\\jdk", environment["JAVA_HOME"]);
+        Assert.Null(environment["java_tool_options"]);
+    }
+
+    [Fact]
     public async Task StartAsync_AlreadyRunning_Throws()
     {
         var runner = new StubProcessRunner(interactive: true);

@@ -77,4 +77,37 @@ public sealed class ServerRegistryStoreTests : IDisposable
         Assert.Equal(3, reread.GetAll().Count);
         Assert.NotEqual(before, File.GetLastWriteTimeUtc(RegistryPath));
     }
+
+    [Fact]
+    public void SetAndFind_JavaPath_RoundTripsAndLegacyRegistryDefaultsToEmpty()
+    {
+        const string customJava = @"C:\Java\jdk-21\bin\java.exe";
+        var store = new ServerRegistryStore(_temp.FullName);
+        store.Set("CustomJava", Create("CustomJava").WithJavaPath(customJava));
+        store.Set("AutoJava", Create("AutoJava"));
+
+        var reloaded = new ServerRegistryStore(_temp.FullName);
+        Assert.Equal(customJava, reloaded.Find("CustomJava")!.JavaPath);
+        Assert.Equal(string.Empty, reloaded.Find("AutoJava")!.JavaPath);
+
+        // 模擬舊版 servers.json 缺少 javaPath 欄位時應預設還原為空字串
+        string legacyJson = """
+            {
+              "Legacy": {
+                "name": "Legacy",
+                "minecraftVersion": "1.21.4",
+                "loaderType": "Vanilla",
+                "loaderVersion": "",
+                "memoryMaxMb": 2048,
+                "memoryMinMb": null,
+                "path": "C:\\Servers\\Legacy",
+                "jvmArgs": [],
+                "backupPath": ""
+              }
+            }
+            """;
+        File.WriteAllText(RegistryPath, legacyJson);
+        var legacyStore = new ServerRegistryStore(_temp.FullName);
+        Assert.Equal(string.Empty, legacyStore.Find("Legacy")!.JavaPath);
+    }
 }

@@ -23,6 +23,12 @@ public interface IServerManager
     /// <summary>更新已登錄伺服器設定</summary>
     public Task<ServerOperationResult> UpdateServerAsync(ServerConfig config, CancellationToken cancellationToken = default);
 
+    /// <summary>更新指定伺服器的自訂 Java 執行檔路徑（傳入空字串或 null 代表還原自動偵測）</summary>
+    public Task<ServerOperationResult> UpdateServerJavaPathAsync(
+        string serverName,
+        string? javaPath,
+        CancellationToken cancellationToken = default);
+
     /// <summary>匯入外部伺服器目錄</summary>
     public Task<ServerImportResult> ImportServerAsync(
         string sourceDirectory,

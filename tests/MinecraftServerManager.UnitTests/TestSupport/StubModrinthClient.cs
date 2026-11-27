@@ -55,13 +55,17 @@ internal sealed class StubModrinthClient : IModrinthClient
         return Task.FromResult<IReadOnlyList<OnlineModInfo>>([]);
     }
 
-    public Task<IReadOnlyDictionary<string, ModrinthVersionLookupResult>> LookupVersionsByHashesAsync(
+    /// <summary>設為 false 時模擬部分批次查詢失敗</summary>
+    public bool HashLookupComplete { get; set; } = true;
+
+    public Task<ModrinthHashLookup> LookupVersionsByHashesAsync(
         IReadOnlyList<string> hashes,
         string algorithm = ModHelpers.Sha512HashAlgorithm,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyDictionary<string, ModrinthVersionLookupResult>>(
+        Task.FromResult(new ModrinthHashLookup(
             HashLookups.Where(kv => hashes.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
-                .ToDictionary(StringComparer.OrdinalIgnoreCase));
+                .ToDictionary(StringComparer.OrdinalIgnoreCase),
+            HashLookupComplete));
 
     public Task<IReadOnlyDictionary<string, string>> GetProjectTitlesAsync(
         IReadOnlyCollection<string> projectIdsOrSlugs,

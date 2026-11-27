@@ -55,13 +55,14 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
         _modrinthClient = modrinthClient;
     }
 
-    /// <summary>伺服器執行中時提示先停止並回傳 false（執行中替換模組檔案會失敗或不生效）</summary>
+    /// <summary>伺服器執行中時提示先停止並回傳 false（執行中替換模組或外掛檔案會失敗或不生效）</summary>
     private protected bool EnsureServerStopped(ServerConfig server, string action) =>
-        _ui.EnsureServerStopped(_runtimeHost, server.Name.Value, $"{action}模組");
+        _ui.EnsureServerStopped(_runtimeHost, server.Name.Value, $"{action}{_context.ContentTerm}");
 
     /// <summary>單筆下載、保留停用狀態與舊檔刪除</summary>
     private protected async Task<string?> DownloadAndReplaceSingleModAsync(
         string serverPath,
+        LoaderKind loader,
         ModDownloadTask task,
         IReadOnlySet<string> pendingTargetFileNames,
         ComponentLogger logger,
@@ -73,18 +74,19 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
             task.FileName,
             expectedHash: task.ExpectedHash,
             hashAlgorithm: task.HashAlgorithm,
+            loader: loader,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (result?.Completed != true)
         {
             string error = result?.Message ?? (cancellationToken.IsCancellationRequested ? "已取消操作" : "下載工作未回傳結果");
-            logger.Warning("模組「{Name}」下載或安裝失敗：{Error}", task.DisplayName, error);
+            logger.Warning("模組／外掛「{Name}」下載或安裝失敗：{Error}", task.DisplayName, error);
             return error;
         }
 
         if (task.PreserveDisabledState)
         {
-            await _modManager.SetModStateAsync(serverPath, task.FileName, false, cancellationToken).ConfigureAwait(false);
+            await _modManager.SetModStateAsync(serverPath, task.FileName, false, loader, cancellationToken).ConfigureAwait(false);
         }
 
         if (!string.IsNullOrWhiteSpace(task.OldFileName))
@@ -92,6 +94,7 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
             await ModBatchOperations.TryDeleteObsoleteModFileAsync(
                 _modFileService,
                 serverPath,
+                loader,
                 task.OldFileName,
                 task.FileName,
                 pendingTargetFileNames,
@@ -99,13 +102,14 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
                 cancellationToken).ConfigureAwait(false);
         }
 
-        logger.Information("模組「{Name}」處理成功（檔名：{FileName}）", task.DisplayName, task.FileName);
+        logger.Information("模組／外掛「{Name}」處理成功（檔名：{FileName}）", task.DisplayName, task.FileName);
         return null;
     }
 
     /// <summary>共用的分階段下載管線：進度對話方塊、平行下載替換、清理暫存、通知變更與摘要</summary>
     private protected async Task<(List<TItem> Succeeded, List<string> Failures)> ExecuteStagedDownloadsAsync<TItem>(
         string serverPath,
+        LoaderKind loader,
         IReadOnlyList<TItem> items,
         Func<TItem, ModDownloadTask> taskSelector,
         string dialogTitle,
@@ -113,26 +117,27 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
         ComponentLogger logger,
         CancellationToken cancellationToken = default)
     {
+        string term = loader == LoaderKind.Paper ? "外掛" : "模組";
         var tasks = items.Select(taskSelector).ToList();
         var pendingTargetFileNames = ModBatchOperations.CollectTargetFileNames(tasks, static t => t.FileName);
         var succeeded = new System.Collections.Concurrent.ConcurrentBag<TItem>();
         var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
 
-        using (IOperationProgress progress = _ui.ShowOperationProgress(dialogTitle, $"準備{verb}模組檔案..."))
+        using (IOperationProgress progress = _ui.ShowOperationProgress(dialogTitle, $"準備{verb}{term}檔案..."))
         {
-            progress.UpdateProgress(0, tasks.Count, $"已排入模組並行下載佇列...");
+            progress.UpdateProgress(0, tasks.Count, $"已排入{term}並行下載佇列...");
             await ModBatchOperations.RunWithProgressAsync(
                 items,
                 3,
                 progress,
-                $"{verb}模組",
+                $"{verb}{term}",
                 item => taskSelector(item).DisplayName,
                 async (item, token) =>
                 {
                     var task = taskSelector(item);
                     try
                     {
-                        string? error = await DownloadAndReplaceSingleModAsync(serverPath, task, pendingTargetFileNames, logger, token).ConfigureAwait(false);
+                        string? error = await DownloadAndReplaceSingleModAsync(serverPath, loader, task, pendingTargetFileNames, logger, token).ConfigureAwait(false);
                         if (error is not null)
                         {
                             failures.Add($"{task.DisplayName}：{error}");
@@ -144,7 +149,7 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        logger.Error(ex, "{Verb}模組「{Name}」失敗", verb, task.DisplayName);
+                        logger.Error(ex, "{Verb}{Term}「{Name}」失敗", verb, term, task.DisplayName);
                         failures.Add($"{task.DisplayName}：{ex.Message}");
                     }
                 },
@@ -153,7 +158,7 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
 
         try
         {
-            await _modFileService.CleanupStagingDirectoryAsync(serverPath, CancellationToken.None).ConfigureAwait(false);
+            await _modFileService.CleanupStagingDirectoryAsync(serverPath, loader, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -205,24 +210,24 @@ internal static class ModBatchOperations
     }
 
     /// <summary>以單一通知彙整批次結果；有失敗時列出各項原因</summary>
-    public static void NotifySummary(IUiService ui, string verb, int succeeded, IReadOnlyCollection<string> failures)
+    public static void NotifySummary(IUiService ui, string verb, int succeeded, IReadOnlyCollection<string> failures, string subject = "模組")
     {
         if (failures.Count == 0)
         {
-            ui.Notify($"已成功{verb} {succeeded} 個模組！", NotificationType.Success);
+            ui.Notify($"已成功{verb} {succeeded} 個{subject}！", NotificationType.Success);
             return;
         }
 
         if (succeeded == 0)
         {
             ui.Notify(
-                $"{verb}模組失敗（共 {failures.Count} 個）：\n" + string.Join("\n", failures.Select(static f => $"• {f}")),
+                $"{verb}{subject}失敗（共 {failures.Count} 個）：\n" + string.Join("\n", failures.Select(static f => $"• {f}")),
                 NotificationType.Error);
             return;
         }
 
         ui.Notify(
-            $"已成功{verb} {succeeded} 個模組，{failures.Count} 個失敗：\n" + string.Join("\n", failures.Select(static f => $"• {f}")),
+            $"已成功{verb} {succeeded} 個{subject}，{failures.Count} 個失敗：\n" + string.Join("\n", failures.Select(static f => $"• {f}")),
             NotificationType.Warning);
     }
 
@@ -232,10 +237,11 @@ internal static class ModBatchOperations
             .Where(static name => !string.IsNullOrWhiteSpace(name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>安全刪除已由新檔取代的舊版本模組檔案；同批目標檔名衝突時略過，失敗僅記錄警告</summary>
+    /// <summary>安全刪除已由新檔取代的舊版本模組／外掛檔案；同批目標檔名衝突時略過，失敗僅記錄警告</summary>
     public static async Task TryDeleteObsoleteModFileAsync(
         IModFileService modFileService,
         string serverPath,
+        LoaderKind loader,
         string? oldFileName,
         string newFileName,
         IReadOnlySet<string> pendingTargetFileNames,
@@ -251,11 +257,11 @@ internal static class ModBatchOperations
 
         try
         {
-            await modFileService.DeleteModFileVariantsAsync(serverPath, oldFileName, cancellationToken).ConfigureAwait(false);
+            await modFileService.DeleteModFileVariantsAsync(serverPath, oldFileName, loader, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.Warning(ex, "刪除舊版本模組檔案「{Old}」失敗", oldFileName);
+            logger.Warning(ex, "刪除舊版本檔案「{Old}」失敗", oldFileName);
         }
     }
 

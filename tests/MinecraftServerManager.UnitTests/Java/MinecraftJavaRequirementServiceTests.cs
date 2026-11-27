@@ -235,4 +235,51 @@ public sealed class MinecraftJavaRequirementServiceTests : IDisposable
         Assert.Equal(17, major17);
         Assert.Equal(0, mockHttp.RequestCount); // 驗證零網路請求，完全命中本機快取
     }
+
+    [Fact]
+    public void Constructor_DoesNotCreateCacheDirectorySynchronously()
+    {
+        string deferredDir = Path.Combine(_testTempDir, "deferred-cache", "nested");
+        var mockHttp = new StubHttpPort(_ => null);
+
+        var service = new MinecraftJavaRequirementService(mockHttp, deferredDir);
+
+        Assert.False(Directory.Exists(deferredDir));
+
+        Assert.Null(service.GetCachedJavaMajor("1.21.4"));
+        Assert.True(Directory.Exists(deferredDir));
+    }
+
+    [Fact]
+    public async Task GetRequiredJavaMajorAsync_ConcurrentFirstAccessOnDeferredDirectory_Succeeds()
+    {
+        string deferredDir = Path.Combine(_testTempDir, "concurrent-deferred-cache");
+        string manifestJson = """
+        {
+            "versions": [
+                {
+                    "id": "1.21.4",
+                    "type": "release",
+                    "url": "https://piston-meta.mojang.com/v1/packages/test/1.21.4.json"
+                }
+            ]
+        }
+        """;
+        Dictionary<Uri, string> responses = new()
+        {
+            [new Uri(MojangVersionCatalog.ManifestV2Url)] = manifestJson,
+            [new Uri("https://piston-meta.mojang.com/v1/packages/test/1.21.4.json")] = """{"id":"1.21.4","javaVersion":{"majorVersion":21}}""",
+        };
+        var mockHttp = new StubHttpPort(uri => responses.GetValueOrDefault(uri));
+        var service = new MinecraftJavaRequirementService(mockHttp, deferredDir);
+
+        Assert.False(Directory.Exists(deferredDir));
+
+        int[] majors = await Task.WhenAll(Enumerable.Range(0, 8)
+            .Select(_ => service.GetRequiredJavaMajorAsync("1.21.4", TestContext.Current.CancellationToken)));
+
+        Assert.All(majors, static major => Assert.Equal(21, major));
+        Assert.True(Directory.Exists(deferredDir));
+        Assert.True(File.Exists(Path.Combine(deferredDir, MojangVersionCatalog.VersionsCacheFileName)));
+    }
 }

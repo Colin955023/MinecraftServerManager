@@ -67,17 +67,112 @@ public sealed partial class CreateServerViewModel
         }
     }
 
-    /// <summary>依目前載入器與 Minecraft 版本重新整理載入器版本與建議 JVM 摘要；新請求取消舊請求</summary>
+    /// <summary>依目前載入器與 Minecraft 版本重新整理載入器版本、建議 JVM 摘要與 Java 就緒狀態；新請求取消舊請求</summary>
     private async Task RefreshSelectionDependentsAsync()
     {
         var token = _selectionFetch.Next();
         try
         {
-            await Task.WhenAll(RefreshLoaderVersionsAsync(token), UpdateJvmArgsSummaryAsync(token));
+            await Task.WhenAll(
+                RefreshLoaderVersionsAsync(token),
+                UpdateJvmArgsSummaryAsync(token),
+                RefreshJavaRequirementHintCoreAsync(token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             Logger.Information(VersionOperationCancelled);
+        }
+    }
+
+    private async Task RefreshJavaRequirementHintAsync()
+    {
+        var token = _javaHintFetch.Next();
+        try
+        {
+            await RefreshJavaRequirementHintCoreAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Logger.Information("Java 就緒狀態檢查已由新的請求取代");
+        }
+    }
+
+    private async Task RefreshJavaRequirementHintCoreAsync(CancellationToken token)
+    {
+        string version = SelectedMinecraftVersion;
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            JavaRequirementHint = string.Empty;
+            IsJavaRequirementMissing = false;
+            return;
+        }
+
+        int? requiredMajor;
+        try
+        {
+            requiredMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(version, token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "查詢 Minecraft {Version} 的 Java 需求失敗，改用快取", version);
+            requiredMajor = _javaRequirementService.GetCachedJavaMajor(version);
+        }
+
+        if (token.IsCancellationRequested || requiredMajor is not > 0)
+        {
+            return;
+        }
+
+        int major = requiredMajor.Value;
+        string customPath = JavaPath.Trim();
+        if (!string.IsNullOrWhiteSpace(customPath))
+        {
+            var detected = await _javaDetector.DetectAsync(forceRefresh: false, token);
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var customRuntime = detected.FirstOrDefault(j => string.Equals(j.ExecutablePath, customPath, StringComparison.OrdinalIgnoreCase));
+            if (customRuntime is not null)
+            {
+                if (customRuntime.MajorVersion == major)
+                {
+                    string ver = string.IsNullOrWhiteSpace(customRuntime.DetailedVersion) ? $"Java {major}" : customRuntime.DetailedVersion;
+                    JavaRequirementHint = $"需要 Java {major} · 已指定 ({ver})";
+                    IsJavaRequirementMissing = false;
+                }
+                else
+                {
+                    JavaRequirementHint = $"需要 Java {major} · 目前指定為 Java {customRuntime.MajorVersion}（不符需求）";
+                    IsJavaRequirementMissing = true;
+                }
+            }
+            else
+            {
+                JavaRequirementHint = $"需要 Java {major} · 已自訂 Java 路徑";
+                IsJavaRequirementMissing = false;
+            }
+
+            return;
+        }
+
+        var matched = await JavaResolutionHelper.FindMatchingJavaAsync(_javaDetector, major, token);
+        if (token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (matched is not null)
+        {
+            string ver = string.IsNullOrWhiteSpace(matched.DetailedVersion) ? $"Java {matched.MajorVersion}" : matched.DetailedVersion;
+            JavaRequirementHint = $"需要 Java {major} · 本機已就緒 ({ver})";
+            IsJavaRequirementMissing = false;
+        }
+        else
+        {
+            JavaRequirementHint = $"缺少 Java {major} · 請點擊「管理 Java」安裝";
+            IsJavaRequirementMissing = true;
         }
     }
 

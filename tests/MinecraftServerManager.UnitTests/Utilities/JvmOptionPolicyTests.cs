@@ -12,6 +12,8 @@ public sealed class JvmOptionPolicyTests
     [InlineData("-XX:Flags=.hotspotrc")]
     [InlineData("-javaagent:authlib.jar")]
     [InlineData("-Xrunjdwp:transport=dt_socket")]
+    [InlineData("-XX:ErrorFile=C:\\evil.log")]
+    [InlineData("-Djava.system.class.loader=evil.Loader")]
     [InlineData("-XX:\"VMOptions\"File=evil.txt")]
     [InlineData("-java'agent':authlib.jar")]
     [InlineData("\"-Dfoo=bar")]

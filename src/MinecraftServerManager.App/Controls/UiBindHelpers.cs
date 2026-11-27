@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using MinecraftServerManager.Core.Ports;
 
 namespace MinecraftServerManager.App.Controls;
 
@@ -58,4 +59,32 @@ public static class UiBindHelpers
 
     /// <summary>組合表格列操作之無障礙名稱</summary>
     public static string ActionFor(string action, string target) => $"{action} {target}";
+
+    /// <summary>Java winget 更新狀態文字前景資源鍵</summary>
+    public static string JavaUpdateBrushKey(JavaWingetUpdateState state) => state switch
+    {
+        JavaWingetUpdateState.UpdateAvailable => WarningTextBrushKey,
+        JavaWingetUpdateState.UpToDate => SuccessTextBrushKey,
+        JavaWingetUpdateState.CheckFailed => DangerTextBrushKey,
+        _ => MutedTextBrushKey,
+    };
+
+    /// <summary>Java winget 更新狀態字型粗細</summary>
+    public static Windows.UI.Text.FontWeight JavaUpdateWeight(JavaWingetUpdateState state) =>
+        state == JavaWingetUpdateState.UpdateAvailable
+            ? Microsoft.UI.Text.FontWeights.SemiBold
+            : Microsoft.UI.Text.FontWeights.Normal;
+
+    /// <summary>Java winget 更新狀態圓點筆刷資源鍵（無明確狀態時回傳 null）</summary>
+    public static string? JavaUpdateDotBrushKey(JavaWingetUpdateState state) => state switch
+    {
+        JavaWingetUpdateState.UpdateAvailable => WarningTextBrushKey,
+        JavaWingetUpdateState.UpToDate => SuccessTextBrushKey,
+        JavaWingetUpdateState.CheckFailed => DangerTextBrushKey,
+        _ => null,
+    };
+
+    /// <summary>伺服器狀態圓點筆刷資源鍵</summary>
+    public static string ServerStatusDotBrushKey(bool isRunning, bool hasMissingFiles) =>
+        hasMissingFiles ? DangerTextBrushKey : isRunning ? SuccessTextBrushKey : MutedTextBrushKey;
 }

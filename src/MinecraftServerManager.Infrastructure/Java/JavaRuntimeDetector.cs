@@ -64,12 +64,20 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
         long generation,
         CancellationToken cancellationToken)
     {
+        // 先取指紋再列舉，列舉期間的變動留待下一輪偵測
+        string fingerprint = ComputeCandidateFingerprint();
+        Dictionary<string, JavaRuntimeInfo> reusable = new(StringComparer.OrdinalIgnoreCase);
         if (!forceRefresh)
         {
-            var cached = await TryLoadFromCacheAsync(generation, cancellationToken).ConfigureAwait(false);
-            if (cached is not null && cached.Length > 0)
+            var cached = await TryLoadFromCacheAsync(fingerprint, generation, cancellationToken).ConfigureAwait(false);
+            if (cached is { FingerprintMatched: true, Runtimes.Length: > 0 })
             {
-                return cached;
+                return cached.Runtimes;
+            }
+
+            foreach (var runtime in cached?.Runtimes ?? [])
+            {
+                reusable[runtime.ExecutablePath] = runtime;
             }
         }
 
@@ -84,6 +92,13 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
 
         await Parallel.ForEachAsync(candidates, parallelOptions, async (candidate, ct) =>
         {
+            // 來源有變動時，檔案未變的快取項目沿用，只探測新路徑
+            if (reusable.TryGetValue(candidate, out var known))
+            {
+                detectedBag.Add(known);
+                return;
+            }
+
             var runtime = await TryReadRuntimeAsync(candidate, ct).ConfigureAwait(false);
             if (runtime is not null)
             {
@@ -92,7 +107,7 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
         }).ConfigureAwait(false);
 
         var sorted = Normalize(detectedBag);
-        SaveToCache(sorted, generation);
+        SaveToCache(sorted, fingerprint, generation);
         return sorted;
     }
 
@@ -208,7 +223,8 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
                         ? PortableExecutableInspector.Is64Bit(machine)
                         : parsed.Is64Bit,
                     JavawPath: javawPath ?? probeExecutable,
-                    Vendor: parsed.Vendor)
+                    Vendor: parsed.Vendor,
+                    DetailedVersion: parsed.DetailedVersion)
                 : null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -231,7 +247,9 @@ internal sealed record JavaCacheEntry(
     [property: JsonPropertyName("javawPath")] string? JavawPath = null,
     [property: JsonPropertyName("vendor")] string? Vendor = null,
     [property: JsonPropertyName("lastWriteTicks")] long LastWriteTimeUtcTicks = 0,
-    [property: JsonPropertyName("fileSize")] long FileSizeBytes = 0);
+    [property: JsonPropertyName("fileSize")] long FileSizeBytes = 0,
+    [property: JsonPropertyName("detailedVersion")] string? DetailedVersion = null);
 
 internal sealed record JavaCachePayload(
-    [property: JsonPropertyName("candidates")] IReadOnlyList<JavaCacheEntry> Candidates);
+    [property: JsonPropertyName("candidates")] IReadOnlyList<JavaCacheEntry> Candidates,
+    [property: JsonPropertyName("sourceFingerprint")] string? SourceFingerprint = null);

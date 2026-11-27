@@ -293,11 +293,17 @@
           Value="{StaticResource TableListViewItemStyle}" />
       </Style>
 
-      <!-- 主控台配色（深淺色相同） -->
+      <!-- 主控台配色（深淺色相同，現代深色終端語意配色） -->
       <SolidColorBrush x:Key="ConsoleBackgroundBrush"
-        Color="#0C0C0C" />
+        Color="#121417" />
       <SolidColorBrush x:Key="ConsoleForegroundBrush"
-        Color="#00FF66" />
+        Color="#E6EDF3" />
+      <SolidColorBrush x:Key="ConsoleWarnBrush"
+        Color="#F0B429" />
+      <SolidColorBrush x:Key="ConsoleErrorBrush"
+        Color="#FF6B6B" />
+      <SolidColorBrush x:Key="ConsoleSystemBrush"
+        Color="#58A6FF" />
       <SolidColorBrush x:Key="ConsoleMutedTextBrush"
         Color="#8B949E" />
       <FontFamily x:Key="ConsoleFontFamily">Consolas, Cascadia Code, Courier New</FontFamily>

@@ -23,12 +23,30 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <PublishTrimmed>true</PublishTrimmed>
+    <PublishReadyToRun>true</PublishReadyToRun>
     <DebugType>none</DebugType>
     <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
     <MetricsSupport>false</MetricsSupport>
     <DebuggerSupport>false</DebuggerSupport>
     <EventSourceSupport>false</EventSourceSupport>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+    <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+    <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- 冷門／非啟動熱路徑組件不納入 ReadyToRun 預編譯，改由 JIT 隨需編譯以縮小 r2r 映像 -->
+    <PublishReadyToRunExclude Include="System.IO.Compression.dll" />
+    <PublishReadyToRunExclude Include="System.IO.Compression.Brotli.dll" />
+    <PublishReadyToRunExclude Include="System.IO.Compression.ZipFile.dll" />
+    <PublishReadyToRunExclude Include="System.Reflection.Metadata.dll" />
+    <PublishReadyToRunExclude Include="System.Security.Cryptography.dll" />
+    <PublishReadyToRunExclude Include="System.Diagnostics.Process.dll" />
+    <PublishReadyToRunExclude Include="System.Diagnostics.DiagnosticSource.dll" />
+    <PublishReadyToRunExclude Include="System.Net.Security.dll" />
+    <PublishReadyToRunExclude Include="System.Net.Sockets.dll" />
+    <PublishReadyToRunExclude Include="System.Net.Http.dll" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" />

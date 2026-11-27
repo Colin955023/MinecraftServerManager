@@ -25,7 +25,7 @@ public sealed class JsonCodecPersistedOutputTests
             JsonCodec.Serialize(new ServerConfigPayload("A", "1.21", "Vanilla", string.Empty, 2048, null, @"C:\s", ["-Da"], string.Empty)));
         Assert.Equal("""{"Version":"1.0","Stable":true}""", JsonCodec.Serialize(new LoaderVersion("1.0")));
         Assert.Equal("""[{"ServerName":"S","Pid":1,"StartTimeUtcTicks":2}]""", JsonCodec.Serialize(new List<TrackedServerProcess> { new("S", 1, 2) }));
-        Assert.Equal("""{"tag_name":"v1","name":null,"body":null,"html_url":null,"assets":null}""", JsonCodec.Serialize(new GitHubReleasePayload("v1", null, null, null, null)));
+        Assert.Equal("""{"tag_name":"v1","name":null,"body":null,"html_url":null,"assets":null,"immutable":true}""", JsonCodec.Serialize(new GitHubReleasePayload("v1", null, null, null, null, true)));
         Assert.Equal("""[["a"],["b"]]""", JsonCodec.Serialize(new[] { new[] { "a" }, ["b"] }));
         Assert.Equal("""{"hashes":["h"],"algorithm":"sha512"}""", JsonCodec.Serialize(new ModrinthVersionFilesRequest(["h"], "sha512")));
         Assert.Equal(

@@ -9,6 +9,13 @@ public static class ServerDefaults
     /// <summary>伺服器目錄下存放模組的子資料夾名稱</summary>
     public const string ModsDirectoryName = "mods";
 
+    /// <summary>伺服器目錄下存放外掛的子資料夾名稱（Paper 系列）</summary>
+    public const string PluginsDirectoryName = "plugins";
+
+    /// <summary>依伺服器載入器決定模組或外掛子資料夾名稱（Paper 使用 plugins，其餘使用 mods）</summary>
+    public static string GetModsOrPluginsDirectoryName(LoaderKind loader) =>
+        loader == LoaderKind.Paper ? PluginsDirectoryName : ModsDirectoryName;
+
     /// <summary>伺服器預設最大記憶體配置 (MB)</summary>
     public const int DefaultMemoryMaxMb = 2048;
 

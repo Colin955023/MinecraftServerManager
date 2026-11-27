@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using MinecraftServerManager.Core.Utilities;
@@ -15,6 +16,9 @@ public static class StartScriptWriter
 
     // 受管 start_server.bat 固定表頭，須與 Write 輸出一致
     private static readonly string[] ManagedScriptHeaderLines = ["@echo off", "chcp 65001 > nul", "cd /d \"%~dp0\""];
+
+    // 雙引號內 cmd 仍會展開 % 或被 " 中斷引號；換行與 NUL 會切斷命令
+    private static readonly SearchValues<char> QuotedScriptUnsafeChars = SearchValues.Create("\r\n\0%\"");
 
     /// <summary>生成統一規範之 start_server.bat 啟動腳本</summary>
     public static void Write(
@@ -35,6 +39,8 @@ public static class StartScriptWriter
         }
 
         ValidateJvmArguments(jvmArgs);
+        ValidateQuotedScriptToken(resolvedPath, "Java 路徑");
+        ValidateQuotedScriptToken(launchTarget, "啟動目標");
 
         // 與直接啟動共用同一份 JVM 與目標參數清單
         string target = launchTarget.StartsWith('@')
@@ -169,6 +175,15 @@ public static class StartScriptWriter
         }
 
         return null;
+    }
+
+    /// <summary>拒絕寫入雙引號後仍會被 cmd 展開或破壞引號的路徑</summary>
+    private static void ValidateQuotedScriptToken(string value, string label)
+    {
+        if (value.AsSpan().ContainsAny(QuotedScriptUnsafeChars))
+        {
+            throw new InvalidOperationException($"{label}「{value}」含有不允許的字元（%、雙引號或換行），無法寫入啟動腳本");
+        }
     }
 
     private static string FormatExtraArguments(IReadOnlyList<string>? jvmArgs) =>

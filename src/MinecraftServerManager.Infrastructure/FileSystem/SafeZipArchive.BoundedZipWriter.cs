@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Frozen;
 using System.IO.Compression;
 using MinecraftServerManager.Infrastructure.Utilities;
 
@@ -8,6 +9,12 @@ public static partial class SafeZipArchive
 {
     public sealed class BoundedZipWriter : IDisposable
     {
+        private static readonly FrozenSet<string> AlreadyCompressedExtensions = FrozenSet.Create(
+            StringComparer.OrdinalIgnoreCase,
+            ".jar", ".zip", ".gz", ".tgz",
+            ".png", ".jpg", ".jpeg", ".webp", ".ogg", ".mp3",
+            ".xz", ".7z", ".zst", ".bz2", ".rar");
+
         private readonly string _targetPath;
         private readonly string _temporaryPath;
         private readonly FileStream _stream;
@@ -66,8 +73,13 @@ public static partial class SafeZipArchive
             string source = input.Name;
             long fileLength = input.Length;
             string normalized = PrepareMember(memberName, fileLength);
+            ReadOnlySpan<char> extension = Path.GetExtension(normalized.AsSpan());
+            CompressionLevel compressionLevel = !extension.IsEmpty &&
+                AlreadyCompressedExtensions.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extension)
+                ? CompressionLevel.NoCompression
+                : CompressionLevel.Fastest;
             // ZIP 規範要求成員名稱以 '/' 分隔，其他解壓工具才能正確還原目錄結構
-            var entry = _archive.CreateEntry(normalized.Replace(Path.DirectorySeparatorChar, '/'), CompressionLevel.Fastest);
+            var entry = _archive.CreateEntry(normalized.Replace(Path.DirectorySeparatorChar, '/'), compressionLevel);
             using var output = entry.Open();
             byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
             long copied = 0L;

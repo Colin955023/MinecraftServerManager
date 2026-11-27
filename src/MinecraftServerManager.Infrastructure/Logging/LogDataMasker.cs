@@ -14,14 +14,16 @@ public static partial class LogDataMasker
     private static readonly string CachedUserProfileEscaped = CachedUserProfile.Replace(@"\", @"\\", StringComparison.Ordinal);
 
     private static readonly SearchValues<string> SensitiveKeywords =
-        SearchValues.Create(["pass", "pwd", "secret", "token", "key", "bearer", "basic", "auth", "cookie", "://"], StringComparison.OrdinalIgnoreCase);
+        SearchValues.Create(
+            ["pass", "pwd", "secret", "token", "key", "bearer", "basic", "auth", "cookie", "://", "rcon.password", "rcon_password", "rcon-password", "rconpass"],
+            StringComparison.OrdinalIgnoreCase);
 
     // Cookie／Authorization 標頭整行遮罩
     [GeneratedRegex(@"(?i)\b((?:set-)?cookie|authorization)(\s*[=:]\s*)[^\r\n]+")]
     private static partial Regex SensitiveHeaderRegex();
 
-    // 鍵值對：支援 JSON 與單雙引號鍵、=／: 或空白分隔，以及引號包住的值
-    [GeneratedRegex(@"(?i)([""']?(?:password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|token|api[_-]?key|access[_-]?key)[""']?)(\s*[=:]\s*|\s+)([""']?)[^\s,;""'&}]+")]
+    // 鍵值對：支援 JSON 與單雙引號鍵、=／: 或空白分隔（不跨行），以及引號包住的值
+    [GeneratedRegex(@"(?i)([""']?(?:rcon[._-]?(?:password|passwd|pass)|rconpass|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|token|api[_-]?key|access[_-]?key)[""']?)([ \t]*[=:][ \t]*|[ \t]+)([""']?)[^\s,;""'&}]+")]
     private static partial Regex SensitiveKeyValueRegex();
 
     // Bearer 與 Basic 驗證（含 Base64 與 JWT 字元）

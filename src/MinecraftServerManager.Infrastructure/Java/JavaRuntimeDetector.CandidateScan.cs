@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using MinecraftServerManager.Infrastructure.FileSystem;
 
 namespace MinecraftServerManager.Infrastructure.Java;
@@ -24,6 +26,39 @@ public sealed partial class JavaRuntimeDetector
         }
 
         return list;
+    }
+
+    /// <summary>候選來源指紋：環境變數、PATH 內 java.exe 是否存在、各安裝根目錄的修改時間；新增或移除 JDK 時改變</summary>
+    private string ComputeCandidateFingerprint()
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine(_sources.GetEnvironmentVariable("JAVA_HOME"));
+        foreach (string folder in EnumeratePathDirectories())
+        {
+            bool exists = Path.IsPathFullyQualified(folder) && SafeFileSystem.FileExists(Path.Combine(folder, "java.exe"));
+            builder.Append(folder).Append('|').Append(exists ? '1' : '0').AppendLine();
+        }
+
+        foreach (string root in _sources.InstallRoots)
+        {
+            foreach (string vendor in CommonVendors)
+            {
+                AppendDirectoryStamp(builder, Path.Combine(root, vendor));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(_sources.UserProfileDirectory))
+        {
+            AppendDirectoryStamp(builder, Path.Combine(_sources.UserProfileDirectory, ".jdks"));
+        }
+
+        return builder.ToString();
+    }
+
+    private static void AppendDirectoryStamp(StringBuilder builder, string directory)
+    {
+        DateTimeOffset? stamp = SafeFileSystem.DirectoryExists(directory) ? SafeFileSystem.TryGetDirectoryLastWriteTime(directory) : null;
+        builder.Append(directory).Append('|').Append(stamp?.UtcTicks.ToString(CultureInfo.InvariantCulture) ?? "-").AppendLine();
     }
 
     private HashSet<string> EnumerateCandidates()

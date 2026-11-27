@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
 using MinecraftServerManager.App.Services;
@@ -13,17 +12,8 @@ namespace MinecraftServerManager.App;
 /// <summary>應用程式進入點與整體生命週期管理</summary>
 public partial class App : Application
 {
-    private const int MaxConsecutiveExceptions = 3;
-    private const uint MB_OK = 0x00000000;
-    private const uint MB_ICONERROR = 0x00000010;
-    private const uint MB_ICONWARNING = 0x00000030;
-
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(App));
     private static readonly bool IsSmokeTest = Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
-    private static readonly TimeSpan ExceptionThrottleWindow = TimeSpan.FromSeconds(5);
-
-    private static int s_unhandledExceptionCount;
-    private static long s_lastUnhandledExceptionTicks;
 
     public App()
     {
@@ -31,10 +21,6 @@ public partial class App : Application
     }
 
     private static string SingleInstanceKey => IsSmokeTest ? $"MinecraftServerManager.SmokeTest.{Environment.ProcessId}" : "MinecraftServerManager";
-
-    [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial int MessageBox(IntPtr hWnd, string lpText, string lpCaption, uint uType);
 
     public static void ReleaseSingleInstanceLock()
     {
@@ -59,29 +45,6 @@ public partial class App : Application
         {
             Logger.Warning(ex, "重新註冊 AppInstance 單一實體失敗");
         }
-    }
-
-    private static void ShowNativeMessageBox(string text, string caption, uint type)
-    {
-        if (!IsSmokeTest)
-        {
-            MessageBox(IntPtr.Zero, text, caption, type);
-        }
-    }
-
-    private static void ShowNativeErrorMessageBox(
-        string prefix,
-        Exception ex,
-        string caption = "Minecraft Server Manager 啟動錯誤",
-        uint type = MB_OK | MB_ICONERROR,
-        string? extraNote = null)
-    {
-        string logsDir = RuntimePaths.GetLogDir();
-        string note = string.IsNullOrWhiteSpace(extraNote) ? string.Empty : $"\n{extraNote}";
-        ShowNativeMessageBox(
-            $"{prefix}：\n\n{ex.Message}{note}\n\n詳細記錄請見：\n{logsDir}",
-            caption,
-            type);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "主視窗生命週期等同應用程式，由視窗關閉流程釋放")]
@@ -171,8 +134,8 @@ public partial class App : Application
 
             if (IsSmokeTest)
             {
-                Logger.Information("偵測到 --smoke-test 參數，將於 2 秒後安全結束以供發布測試驗證");
-                await Task.Delay(TimeSpan.FromSeconds(2));
+                Logger.Information("偵測到 --smoke-test 參數，走訪各頁後安全結束以供發布測試驗證");
+                await mainWindow.RunSmokeChecksAsync();
                 Logger.Information("煙霧測試完成，正常結束");
                 Environment.Exit(0);
                 return;
@@ -254,65 +217,5 @@ public partial class App : Application
                 }
             }
         }
-    }
-
-    private void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
-    {
-        Logger.Error(e.Exception, "WinUI 攔截到未處理例外");
-
-        bool shouldTerminate = RecordAndCheckThrottling();
-
-        if (shouldTerminate)
-        {
-            ShowNativeErrorMessageBox(
-                "應用程式發生頻繁且嚴重的未處理例外",
-                e.Exception,
-                "Minecraft Server Manager 致命錯誤",
-                MB_OK | MB_ICONERROR,
-                "為避免資料損毀，應用程式即將結束。");
-
-            Environment.Exit(1);
-            return;
-        }
-
-        ShowNativeErrorMessageBox(
-            "應用程式發生未預期的例外",
-            e.Exception,
-            "Minecraft Server Manager 錯誤",
-            MB_OK | MB_ICONWARNING);
-
-        e.Handled = true;
-    }
-
-    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
-    {
-        Logger.Error(e.Exception, "TaskScheduler 攔截到未觀察任務例外");
-        e.SetObserved();
-    }
-
-    private static void OnCurrentDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
-    {
-        if (e.ExceptionObject is Exception ex)
-        {
-            Logger.Error(ex, "AppDomain 攔截到致命未處理例外");
-            ShowNativeErrorMessageBox(
-                "應用程式發生致命錯誤",
-                ex,
-                "Minecraft Server Manager 致命錯誤");
-        }
-    }
-
-    private static bool RecordAndCheckThrottling()
-    {
-        long nowTicks = DateTime.UtcNow.Ticks;
-        long lastTicks = Interlocked.Exchange(ref s_lastUnhandledExceptionTicks, nowTicks);
-        if (nowTicks - lastTicks <= ExceptionThrottleWindow.Ticks)
-        {
-            int count = Interlocked.Increment(ref s_unhandledExceptionCount);
-            return count >= MaxConsecutiveExceptions;
-        }
-
-        Interlocked.Exchange(ref s_unhandledExceptionCount, 1);
-        return false;
     }
 }

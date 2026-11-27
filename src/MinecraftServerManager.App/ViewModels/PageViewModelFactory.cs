@@ -1,3 +1,5 @@
+using MinecraftServerManager.Core.Ports;
+
 namespace MinecraftServerManager.App.ViewModels;
 
 /// <summary>頁面 ViewModel 工廠</summary>
@@ -10,6 +12,10 @@ public sealed class PageViewModelFactory
         ArgumentNullException.ThrowIfNull(services);
         this.services = services;
     }
+
+    /// <summary>公開伺服器執行時期主機，供主導覽列監聽執行中台數</summary>
+    public IServerRuntimeHost RuntimeHost => services.RuntimeHost;
+
     /// <summary>建立「建立新伺服器」頁面</summary>
     public CreateServerViewModel CreateCreatePage(Action<string, string?> navigate) => new(
         services.FileSystem,
@@ -39,6 +45,7 @@ public sealed class PageViewModelFactory
             services.IntegrityService,
             services.DirectorySizeService,
             services.FileSystem,
+            services.TimeProvider,
             ui,
             navigate);
 
@@ -55,7 +62,8 @@ public sealed class PageViewModelFactory
             list,
             ui,
             services.JavaDetector,
-            services.JavaRequirementService);
+            services.JavaRequirementService,
+            services.Launcher);
 
         var backup = new ServerBackupViewModel(
             services.ServerManager,
@@ -87,7 +95,10 @@ public sealed class PageViewModelFactory
             services.RuntimeHost,
             services.FileSystem,
             services.Launcher,
-            ui);
+            ui,
+            services.JavaDetector,
+            services.JavaRequirementService,
+            services.JavaInstaller);
     }
 
     /// <summary>建立「模組管理」頁面及其共用同一 <see cref="ModsContext"/> 的四個子 ViewModel</summary>
@@ -116,6 +127,17 @@ public sealed class PageViewModelFactory
         services.Launcher,
         services.AppUpdateService,
         services.AccentColorService);
+
+    /// <summary>建立「管理 Java 環境」對話視窗 ViewModel</summary>
+    public ManageJavaViewModel CreateManageJavaViewModel(string currentJavaPath, string minecraftVersion) => new(
+        services.JavaDetector,
+        services.JavaRequirementService,
+        services.JavaInstaller,
+        currentJavaPath,
+        minecraftVersion,
+        services.FileSystem,
+        services.UiService,
+        services.RuntimeHost);
 
     /// <summary>建立匯入伺服器對話方塊 ViewModel</summary>
     public ImportServerViewModel CreateImportServerDialog() => new(services.ServerManager, uiService: services.UiService);

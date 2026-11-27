@@ -39,4 +39,9 @@
   <x:String x:Key="IconSortDescending">&#xE70D;</x:String> <!-- 遞減排序 -->
   <x:String x:Key="IconCheckUpdate">&#xE895;</x:String> <!-- 檢查更新 -->
   <x:String x:Key="IconExport">&#xEDE1;</x:String> <!-- 匯出清單 -->
+  <x:String x:Key="IconJava">&#xE943;</x:String> <!-- 管理 Java -->
+  <x:String x:Key="IconUpgrade">&#xE898;</x:String> <!-- 升級 Java -->
+  <x:String x:Key="IconZoomIn">&#xE8A3;</x:String> <!-- 放大字體 -->
+  <x:String x:Key="IconZoomOut">&#xE71F;</x:String> <!-- 縮小字體 -->
+  <x:String x:Key="IconCrash">&#xEBE8;</x:String> <!-- 崩潰報告／診斷 -->
 </ResourceDictionary>

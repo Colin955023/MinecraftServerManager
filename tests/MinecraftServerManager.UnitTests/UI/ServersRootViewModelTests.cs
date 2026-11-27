@@ -35,6 +35,7 @@ public sealed class ServersRootViewModelTests : IDisposable
             services.IntegrityService,
             services.DirectorySizeService,
             services.FileSystem,
+            services.TimeProvider,
             _ui,
             static _ => { });
         _vm = new ServersRootViewModel(_settings, _rootService, _host, services.FileSystem, _list, _ui);

@@ -13,6 +13,7 @@ public sealed record ServerCreationPlan(ServerConfig Config, string? UserJavaPat
         int memoryMaxMb = ServerDefaults.DefaultMemoryMaxMb,
         int? memoryMinMb = null,
         IEnumerable<string>? jvmArgs = null,
-        string? userJavaPath = null) =>
-        new(new ServerConfig(name, minecraftVersion, loaderType, loaderVersion, memoryMaxMb, memoryMinMb, jvmArgs: jvmArgs), userJavaPath);
+        string? userJavaPath = null,
+        string javaPath = "") =>
+        new(new ServerConfig(name, minecraftVersion, loaderType, loaderVersion, memoryMaxMb, memoryMinMb, jvmArgs: jvmArgs, javaPath: javaPath), userJavaPath);
 }

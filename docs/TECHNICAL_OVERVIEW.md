@@ -11,7 +11,7 @@
 | 行程 | `IProcessRunner`、`IExternalLauncher`（A3） |
 | 正規表示式 | `[GeneratedRegex]` |
 | 測試 | xUnit v3、架構規則 A1～A45；不連網 |
-| 發布 | 單檔自包含、完整裁剪 |
+| 發布 | 單檔自包含、ReadyToRun、完整裁剪 |
 
 ## 專案分層
 
@@ -47,6 +47,7 @@ tests/
 ### 2. 備份與還原
 
 - 先解壓至暫存區驗證；覆蓋前建快照，失敗即回復，回復未完成則保留快照。
+- `BoundedZipWriter`：已壓縮格式（`.jar`、`.zip`、`.gz`、`.png`、`.ogg`、`.webp` 等）不壓縮；區域檔 `.mca`、`.mcr` 以最快壓縮（約 29%）。
 - 還原前暫存 `logs/`、`crash-reports/`，完成後合併移回。
 - 保留份數可設定，超過刪最舊；執行中不可備份；`auto_backup_before_start` 控制啟動前備份。
 
@@ -55,8 +56,9 @@ tests/
 - **`ServerIntegrityService`**：依載入器檢查核心檔案，缺少即停用啟動。
 - **`ServerDirectorySizeService`**：背景計算，僅排除根層 `backups/`，同路徑並發共用結果；大小顯示用 `UnitFormatter.FormatBytes`。
 - **`ServersRootRelocator`**：根目錄為「所選資料夾\servers」，目標須為空，失敗自動回復；原位置刪不掉的項目回報殘留路徑。
-- **設定檔損毀**：無法解析時以 `SafeFileSystem.TryPreserveCorruptFile` 另存 `.bad`；`server.properties` 用 `PropertiesDocumentCodec`、`ServerPropertiesMetadata`、`ServerPropertiesValidator`。
-- **`ServerManager`**：建立、刪除、更新、掃描；清單檔由 `ServerRegistryStore`、匯入由 `ServerImportWorkflow` 負責。首次存取清理未完成暫存目錄。鍵控互斥用 `KeyedAsyncLock`；伺服器目錄經 `ServerSetupHelpers.ResolveServerDirectory` 解析。
+- **設定檔**：無法解析時以 `SafeFileSystem.TryPreserveCorruptFile` 另存 `.bad`。`server.properties` 用 `PropertiesDocumentCodec`、`ServerPropertiesMetadata`、`ServerPropertiesValidator`；RCON 弱密碼與 `online-mode=false` 顯示非阻斷警示。
+- **`ServerManager`**：建立、刪除、更新、掃描；清單檔由 `ServerRegistryStore`、匯入由 `ServerImportWorkflow` 負責。首次存取清理未完成暫存目錄；鍵控互斥用 `KeyedAsyncLock`；目錄經 `ServerSetupHelpers.ResolveServerDirectory` 解析。
+- **單服 Java**：`ServerConfig.JavaPath` 選填，經 `UpdateServerJavaPathAsync` 更新並重寫 `start_server.bat`；留空即自動偵測。
 - **版本辨識**：`ServerInspector` 依 `version.json`、`MANIFEST.MF` 與載入器函式庫目錄判斷，語意統一用 `MinecraftVersionSemantics`；辨識不出即匯入失敗、掃描略過。
 - **匯入**：同名非空資料夾、磁碟根目錄、存放根目錄或其上層皆拒絕；遷移模式全部成功後才移除來源。
 
@@ -66,28 +68,32 @@ tests/
 - **就緒**：輸出不分大小寫含 `"Done ("` 或 `"Done in "` 即設 `IsReady` 並觸發 `ServerReady`。
 - **`ServerStartPreflight`**：連接埠衝突與啟動前備份。
 - **`ServerStopCoordinator`**：送 `stop` 後等 `ServerDefaults.GracefulStopTimeout`，逾時由使用者決定；`StopAllForShutdownAsync` 供關閉程式與自動更新共用。
-- **`RunningServerRegistry`**：以 PID 與啟動時間登記，下次啟動偵測遺留行程。
-- **記錄**：`LogLineBuffer` 批次排入 `BulkObservableCollection<string>`；`ServerLogReader` 讀 `latest.log` 尾端；主控台共用 `ConsoleLogListViewStyle` 與 `LogListAutoScroller`。
-- **`StartScriptWriter`**：唯一寫入 `start_server.bat`、`user_jvm_args.txt`；Java 用絕對路徑。
-- **JVM 參數**：`JvmOptionPolicy.IsRejectedCustomArgument` 為唯一判斷，拒絕可執行外部命令的選項（`@argfile`、`-XX:VMOptionsFile=`、`-javaagent:` 等）與批次檔特殊字元；ViewModel、`ServerManager`、`StartScriptWriter`、`ServerLaunchPlanner` 皆經此檢查。
+- **`RunningServerRegistry`**：以 PID 與啟動時間登記，下次啟動偵測遺留行程；無權限查詢時保留紀錄。
+- **主控台**：`LogLineBuffer` 批次排入 `BulkObservableCollection<ConsoleLogEntry>`；`ServerLogReader` 讀 `latest.log` 尾端；共用 `ConsoleLogListViewStyle` 與 `LogListAutoScroller`。`ConsoleLogEntry` 分一般／系統／警告／錯誤，供配色、搜尋與篩選；視窗停用或最小化時降低統計頻率。
+- **`StartScriptWriter`**：唯一寫入 `start_server.bat`、`user_jvm_args.txt`；Java 用絕對路徑，路徑含批次特殊字元即拒絕。
+- **JVM 參數**：`JvmOptionPolicy.IsRejectedCustomArgument` 為唯一判斷，拒絕可執行外部命令或改寫載入行為的選項（`@argfile`、`-XX:VMOptionsFile=`、`-javaagent:`、`-XX:ErrorFile=`、`-Djava.system.class.loader=` 等）與批次特殊字元；ViewModel、`ServerManager`、`StartScriptWriter`、`ServerLaunchPlanner` 皆經此檢查。啟動時移除 `JAVA_TOOL_OPTIONS`、`JDK_JAVA_OPTIONS`、`_JAVA_OPTIONS`。
 - **Java 版本**：只依 Mojang 官方 JSON（`javaVersion.majorVersion`／`java_version.major`），未標註者為 Java 8。
 
-### 5. 模組管理
+### 5. 模組與外掛管理
 
-- **掃描**：平行讀取並計算雜湊，世代編號捨棄過期結果，單檔失敗只略過；描述檔依序 `fabric.mod.json`、`quilt.mod.json`、`neoforge.mods.toml`、`mods.toml`、`mcmod.info`。
+- **目錄**：依載入器切換 `mods/` 或 `plugins/`（Paper），UI 用語隨之切換「模組／外掛」；同時處理 `.jar`／`.jar.disabled`，匯入先寫暫存再原子替換。
+- **掃描**：平行讀取並計算雜湊，世代編號捨棄過期結果，單檔失敗只略過；描述檔依序 `fabric.mod.json`、`quilt.mod.json`、`neoforge.mods.toml`、`mods.toml`、`mcmod.info`，Paper 為 `paper-plugin.yml`、`plugin.yml`。
 - **`ModDependencyPlanner`**：只計啟用中模組，不降級，無相容版本即不列入；Quilt 改查 Fabric，NeoForge 1.20.1 改查 Forge。
-- **`ModrinthClient`**：JSON 經 `JsonElementReader` 讀取，單筆異常只略過；載入器識別字用 `ModHelpers.ToModrinthLoaderId`，演算法名稱用 `HashAlgorithmNames`。
+- **`ModrinthClient`**：JSON 經 `JsonElementReader` 讀取，單筆異常只略過；載入器識別字用 `ModHelpers.ToModrinthLoaderId`（含 Paper），演算法名稱用 `HashAlgorithmNames`；雜湊批次查詢回報是否完整。
 - **`FlexVersion`**：移植自 Prism Launcher（GPL-3.0-only，見 `COPYING.md`）。
 - **下載**：須為官方 Modrinth CDN 且有雜湊；官方來源統一經 `TrustedHostPolicy`。`HttpDownloadClient` 逾時為閒置逾時，無雜湊與 ETag 時不續傳。
-- **檔案異動**：同時處理 `.jar`／`.jar.disabled`，限定 `mods` 目錄；匯入先寫暫存再原子替換。
 - **`ModListExporter`**：TXT／HTML／JSON／XLSX；JSON 不寫 BOM，XLSX 經 `SanitizeSpreadsheetFormula`。
-- **版本清單**：抓取失敗或為空時用過期快取。
+- **版本清單**：抓取失敗或為空時用過期快取，且不回寫快取檔。
 - **`LoaderInstallerService`**：Fabric／Quilt 查官方 Meta（快取 1 小時）並驗證網域與雜湊，取不到即拒絕；失敗時用本機已驗證快取。舊安裝器保留 Fabric／Quilt 1 份、Forge／NeoForge 5 份。進度節流用 `ProgressThrottle` 與 `ProgressMapping`。
 
 ### 6. 視窗與主題
 
 - **對話框與大型視窗**：`ContentDialog` 經 `DialogStackCoordinator` 排隊（巢狀讓位實作 `INestableContentDialog`）。大型視窗 ViewModel 繼承 `DialogViewModelBase`（需未儲存提示者實作 `IUnsavedChangesPrompt`），標題、尺寸、關閉結果、提示與排序退訂由 `ModalWindowHost.AttachDialog` 處理；命令內關閉用 `CloseDeferred`，延遲初始化用 `RunOnLoadedOnce`（A7、A14、A16、A40）。`TabViewItem` 內容禁用 `x:Load`（不會實體化，且 `Window.Close` 擲 E_POINTER 閃退）。
-- **表格**：虛擬化 `ListView`（`TableListViewStyle`）＋ `TableFrame`、`TableCell`、`SortableTableHeader`（A25）。列範本不宣告欄位，由 `TableFrame` 依表頭補齊；晚到的 `Unloaded` 以 `IsLoaded` 略過。`TableFrame.SortTarget` 指定 `TableSortTarget<T>`，重整後自動重套排序。分隔線按兩下自動對齊，Alt+←／→ 調欄寬；最後一欄設 `ShowSplitter="False"` 與 `TableCell.ShowRightBorder="False"`。空狀態用 `IsEmpty`／`EmptyText`，條件為 `UiBindHelpers.IsIdleEmpty` 或 `IsLoadedEmpty`。與雙向 `SelectedItem` 同用的 `ItemsSource` 須為執行個體路徑。
+- **導覽**：`NavigationView` 依寬度收合，執行中台數用 `InfoBadge`，「管理 Java」位於動作區。
+- **表格**：虛擬化 `ListView`（`TableListViewStyle`）＋ `TableFrame`、`TableCell`、`SortableTableHeader`（A25）。
+  - 列範本不宣告欄位，由 `TableFrame` 依表頭補齊；晚到的 `Unloaded` 以 `IsLoaded` 略過；`TableFrame.SortTarget` 指定 `TableSortTarget<T>`，重整後重套排序。
+  - `TableCell` 以程式碼建立視覺樹（免逐一解析 XAML），設 `DotBrushKey` 才建立狀態圓點；ToolTip 隨文字變更重設以支援容器回收。
+  - 最後一欄設 `ShowSplitter="False"` 與 `TableCell.ShowRightBorder="False"`；空狀態用 `IsEmpty`／`EmptyText`（`UiBindHelpers.IsIdleEmpty`／`IsLoadedEmpty`）；與雙向 `SelectedItem` 同用的 `ItemsSource` 須為執行個體路徑。
 - **鍵盤與無障礙**：F5 重新整理、Delete 刪除（`ScopeOwner` 限定）；清單互動用 `ListViewBehaviors`，文字框用 `TextBoxShortcuts`（`FocusOnCtrlF`、`EnterCommand`），不在 Code-behind 處理按鍵。清單、無標籤輸入框、進度列設 `AutomationProperties.Name`，狀態文字設 `LiveSetting`，裝飾圖示設 `AccessibilityView="Raw"`。
 - **共用元件**：`IconLabel`、`IconMessageContent`、`LabeledValue`、`BusyStatusIndicator`；`PrimaryButtonStyle`／`DangerButtonStyle` 共用 `SolidButtonTemplate`。紅色用於刪除、封鎖、停止、重設；按鈕順序為主要、次要、取消。
 - **外觀**：Mica、系統標題列、主題資源與字階 token（A16、A32、A34、A35）。`AccentColorService` 更新 App 強調色鍵與常用控制項輕量樣式鍵，文字以 `EnsureTextContrast` 確保 4.5:1。最小尺寸用 `WindowLayoutHelper.SetMinimumSizeDip`（對話視窗為預設尺寸 2/3），邊界用 `GetBounds`（A30）；主控台固定深色。
@@ -99,27 +105,38 @@ tests/
 
 `ServerPlayerConfigStore` 讀寫 `ops.json`、`whitelist.json`、`banned-players.json`、`banned-ips.json`，並讀 `usercache.json` 補完名稱與 UUID。
 
-### 8. Java 偵測
+### 8. Java 偵測與 winget
 
 - 過濾 Oracle `javapath` 轉接目錄與 shim。
-- `PortableExecutableInspector` 讀 PE 標頭判斷位元數。
-- `java_candidates_cache.json`：檔案未變動不重跑 `java -version`；世代編號確保只有最新一輪寫入。
+- `PortableExecutableInspector` 讀 PE 標頭判斷位元數；`JavaVersionParser` 擷取詳細版本（`DetailedVersion`）。
+- `java_candidates_cache.json`：檔案未變動且具詳細版本時不重跑 `java -version`；候選根目錄指紋改變才重新列舉；世代編號確保只有最新一輪寫入。
+- **winget**：`JavaWingetPackageCatalog` 對應常見 JDK 發行版並以白名單驗證套件識別碼；`JavaWingetOutputParser` 跨語系解析 `winget list`；`JavaWingetInstaller` 負責安裝、更新檢查與 `winget upgrade`；`ProcessRunner` 僅信任 `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe`。
 
 ### 9. 單檔自包含發布
 
-`scripts/dotnet_publish.ps1` 產出 `MinecraftServerManager.exe`；發布屬性與排除清單在 `App.csproj`（`PruneUnusedSingleFilePayload`），不用第三方加殼。`_UnusedPayload` 只列實測未載入的檔案，升級 Windows App SDK 後須重新驗證。啟動時清除 `%TEMP%\.net\MinecraftServerManager\` 下的舊解壓資料夾。
+`scripts/dotnet_publish.ps1` 產出 `MinecraftServerManager.exe`；發布屬性與排除清單在 `App.csproj`（`PruneUnusedSingleFilePayload`、裁剪開關），不用第三方加殼。
+
+- **ReadyToRun**：Release 預先編譯以縮短啟動。
+- **`_UnusedPayload`**：只列實測未載入的檔案，升級 Windows App SDK 後須重新驗證。不可移除：`Microsoft.UI.Xaml.Phone.dll`（`NavigationView` 動態載入）、`Microsoft.ui.xaml.resources.19h1.dll`（以資料檔載入，缺檔即 0xC000027B）、`WinUIEdit.dll`（文字輸入）。
+- **單檔內容**：Windows App SDK 要求 `IncludeAllContentForSelfExtract=true`；啟動時清除 `%TEMP%\.net\MinecraftServerManager\` 下的舊解壓資料夾。
+- **語系**：只保留 zh-TW `.mui`，其他語系 Windows 的系統控制項文字退回英文（未於英文版 Windows 實測）。
+- **平台限制**：`ModalWindowHost` 關閉的視窗由 WinUI 保留，每次約 2 MB 與 25 個 GDI 物件，空 `Window` 亦同；維持現狀。
 
 ### 10. 建置工具鏈
 
 - **原始碼組織**：大型類別拆為 `<類別>.<職責>.cs`；無實例狀態的邏輯抽成獨立類別。
 - **`scripts/lib/Common.ps1`**：腳本共用函式，腳本與 workflow 不得重複實作。
-- **`dotnet_quality_gate.ps1`**：編碼、版本一致性（`CHANGELOG.md`、`docs/index.html`）、Gitleaks、鎖定還原、格式、Release 建置、測試與涵蓋率（行 ≥ 80%、分支 ≥ 70%）。
-- **`dotnet_publish.ps1`**：單檔發布並顯示 SHA-256；`-SmokeTest` 加跑啟動測試。
+- **`dotnet_quality_gate.ps1`**：編碼、版本一致性（`CHANGELOG.md`、`docs/index.html`）、Gitleaks、鎖定還原、格式、Release 建置、測試與涵蓋率（行 ≥ 84%、分支 ≥ 75%）。
+- **`dotnet_publish.ps1`**：單檔發布並顯示 SHA-256；`-SmokeTest` 加跑啟動測試（僅本機）。
 - **`extract_release_notes.ps1`**：擷取目前版本 CHANGELOG 章節。
 - **測試**：共用替身在 `tests/.../TestSupport`；殼層與時鐘（`TimeProvider`）經建構子注入；非同步呼叫傳 `TestContext.Current.CancellationToken`；命名 `方法_情境_結果`；組合根安全設定由 `CompositionRootConfigurationTests` 驗證。
 - **CI**：`ci-test.yml`、`codeql.yml`、`oss-scorecard.yml`、`validate-renovate.yml`。
 - **發布（`build-release.yml`）**：僅 `master` 手動觸發，須同 commit 的 CI 與 CodeQL 成功；資產含 `.exe`、SLSA 證明、SBOM 與 `.sha256`；先建草稿，驗證後公開。
-- **自動更新**：`GitHubReleaseTrustPolicy` 只接受本專案 GitHub Release 的 HTTPS 資產；下載後驗證 SHA-256 與 x64 執行檔，以 `.new`／`.old` 交換，失敗即還原。執行檔未簽章，需要時以 `gh attestation verify` 手動驗證。
+- **網路**：HTTP 用戶端（`AppCompositionRoot`）啟用 `GZip | Deflate | Brotli`；`LogDataMasker` 遮罩 RCON 密碼等敏感鍵值。
+- **自動更新**：
+  - `GitHubReleaseTrustPolicy` 只接受本專案 Release 的 HTTPS 資產；`UpdateCheckerService` 只接受 `immutable: true`。
+  - `AppUpdateService` 要求版本嚴格大於目前版本，`.sha256` 逐行比對檔名，驗證 SHA-256 與 x64 執行檔，套用前對暫存副本重算雜湊（`VerifiedUpdate`），以 `.new`／`.old` 交換，失敗即還原。
+  - 執行檔未簽章，需要時以 `gh attestation verify` 手動驗證。
 - **Renovate**：.NET 與 Windows App SDK 不跨 major，新版滿 3 天才建 PR，每週維護鎖定檔。
 
 ### 11. 共用入口與架構規則（A1～A45）
@@ -148,7 +165,7 @@ tests/
 | A18 | 例外攔截 | 禁止無型別 `catch` 與不綁變數且不重拋之吞沒型 `catch (Exception)`（跨行掃描）；一律 `catch (Exception ex)` 或更具體型別 | `RotatingFileLoggerProvider`、`CrashDiagnostics` |
 | A19 | 模組副檔名判斷（字串） | `ModHelpers`（`IsJarFileName`、`IsModFileName`、`ToDisabledModFileName` 等） | `ModHelpers`、`Domain/Mods/OnlineModVersion.cs`（相依方向） |
 | A20 | Minecraft／PaperMC 版本中繼資料（字串） | `MojangVersionCatalog` 唯一持有版本快取檔名、Mojang Manifest（V2 優先）與 PaperMC 端點 | `MojangVersionCatalog` |
-| A21 | P/Invoke | `LibraryImport`／`DllImport`／`static extern` 僅限指定輔助類別 | `App.xaml.cs`、`AudioFeedback`、`ModalWindowHost`、`WindowIconHelper`、`WindowLayoutHelper` |
+| A21 | P/Invoke | `LibraryImport`／`DllImport`／`static extern` 僅限指定輔助類別 | `App.Diagnostics.cs`、`AudioFeedback`、`ModalWindowHost`、`WindowIconHelper`、`WindowLayoutHelper` |
 | A22 | 系統資料夾路徑 | `RuntimePaths`；禁止 `Environment.GetFolderPath`、`Path.GetTempPath` | `RuntimePaths` |
 | A23 | 路徑 API | `Path.IsPathFullyQualified`、`Path.TrimEndingDirectorySeparator`、`Path.GetFullPath(path, basePath)`；禁止 `IsPathRooted` 與 `TrimEnd` 分隔字元 | `SafeZipArchive`（拒絕具根路徑項目） |
 | A24 | 進度轉接 | 全專案進度轉接、區間換算與節流使用 `SynchronousProgress<T>`、`ProgressMapping`、`ProgressThrottle`；禁止 `new Progress<T>` 與目標型別 `Progress<T> p = new(…)` | 無 |

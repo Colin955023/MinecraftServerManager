@@ -49,7 +49,7 @@
             <TextBlock
               Text="{x:Bind views:AboutPreferencesView.FormatFramework(vm:AboutPreferencesViewModel.AppTargetFramework)}"
               Style="{StaticResource BulletTextStyle}" />
-            <TextBlock Text="• Java 管理：自動偵測 Java，支援 Windows 登錄檔與環境變數"
+            <TextBlock Text="• Java 管理：自動偵測本機 Java（環境變數與常見安裝路徑），支援 winget 安裝與更新"
               Style="{StaticResource BulletTextStyle}" />
             <TextBlock Text="• 架構：分層模組化設計、MVVM"
               Style="{StaticResource BulletTextStyle}" />

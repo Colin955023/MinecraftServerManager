@@ -24,6 +24,7 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
     private readonly IServerLogReader _logReader;
     private readonly IServerPropertiesStore _propertiesStore;
     private readonly ILocalFileSystem _fileSystem;
+    private readonly IExternalLauncher _launcher;
     private readonly IJavaRuntimeDetector _javaDetector;
     private readonly IMinecraftJavaRequirementService _javaRequirementService;
     private readonly ServerListViewModel _list;
@@ -43,7 +44,8 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
         ServerListViewModel list,
         IUiService uiService,
         IJavaRuntimeDetector javaDetector,
-        IMinecraftJavaRequirementService javaRequirementService)
+        IMinecraftJavaRequirementService javaRequirementService,
+        IExternalLauncher launcher)
     {
         ArgumentNullException.ThrowIfNull(uiService);
         ArgumentNullException.ThrowIfNull(javaDetector);
@@ -58,6 +60,7 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
         ArgumentNullException.ThrowIfNull(propertiesStore);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(list);
+        ArgumentNullException.ThrowIfNull(launcher);
 
         _ui = uiService;
         _serverManager = serverManager;
@@ -69,6 +72,7 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
         _logReader = logReader;
         _propertiesStore = propertiesStore;
         _fileSystem = fileSystem;
+        _launcher = launcher;
         _javaDetector = javaDetector;
         _javaRequirementService = javaRequirementService;
         _list = list;
@@ -151,7 +155,7 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
                 return false;
             }
 
-            var (javaPath, javaMajor, javaError) = await ResolveJavaExecutableAsync(server.MinecraftVersion.Value);
+            var (javaPath, javaMajor, javaError) = await ResolveJavaExecutableAsync(server.MinecraftVersion.Value, server.JavaPath);
             if (javaError is not null)
             {
                 Logger.Error("Java 版本檢查未通過，已阻擋啟動：{Message}", javaError);
@@ -237,7 +241,9 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
             serverPath,
             mcVersion,
             _stopCoordinator,
-            startRequestHandler: () => StartServerByNameAsync(serverName));
+            startRequestHandler: () => StartServerByNameAsync(serverName),
+            _fileSystem,
+            _launcher);
         var window = _ui.OpenServerMonitor(vm);
         Action? onClosed = null;
         onClosed = () =>
@@ -275,9 +281,11 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
         }
     }
 
-    /// <summary>依據 Minecraft 版本與載入器解析所需的 Java 實體執行檔路徑</summary>
-    /// <returns>成功時回傳 (路徑, null)；失敗時回傳 (null, 錯誤訊息)。</returns>
-    private async Task<(string? JavaPath, int? JavaMajor, string? Error)> ResolveJavaExecutableAsync(string minecraftVersion)
+    /// <summary>依據伺服器自訂 Java 路徑或 Minecraft 官方需求解析所需的 Java 實體執行檔路徑</summary>
+    /// <returns>成功時回傳 (路徑, 主版本, null)；失敗時回傳 (null, null, 錯誤訊息)。</returns>
+    private async Task<(string? JavaPath, int? JavaMajor, string? Error)> ResolveJavaExecutableAsync(
+        string minecraftVersion,
+        string? configuredJavaPath)
     {
         int requiredMajor;
         try
@@ -290,11 +298,38 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
             return (null, null, $"無法取得 Minecraft {minecraftVersion} 官方指定的 Java major 版本（請確認網路連線後重試）：{exception.Message}");
         }
 
+        if (!string.IsNullOrWhiteSpace(configuredJavaPath))
+        {
+            string trimmedPath = configuredJavaPath.Trim();
+            if (!await _fileSystem.FileExistsAsync(trimmedPath).ConfigureAwait(false))
+            {
+                return (null, null, $"伺服器指定的 Java 執行檔不存在：{trimmedPath}。請透過「變更 Java 環境」重新指定或還原自動偵測");
+            }
+
+            var customRuntime = await FindRuntimeByPathAsync(trimmedPath).ConfigureAwait(false);
+            if (customRuntime is null)
+            {
+                return (null, null, $"無法驗證伺服器指定的 Java 執行檔版本：{trimmedPath}。請透過「變更 Java 環境」重新指定或還原自動偵測");
+            }
+
+            if (customRuntime.MajorVersion != requiredMajor)
+            {
+                return (null, null, $"伺服器指定的 Java 版本（Java {customRuntime.MajorVersion}）與 Minecraft {minecraftVersion} 官方所需的 Java {requiredMajor} 不符。請透過「變更 Java 環境」重新指定或還原自動偵測");
+            }
+
+            Logger.Information(
+                "已使用伺服器自訂 Java 執行檔：{Path}（major {Major}）",
+                customRuntime.ExecutablePath,
+                customRuntime.MajorVersion);
+
+            return (customRuntime.ExecutablePath, customRuntime.MajorVersion, null);
+        }
+
         var runtime = await JavaResolutionHelper.FindMatchingJavaAsync(_javaDetector, requiredMajor);
         if (runtime is null)
         {
             string installed = await JavaResolutionHelper.FormatInstalledJavaVersionsAsync(_javaDetector);
-            return (null, null, $"Minecraft {minecraftVersion} 官方指定 Java {requiredMajor}，主版本必須完全一致才能啟動；本機已安裝：{installed}。請至「建立伺服器」頁面的「管理 Java」安裝 Java {requiredMajor} 後再啟動");
+            return (null, null, $"Minecraft {minecraftVersion} 官方指定 Java {requiredMajor}，主版本必須完全一致才能啟動；本機已安裝：{installed}。請至「管理 Java」安裝 Java {requiredMajor} 後再啟動");
         }
 
         Logger.Information(
@@ -304,6 +339,19 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
             runtime.MajorVersion);
 
         return (runtime.ExecutablePath, runtime.MajorVersion, null);
+    }
+
+    private async Task<JavaRuntimeInfo?> FindRuntimeByPathAsync(string executablePath)
+    {
+        var cached = await _javaDetector.DetectAsync(forceRefresh: false).ConfigureAwait(false);
+        var match = cached.FirstOrDefault(j => string.Equals(j.ExecutablePath, executablePath, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            return match;
+        }
+
+        var refreshed = await _javaDetector.DetectAsync(forceRefresh: true).ConfigureAwait(false);
+        return refreshed.FirstOrDefault(j => string.Equals(j.ExecutablePath, executablePath, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>啟動後等待行程至多一段時間；異常結束（非使用者主動停止）時回傳錯誤訊息</summary>

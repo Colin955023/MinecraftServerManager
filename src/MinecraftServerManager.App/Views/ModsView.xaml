@@ -22,10 +22,10 @@
       Orientation="Horizontal"
       VerticalAlignment="Center"
       Spacing="10">
-      <TextBlock Text="模組管理"
+      <TextBlock Text="{x:Bind ViewModel.PageHeading, Mode=OneWay}"
         Style="{StaticResource PageTitleTextStyle}"
         VerticalAlignment="Center" />
-      <TextBlock Text="本地模組清單與線上探索"
+      <TextBlock Text="{x:Bind ViewModel.PageSubheading, Mode=OneWay}"
         FontSize="{StaticResource BodyTextBlockFontSize}"
         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
         VerticalAlignment="Center" />
@@ -73,7 +73,7 @@
         HorizontalAlignment="Left"
         Margin="0,0,0,12"
         SelectionChanged="OnTabSelectionChanged">
-        <SelectorBarItem Text="本地模組"
+        <SelectorBarItem Text="{x:Bind ViewModel.LocalTabHeader, Mode=OneWay}"
           IsSelected="True" />
         <SelectorBarItem Text="線上瀏覽" />
       </SelectorBar>
@@ -100,7 +100,7 @@
             LineSpacing="8">
             <Button Command="{x:Bind ViewModel.Local.ImportModsCommand}">
               <controls:IconLabel Icon="{StaticResource IconImport}"
-                Text="匯入模組" />
+                Text="{x:Bind ViewModel.ImportButtonText, Mode=OneWay}" />
             </Button>
             <Button Command="{x:Bind ViewModel.Local.RefreshLocalModsCommand}">
               <Button.KeyboardAccelerators>
@@ -123,7 +123,7 @@
             </Button>
             <Button Command="{x:Bind ViewModel.Local.OpenModsFolderCommand}">
               <controls:IconLabel Icon="{StaticResource IconFolder}"
-                Text="開啟模組資料夾" />
+                Text="{x:Bind ViewModel.OpenFolderButtonText, Mode=OneWay}" />
             </Button>
             <Button Style="{StaticResource DangerButtonStyle}"
               Command="{x:Bind ViewModel.Local.DeleteSelectedModCommand}">
@@ -132,7 +132,7 @@
                   Key="Delete" />
               </Button.KeyboardAccelerators>
               <controls:IconLabel Icon="{StaticResource IconDelete}"
-                Text="刪除已選取模組" />
+                Text="{x:Bind ViewModel.DeleteSelectedButtonText, Mode=OneWay}" />
             </Button>
           </controls:WrapPanel>
 
@@ -147,20 +147,20 @@
                 Width="150"
                 Height="32"
                 Text="{x:Bind ViewModel.Local.LocalSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                PlaceholderText="搜尋本地模組..."
+                PlaceholderText="{x:Bind ViewModel.LocalSearchPlaceholder, Mode=OneWay}"
                 controls:TextBoxShortcuts.FocusOnCtrlF="True"
-                AutomationProperties.Name="搜尋本地模組" />
+                AutomationProperties.Name="{x:Bind ViewModel.LocalSearchAutomationName, Mode=OneWay}" />
               <controls:WheelPassthroughComboBox Width="100"
                 Height="32"
                 ItemsSource="{x:Bind ViewModel.Local.LocalFilterOptions}"
                 SelectedItem="{x:Bind ViewModel.Local.SelectedLocalFilter, Mode=TwoWay}"
-                AutomationProperties.Name="篩選本地模組" />
+                AutomationProperties.Name="{x:Bind ViewModel.LocalFilterAutomationName, Mode=OneWay}" />
             </StackPanel>
             <Button Padding="12,0"
               HorizontalAlignment="Right"
               Command="{x:Bind ViewModel.Local.ExportModListCommand}">
               <controls:IconLabel Icon="{StaticResource IconExport}"
-                Text="匯出模組清單" />
+                Text="{x:Bind ViewModel.ExportButtonText, Mode=OneWay}" />
             </Button>
           </StackPanel>
         </Grid>
@@ -169,7 +169,7 @@
         <controls:TableFrame Grid.Row="1"
           SortTarget="{x:Bind LocalSort}"
           IsEmpty="{x:Bind controls:UiBindHelpers.IsIdleEmpty(ViewModel.Local.LocalMods.Count, ViewModel.Local.IsLoading), Mode=OneWay}"
-          EmptyText="沒有符合的模組">
+          EmptyText="{x:Bind ViewModel.LocalEmptyText, Mode=OneWay}">
           <controls:TableFrame.Header>
             <Grid>
               <Grid.ColumnDefinitions>
@@ -188,7 +188,7 @@
                 Text="啟用"
                 SortPropertyName="IsEnabled" />
               <controls:SortableTableHeader Grid.Column="1"
-                Text="模組名稱"
+                Text="{x:Bind ViewModel.NameColumnHeader, Mode=OneWay}"
                 SortPropertyName="Name" />
               <controls:SortableTableHeader Grid.Column="2"
                 Text="版本"
@@ -221,10 +221,10 @@
             SelectionChanged="OnLocalModsSelectionChanged"
             controls:ListViewBehaviors.ClearOnOutsidePress="True"
             controls:ListViewBehaviors.SelectOnRightTap="True"
-            AutomationProperties.Name="本地模組">
+            AutomationProperties.Name="{x:Bind ViewModel.LocalListAutomationName, Mode=OneWay}">
             <ListView.ContextFlyout>
               <MenuFlyout>
-                <MenuFlyoutItem Text="複製模組資訊"
+                <MenuFlyoutItem Text="{x:Bind ViewModel.CopyMenuItemText, Mode=OneWay}"
                   Command="{x:Bind ViewModel.Local.CopyModInfoCommand}">
                   <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="{StaticResource IconCopy}"
@@ -241,7 +241,7 @@
                   </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
                 <MenuFlyoutSeparator />
-                <MenuFlyoutItem Text="刪除模組"
+                <MenuFlyoutItem Text="{x:Bind ViewModel.DeleteMenuItemText, Mode=OneWay}"
                   Command="{x:Bind ViewModel.Local.DeleteSelectedModCommand}">
                   <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="{StaticResource IconDelete}"
@@ -335,10 +335,10 @@
             Height="32"
             Margin="0,0,10,0"
             Text="{x:Bind ViewModel.Online.OnlineSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-            PlaceholderText="輸入模組名稱搜尋..."
+            PlaceholderText="{x:Bind ViewModel.OnlineSearchPlaceholder, Mode=OneWay}"
             controls:TextBoxShortcuts.FocusOnCtrlF="True"
             controls:TextBoxShortcuts.EnterCommand="{x:Bind ViewModel.Online.SearchOnlineModsCommand}"
-            AutomationProperties.Name="搜尋線上模組" />
+            AutomationProperties.Name="{x:Bind ViewModel.OnlineSearchAutomationName, Mode=OneWay}" />
           <TextBlock Grid.Column="1"
             Margin="0,0,6,0"
             VerticalAlignment="Center"
@@ -368,7 +368,7 @@
             Padding="16,0"
             Command="{x:Bind ViewModel.Online.SearchOnlineModsCommand}">
             <controls:IconLabel Icon="{StaticResource IconSearch}"
-              Text="搜尋模組" />
+              Text="{x:Bind ViewModel.SearchButtonText, Mode=OneWay}" />
           </Button>
           <controls:BusyStatusIndicator Grid.Column="6"
             Margin="10,0,0,0"
@@ -395,7 +395,7 @@
               </Grid.ColumnDefinitions>
 
               <controls:SortableTableHeader Grid.Column="0"
-                Text="模組名稱"
+                Text="{x:Bind ViewModel.NameColumnHeader, Mode=OneWay}"
                 SortPropertyName="Title" />
               <controls:SortableTableHeader Grid.Column="1"
                 Text="作者"
@@ -417,7 +417,7 @@
             SelectionMode="Single"
             controls:ListViewBehaviors.ClearOnOutsidePress="True"
             controls:ListViewBehaviors.InvokeCommand="{x:Bind ViewModel.PickOnlineModVersionCommand}"
-            AutomationProperties.Name="線上模組">
+            AutomationProperties.Name="{x:Bind ViewModel.OnlineListAutomationName, Mode=OneWay}">
             <ListView.ItemTemplate>
               <DataTemplate x:DataType="vm:OnlineModRowItem">
                 <Grid>

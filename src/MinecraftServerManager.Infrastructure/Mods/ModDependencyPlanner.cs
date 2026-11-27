@@ -13,6 +13,10 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModDependencyPlanner));
 
+    /// <summary>Paper 伺服器向下相容之外掛平台識別字（Paper 本身由 LoaderCompatibility 處理）</summary>
+    private static readonly FrozenSet<string> PaperCompatiblePluginLoaders =
+        FrozenSet.ToFrozenSet(["spigot", "bukkit"], StringComparer.OrdinalIgnoreCase);
+
     /// <summary>常見核心相依庫的 Modrinth Project ID 與別名對映</summary>
     private static readonly FrozenDictionary<string, string> KnownModProjectAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -67,7 +71,7 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         // 1. Loader 相容性檢查
         if (serverLoader != LoaderKind.Vanilla)
         {
-            if (targetVersion.Loaders.Count > 0 && !LoaderCompatibility.IsCompatible(serverLoader, targetVersion.Loaders, normalizedServerMcVer))
+            if (targetVersion.Loaders.Count > 0 && !IsLoaderCompatible(serverLoader, targetVersion.Loaders, normalizedServerMcVer))
             {
                 environmentErrors.Add($"此版本不支援目前的伺服器載入器 {serverLoaderId}（僅支援: {string.Join(", ", targetVersion.Loaders)}）");
             }
@@ -452,7 +456,7 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
     {
         bool loaderOk = serverLoader == LoaderKind.Vanilla ||
                         v.Loaders.Count == 0 ||
-                        LoaderCompatibility.IsCompatible(serverLoader, v.Loaders, normMc);
+                        IsLoaderCompatible(serverLoader, v.Loaders, normMc);
 
         bool mcOk = string.IsNullOrEmpty(normMc) ||
                     !MinecraftVersion.TryParse(normMc, out var validMc) ||
@@ -460,5 +464,26 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
                     IsMinecraftVersionCompatible(validMc.Value, v.GameVersions);
 
         return loaderOk && mcOk;
+    }
+
+    private static bool IsLoaderCompatible(LoaderKind serverLoader, IReadOnlyList<string> targetLoaders, string minecraftVersion)
+    {
+        if (LoaderCompatibility.IsCompatible(serverLoader, targetLoaders, minecraftVersion))
+        {
+            return true;
+        }
+
+        if (serverLoader == LoaderKind.Paper)
+        {
+            for (int i = 0; i < targetLoaders.Count; i++)
+            {
+                if (PaperCompatiblePluginLoaders.Contains(targetLoaders[i]))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

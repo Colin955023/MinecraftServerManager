@@ -70,6 +70,22 @@ public static class HashCalculator
         return Convert.ToHexStringLower(hash[..bytesWritten]);
     }
 
+    /// <summary>同步計算檔案 SHA-256；失敗時回傳空字串</summary>
+    public static string ComputeFileSha256(string filePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        try
+        {
+            using var stream = SafeFileSystem.OpenRead(filePath, FileShare.Read, FileOptions.SequentialScan);
+            return Convert.ToHexStringLower(SHA256.HashData(stream));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(ex, "計算檔案雜湊失敗: {Path}", filePath);
+            return string.Empty;
+        }
+    }
+
     public static async Task<string> ComputeFileHashAsync(
         string filePath,
         string algorithm = HashAlgorithmNames.Sha256,

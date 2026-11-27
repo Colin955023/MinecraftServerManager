@@ -210,7 +210,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
         return false;
     }
 
-    /// <summary>依序解析 fabric.mod.json、quilt.mod.json、mods.toml、neoforge.mods.toml；成功解析任一者回傳 true</summary>
+    /// <summary>依序解析 fabric.mod.json、quilt.mod.json、neoforge.mods.toml、mods.toml、paper-plugin.yml、plugin.yml；成功解析任一者回傳 true</summary>
     private static bool TryParseModDescriptor(ZipArchive archive, LocalModMetadataBuilder meta)
     {
         if (archive.GetEntry("fabric.mod.json") is { } fabricEntry && SafeZipArchive.ReadEntryTextBounded(fabricEntry, MaxMetadataEntryBytes) is { } fabricJson)
@@ -239,6 +239,18 @@ public sealed partial class LocalModScanner : ILocalModScanner
             return true;
         }
 
+        if (archive.GetEntry("paper-plugin.yml") is { } paperEntry && SafeZipArchive.ReadEntryTextBounded(paperEntry, MaxMetadataEntryBytes) is { } paperYaml)
+        {
+            ParsePaperPluginYaml(paperYaml, meta);
+            return true;
+        }
+
+        if (archive.GetEntry("plugin.yml") is { } pluginEntry && SafeZipArchive.ReadEntryTextBounded(pluginEntry, MaxMetadataEntryBytes) is { } pluginYaml)
+        {
+            ParsePaperPluginYaml(pluginYaml, meta);
+            return true;
+        }
+
         return false;
     }
 
@@ -247,8 +259,9 @@ public sealed partial class LocalModScanner : ILocalModScanner
     private const string LoaderQuilt = "Quilt";
     private const string LoaderForge = "Forge";
     private const string LoaderNeoForge = "NeoForge";
+    private const string LoaderPaper = "Paper";
 
-    private static readonly string[] KnownLoaderDisplayNames = [LoaderNeoForge, LoaderFabric, LoaderQuilt, LoaderForge];
+    private static readonly string[] KnownLoaderDisplayNames = [LoaderNeoForge, LoaderFabric, LoaderQuilt, LoaderForge, LoaderPaper];
 
     /// <summary>將載入器名稱正規化為統一大小寫的顯示名稱；未知名稱原樣回傳</summary>
     private static string NormalizeLoaderDisplayName(string loader)

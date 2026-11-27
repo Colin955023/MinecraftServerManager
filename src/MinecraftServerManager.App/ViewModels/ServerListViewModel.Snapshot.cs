@@ -6,7 +6,7 @@ namespace MinecraftServerManager.App.ViewModels;
 
 public sealed partial class ServerListViewModel
 {
-    private static void ApplySnapshot(ServerRowItem row, ServerRowSnapshot snapshot, string? baseDirectory)
+    private void ApplySnapshot(ServerRowItem row, ServerRowSnapshot snapshot, string? baseDirectory)
     {
         ServerConfig s = snapshot.Config;
         row.Version = s.MinecraftVersion.Value;
@@ -14,7 +14,7 @@ public sealed partial class ServerListViewModel
         row.Status = snapshot.Status;
         row.IsRunning = snapshot.IsRunning;
         row.IsStopping = snapshot.IsStopping;
-        row.BackupStatus = snapshot.BackupStatus;
+        row.SetBackupSummary(snapshot.BackupSummary, _timeProvider.GetLocalNow());
         row.LastModified = snapshot.LastModified;
         row.RawLastModifiedTicks = snapshot.RawLastModifiedTicks;
         row.Path = s.Path;
@@ -29,7 +29,7 @@ public sealed partial class ServerListViewModel
 
     private sealed record ServerRowSnapshot(
         ServerConfig Config,
-        string BackupStatus,
+        ServerBackupSummary BackupSummary,
         string Status,
         bool IsRunning,
         bool IsStopping,
@@ -47,7 +47,7 @@ public sealed partial class ServerListViewModel
         ServerBackupSummary summary = await summaryTask.ConfigureAwait(false);
         return new ServerRowSnapshot(
             Config: s,
-            BackupStatus: ServerStatusFormatter.FormatBackupStatus(summary),
+            BackupSummary: summary,
             Status: probe.Status,
             IsRunning: probe.IsRunning,
             IsStopping: probe.IsStopping,

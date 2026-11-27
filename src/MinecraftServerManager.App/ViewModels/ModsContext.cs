@@ -18,6 +18,12 @@ public sealed class ModsContext
     /// <summary>目前伺服器之 Minecraft 版本</summary>
     public string? MinecraftVersion => Server?.MinecraftVersion.Value;
 
+    /// <summary>目前伺服器是否為外掛型（Paper）伺服器</summary>
+    public bool IsPluginServer => Server?.LoaderType == LoaderKind.Paper;
+
+    /// <summary>依目前伺服器載入器決定顯示名詞（「外掛」或「模組」）</summary>
+    public string ContentTerm => IsPluginServer ? "外掛" : "模組";
+
     /// <summary>檢查目前是否已選取伺服器；未選取時以警告通知使用者並回傳 false</summary>
     public bool TryRequireServer(IUiService ui, [NotNullWhen(true)] out ServerConfig? server, string? customMessage = null)
     {

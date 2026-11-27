@@ -30,9 +30,10 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
     public async Task CheckModUpdatesAsync(IReadOnlyList<LocalModRowItem> targets, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(targets);
+        string term = _context.ContentTerm;
         if (targets.Count == 0)
         {
-            _ui.Notify("請先選取要檢查更新的模組", NotificationType.Warning);
+            _ui.Notify($"請先選取要檢查更新的{term}", NotificationType.Warning);
             return;
         }
 
@@ -41,18 +42,19 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             return;
         }
 
-        Logger.Information("開始檢查已選取模組更新，共 {Count} 個模組（預設優先使用 Modrinth）", targets.Count);
+        Logger.Information("開始檢查已選取{Term}更新，共 {Count} 個（預設優先使用 Modrinth）", term, targets.Count);
 
         LoaderKind loaderKind = server.LoaderType;
         string mcVer = server.MinecraftVersion.Value;
+        string serverTerm = loaderKind == LoaderKind.Paper ? "外掛" : "模組";
 
-        IOperationProgress progressDialog = _ui.ShowOperationProgress("檢查模組更新中", "正在大量比對檔案雜湊...");
+        IOperationProgress progressDialog = _ui.ShowOperationProgress($"檢查{serverTerm}更新中", "正在大量比對檔案雜湊...");
         List<ModUpdateCandidateItem> sortedCandidates = [];
         List<string> blocked = [];
         string? failure = null;
         try
         {
-            IReadOnlyList<LocalModInfo> installedMods = await _modManager.GetModsAsync(server.Path, cancellationToken: cancellationToken);
+            IReadOnlyList<LocalModInfo> installedMods = await _modManager.GetModsAsync(server.Path, loader: loaderKind, cancellationToken: cancellationToken);
             progressDialog.UpdateProgress(0, targets.Count, $"正在向 Modrinth 批次查詢 {targets.Count} 個模組雜湊資訊...");
             // 本機掃描不含專案識別碼，先以雜湊反查，才能判定相依是否已安裝
             List<(string Hash, string Algorithm)> hashedFiles =
@@ -60,7 +62,12 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
                 .. installedMods.Select(static m => (m.CurrentHash, m.HashAlgorithm)),
                 .. targets.Select(static m => (m.CurrentHash, m.HashAlgorithm)),
             ];
-            var projectMapByHash = await LookupProjectIdsByHashAsync(_modrinthClient, hashedFiles, cancellationToken);
+            var (projectMapByHash, lookupComplete) = await LookupProjectIdsByHashAsync(_modrinthClient, hashedFiles, cancellationToken);
+            if (!lookupComplete)
+            {
+                _ui.Notify("部分模組查詢失敗，結果可能不完整", NotificationType.Warning);
+            }
+
             installedMods = installedMods.Select(m =>
                 string.IsNullOrWhiteSpace(m.PlatformId) && !string.IsNullOrWhiteSpace(m.CurrentHash) && projectMapByHash.TryGetValue(m.CurrentHash, out string? projectId)
                     ? m.WithPlatformId(projectId)
@@ -115,7 +122,7 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
         {
             if (blocked.Count == 0)
             {
-                _ui.Notify($"檢查完成，選取的 {targets.Count} 個模組皆為相容最新版本", NotificationType.Info);
+                _ui.Notify($"檢查完成，選取的 {targets.Count} 個{serverTerm}皆為相容最新版本", NotificationType.Info);
             }
 
             return;
@@ -127,7 +134,7 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             return;
         }
 
-        var allowed = ModBatchOperations.ExcludeUnofficialSources(_ui, _modFileService, toUpdate, static u => u.ModName, static u => u.DownloadUrl, "模組更新");
+        var allowed = ModBatchOperations.ExcludeUnofficialSources(_ui, _modFileService, toUpdate, static u => u.ModName, static u => u.DownloadUrl, $"{serverTerm}更新");
         if (allowed.Count == 0)
         {
             return;
@@ -135,6 +142,7 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
 
         var (succeeded, failures) = await ExecuteStagedDownloadsAsync(
             server.Path,
+            loaderKind,
             allowed,
             static item => new ModDownloadTask
             {
@@ -146,22 +154,23 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
                 OldFileName = item.LocalMod?.FileName,
                 PreserveDisabledState = item.LocalMod is { IsEnabled: false }
             },
-            "正在更新模組",
+            $"正在更新{serverTerm}",
             "更新",
             Logger,
             cancellationToken);
 
         await _context.NotifyModsChangedAsync();
-        ModBatchOperations.NotifySummary(_ui, "更新", succeeded.Count, failures);
+        ModBatchOperations.NotifySummary(_ui, "更新", succeeded.Count, failures, serverTerm);
     }
 
-    /// <summary>階段 1：以批次雜湊請求反查官方 ProjectId</summary>
-    private static async Task<Dictionary<string, string>> LookupProjectIdsByHashAsync(
+    /// <summary>階段 1：以批次雜湊請求反查官方 ProjectId；任一批次失敗時 Complete 為 false</summary>
+    private static async Task<(Dictionary<string, string> Map, bool Complete)> LookupProjectIdsByHashAsync(
         IModrinthClient client,
         IReadOnlyList<(string Hash, string Algorithm)> files,
         CancellationToken cancellationToken = default)
     {
         var projectMapByHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bool complete = true;
         foreach (string algorithm in HashAlgorithms)
         {
             var hashes = files
@@ -176,8 +185,9 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
 
             try
             {
-                var lookupResults = await client.LookupVersionsByHashesAsync(hashes, algorithm, cancellationToken);
-                foreach (var (hash, result) in lookupResults)
+                var lookup = await client.LookupVersionsByHashesAsync(hashes, algorithm, cancellationToken);
+                complete &= lookup.IsComplete;
+                foreach (var (hash, result) in lookup.Results)
                 {
                     if (!string.IsNullOrWhiteSpace(result?.ProjectId))
                     {
@@ -188,10 +198,11 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Logger.Warning(ex, "批次查詢 {Algorithm} 雜湊失敗", algorithm);
+                complete = false;
             }
         }
 
-        return projectMapByHash;
+        return (projectMapByHash, complete);
     }
 
     /// <summary>依雜湊、模組 Id、名稱搜尋的順序取得相容版本清單</summary>

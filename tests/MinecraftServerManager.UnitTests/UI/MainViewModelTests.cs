@@ -145,4 +145,81 @@ public sealed class MainViewModelTests : IDisposable
 
         Assert.Empty(registry.Terminated);
     }
+
+    private sealed class CountingRuntimeHost : Core.Ports.IServerRuntimeHost
+    {
+        private readonly HashSet<string> _running = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool IsAnyRunning => _running.Count > 0;
+        public int SubscriberCount => ServerStateChanged?.GetInvocationList().Length ?? 0;
+        public event Action<string>? ServerStateChanged;
+
+        public void SetRunning(string serverName, bool running)
+        {
+            if (running)
+            {
+                _running.Add(serverName);
+            }
+            else
+            {
+                _running.Remove(serverName);
+            }
+
+            ServerStateChanged?.Invoke(serverName);
+        }
+
+        public Core.Ports.IServerRuntime GetRuntime(string serverName) => new FakeServerRuntime();
+        public bool IsRunning(string serverName) => _running.Contains(serverName);
+        public IReadOnlyList<string> GetRunningServerNames() => [.. _running];
+        public ValueTask<bool> ReleaseIdleRuntimeAsync(string serverName) => ValueTask.FromResult(!IsRunning(serverName));
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class ManageJavaRecordingUiService : ManualUiService
+    {
+        public int ManageJavaOpenedCount { get; private set; }
+
+        public override Task<bool?> ShowManageJavaAsync(ManageJavaViewModel viewModel)
+        {
+            ManageJavaOpenedCount++;
+            return Task.FromResult<bool?>(false);
+        }
+    }
+
+    [Fact]
+    public async Task RunningServerCount_TracksHostEventsAndUnsubscribesOnDispose()
+    {
+        var host = new CountingRuntimeHost();
+        var settings = new Infrastructure.Settings.SettingsManager(_testDir);
+        var deps = TestDependencies.Create(_testDir, new ManualUiService(), settings: settings, runtimeHost: host);
+        var vm = TestDependencies.CreateMainViewModel(deps);
+
+        Assert.Equal(0, vm.RunningServerCount);
+        Assert.False(vm.HasRunningServers);
+        Assert.Equal(1, host.SubscriberCount);
+
+        host.SetRunning("Alpha", true);
+        Assert.Equal(1, vm.RunningServerCount);
+        Assert.True(vm.HasRunningServers);
+
+        host.SetRunning("Beta", true);
+        Assert.Equal(2, vm.RunningServerCount);
+
+        host.SetRunning("Alpha", false);
+        Assert.Equal(1, vm.RunningServerCount);
+
+        await vm.DisposePagesAsync();
+        Assert.Equal(0, host.SubscriberCount);
+    }
+
+    [Fact]
+    public async Task OpenManageJavaCommand_OpensManageJavaDialog()
+    {
+        var ui = new ManageJavaRecordingUiService();
+        var vm = CreateIsolatedViewModel(uiService: ui);
+
+        await vm.OpenManageJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, ui.ManageJavaOpenedCount);
+    }
 }

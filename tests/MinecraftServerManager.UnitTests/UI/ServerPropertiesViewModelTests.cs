@@ -137,6 +137,113 @@ public sealed class ServerPropertiesViewModelTests
         Assert.True(string.IsNullOrEmpty(item.ErrorMessage));
     }
 
+    [Fact]
+    public async Task SecurityWarningMessage_SafeSettings_IsEmpty()
+    {
+        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
+            "SafeServer",
+            ServerPropertiesReadStatus.Ok,
+            "rev-1",
+            new Dictionary<string, string>
+            {
+                ["enable-rcon"] = "false",
+                ["rcon.password"] = "",
+                ["online-mode"] = "true"
+            }));
+
+        var vm = new ServerPropertiesViewModel(store, "SafeServer", NoOpUiService.Instance);
+        await vm.LoadPropertiesAsync();
+
+        Assert.Equal(string.Empty, vm.SecurityWarningMessage);
+    }
+
+    [Fact]
+    public async Task SecurityWarningMessage_RconEnabledWithShortOrEmptyPassword_UpdatesImmediately()
+    {
+        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
+            "RconServer",
+            ServerPropertiesReadStatus.Ok,
+            "rev-1",
+            new Dictionary<string, string>
+            {
+                ["enable-rcon"] = "true",
+                ["rcon.password"] = "",
+                ["online-mode"] = "true"
+            }));
+
+        var vm = new ServerPropertiesViewModel(store, "RconServer", NoOpUiService.Instance);
+        await vm.LoadPropertiesAsync();
+
+        Assert.Equal("已啟用 RCON 但密碼過短或未設定，可能造成遠端未授權存取風險", vm.SecurityWarningMessage);
+
+        var passwordItem = vm.DisplayItems.First(static i => i.Key == "rcon.password");
+        var rconItem = vm.DisplayItems.First(static i => i.Key == "enable-rcon");
+
+        passwordItem.Value = "1234567";
+        Assert.Contains("RCON", vm.SecurityWarningMessage);
+
+        passwordItem.Value = "12345678";
+        Assert.Equal(string.Empty, vm.SecurityWarningMessage);
+
+        passwordItem.Value = "weak";
+        Assert.Contains("RCON", vm.SecurityWarningMessage);
+
+        rconItem.BoolValue = false;
+        Assert.Equal(string.Empty, vm.SecurityWarningMessage);
+    }
+
+    [Fact]
+    public async Task SecurityWarningMessage_OfflineMode_UpdatesImmediately()
+    {
+        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
+            "OfflineServer",
+            ServerPropertiesReadStatus.Ok,
+            "rev-1",
+            new Dictionary<string, string>
+            {
+                ["enable-rcon"] = "false",
+                ["online-mode"] = "false"
+            }));
+
+        var vm = new ServerPropertiesViewModel(store, "OfflineServer", NoOpUiService.Instance);
+        await vm.LoadPropertiesAsync();
+
+        Assert.Equal("已關閉正版驗證（online-mode=false），請務必搭配白名單或防火牆防護", vm.SecurityWarningMessage);
+
+        var onlineModeItem = vm.DisplayItems.First(static i => i.Key == "online-mode");
+        onlineModeItem.BoolValue = true;
+        Assert.Equal(string.Empty, vm.SecurityWarningMessage);
+
+        onlineModeItem.BoolValue = false;
+        Assert.Contains("online-mode=false", vm.SecurityWarningMessage);
+    }
+
+    [Fact]
+    public async Task SecurityWarningMessage_MultipleRisks_JoinsWithSemicolonAndReactsToReset()
+    {
+        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
+            "MultiRiskServer",
+            ServerPropertiesReadStatus.Ok,
+            "rev-1",
+            new Dictionary<string, string>
+            {
+                ["enable-rcon"] = "true",
+                ["rcon.password"] = "abc",
+                ["online-mode"] = "false"
+            }));
+
+        var vm = new ServerPropertiesViewModel(store, "MultiRiskServer", NoOpUiService.Instance);
+        await vm.LoadPropertiesAsync();
+
+        Assert.Equal(
+            "已啟用 RCON 但密碼過短或未設定，可能造成遠端未授權存取風險；已關閉正版驗證（online-mode=false），請務必搭配白名單或防火牆防護",
+            vm.SecurityWarningMessage);
+
+        var onlineModeItem = vm.DisplayItems.First(static i => i.Key == "online-mode");
+        onlineModeItem.ResetToDefault();
+        Assert.Equal("已啟用 RCON 但密碼過短或未設定，可能造成遠端未授權存取風險", vm.SecurityWarningMessage);
+    }
+
     private sealed class FakeServerPropertiesStore(ServerPropertiesSnapshot snapshot) : IServerPropertiesStore
     {
         public ServerPropertiesSnapshot CurrentSnapshot { get; private set; } = snapshot;

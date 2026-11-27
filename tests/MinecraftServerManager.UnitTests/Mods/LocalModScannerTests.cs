@@ -267,4 +267,107 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("Bob", mod.Author);
         Assert.Equal("1.7.10", mod.MinecraftVersion);
     }
+
+    [Fact]
+    public async Task ScanMods_PaperPluginYaml_ExtractsMetadataAndIgnoresNestedDescriptions()
+    {
+        string pluginsDir = Path.Combine(_testDir, "plugins");
+        Directory.CreateDirectory(pluginsDir);
+        string jarPath = Path.Combine(pluginsDir, "essentials-paper-2.20.1.jar");
+        TestZip.Create(jarPath, ("paper-plugin.yml", """
+        name: EssentialsX
+        version: '2.20.1'
+        description: "Core server utilities # keep hash"
+        authors: [Alice, "Bob, Jr."]
+        api-version: '1.21'
+        dependencies:
+          server:
+            Vault:
+              load: BEFORE
+        commands:
+          spawn:
+            description: Nested command description should be ignored
+        """));
+
+        var scanner = new LocalModScanner();
+        var plugins = await scanner.ScanModsAsync(pluginsDir, TestContext.Current.CancellationToken);
+
+        var plugin = Assert.Single(plugins);
+        Assert.Equal("EssentialsX", plugin.Id);
+        Assert.Equal("EssentialsX", plugin.Name);
+        Assert.Equal("2.20.1", plugin.Version);
+        Assert.Equal("Paper", plugin.LoaderType);
+        Assert.Equal("Core server utilities # keep hash", plugin.Description);
+        Assert.Equal("Alice, Bob, Jr.", plugin.Author);
+        Assert.Equal("1.21", plugin.MinecraftVersion);
+        Assert.Equal(ModStatus.Enabled, plugin.Status);
+    }
+
+    [Fact]
+    public async Task ScanMods_PluginYaml_ExtractsMultilineAuthorsAndEscapedQuotes()
+    {
+        string jarPath = Path.Combine(_modsDir, "my-bukkit-plugin.jar.disabled");
+        TestZip.Create(jarPath, ("plugin.yml", """
+        # Spigot/Bukkit plugin descriptor
+        name: MyPlugin # inline comment
+        version: 1.4.0
+        description: 'It''s a great plugin'
+        author: MainDev
+        authors:
+          - DevOne # first contributor
+          - 'DevTwo'
+        api-version: 1.20.4
+        """));
+
+        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+
+        Assert.Equal("MyPlugin", plugin.Id);
+        Assert.Equal("MyPlugin", plugin.Name);
+        Assert.Equal("1.4.0", plugin.Version);
+        Assert.Equal("Paper", plugin.LoaderType);
+        Assert.Equal("It's a great plugin", plugin.Description);
+        Assert.Equal("MainDev, DevOne, DevTwo", plugin.Author);
+        Assert.Equal("1.20.4", plugin.MinecraftVersion);
+        Assert.Equal(ModStatus.Disabled, plugin.Status);
+    }
+
+    [Fact]
+    public async Task ScanMods_BothPaperAndBukkitYaml_PrefersPaperPluginYaml()
+    {
+        string jarPath = Path.Combine(_modsDir, "dual-plugin.jar");
+        TestZip.Create(
+            jarPath,
+            ("plugin.yml", "name: LegacyName\nversion: 1.0.0\n"),
+            ("paper-plugin.yml", """
+            name: PaperName
+            version: 2.0.0
+            description: |
+              First line
+              Second line
+            authors:
+            - ZeroIndentAuthor
+            api-version: 1.21.4
+            """));
+
+        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+
+        Assert.Equal("PaperName", plugin.Id);
+        Assert.Equal("PaperName", plugin.Name);
+        Assert.Equal("2.0.0", plugin.Version);
+        Assert.Equal("First line Second line", plugin.Description);
+        Assert.Equal("ZeroIndentAuthor", plugin.Author);
+        Assert.Equal("1.21.4", plugin.MinecraftVersion);
+        Assert.Equal("Paper", plugin.LoaderType);
+    }
+
+    [Fact]
+    public async Task ScanMods_PaperFilenameWithoutDescriptor_DetectsPaperLoader()
+    {
+        string jarPath = Path.Combine(_modsDir, "custom-paper-1.2.3.jar");
+        TestZip.Create(jarPath, ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n"));
+
+        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+
+        Assert.Equal("Paper", plugin.LoaderType);
+    }
 }

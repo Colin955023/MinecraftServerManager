@@ -105,9 +105,16 @@ public sealed partial class OnlineModSearchViewModel : ViewModelBase, IDisposabl
     /// <summary>切換伺服器：取消進行中的搜尋並清空舊結果；線上分頁顯示中則依新伺服器重新搜尋</summary>
     private void OnServerChanged()
     {
-        OnlineFilterHint = _context.Server is { } server
-            ? $"相容條件：Minecraft {server.MinecraftVersion.Value} ｜ 載入器：{server.LoaderType} ｜ 僅限伺服器端與兩端相容模組"
-            : NoServerFilterHint;
+        if (_context.Server is { } server)
+        {
+            string term = _context.ContentTerm;
+            string loaderLabel = _context.IsPluginServer ? $"{server.LoaderType} 外掛" : $"{server.LoaderType}";
+            OnlineFilterHint = $"相容條件：Minecraft {server.MinecraftVersion.Value} ｜ 載入器：{loaderLabel} ｜ 僅限伺服器端與兩端相容{term}";
+        }
+        else
+        {
+            OnlineFilterHint = NoServerFilterHint;
+        }
 
         _search.Cancel();
         IsSearchingOnline = false;
@@ -219,18 +226,19 @@ public sealed partial class OnlineModSearchViewModel : ViewModelBase, IDisposabl
 
             ApplyOnlineSort();
 
+            string term = _context.ContentTerm;
             if (OnlineMods.Count > 0)
             {
                 SelectedOnlineMod = OnlineMods[0];
-                Logger.Information("線上搜尋完成，找到 {Count} 個模組", OnlineMods.Count);
+                Logger.Information("線上搜尋完成，找到 {Count} 個{Term}", OnlineMods.Count, term);
                 OnlineResultHint = string.IsNullOrWhiteSpace(query)
-                    ? $"已為您預載 {OnlineMods.Count} 個伺服器相容推薦模組"
-                    : $"在 {SelectedPlatform} 找到 {OnlineMods.Count} 個伺服器相容模組";
+                    ? $"已為您預載 {OnlineMods.Count} 個伺服器相容推薦{term}"
+                    : $"在 {SelectedPlatform} 找到 {OnlineMods.Count} 個伺服器相容{term}";
             }
             else
             {
                 Logger.Information("線上搜尋無結果");
-                OnlineResultHint = "未找到相符的模組，請嘗試更換關鍵字";
+                OnlineResultHint = $"未找到相符的{term}，請嘗試更換關鍵字";
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -270,13 +278,14 @@ public sealed partial class OnlineModSearchViewModel : ViewModelBase, IDisposabl
     {
         if (SelectedOnlineMod is not { } mod)
         {
-            _ui.Notify("請先選取要檢視的線上模組", NotificationType.Warning);
+            _ui.Notify($"請先選取要檢視的線上{_context.ContentTerm}", NotificationType.Warning);
             return;
         }
 
+        string projectTypeSegment = _context.IsPluginServer ? "plugin" : "mod";
         string url = IsCurseForge
             ? $"https://www.curseforge.com/minecraft/mc-mods/{(!string.IsNullOrWhiteSpace(mod.Slug) ? mod.Slug : mod.Id)}"
-            : $"https://modrinth.com/mod/{mod.Id}";
+            : $"https://modrinth.com/{projectTypeSegment}/{mod.Id}";
 
         _ui.OpenUrlOrWarn(_launcher, url);
     }

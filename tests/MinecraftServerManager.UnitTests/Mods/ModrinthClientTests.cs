@@ -229,7 +229,8 @@ public sealed class ModrinthClientTests
 
         var result = await client.LookupVersionsByHashesAsync(["testsha1"], "sha1", TestContext.Current.CancellationToken);
 
-        var ver = Assert.Single(result).Value;
+        Assert.True(result.IsComplete);
+        var ver = Assert.Single(result.Results).Value;
         Assert.Equal("v999", ver.Version.VersionId);
         Assert.Equal("proj1", ver.ProjectId);
         Assert.Equal("mod.jar", ver.Version.Files[0].FileName);
@@ -247,9 +248,10 @@ public sealed class ModrinthClientTests
         var searchResults = await client.SearchModsAsync("test", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(searchResults);
 
-        // 2. 批次雜湊查詢在遭遇畸形 JSON 時，安全回傳空字典
+        // 2. 批次雜湊查詢在遭遇畸形 JSON 時，安全回傳空字典並標示結果不完整
         var batchHashResult = await client.LookupVersionsByHashesAsync(["hash1", "hash2"], cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Empty(batchHashResult);
+        Assert.Empty(batchHashResult.Results);
+        Assert.False(batchHashResult.IsComplete);
     }
 
     [Fact]
@@ -268,6 +270,85 @@ public sealed class ModrinthClientTests
         Assert.False(first.ContainsKey("unknown-project"));
         Assert.Equal("GeckoLib", second["geckolib"]);
         Assert.Equal(1, fakeHttp.RequestCount);
+    }
+
+    [Fact]
+    public async Task SearchModsAsync_PaperLoader_UsesPluginProjectTypeAndPaperCategory()
+    {
+        string? requestedUrl = null;
+        var fakeHttp = CreateHttpPort(uri =>
+        {
+            if (uri.AbsoluteUri.Contains("/search", StringComparison.Ordinal))
+            {
+                requestedUrl = uri.AbsoluteUri;
+                return """{"hits":[{"project_id":"plg1","slug":"luckperms","title":"LuckPerms","server_side":"required"}]}""";
+            }
+
+            return null;
+        });
+
+        var client = new ModrinthClient(fakeHttp);
+        var results = await client.SearchModsAsync(
+            "luckperms",
+            loader: LoaderKind.Paper,
+            minecraftVersion: "1.21.4",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("plg1", Assert.Single(results).ProjectId);
+        Assert.NotNull(requestedUrl);
+        string decoded = Uri.UnescapeDataString(requestedUrl);
+        Assert.Contains("""["project_type:plugin"]""", decoded, StringComparison.Ordinal);
+        Assert.DoesNotContain("project_type:mod", decoded, StringComparison.Ordinal);
+        Assert.Contains("""["categories:paper"]""", decoded, StringComparison.Ordinal);
+        Assert.Contains("""["versions:1.21.4"]""", decoded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SearchModsAsync_FabricLoader_UsesModProjectTypeFacet()
+    {
+        string? requestedUrl = null;
+        var fakeHttp = CreateHttpPort(uri =>
+        {
+            if (uri.AbsoluteUri.Contains("/search", StringComparison.Ordinal))
+            {
+                requestedUrl = uri.AbsoluteUri;
+                return """{"hits":[]}""";
+            }
+
+            return null;
+        });
+
+        var client = new ModrinthClient(fakeHttp);
+        await client.SearchModsAsync("sodium", loader: LoaderKind.Fabric, minecraftVersion: "1.21.4", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.NotNull(requestedUrl);
+        string decoded = Uri.UnescapeDataString(requestedUrl);
+        Assert.Contains("""["project_type:mod"]""", decoded, StringComparison.Ordinal);
+        Assert.Contains("""["categories:fabric"]""", decoded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetProjectVersionsAsync_PaperLoader_QueriesPaperSpigotAndBukkitLoaders()
+    {
+        string? requestedUrl = null;
+        var fakeHttp = CreateHttpPort(uri =>
+        {
+            if (uri.AbsoluteUri.Contains("/version", StringComparison.Ordinal))
+            {
+                requestedUrl = uri.AbsoluteUri;
+                return "[]";
+            }
+
+            return null;
+        });
+
+        var client = new ModrinthClient(fakeHttp);
+        await client.GetProjectVersionsAsync("vault", loader: LoaderKind.Paper, minecraftVersion: "1.21.4", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.NotNull(requestedUrl);
+        string decoded = Uri.UnescapeDataString(requestedUrl);
+        Assert.Contains("""loaders=["paper","spigot","bukkit"]""", decoded, StringComparison.Ordinal);
+        Assert.Contains("""game_versions=["1.21.4"]""", decoded, StringComparison.Ordinal);
     }
 
     private static StubHttpPort CreateHttpPort(Func<Uri, string?> handler) => StubHttpPort.WithText(handler, respondToPost: true);

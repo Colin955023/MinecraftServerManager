@@ -114,6 +114,13 @@
           </Button>
           <Button Padding="{StaticResource CompactButtonPadding}"
             VerticalContentAlignment="Center"
+            Visibility="{x:Bind ViewModel.HasCrashReport, Mode=OneWay}"
+            Command="{x:Bind ViewModel.OpenCrashReportCommand}">
+            <controls:IconLabel Icon="{StaticResource IconCrash}"
+              Text="檢視最新崩潰報告" />
+          </Button>
+          <Button Padding="{StaticResource CompactButtonPadding}"
+            VerticalContentAlignment="Center"
             Command="{x:Bind ViewModel.RefreshStateCommand}">
             <Button.KeyboardAccelerators>
               <KeyboardAccelerator Key="F5" />
@@ -132,7 +139,7 @@
         <ColumnDefinition Width="220" />
       </Grid.ColumnDefinitions>
 
-      <!-- 終端機紀錄檢視區（黑底綠字） -->
+      <!-- 終端機紀錄檢視區（現代深色終端語意配色） -->
       <Border Grid.Column="0"
         Margin="0,0,12,0"
         Padding="10"
@@ -147,29 +154,72 @@
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
 
-          <!-- 工具列：複製日誌與狀態摘要 -->
+          <!-- 工具列：標題、搜尋、等級篩選、字級縮放與複製日誌 -->
           <Grid Grid.Row="0"
-            Margin="0,0,0,8">
-            <TextBlock VerticalAlignment="Center"
+            Margin="0,0,0,8"
+            ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0"
+              VerticalAlignment="Center"
               Text="伺服器終端輸出"
               FontSize="{StaticResource BodyTextBlockFontSize}"
               FontWeight="SemiBold"
               Foreground="{StaticResource ConsoleMutedTextBrush}" />
-            <Button Padding="10,3"
-              HorizontalAlignment="Right"
-              Command="{x:Bind ViewModel.CopyAllLogsCommand}"
-              FontSize="{StaticResource CaptionTextBlockFontSize}">
-              <controls:IconLabel Icon="{StaticResource IconCopy}"
-                Text="複製全部紀錄"
-                IconSize="12" />
-            </Button>
+
+            <StackPanel Grid.Column="2"
+              Orientation="Horizontal"
+              VerticalAlignment="Center"
+              Spacing="6">
+              <TextBox Width="170"
+                Text="{x:Bind ViewModel.LogSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                PlaceholderText="搜尋日誌 (Ctrl+F)..."
+                controls:TextBoxShortcuts.FocusOnCtrlF="True"
+                AutomationProperties.Name="搜尋日誌" />
+              <controls:WheelPassthroughComboBox Width="96"
+                ItemsSource="{x:Bind ViewModel.LogLevelFilters}"
+                SelectedItem="{x:Bind ViewModel.SelectedLogLevelFilter, Mode=TwoWay}"
+                AutomationProperties.Name="日誌等級篩選" />
+              <Button Padding="8,5"
+                Command="{x:Bind ViewModel.ZoomOutLogsCommand}"
+                ToolTipService.ToolTip="縮小日誌字體"
+                AutomationProperties.Name="縮小日誌字體">
+                <FontIcon Glyph="{StaticResource IconZoomOut}"
+                  FontFamily="{StaticResource SymbolThemeFontFamily}"
+                  FontSize="{StaticResource CaptionTextBlockFontSize}"
+                  AutomationProperties.AccessibilityView="Raw" />
+              </Button>
+              <Button Padding="8,5"
+                Command="{x:Bind ViewModel.ZoomInLogsCommand}"
+                ToolTipService.ToolTip="放大日誌字體"
+                AutomationProperties.Name="放大日誌字體">
+                <FontIcon Glyph="{StaticResource IconZoomIn}"
+                  FontFamily="{StaticResource SymbolThemeFontFamily}"
+                  FontSize="{StaticResource CaptionTextBlockFontSize}"
+                  AutomationProperties.AccessibilityView="Raw" />
+              </Button>
+              <Button Padding="10,5"
+                Command="{x:Bind ViewModel.CopyAllLogsCommand}"
+                FontSize="{StaticResource CaptionTextBlockFontSize}">
+                <controls:IconLabel Icon="{StaticResource IconCopy}"
+                  Text="複製全部紀錄"
+                  IconSize="12" />
+              </Button>
+            </StackPanel>
           </Grid>
 
           <!-- 虛擬化日誌清單 -->
           <ListView x:Name="LogListView"
             Grid.Row="1"
             Style="{StaticResource ConsoleLogListViewStyle}"
+            ItemTemplate="{StaticResource ConsoleLogEntryTemplate}"
             ItemsSource="{x:Bind ViewModel.Logs}"
+            ContainerContentChanging="OnLogListContainerContentChanging"
+            PointerWheelChanged="OnLogListPointerWheelChanged"
             AutomationProperties.Name="伺服器日誌" />
         </Grid>
       </Border>
@@ -200,10 +250,59 @@
             Background="Transparent"
             BorderThickness="0"
             ItemsSource="{x:Bind ViewModel.OnlinePlayers}"
-            SelectionMode="None"
+            SelectedItem="{x:Bind ViewModel.SelectedPlayer, Mode=TwoWay}"
+            SelectionMode="Single"
             IsItemClickEnabled="True"
             ItemClick="OnPlayerItemClicked"
+            controls:ListViewBehaviors.ClearOnOutsidePress="True"
+            controls:ListViewBehaviors.SelectOnRightTap="True"
             AutomationProperties.Name="線上玩家">
+            <ListView.ContextFlyout>
+              <MenuFlyout>
+                <MenuFlyoutItem Text="複製玩家名稱"
+                  Command="{x:Bind ViewModel.CopySelectedPlayerNameCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconCopy}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="設為管理員 (op)"
+                  Command="{x:Bind ViewModel.OpSelectedPlayerCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconAdmin}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="取消管理員 (deop)"
+                  Command="{x:Bind ViewModel.DeopSelectedPlayerCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconUserGroup}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="踢出玩家 (kick)"
+                  Command="{x:Bind ViewModel.KickSelectedPlayerCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconWarning}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="封鎖玩家 (ban)"
+                  Command="{x:Bind ViewModel.BanSelectedPlayerCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconBlocked}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+              </MenuFlyout>
+            </ListView.ContextFlyout>
             <ListView.ItemTemplate>
               <DataTemplate x:DataType="x:String">
                 <StackPanel Padding="4,2"
@@ -227,29 +326,51 @@
       </Border>
     </Grid>
 
-    <!-- 底部指令輸入列 -->
-    <Grid Grid.Row="3"
-      Margin="0,12,0,0">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
+    <!-- 底部常用指令列 + 指令輸入列 -->
+    <StackPanel Grid.Row="3"
+      Margin="0,12,0,0"
+      Spacing="8">
+      <StackPanel Orientation="Horizontal"
+        Spacing="6">
+        <TextBlock VerticalAlignment="Center"
+          Text="常用指令："
+          Style="{StaticResource SecondaryCaptionTextStyle}" />
+        <Button Padding="{StaticResource CompactButtonPadding}"
+          Content="list"
+          Command="{x:Bind ViewModel.ExecuteQuickCommandCommand}"
+          CommandParameter="list" />
+        <Button Padding="{StaticResource CompactButtonPadding}"
+          Content="save-all"
+          Command="{x:Bind ViewModel.ExecuteQuickCommandCommand}"
+          CommandParameter="save-all" />
+        <Button Padding="{StaticResource CompactButtonPadding}"
+          Content="whitelist reload"
+          Command="{x:Bind ViewModel.ExecuteQuickCommandCommand}"
+          CommandParameter="whitelist reload" />
+      </StackPanel>
 
-      <TextBox Grid.Column="0"
-        Margin="0,0,10,0"
-        Text="{x:Bind ViewModel.CommandText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-        PlaceholderText="在此輸入伺服器指令（如 list, op, stop）..."
-        controls:TextBoxShortcuts.EnterCommand="{x:Bind ViewModel.SendCommandCommand}"
-        IsEnabled="{x:Bind ViewModel.IsServerRunning, Mode=OneWay}"
-        PreviewKeyDown="OnCommandInputBoxPreviewKeyDown"
-        FontFamily="{StaticResource ConsoleFontFamily}"
-        FontSize="{StaticResource BodyTextBlockFontSize}"
-        AutomationProperties.Name="伺服器指令" />
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
 
-      <Button Grid.Column="1"
-        Content="傳送指令"
-        Command="{x:Bind ViewModel.SendCommandCommand}"
-        Style="{StaticResource PrimaryButtonStyle}" />
-    </Grid>
+        <TextBox Grid.Column="0"
+          Margin="0,0,10,0"
+          Text="{x:Bind ViewModel.CommandText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+          PlaceholderText="在此輸入伺服器指令（如 list, op, stop）..."
+          controls:TextBoxShortcuts.EnterCommand="{x:Bind ViewModel.SendCommandCommand}"
+          IsEnabled="{x:Bind ViewModel.IsServerRunning, Mode=OneWay}"
+          PreviewKeyDown="OnCommandInputBoxPreviewKeyDown"
+          FontFamily="{StaticResource ConsoleFontFamily}"
+          FontSize="{StaticResource BodyTextBlockFontSize}"
+          AutomationProperties.Name="伺服器指令" />
+
+        <Button Grid.Column="1"
+          Content="傳送指令"
+          Command="{x:Bind ViewModel.SendCommandCommand}"
+          Style="{StaticResource PrimaryButtonStyle}" />
+      </Grid>
+    </StackPanel>
   </Grid>
 </Window>

@@ -1,3 +1,4 @@
+using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
@@ -404,5 +405,156 @@ public sealed class ServerManagerTests : IDisposable
 
         Assert.Contains(servers, static s => s.Name.Value == "Survival2");
         Assert.True(Directory.Exists(registered.Path));
+    }
+
+    [Fact]
+    public async Task CreateServerAsync_ExplicitAndEmptyJavaPath_PreservesConfiguredSemantics()
+    {
+        string customJava = CreateDummyJavaExecutable("create-jdk");
+        var explicitPlan = ServerCreationPlan.Create(
+            name: ServerName.Parse("ExplicitJava"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048,
+            userJavaPath: customJava,
+            javaPath: customJava);
+
+        var explicitResult = await _manager.CreateServerAsync(explicitPlan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(explicitResult.Completed);
+        Assert.Equal(customJava, explicitResult.Config!.JavaPath);
+        Assert.Equal(customJava, (await _manager.GetServerAsync("ExplicitJava", TestContext.Current.CancellationToken))!.JavaPath);
+
+        var autoPlan = ServerCreationPlan.Create(
+            name: ServerName.Parse("AutoJava"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+
+        var autoResult = await _manager.CreateServerAsync(autoPlan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(autoResult.Completed);
+        Assert.Equal(string.Empty, autoResult.Config!.JavaPath);
+    }
+
+    [Fact]
+    public async Task UpdateServerJavaPathAsync_ValidFullPath_UpdatesRegistryAndManagedScript()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("JavaPathTarget"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+        var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+
+        string customJava = CreateDummyJavaExecutable("jdk-custom");
+        var updateResult = await _manager.UpdateServerJavaPathAsync("JavaPathTarget", $" {customJava} ", TestContext.Current.CancellationToken);
+
+        Assert.True(updateResult.Success);
+        var fetched = await _manager.GetServerAsync("JavaPathTarget", TestContext.Current.CancellationToken);
+        Assert.NotNull(fetched);
+        Assert.Equal(Path.GetFullPath(customJava), fetched.JavaPath);
+
+        string script = await File.ReadAllTextAsync(
+            Path.Combine(created.Config!.Path, ServerDefaults.StartServerBatFileName),
+            TestContext.Current.CancellationToken);
+        Assert.Contains($"\"{Path.GetFullPath(customJava)}\"", script);
+    }
+
+    [Fact]
+    public async Task UpdateServerJavaPathAsync_NullOrEmpty_RestoresAutoDetectAndRefreshesManagedScript()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("RestoreJavaTarget"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+        var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+
+        string autoJava = CreateDummyJavaExecutable("jdk-auto");
+        string customJava = CreateDummyJavaExecutable("jdk-custom-restore");
+        var managerWithAutoJava = new ServerManager(
+            _testRoot,
+            new ServerInspector(),
+            NoOp.Create<ILoaderInstallerService>(),
+            new FixedJavaRuntimeDetector(21, autoJava),
+            new FixedJavaRequirementService(21));
+
+        var setResult = await managerWithAutoJava.UpdateServerJavaPathAsync("RestoreJavaTarget", customJava, TestContext.Current.CancellationToken);
+        Assert.True(setResult.Success);
+
+        var restoreResult = await managerWithAutoJava.UpdateServerJavaPathAsync("RestoreJavaTarget", null, TestContext.Current.CancellationToken);
+        Assert.True(restoreResult.Success);
+
+        var fetched = await managerWithAutoJava.GetServerAsync("RestoreJavaTarget", TestContext.Current.CancellationToken);
+        Assert.NotNull(fetched);
+        Assert.Equal(string.Empty, fetched.JavaPath);
+
+        string script = await File.ReadAllTextAsync(
+            Path.Combine(created.Config!.Path, ServerDefaults.StartServerBatFileName),
+            TestContext.Current.CancellationToken);
+        Assert.Contains($"\"{Path.GetFullPath(autoJava)}\"", script);
+        Assert.DoesNotContain(customJava, script, StringComparison.OrdinalIgnoreCase);
+
+        // 空字串亦應保持自動偵測語意
+        Assert.True((await managerWithAutoJava.UpdateServerJavaPathAsync("RestoreJavaTarget", "   ", TestContext.Current.CancellationToken)).Success);
+        Assert.Equal(string.Empty, (await managerWithAutoJava.GetServerAsync("RestoreJavaTarget", TestContext.Current.CancellationToken))!.JavaPath);
+    }
+
+    [Fact]
+    public async Task UpdateServerJavaPathAsync_InvalidOrMissingTarget_FailsWithoutModifyingRegistry()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("JavaRejectTarget"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+        var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+
+        string notJavaExe = Path.Combine(_testRoot, "not-java", "notepad.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(notJavaExe)!);
+        await File.WriteAllTextAsync(notJavaExe, "dummy", TestContext.Current.CancellationToken);
+        string missingJava = Path.Combine(_testRoot, "missing-jdk", "bin", "java.exe");
+
+        Assert.False((await _manager.UpdateServerJavaPathAsync("JavaRejectTarget", "java.exe", TestContext.Current.CancellationToken)).Success);
+        Assert.False((await _manager.UpdateServerJavaPathAsync("JavaRejectTarget", missingJava, TestContext.Current.CancellationToken)).Success);
+        Assert.False((await _manager.UpdateServerJavaPathAsync("JavaRejectTarget", notJavaExe, TestContext.Current.CancellationToken)).Success);
+        Assert.False((await _manager.UpdateServerJavaPathAsync("MissingServer", CreateDummyJavaExecutable("unused"), TestContext.Current.CancellationToken)).Success);
+
+        var fetched = await _manager.GetServerAsync("JavaRejectTarget", TestContext.Current.CancellationToken);
+        Assert.NotNull(fetched);
+        Assert.Equal(string.Empty, fetched.JavaPath);
+    }
+
+    [Fact]
+    public async Task UpdateServerJavaPathAsync_UnmanagedScript_UpdatesRegistryWithoutOverwritingScript()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("UnmanagedScriptTarget"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+        var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+
+        string scriptPath = Path.Combine(created.Config!.Path, ServerDefaults.StartServerBatFileName);
+        const string customScript = "@echo off\r\necho custom launch\r\n";
+        await File.WriteAllTextAsync(scriptPath, customScript, TestContext.Current.CancellationToken);
+
+        string customJava = CreateDummyJavaExecutable("jdk-unmanaged");
+        var result = await _manager.UpdateServerJavaPathAsync("UnmanagedScriptTarget", customJava, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success);
+        Assert.Equal(customJava, (await _manager.GetServerAsync("UnmanagedScriptTarget", TestContext.Current.CancellationToken))!.JavaPath);
+        Assert.Equal(customScript, await File.ReadAllTextAsync(scriptPath, TestContext.Current.CancellationToken));
+    }
+
+    private string CreateDummyJavaExecutable(string folderName)
+    {
+        string javaPath = Path.Combine(_testRoot, folderName, "bin", "java.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(javaPath)!);
+        File.WriteAllText(javaPath, "dummy java");
+        return Path.GetFullPath(javaPath);
     }
 }

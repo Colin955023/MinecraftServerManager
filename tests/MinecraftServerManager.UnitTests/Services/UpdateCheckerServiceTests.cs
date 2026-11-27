@@ -10,7 +10,10 @@ public sealed class UpdateCheckerServiceTests
     private const string SingleExeName = "MinecraftServerManager.exe";
     private const string SingleShaName = "MinecraftServerManager.exe.sha256";
 
-    private static string BuildReleasePayload(string tagName, params (string Name, string Url)[] assets)
+    private static string BuildReleasePayload(string tagName, params (string Name, string Url)[] assets) =>
+        BuildReleasePayload(tagName, immutable: true, assets);
+
+    private static string BuildReleasePayload(string tagName, bool? immutable, params (string Name, string Url)[] assets)
     {
         var root = new JsonObject
         {
@@ -19,6 +22,10 @@ public sealed class UpdateCheckerServiceTests
             ["body"] = "更新說明與修復內容",
             ["html_url"] = $"{RepoUrl}/releases/tag/{tagName}",
         };
+        if (immutable is { } value)
+        {
+            root["immutable"] = value;
+        }
 
         var assetArray = new JsonArray();
         foreach (var (name, url) in assets)
@@ -82,7 +89,7 @@ public sealed class UpdateCheckerServiceTests
     [Fact]
     public async Task CheckForUpdateAsync_MissingOptionalFields_UsesFallbacks()
     {
-        string json = """{"tag_name": "v99.0.0", "unknown_field": {"nested": [1, 2]}}""";
+        string json = """{"tag_name": "v99.0.0", "immutable": true, "unknown_field": {"nested": [1, 2]}}""";
         var checker = new UpdateCheckerService(new StubHttpPort(json));
 
         var result = await checker.CheckForUpdateAsync(TestContext.Current.CancellationToken);
@@ -93,6 +100,24 @@ public sealed class UpdateCheckerServiceTests
         Assert.Equal(string.Empty, result.ReleaseNotes);
         Assert.Equal(RepoUrl + "/releases", result.ReleasePageUrl);
         Assert.Null(result.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task CheckForUpdateAsync_ReleaseNotImmutable_ReturnsNoUpdate(bool? immutable)
+    {
+        string json = BuildReleasePayload(
+            "99.0.0",
+            immutable,
+            (SingleExeName, $"{RepoUrl}/releases/download/v99.0.0/{SingleExeName}"),
+            (SingleShaName, $"{RepoUrl}/releases/download/v99.0.0/{SingleShaName}"));
+
+        var result = await new UpdateCheckerService(new StubHttpPort(json)).CheckForUpdateAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(result.HasUpdate);
+        Assert.Null(result.DownloadUrl);
+        Assert.Null(result.Sha256ChecksumUrl);
     }
 
     [Fact]

@@ -89,4 +89,41 @@ public sealed class CrashDiagnosticsTests
         Assert.Contains("Frame1()", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Frame13()", text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void CheckPreviousSession_MarkerLogPathOutsideLogDir_IgnoresExternalFile()
+    {
+        using var logDirTemp = new TempDirectory("msm-crash-logdir-");
+        using var outsideTemp = new TempDirectory("msm-crash-outside-");
+        string outsideLog = outsideTemp.Combine("secret.log");
+        File.WriteAllLines(outsideLog, ["sensitive line"]);
+
+        string startedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        File.WriteAllText(
+            logDirTemp.Combine(CrashDiagnostics.SessionMarkerFileName),
+            $"{DeadProcessId}|{startedAt}|{outsideLog}");
+
+        UncleanExitReport? report = CrashDiagnostics.CheckPreviousSession(logDirTemp.FullName);
+
+        Assert.NotNull(report);
+        Assert.Null(report.LogFilePath);
+        Assert.Empty(report.LogTail);
+    }
+
+    [Fact]
+    public void FormatFirstChance_StackWithCrashDiagnosticsFrames_FiltersInternalFrames()
+    {
+        var ex = new InvalidOperationException("過濾測試") { HResult = unchecked((int)0x80070005) };
+        string stack = string.Join('\n', [
+            "   at MinecraftServerManager.Infrastructure.Logging.CrashDiagnostics.OnFirstChanceException()",
+            .. Enumerable.Range(1, 15).Select(static i => $"   at AppFrame{i}()"),
+        ]);
+
+        string text = CrashDiagnostics.FormatFirstChance(ex, stack);
+
+        Assert.Contains("HRESULT 0x80070005", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(nameof(CrashDiagnostics), text, StringComparison.Ordinal);
+        Assert.Contains("AppFrame12()", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("AppFrame13()", text, StringComparison.Ordinal);
+    }
 }

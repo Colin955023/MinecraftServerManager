@@ -29,16 +29,16 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
 
     public void Record(string serverName, int pid)
     {
-        DateTimeOffset? startTime = _inspector.GetStartTimeUtc(pid);
-        if (startTime is null)
+        ProcessStartTime query = _inspector.QueryStartTime(pid);
+        if (query is not { Status: ProcessStartTimeStatus.Found, Value: { } startTime })
         {
-            Logger.Warning("無法取得伺服器「{Server}」行程 (PID: {Pid}) 的啟動時間，略過登記", serverName, pid);
+            Logger.Warning("無法取得伺服器「{Server}」行程 (PID: {Pid}) 的啟動時間（{Status}），略過登記", serverName, pid, query.Status);
             return;
         }
 
         lock (_lock)
         {
-            _session[serverName] = new TrackedServerProcess(serverName, pid, startTime.Value.UtcTicks);
+            _session[serverName] = new TrackedServerProcess(serverName, pid, startTime.UtcTicks);
             _removed.Remove(serverName);
             QueueWriteLockedAsync();
         }
@@ -70,7 +70,8 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
             }
 
             // 查詢作業系統行程資訊較慢，於鎖外進行
-            var survivors = tracked.Where(e => !sessionNames.Contains(e.ServerName) && IsSameProcess(e)).ToList();
+            // 拒絕存取時無法確認身分，保留紀錄交由使用者決定
+            var survivors = tracked.Where(e => !sessionNames.Contains(e.ServerName) && MatchProcess(e) is not ProcessMatch.Gone).ToList();
             if (survivors.Count != tracked.Count)
             {
                 var dead = tracked.Except(survivors).ToHashSet();
@@ -91,7 +92,12 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
         ArgumentNullException.ThrowIfNull(process);
         return Task.Run(async () =>
         {
-            bool success = !IsSameProcess(process) || _inspector.KillProcessTree(process.Pid);
+            bool success = MatchProcess(process) is ProcessMatch.Gone || _inspector.KillProcessTree(process.Pid);
+            if (!success)
+            {
+                Logger.Warning("無法終止遺留伺服器「{Server}」行程 (PID: {Pid})", process.ServerName, process.Pid);
+            }
+
             if (success)
             {
                 Task write;
@@ -115,10 +121,26 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
         }
     }
 
-    private bool IsSameProcess(TrackedServerProcess entry)
+    private enum ProcessMatch
     {
-        DateTimeOffset? start = _inspector.GetStartTimeUtc(entry.Pid);
-        return start is not null && Math.Abs(start.Value.UtcTicks - entry.StartTimeUtcTicks) <= StartTimeToleranceTicks;
+        Same,
+        Gone,
+        Unknown,
+    }
+
+    private ProcessMatch MatchProcess(TrackedServerProcess entry)
+    {
+        ProcessStartTime query = _inspector.QueryStartTime(entry.Pid);
+        switch (query.Status)
+        {
+            case ProcessStartTimeStatus.Found:
+                return Math.Abs(query.Value!.Value.UtcTicks - entry.StartTimeUtcTicks) <= StartTimeToleranceTicks ? ProcessMatch.Same : ProcessMatch.Gone;
+            case ProcessStartTimeStatus.AccessDenied:
+                Logger.Warning("無權限查詢伺服器「{Server}」行程 (PID: {Pid})，保留登記紀錄", entry.ServerName, entry.Pid);
+                return ProcessMatch.Unknown;
+            default:
+                return ProcessMatch.Gone;
+        }
     }
 
     private List<TrackedServerProcess> ReadFile() =>

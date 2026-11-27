@@ -19,7 +19,9 @@ public sealed class ModrinthClient : IModrinthClient
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModrinthClient));
     private static readonly string[] ProjectTypeFacet = ["project_type:mod"];
+    private static readonly string[] PluginProjectTypeFacet = ["project_type:plugin"];
     private static readonly string[] ServerSideFacet = ["server_side:required", "server_side:optional"];
+    private static readonly string[] PaperQueryLoaders = [LoaderKinds.ToModrinthId(LoaderKind.Paper), "spigot", "bukkit"];
 
     private readonly IHttpPort _httpPort;
     private readonly ConcurrentDictionary<string, string> _projectTitleCache = new(StringComparer.OrdinalIgnoreCase);
@@ -43,7 +45,7 @@ public sealed class ModrinthClient : IModrinthClient
 
         var facets = new List<string[]>
         {
-            ProjectTypeFacet,
+            loader == LoaderKind.Paper ? PluginProjectTypeFacet : ProjectTypeFacet,
             ServerSideFacet
         };
         if (loader is { } loaderKind && loaderKind is not (LoaderKind.Unknown or LoaderKind.Vanilla))
@@ -92,25 +94,32 @@ public sealed class ModrinthClient : IModrinthClient
         return results;
     }
 
-    /// <summary>依 <see cref="MaxBatchSize"/> 分批執行批次非同步查詢並處理例外</summary>
-    private static async Task ExecuteBatchedAsync<TItem>(
+    /// <summary>依 <see cref="MaxBatchSize"/> 分批執行批次非同步查詢並處理例外；回傳失敗的批次數</summary>
+    private static async Task<int> ExecuteBatchedAsync<TItem>(
         IEnumerable<TItem> items,
-        Func<TItem[], CancellationToken, Task> processBatchAsync,
+        Func<TItem[], CancellationToken, Task<bool>> processBatchAsync,
         string warningMessage,
         CancellationToken cancellationToken)
     {
+        int failedBatches = 0;
         foreach (TItem[] chunk in items.Chunk(MaxBatchSize))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                await processBatchAsync(chunk, cancellationToken).ConfigureAwait(false);
+                if (!await processBatchAsync(chunk, cancellationToken).ConfigureAwait(false))
+                {
+                    failedBatches++;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Logger.Warning(ex, warningMessage);
+                failedBatches++;
             }
         }
+
+        return failedBatches;
     }
 
     private async Task<Dictionary<string, string>> FetchVersionNumbersBatchAsync(
@@ -127,7 +136,7 @@ public sealed class ModrinthClient : IModrinthClient
                 using var doc = await GetDocumentAsync(url, ct).ConfigureAwait(false);
                 if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
-                    return;
+                    return false;
                 }
 
                 foreach (var elem in doc.RootElement.EnumerateArray())
@@ -139,6 +148,8 @@ public sealed class ModrinthClient : IModrinthClient
                         result[id] = vn;
                     }
                 }
+
+                return true;
             },
             "批次取得專案最新版本失敗",
             cancellationToken).ConfigureAwait(false);
@@ -158,7 +169,10 @@ public sealed class ModrinthClient : IModrinthClient
         var queryParams = new List<string>();
         if (loader is { } loaderKind && loaderKind is not (LoaderKind.Unknown or LoaderKind.Vanilla))
         {
-            queryParams.Add($"loaders={Uri.EscapeDataString(JsonCodec.Serialize<string[]>([LoaderKinds.ToModrinthId(loaderKind)]))}");
+            string[] loaders = loaderKind == LoaderKind.Paper
+                ? PaperQueryLoaders
+                : [LoaderKinds.ToModrinthId(loaderKind)];
+            queryParams.Add($"loaders={Uri.EscapeDataString(JsonCodec.Serialize(loaders))}");
         }
         if (MinecraftVersion.TryParse(minecraftVersion, out var parsedVersion))
         {
@@ -220,7 +234,7 @@ public sealed class ModrinthClient : IModrinthClient
                 using var doc = await GetDocumentAsync($"{BaseUrl}/projects?ids={idsParam}", ct).ConfigureAwait(false);
                 if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
-                    return;
+                    return false;
                 }
 
                 foreach (var project in doc.RootElement.EnumerateArray())
@@ -235,6 +249,8 @@ public sealed class ModrinthClient : IModrinthClient
                     CacheTitle(result, project.GetStringOrNull("id"), title);
                     CacheTitle(result, project.GetStringOrNull("slug"), title);
                 }
+
+                return true;
             },
             "批次取得專案名稱失敗，改以代碼顯示",
             cancellationToken).ConfigureAwait(false);
@@ -251,7 +267,7 @@ public sealed class ModrinthClient : IModrinthClient
         }
     }
 
-    public async Task<IReadOnlyDictionary<string, ModrinthVersionLookupResult>> LookupVersionsByHashesAsync(
+    public async Task<ModrinthHashLookup> LookupVersionsByHashesAsync(
         IReadOnlyList<string> hashes,
         string algorithm = ModHelpers.PreferredHashAlgorithm,
         CancellationToken cancellationToken = default)
@@ -259,13 +275,13 @@ public sealed class ModrinthClient : IModrinthClient
         cancellationToken.ThrowIfCancellationRequested();
         if (hashes is null || hashes.Count == 0)
         {
-            return new Dictionary<string, ModrinthVersionLookupResult>();
+            return new ModrinthHashLookup(new Dictionary<string, ModrinthVersionLookupResult>(), IsComplete: true);
         }
 
         var cleanHashes = hashes.Select(static h => h.Trim().ToLowerInvariant()).Where(static h => !string.IsNullOrEmpty(h)).Distinct().ToList();
         var result = new Dictionary<string, ModrinthVersionLookupResult>(StringComparer.OrdinalIgnoreCase);
 
-        await ExecuteBatchedAsync(
+        int failedBatches = await ExecuteBatchedAsync(
             cleanHashes,
             async (chunk, ct) =>
             {
@@ -276,14 +292,14 @@ public sealed class ModrinthClient : IModrinthClient
                 if (!response.IsSuccess)
                 {
                     LogFailedResponse(response, "version_files");
-                    return;
+                    return false;
                 }
 
                 var root = response.Payload!.RootElement;
                 if (root.ValueKind != JsonValueKind.Object)
                 {
                     Logger.Warning("Modrinth 雜湊查詢回應格式異常: {ValueKind}", root.ValueKind);
-                    return;
+                    return false;
                 }
 
                 foreach (var prop in root.EnumerateObject())
@@ -298,11 +314,13 @@ public sealed class ModrinthClient : IModrinthClient
 
                     result[prop.Name] = new ModrinthVersionLookupResult(algorithm, version.ProjectId, version);
                 }
+
+                return true;
             },
             "批次依雜湊查詢 Modrinth 版本失敗",
             cancellationToken).ConfigureAwait(false);
 
-        return result;
+        return new ModrinthHashLookup(result, IsComplete: failedBatches == 0);
     }
 
     /// <summary>GET 並解析 JSON；非成功回應回傳 null，<c>not_found</c> 以外的失敗記錄警告</summary>

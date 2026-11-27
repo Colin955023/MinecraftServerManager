@@ -7,11 +7,14 @@ using MinecraftServerManager.Infrastructure.Logging;
 
 namespace MinecraftServerManager.App.ViewModels;
 
-public sealed class JavaItemViewModel
+/// <summary>已安裝 Java 執行環境清單項目</summary>
+public sealed partial class JavaItemViewModel : ObservableObject
 {
     public string DisplayName { get; init; } = string.Empty;
 
     public int MajorVersion { get; init; }
+
+    public string DetailedVersion { get; init; } = "-";
 
     public string ExecutablePath { get; init; } = string.Empty;
 
@@ -20,6 +23,24 @@ public sealed class JavaItemViewModel
     public bool IsRecommended { get; init; }
 
     public string StatusText { get; init; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdate))]
+    public partial JavaWingetUpdateState UpdateState { get; set; } = JavaWingetUpdateState.NotChecked;
+
+    [ObservableProperty]
+    public partial string UpdateStatusText { get; set; } = "尚未檢查";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdate))]
+    public partial string? WingetPackageId { get; set; }
+
+    [ObservableProperty]
+    public partial string? AvailableVersion { get; set; }
+
+    public bool HasUpdate =>
+        UpdateState == JavaWingetUpdateState.UpdateAvailable &&
+        !string.IsNullOrWhiteSpace(WingetPackageId);
 }
 
 /// <summary>Java 主要版本選項</summary>
@@ -38,6 +59,7 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
     private readonly IJavaRuntimeDetector _javaDetector;
     private readonly IJavaInstaller _javaInstaller;
     private readonly ILocalFileSystem _fileSystem;
+    private readonly IServerRuntimeHost _runtimeHost;
     private readonly SerialCancellation _listFetch = new();
     private int _busyDepth;
 
@@ -48,17 +70,20 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
         string currentJavaPath,
         string minecraftVersion,
         ILocalFileSystem fileSystem,
-        IUiService uiService)
+        IUiService uiService,
+        IServerRuntimeHost runtimeHost)
     {
         ArgumentNullException.ThrowIfNull(javaDetector);
         ArgumentNullException.ThrowIfNull(javaRequirementService);
         ArgumentNullException.ThrowIfNull(javaInstaller);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(uiService);
+        ArgumentNullException.ThrowIfNull(runtimeHost);
         _ui = uiService;
         _fileSystem = fileSystem;
         _javaDetector = javaDetector;
         _javaInstaller = javaInstaller;
+        _runtimeHost = runtimeHost;
 
         MinecraftVersionText = minecraftVersion ?? string.Empty;
         AvailableInstallOptions.ReplaceAll(javaRequirementService.GetCachedAvailableJavaMajors()
@@ -87,7 +112,7 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
     public partial int? RequiredMajor { get; set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(UpgradeSelectedJavaCommand))]
     public partial JavaItemViewModel? SelectedJava { get; set; }
 
     [ObservableProperty]
@@ -98,7 +123,14 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
     public int SelectedInstallMajor => SelectedInstallMajorOption?.Major ?? 0;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(AutoDetectCommand), nameof(InstallWithWingetCommand), nameof(BrowseFileCommand), nameof(ApplyCommand))]
+    [NotifyCanExecuteChangedFor(
+        nameof(RefreshCommand),
+        nameof(AutoDetectCommand),
+        nameof(InstallWithWingetCommand),
+        nameof(CheckUpdatesCommand),
+        nameof(UpgradeSelectedJavaCommand),
+        nameof(BrowseFileCommand),
+        nameof(ApplyCommand))]
     public partial bool IsBusy { get; private set; }
 
     [ObservableProperty]
@@ -112,6 +144,8 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
     private bool IsIdle => !IsBusy;
 
     private bool CanInstall => !IsBusy && SelectedInstallMajor > 0;
+
+    private bool CanUpgradeSelected => !IsBusy && SelectedJava is { HasUpdate: true };
 
     private bool CanApply => !IsBusy && SelectedJava is not null;
 
@@ -258,6 +292,158 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
+    public async Task CheckUpdatesAsync()
+    {
+        if (InstalledJavas.Count == 0)
+        {
+            StatusMessage = "目前清單中沒有可檢查更新的 Java";
+            return;
+        }
+
+        CancellationToken token = LifetimeToken;
+        BeginBusy();
+        StatusMessage = "正在透過 winget 檢查 Java 更新...";
+        try
+        {
+            var detected = await _javaDetector.DetectAsync(forceRefresh: false, token);
+            var runtimeByPath = detected.ToDictionary(static r => r.ExecutablePath, StringComparer.OrdinalIgnoreCase);
+
+            var runtimesToCheck = new List<JavaRuntimeInfo>();
+            var customManualItems = new List<JavaItemViewModel>();
+            foreach (var item in InstalledJavas)
+            {
+                if (runtimeByPath.TryGetValue(item.ExecutablePath, out var runtime))
+                {
+                    runtimesToCheck.Add(runtime);
+                }
+                else if (item.MajorVersion > 0)
+                {
+                    runtimesToCheck.Add(new JavaRuntimeInfo(
+                        item.ExecutablePath,
+                        item.MajorVersion,
+                        Vendor: item.Vendor,
+                        DetailedVersion: item.DetailedVersion == "-" ? null : item.DetailedVersion));
+                }
+                else
+                {
+                    customManualItems.Add(item);
+                }
+            }
+
+            foreach (var manual in customManualItems)
+            {
+                manual.UpdateState = JavaWingetUpdateState.NotManagedByWinget;
+                manual.WingetPackageId = null;
+                manual.AvailableVersion = null;
+                manual.UpdateStatusText = "非 winget 管理";
+            }
+
+            IReadOnlyList<JavaUpdateCheckItem> checkItems = runtimesToCheck.Count > 0
+                ? await _javaInstaller.CheckUpdatesWithWingetAsync(runtimesToCheck, token)
+                : [];
+            token.ThrowIfCancellationRequested();
+
+            var resultByPath = checkItems.ToDictionary(static r => r.ExecutablePath, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in InstalledJavas)
+            {
+                if (!resultByPath.TryGetValue(item.ExecutablePath, out var check))
+                {
+                    continue;
+                }
+
+                item.UpdateState = check.State;
+                item.WingetPackageId = check.WingetPackageId;
+                item.AvailableVersion = check.AvailableVersion;
+                item.UpdateStatusText = FormatUpdateStatusText(check.State, check.AvailableVersion);
+            }
+
+            UpgradeSelectedJavaCommand.NotifyCanExecuteChanged();
+
+            var updatableItems = InstalledJavas
+                .Where(static i => i.HasUpdate)
+                .DistinctBy(static i => i.WingetPackageId, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (updatableItems.Count == 0)
+            {
+                bool allFailed = InstalledJavas.All(static i => i.UpdateState == JavaWingetUpdateState.CheckFailed);
+                StatusMessage = allFailed
+                    ? "winget 更新檢查失敗，請確認網路連線或稍後重試"
+                    : "檢查完成，所有由 winget 管理的 Java 皆為最新版本";
+                return;
+            }
+
+            StatusMessage = $"檢查完成，發現 {updatableItems.Count} 個可更新的 Java 套件";
+
+            string summaryLines = string.Join(
+                "\n",
+                updatableItems.Select(static u =>
+                    $"• {u.DisplayName}（{u.Vendor}）：{u.DetailedVersion} ➔ {u.AvailableVersion ?? "最新版本"}（{u.WingetPackageId}）"));
+            string confirmMessage = BuildUpgradeConfirmationMessage(
+                $"偵測到以下 {updatableItems.Count} 個可透過 winget 升級的 Java 套件：\n\n{summaryLines}\n\n是否立即透過 winget 全部升級？");
+
+            UiMessageLevel level = _runtimeHost.IsAnyRunning ? UiMessageLevel.Warning : UiMessageLevel.Question;
+            if (await _ui.ConfirmAsync(confirmMessage, "發現 Java 可用更新", level))
+            {
+                await ExecuteWingetUpgradesAsync(updatableItems, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Logger.Information("視窗已關閉，取消檢查 Java 更新");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "檢查 Java 更新失敗");
+            StatusMessage = $"檢查更新失敗：{ex.Message}";
+            await _ui.ShowErrorAsync($"透過 winget 檢查 Java 更新失敗：\n{ex.Message}", "檢查 Java 更新失敗");
+        }
+        finally
+        {
+            EndBusy();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUpgradeSelected))]
+    public async Task UpgradeSelectedJavaAsync()
+    {
+        JavaItemViewModel? selected = SelectedJava;
+        if (selected is null || !selected.HasUpdate || string.IsNullOrWhiteSpace(selected.WingetPackageId))
+        {
+            return;
+        }
+
+        CancellationToken token = LifetimeToken;
+        BeginBusy();
+        try
+        {
+            string confirmMessage = BuildUpgradeConfirmationMessage(
+                $"即將透過 winget 升級所選 Java：\n\n• {selected.DisplayName}（{selected.Vendor}）：{selected.DetailedVersion} ➔ {selected.AvailableVersion ?? "最新版本"}\n• 套件識別碼：{selected.WingetPackageId}\n\n是否立即執行升級？");
+            UiMessageLevel level = _runtimeHost.IsAnyRunning ? UiMessageLevel.Warning : UiMessageLevel.Question;
+            if (!await _ui.ConfirmAsync(confirmMessage, "確認升級 Java", level))
+            {
+                return;
+            }
+
+            await ExecuteWingetUpgradesAsync((JavaItemViewModel[])[selected], token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Logger.Information("視窗已關閉，取消升級 Java");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Error(ex, "升級選取之 Java 失敗");
+            StatusMessage = $"升級失敗：{ex.Message}";
+            await _ui.ShowErrorAsync($"升級 Java 失敗：\n{ex.Message}", "Java 升級失敗");
+        }
+        finally
+        {
+            EndBusy();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     public async Task BrowseFileAsync()
     {
         if (await _ui.PickFilesAsync("選取 Java 執行檔", FileTypeChoice.JavaExecutable) is not { Count: > 0 } picked)
@@ -273,9 +459,12 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
             {
                 DisplayName = "自訂指定 Java",
                 MajorVersion = 0,
+                DetailedVersion = "-",
                 ExecutablePath = path,
                 Vendor = "自訂路徑",
-                StatusText = "使用者手動指定"
+                StatusText = "使用者手動指定",
+                UpdateStatusText = "手動指定",
+                UpdateState = JavaWingetUpdateState.NotManagedByWinget,
             };
             InstalledJavas.Insert(0, existing);
         }
@@ -296,6 +485,70 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
         ResultJavaPath = SelectedJava.ExecutablePath;
         Close(true);
     }
+
+    private async Task ExecuteWingetUpgradesAsync(IReadOnlyList<JavaItemViewModel> targets, CancellationToken token)
+    {
+        int succeeded = 0;
+        var failures = new List<string>();
+        string? preferredPath = SelectedJava?.ExecutablePath ?? ResultJavaPath;
+
+        foreach (var item in targets)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(item.WingetPackageId))
+            {
+                continue;
+            }
+
+            StatusMessage = $"正在透過 winget 升級 {item.WingetPackageId}，請在 UAC 提示時允許...";
+            try
+            {
+                await _javaInstaller.UpgradeWithWingetAsync(item.WingetPackageId, token);
+                succeeded++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.Error(ex, "winget 升級套件 {PackageId} 失敗", item.WingetPackageId);
+                failures.Add($"{item.WingetPackageId}：{ex.Message}");
+            }
+        }
+
+        StatusMessage = "正在重新整理本機 Java 清單...";
+        await LoadInstalledJavasAsync(preferredPath, forceRefresh: true);
+
+        if (failures.Count == 0)
+        {
+            StatusMessage = $"已完成 {succeeded} 個 Java 套件升級並重新整理清單";
+            _ui.ShowNotification($"已完成 {succeeded} 個 Java 套件升級，清單已更新。", "Java 升級完成", NotificationType.Success);
+        }
+        else
+        {
+            string failureDetails = string.Join("\n", failures);
+            StatusMessage = $"升級完成 {succeeded} 個，失敗 {failures.Count} 個";
+            await _ui.ShowErrorAsync($"部分 Java 套件升級失敗（成功 {succeeded} 個、失敗 {failures.Count} 個）：\n\n{failureDetails}", "Java 升級未完全成功");
+        }
+    }
+
+    private string BuildUpgradeConfirmationMessage(string baseMessage)
+    {
+        if (!_runtimeHost.IsAnyRunning)
+        {
+            return baseMessage;
+        }
+
+        return $"【警告】目前有 Minecraft 伺服器正在執行中，升級 Java 可能因檔案鎖定而失敗，建議先停止所有伺服器再更新。\n\n{baseMessage}";
+    }
+
+    private static string FormatUpdateStatusText(JavaWingetUpdateState state, string? availableVersion) => state switch
+    {
+        JavaWingetUpdateState.UpdateAvailable => string.IsNullOrWhiteSpace(availableVersion)
+            ? "有新版本"
+            : $"有新版本 ({availableVersion})",
+        JavaWingetUpdateState.UpToDate => "已是最新",
+        JavaWingetUpdateState.NotManagedByWinget => "非 winget 管理",
+        JavaWingetUpdateState.CheckFailed => "檢查失敗",
+        _ => "尚未檢查",
+    };
 
     private void BeginBusy()
     {
@@ -337,12 +590,13 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
                 {
                     DisplayName = $"Java {j.MajorVersion}",
                     MajorVersion = j.MajorVersion,
+                    DetailedVersion = string.IsNullOrWhiteSpace(j.DetailedVersion) ? "-" : j.DetailedVersion,
                     ExecutablePath = j.ExecutablePath,
                     Vendor = string.IsNullOrWhiteSpace(j.Vendor) ? "OpenJDK / Oracle" : j.Vendor,
                     IsRecommended = isMatch,
                     StatusText = RequiredMajor.HasValue
                         ? (isMatch ? "符合需求" : $"不符需求（需要 Java {RequiredMajor.Value}）")
-                        : "可用"
+                        : "可用",
                 };
                 items.Add(item);
 
@@ -359,6 +613,7 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
 
             InstalledJavas.ReplaceAll(items);
             SelectedJava = toSelect ?? InstalledJavas.FirstOrDefault();
+            UpgradeSelectedJavaCommand.NotifyCanExecuteChanged();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

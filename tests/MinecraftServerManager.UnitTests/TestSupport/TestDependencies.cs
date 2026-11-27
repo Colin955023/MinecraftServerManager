@@ -26,7 +26,8 @@ internal static class TestDependencies
         IServerRuntimeHost? runtimeHost = null,
         IRunningServerRegistry? runningServerRegistry = null,
         IJavaRuntimeDetector? javaDetector = null,
-        IMinecraftJavaRequirementService? javaRequirementService = null)
+        IMinecraftJavaRequirementService? javaRequirementService = null,
+        TimeProvider? timeProvider = null)
     {
         Directory.CreateDirectory(root);
         var inspector = new ServerInspector();
@@ -66,7 +67,8 @@ internal static class TestDependencies
             JavaRequirementService: javaRequirementService ?? new FixedJavaRequirementService(),
             JavaInstaller: NoOp.Create<IJavaInstaller>(),
             AppUpdateService: NoOp.Create<IAppUpdateService>(),
-            AccentColorService: NoOp.Create<IAccentColorService>());
+            AccentColorService: NoOp.Create<IAccentColorService>(),
+            TimeProvider: timeProvider ?? TimeProvider.System);
     }
 
     public static ManageServerViewModel CreateManagePage(PageServices services, Action<string>? navigate = null) =>

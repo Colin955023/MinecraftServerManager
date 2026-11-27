@@ -27,4 +27,44 @@ public sealed class LocalFileSystem : ILocalFileSystem
             : Task.Run(
                 () => SafeFileSystem.TryGetDirectoryLastWriteTime(path),
                 cancellationToken);
+
+    public Task<string?> GetLatestFilePathAsync(string? directoryPath, CancellationToken cancellationToken = default) =>
+        string.IsNullOrWhiteSpace(directoryPath)
+            ? Task.FromResult<string?>(null)
+            : Task.Run(() => FindLatestFilePath(directoryPath), cancellationToken);
+
+    private static string? FindLatestFilePath(string directoryPath)
+    {
+        if (!SafeFileSystem.DirectoryExists(directoryPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            string? latestPath = null;
+            DateTime latestWriteTimeUtc = DateTime.MinValue;
+            foreach (var entry in SafeFileSystem.ListBoundedDirectory(directoryPath, rejectReparse: false))
+            {
+                if (entry.IsDirectory)
+                {
+                    continue;
+                }
+
+                if (latestPath is null
+                    || entry.LastWriteTimeUtc > latestWriteTimeUtc
+                    || (entry.LastWriteTimeUtc == latestWriteTimeUtc && StringComparer.OrdinalIgnoreCase.Compare(entry.FullPath, latestPath) > 0))
+                {
+                    latestWriteTimeUtc = entry.LastWriteTimeUtc;
+                    latestPath = entry.FullPath;
+                }
+            }
+
+            return latestPath;
+        }
+        catch (Exception ex) when (ex is SafeFileSystemException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }

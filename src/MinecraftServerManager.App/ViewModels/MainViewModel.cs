@@ -72,6 +72,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
         CurrentPage = createVm;
         ApplyInitialTheme();
+        _pageViewModelFactory.RuntimeHost.ServerStateChanged += OnServerStateChanged;
+        RefreshRunningServerCount();
     }
 
     public event Action? ResetWindowSizeRequested;
@@ -81,8 +83,35 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial PageViewModel CurrentPage { get; set; }
 
+    /// <summary>管理頁僅在顯示時定時刷新相對時間</summary>
+    partial void OnCurrentPageChanged(PageViewModel oldValue, PageViewModel newValue)
+    {
+        if (oldValue is ManageServerViewModel oldManage)
+        {
+            oldManage.List.SetPageVisible(false);
+        }
+
+        if (newValue is ManageServerViewModel newManage)
+        {
+            newManage.List.SetPageVisible(true);
+        }
+    }
+
     [ObservableProperty]
     public partial string ThemeMode { get; set; } = "system";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRunningServers))]
+    public partial int RunningServerCount { get; private set; }
+
+    /// <summary>目前是否有正在執行中的伺服器</summary>
+    public bool HasRunningServers => RunningServerCount > 0;
+
+    private void OnServerStateChanged(string _) =>
+        _ui.RunOnUi(RefreshRunningServerCount);
+
+    private void RefreshRunningServerCount() =>
+        RunningServerCount = _pageViewModelFactory.RuntimeHost.GetRunningServerNames().Count;
 
 
     /// <summary>記錄主視窗最新尺寸並同步至「關於與設定」頁（頁面尚未建立時於建立時套用）</summary>
@@ -258,6 +287,14 @@ public sealed partial class MainViewModel : ViewModelBase
         _ui.OpenFolderOrWarn(_launcher, path);
     }
 
+    /// <summary>開啟獨立「管理 Java 環境」視窗</summary>
+    [RelayCommand]
+    public async Task OpenManageJavaAsync()
+    {
+        using var vm = _pageViewModelFactory.CreateManageJavaViewModel(string.Empty, string.Empty);
+        await _ui.ShowManageJavaAsync(vm);
+    }
+
     /// <summary>套用主題（不寫入設定）</summary>
     public void ApplyThemeMode(string mode)
     {
@@ -270,6 +307,8 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <summary>寫入尚未儲存的偏好設定後處置全部頁面</summary>
     public async Task DisposePagesAsync()
     {
+        _pageViewModelFactory.RuntimeHost.ServerStateChanged -= OnServerStateChanged;
+
         if (_pages.TryGetValue(PageKeys.AboutPreferences, out var aboutPage) && aboutPage is AboutPreferencesViewModel about)
         {
             await about.FlushPendingSaveAsync();

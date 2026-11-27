@@ -215,9 +215,103 @@ public sealed class CreateServerViewModelTests
         Assert.False(vm.IsCreating);
         Assert.Empty(ui.ErrorMessages);
         Assert.True(Directory.Exists(Path.Combine(rootTemp.FullName, "IntegrationTestServer")));
+        var saved = await serverManager.GetServerAsync("IntegrationTestServer", TestContext.Current.CancellationToken);
+        Assert.Equal(javaExe, saved?.JavaPath);
         Assert.Contains(ui.Notifications, n => n.Type == App.Services.NotificationType.Success && n.Message.Contains("IntegrationTestServer", StringComparison.Ordinal));
         Assert.Equal("manage", navigatedPage);
         Assert.Equal("IntegrationTestServer", navigatedServer);
+    }
+
+    [Fact]
+    public async Task CreateServerCommand_EmptyJavaPath_PersistsEmptyJavaPathForAutoDetection()
+    {
+        using var rootTemp = new TempDirectory("msm-create-auto-java-");
+        string javaExe = rootTemp.Combine("java.exe");
+        await File.WriteAllTextAsync(javaExe, "stub java", TestContext.Current.CancellationToken);
+
+        var ui = new ManualUiService();
+        var serverManager = TestServerManagers.Create(rootTemp.FullName);
+
+        using var vm = new CreateServerViewModel(
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            new FixedJavaRuntimeDetector(21, javaExe),
+            serverManager,
+            new FakeLoaderCatalog(),
+            systemMemoryMb: 16384,
+            new RecordingLauncher(),
+            static (_, _) => { },
+            new FixedJavaRequirementService(21),
+            NoOp.Create<Core.Ports.IJavaInstaller>(),
+            new FakeServerRuntimeHost(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, new Infrastructure.Servers.ServerLaunchPlanner()));
+
+        await TestWait.UntilAsync(() => !vm.IsLoadingVersions && vm.SelectedMinecraftVersion is not null, "版本清單載入");
+        vm.ServerName = "AutoJavaServer";
+
+        await vm.CreateServerCommand.ExecuteAsync(null);
+
+        var saved = await serverManager.GetServerAsync("AutoJavaServer", TestContext.Current.CancellationToken);
+        Assert.NotNull(saved);
+        Assert.Equal(string.Empty, saved.JavaPath);
+    }
+
+    [Fact]
+    public void ApplyMaxMemoryPreset_ValidPreset_UpdatesMaxMemoryAndValidation()
+    {
+        var vm = Create(systemMemoryMb: 16384);
+
+        vm.ApplyMaxMemoryPresetCommand.Execute("8192");
+        Assert.Equal("8192", vm.MaxMemoryMb);
+        Assert.False(vm.IsMemoryError);
+
+        vm.ApplyMaxMemoryPresetCommand.Execute("12288");
+        Assert.Equal("12288", vm.MaxMemoryMb);
+        Assert.Contains("超過系統記憶體的一半", vm.MemoryWarningText);
+    }
+
+    [Fact]
+    public async Task JavaRequirementHint_SelectedVersionAndLocalJava_UpdatesReadyOrMissingStatus()
+    {
+        var detector = new FixedJavaRuntimeDetector([new Core.Ports.JavaRuntimeInfo(@"C:\Java\21\bin\java.exe", 21, DetailedVersion: "21.0.5")]);
+        using var vmReady = new CreateServerViewModel(
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            NoOpUiService.Instance,
+            detector,
+            NoOp.Create<Core.Ports.IServerManager>(),
+            new FakeLoaderCatalog(),
+            systemMemoryMb: 16384,
+            NoOp.Create<Core.Ports.IExternalLauncher>(),
+            static (_, _) => { },
+            new FixedJavaRequirementService(21),
+            NoOp.Create<Core.Ports.IJavaInstaller>(),
+            new FakeServerRuntimeHost(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<Core.Ports.IServerLaunchPlanner>()));
+
+        await TestWait.UntilAsync(() => !string.IsNullOrEmpty(vmReady.JavaRequirementHint), "就緒狀態更新");
+
+        Assert.False(vmReady.IsJavaRequirementMissing);
+        Assert.Contains("需要 Java 21", vmReady.JavaRequirementHint);
+        Assert.Contains("21.0.5", vmReady.JavaRequirementHint);
+
+        using var vmMissing = new CreateServerViewModel(
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            NoOpUiService.Instance,
+            new FixedJavaRuntimeDetector([]),
+            NoOp.Create<Core.Ports.IServerManager>(),
+            new FakeLoaderCatalog(),
+            systemMemoryMb: 16384,
+            NoOp.Create<Core.Ports.IExternalLauncher>(),
+            static (_, _) => { },
+            new FixedJavaRequirementService(21),
+            NoOp.Create<Core.Ports.IJavaInstaller>(),
+            new FakeServerRuntimeHost(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<Core.Ports.IServerLaunchPlanner>()));
+
+        await TestWait.UntilAsync(() => !string.IsNullOrEmpty(vmMissing.JavaRequirementHint), "缺少狀態更新");
+
+        Assert.True(vmMissing.IsJavaRequirementMissing);
+        Assert.Contains("缺少 Java 21", vmMissing.JavaRequirementHint);
     }
 
     private sealed class FailingReloadCatalog : Core.Ports.ILoaderCatalogService

@@ -56,7 +56,7 @@ public sealed class AppCompositionRoot : IAsyncDisposable
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = TimeSpan.FromSeconds(20),
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
             AllowAutoRedirect = false,
             // 自訂 ConnectCallback 直連目標並逐一檢查解析後位址；經代理時檢查的會是代理而非目標，故停用系統代理
             UseProxy = false,
@@ -128,7 +128,8 @@ public sealed class AppCompositionRoot : IAsyncDisposable
             ServerInspector: serverInspector,
             LaunchPlanner: launchPlanner,
             PlayerConfigStore: playerConfigStore,
-            PropertiesStore: propertiesStore);
+            PropertiesStore: propertiesStore,
+            TimeProvider: TimeProvider.System);
 
         _mainViewModel = new MainViewModel(uiService, _settingsManager, launcher, services.FileSystem, runningServerRegistry, new PageViewModelFactory(services));
     }

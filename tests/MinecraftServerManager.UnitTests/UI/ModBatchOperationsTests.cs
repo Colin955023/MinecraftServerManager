@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using MinecraftServerManager.App.Services;
 using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Domain.Servers;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -26,13 +27,13 @@ public sealed class ModBatchOperationsTests
     {
         public bool IsOfficialModrinthSource(string? url) => url == Official;
 
-        public Task CleanupStagingDirectoryAsync(string serverPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task CleanupStagingDirectoryAsync(string serverPath, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
-        public Task<string> EnsureModsDirectoryAsync(string serverPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<string> EnsureModsDirectoryAsync(string serverPath, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
-        public Task<string> ResolveModFilePathAsync(string serverPath, string fileName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<string> ResolveModFilePathAsync(string serverPath, string fileName, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
-        public Task DeleteModFileVariantsAsync(string serverPath, string fileName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task DeleteModFileVariantsAsync(string serverPath, string fileName, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     [Fact]

@@ -180,6 +180,12 @@ public sealed class ImportServerViewModelTests
         public Task<ServerOperationResult> UpdateServerAsync(ServerConfig config, CancellationToken cancellationToken = default) =>
             Task.FromResult(ServerOperationResult.Ok());
 
+        public Task<ServerOperationResult> UpdateServerJavaPathAsync(
+            string serverName,
+            string? javaPath,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(ServerOperationResult.Ok());
+
         public Task<ServerScanReport> ScanAndRegisterAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new ServerScanReport(0, 0, 0));
     }

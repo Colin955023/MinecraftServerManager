@@ -8,7 +8,7 @@ namespace MinecraftServerManager.Core.Utilities;
 /// <summary>集中產生 Minecraft 伺服器 JVM 啟動參數建議</summary>
 public static class JvmOptionPolicy
 {
-    // 可執行外部命令、載入原生程式庫／代理或間接讀入其他選項檔的選項
+    // 可執行外部命令、載入原生程式庫／代理、間接讀入其他選項檔或寫入任意路徑的選項
     private static readonly string[] CommandExecutionOptionPrefixes =
     [
         "-XX:OnError",
@@ -21,6 +21,8 @@ public static class JvmOptionPolicy
         "-javaagent:",
         "-Xrun",
         "-Xbootclasspath",
+        "-XX:ErrorFile=",
+        "-Djava.system.class.loader=",
     ];
 
     private static readonly FrozenSet<string> KnownGcOptions = FrozenSet.Create(

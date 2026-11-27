@@ -6,7 +6,7 @@ namespace MinecraftServerManager.App.ViewModels;
 internal static class ServerStatusFormatter
 {
     /// <summary>將備份摘要格式化為清單顯示文字</summary>
-    public static string FormatBackupStatus(ServerBackupSummary summary)
+    public static string FormatBackupStatus(ServerBackupSummary summary, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(summary);
         return summary.Status switch
@@ -15,16 +15,16 @@ internal static class ServerStatusFormatter
             ServerBackupSummaryStatus.DirectoryMissing => "備份資料夾不存在",
             ServerBackupSummaryStatus.NoBackups => "尚無備份",
             ServerBackupSummaryStatus.HasBackups when summary.LatestWriteTime is { } latest =>
-                $"{summary.Count} 個備份（{FormatRelativeTime(latest)}）",
+                $"{summary.Count} 個備份（{FormatRelativeTime(latest, now)}）",
             ServerBackupSummaryStatus.HasBackups => $"{summary.Count} 個備份",
             _ => "讀取備份失敗",
         };
     }
 
     /// <summary>將時間格式化為相對時間描述</summary>
-    public static string FormatRelativeTime(DateTimeOffset timestamp)
+    public static string FormatRelativeTime(DateTimeOffset timestamp, DateTimeOffset now)
     {
-        var span = DateTimeOffset.Now - timestamp;
+        var span = now - timestamp;
         if (span < TimeSpan.Zero)
         {
             span = TimeSpan.Zero;

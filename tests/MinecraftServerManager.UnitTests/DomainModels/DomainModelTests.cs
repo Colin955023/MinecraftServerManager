@@ -150,4 +150,107 @@ public sealed class DomainModelTests
         var missingOnlyReport = new OnlineModCompatibilityReport(["缺少必要相依"], ["fabric-api"], [], []);
         Assert.False(missingOnlyReport.HasEnvironmentErrors);
     }
+
+    [Fact]
+    public void ServerConfig_InvalidConstructorBoundaries_ThrowsExpectedExceptions()
+    {
+        var validName = ServerName.Parse("邊界測試");
+        var validVersion = MinecraftVersion.Parse("1.21.1");
+
+        Assert.Throws<ArgumentException>(() => new ServerConfig(default, validVersion, LoaderKind.Vanilla, "", 2048));
+        Assert.Throws<ArgumentException>(() => new ServerConfig(validName, default, LoaderKind.Vanilla, "", 2048));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServerConfig(validName, validVersion, (LoaderKind)999, "", 2048));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServerConfig(validName, validVersion, LoaderKind.Vanilla, "", 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServerConfig(validName, validVersion, LoaderKind.Vanilla, "", -512));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServerConfig(validName, validVersion, LoaderKind.Vanilla, "", 2048, memoryMinMb: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServerConfig(validName, validVersion, LoaderKind.Vanilla, "", 2048, memoryMinMb: -128));
+        Assert.Throws<ArgumentException>(() => new ServerConfig(validName, validVersion, LoaderKind.Vanilla, "", 1024, memoryMinMb: 2048));
+    }
+
+    [Fact]
+    public void ServerConfig_NullStringsAndNullJvmArgs_NormalizesAndFilters()
+    {
+        var config = new ServerConfig(
+            ServerName.Parse("正規化測試"),
+            MinecraftVersion.Parse("1.21.1"),
+            LoaderKind.Fabric,
+            null!,
+            4096,
+            memoryMinMb: 1024,
+            path: null!,
+            jvmArgs: ["-XX:+UseG1GC", null!, "-Dfile.encoding=UTF-8"],
+            backupPath: null!,
+            javaPath: null!);
+
+        Assert.Equal(string.Empty, config.LoaderVersion);
+        Assert.Equal(string.Empty, config.Path);
+        Assert.Equal(string.Empty, config.BackupPath);
+        Assert.Equal(string.Empty, config.JavaPath);
+        Assert.Equal(["-XX:+UseG1GC", "-Dfile.encoding=UTF-8"], config.JvmArgs);
+    }
+
+    [Fact]
+    public void ServerConfig_WithMethods_PreservesOtherPropertiesAndValidates()
+    {
+        var original = new ServerConfig(
+            ServerName.Parse("複製測試"),
+            MinecraftVersion.Parse("1.20.4"),
+            LoaderKind.Paper,
+            "497",
+            4096,
+            memoryMinMb: 1024,
+            path: @"C:\Servers\A",
+            jvmArgs: ["-XX:+UseG1GC"],
+            backupPath: @"C:\Backups\A",
+            javaPath: @"C:\Java\jdk-21\bin\java.exe");
+
+        ServerConfig withPath = original.WithPath(@"C:\Servers\B");
+        Assert.Equal(@"C:\Servers\B", withPath.Path);
+        Assert.Equal(original.BackupPath, withPath.BackupPath);
+        Assert.Equal(original.JavaPath, withPath.JavaPath);
+        Assert.Equal(original.JvmArgs, withPath.JvmArgs);
+
+        ServerConfig withMemory = original.WithMemory(8192, 2048);
+        Assert.Equal(8192, withMemory.MemoryMaxMb);
+        Assert.Equal(2048, withMemory.MemoryMinMb);
+        Assert.Equal(original.Path, withMemory.Path);
+        Assert.Equal(original.JavaPath, withMemory.JavaPath);
+        Assert.Throws<ArgumentException>(() => original.WithMemory(1024, 2048));
+
+        ServerConfig withBackup = original.WithBackupPath(@"C:\Backups\B");
+        Assert.Equal(@"C:\Backups\B", withBackup.BackupPath);
+        Assert.Equal(original.LoaderVersion, withBackup.LoaderVersion);
+        Assert.Equal(original.JavaPath, withBackup.JavaPath);
+
+        ServerConfig withLoader = original.WithLoader(MinecraftVersion.Parse("1.21.1"), LoaderKind.NeoForge, "21.1.77");
+        Assert.Equal(MinecraftVersion.Parse("1.21.1"), withLoader.MinecraftVersion);
+        Assert.Equal(LoaderKind.NeoForge, withLoader.LoaderType);
+        Assert.Equal("21.1.77", withLoader.LoaderVersion);
+        Assert.Equal(original.MemoryMaxMb, withLoader.MemoryMaxMb);
+        Assert.Equal(original.JavaPath, withLoader.JavaPath);
+
+        ServerConfig withJava = original.WithJavaPath(@"C:\Java\jdk-17\bin\java.exe");
+        Assert.Equal(@"C:\Java\jdk-17\bin\java.exe", withJava.JavaPath);
+        Assert.Equal(original.Path, withJava.Path);
+        Assert.Equal(original.MemoryMaxMb, withJava.MemoryMaxMb);
+        Assert.Equal(string.Empty, original.WithJavaPath(string.Empty).JavaPath);
+
+        ServerConfig sameCopy = original.WithPath(@"C:\Servers\A");
+        Assert.True(original.Equals(sameCopy));
+        Assert.Equal(original.GetHashCode(), sameCopy.GetHashCode());
+        Assert.False(original.Equals(withPath));
+        Assert.False(original.Equals(withJava));
+    }
+
+    [Fact]
+    public void ServerCreationPlanCreate_WithJavaPath_SetsConfigJavaPath()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("JavaPlanTest"),
+            minecraftVersion: MinecraftVersion.Parse("1.21.1"),
+            loaderType: LoaderKind.Paper,
+            javaPath: @"C:\Java\jdk-21\bin\java.exe");
+
+        Assert.Equal(@"C:\Java\jdk-21\bin\java.exe", plan.Config.JavaPath);
+    }
 }

@@ -1,9 +1,16 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.App.Views;
 using MinecraftServerManager.Domain.Mods;
 
 namespace MinecraftServerManager.App.Services;
+
+/// <summary>支援暫時隱藏以讓位給巢狀對話框的 ContentDialog</summary>
+public interface INestableContentDialog
+{
+    public void HideForNestedDialog();
+}
 
 public sealed partial class WinUiService
 {
@@ -76,4 +83,129 @@ public sealed partial class WinUiService
             d.Dispose();
             return success;
         });
+
+    /// <summary>於 UI 執行緒建立並排隊顯示 ContentDialog，以 <paramref name="selector"/> 取得結果</summary>
+    private Task<TResult> ShowContentDialogAsync<TDialog, TResult>(Func<TDialog> factory, Func<TDialog, ContentDialogResult, TResult> selector)
+        where TDialog : ContentDialog =>
+        RunOnUiAsync(async () =>
+        {
+            TDialog dialog = factory();
+            ContentDialogResult result = await ShowCreatedDialogAsync(dialog);
+            return selector(dialog, result);
+        });
+
+    private Task<ContentDialogResult> ShowContentDialogAsync(Func<ContentDialog> factory) =>
+        ShowContentDialogAsync(factory, static (_, result) => result);
+
+    /// <summary>於 UI 執行緒顯示已建立的對話框；同一執行緒同時只能開一個 ContentDialog，一律共用主視窗協調器排隊</summary>
+    private Task<ContentDialogResult> ShowCreatedDialogAsync(ContentDialog dialog)
+    {
+        XamlRoot root = GetCurrentXamlRoot();
+        dialog.XamlRoot = root;
+        dialog.RequestedTheme = CurrentTheme;
+
+        var coordinator = _coordinators.GetOrCreateValue(MainWindow?.Content?.XamlRoot ?? root);
+        return coordinator.ShowDialogAsync(
+            () => dialog.ShowAsync().AsTask(),
+            () =>
+            {
+                if (dialog is INestableContentDialog nestable)
+                {
+                    nestable.HideForNestedDialog();
+                }
+                else
+                {
+                    dialog.Hide();
+                }
+            });
+    }
+
+    public Task<bool> ConfirmAsync(string message, string title, UiMessageLevel level = UiMessageLevel.Question)
+    {
+        AudioFeedback.Play(level);
+        return ShowContentDialogAsync(
+            () => new CustomConfirmDialog(message, title, level),
+            static (_, result) => result == ContentDialogResult.Primary);
+    }
+
+    public Task<bool> ConfirmChoiceAsync(string message, string title, string primaryText, string closeText, UiMessageLevel level = UiMessageLevel.Question)
+    {
+        AudioFeedback.Play(level);
+        return ShowContentDialogAsync(
+            () => new CustomConfirmDialog(message, title, level, primaryText, null, closeText),
+            static (_, result) => result == ContentDialogResult.Primary);
+    }
+
+    public Task<bool?> ConfirmYesNoCancelAsync(
+        string message,
+        string title,
+        string yesText = "是",
+        string noText = "否",
+        string cancelText = "取消",
+        UiMessageLevel level = UiMessageLevel.Question)
+    {
+        AudioFeedback.Play(level);
+        return ShowContentDialogAsync(
+            () => new CustomConfirmDialog(message, title, level, yesText, noText, cancelText),
+            static (_, result) => result switch
+            {
+                ContentDialogResult.Primary => true,
+                ContentDialogResult.Secondary => (bool?)false,
+                _ => null,
+            });
+    }
+
+    public void ShowNotification(string message, string? title = null, NotificationType type = NotificationType.Info)
+    {
+        if (NotificationPresentation.UsesDialog(type))
+        {
+            PostToUi(() => _ = ShowErrorDialogSafeAsync(message, title ?? NotificationPresentation.GetDefaultTitle(type)));
+            return;
+        }
+
+        PostToUi(() =>
+        {
+            if (MainWindow is MainWindow mw)
+            {
+                mw.ShowNotification(message, title, type);
+            }
+        });
+    }
+
+    private async Task ShowErrorDialogSafeAsync(string message, string title)
+    {
+        try
+        {
+            await ShowErrorAsync(message, title);
+        }
+        catch (OperationCanceledException)
+        {
+            Logger.Information("顯示通知對話框已取消");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "顯示通知對話方塊失敗");
+        }
+    }
+
+    public Task ShowErrorAsync(string message, string title)
+    {
+        AudioFeedback.PlayError();
+        return ShowContentDialogAsync(() => new NotificationDialog(this, title, message));
+    }
+
+    /// <summary>以目前作用中視窗為擁有者，於 UI 執行緒建立並開啟原生模態視窗後回傳宿主記錄之 DialogResult</summary>
+    private Task<bool?> ShowModalAsync<TWindow>(Func<TWindow> factory)
+        where TWindow : Window =>
+        ShowModalAsync(factory, ModalWindowHost.GetDialogResult);
+
+    /// <summary>於 UI 執行緒建立並排隊顯示 ContentDialog，回傳是否按下主按鈕</summary>
+    private Task<bool?> ShowContentBoolDialogAsync<TDialog>(Func<TDialog> factory)
+        where TDialog : ContentDialog =>
+        ShowContentDialogAsync(factory, static (_, result) => (bool?)(result == ContentDialogResult.Primary));
+
+    /// <summary>以目前作用中視窗為擁有者，於 UI 執行緒建立並開啟原生模態視窗後等待結果（統一主題、置中與視窗堆疊）</summary>
+    private Task<TResult> ShowModalAsync<TWindow, TResult>(Func<TWindow> factory, Func<TWindow, TResult> resultSelector)
+        where TWindow : Window =>
+        RunOnUiAsync(() => ModalWindowHost.ShowModalAsync(factory(), CurrentActiveWindow, CurrentTheme, resultSelector, PushModal, PopModal));
 }

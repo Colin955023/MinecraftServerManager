@@ -38,6 +38,9 @@ public sealed class ModDependencyPlannerTests
     [InlineData("fabric", LoaderKind.Quilt, "1.20.1", "", true, null)]
     [InlineData("forge", LoaderKind.NeoForge, "1.20.1", "", true, null)]
     [InlineData("forge", LoaderKind.Paper, "1.20.1", "", false, "不支援")]
+    [InlineData("paper", LoaderKind.Paper, "1.21.4", "", true, null)]
+    [InlineData("spigot", LoaderKind.Paper, "1.21.4", "", true, null)]
+    [InlineData("bukkit", LoaderKind.Paper, "1.21.4", "", true, null)]
     public void EvaluateCompatibility_LoaderAndEnvironmentMatrix_MatchesExpectation(
         string modLoader,
         LoaderKind serverLoader,
@@ -365,5 +368,26 @@ public sealed class ModDependencyPlannerTests
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(result);
+    }
+
+    [Fact]
+    public async Task ResolveDependenciesRecursivelyAsync_PaperWithSpigotDependency_ResolvesSuccessfully()
+    {
+        var stubClient = new StubModrinthClient();
+        stubClient.LoaderVersions["vault|paper"] =
+        [
+            new OnlineModVersion("ver-vault", "1.7.3", "Vault", gameVersions: ["1.21.4"], loaders: ["spigot", "bukkit"], files: [JarFile("Vault.jar")])
+        ];
+
+        var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
+            [new OnlineModDependency("vault", ModDependencyType.Required)],
+            "1.21.4",
+            LoaderKind.Paper,
+            [],
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var plan = Assert.Single(result);
+        Assert.Equal("ver-vault", plan.TargetVersion.VersionId);
+        Assert.Equal(ModInstallAction.Install, plan.Action);
     }
 }

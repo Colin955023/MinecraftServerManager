@@ -1,6 +1,8 @@
 using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using MinecraftServerManager.Core.Mods;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Utilities;
 
@@ -296,6 +298,343 @@ public sealed partial class LocalModScanner
         }
 
         return lines;
+    }
+
+    private static void ParsePaperPluginYaml(string content, LocalModMetadataBuilder meta)
+    {
+        meta.LoaderType = LoaderPaper;
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return;
+        }
+
+        string? name = null;
+        string? version = null;
+        string? description = null;
+        string? apiVersion = null;
+        var authors = new List<string>();
+        bool inAuthorsList = false;
+        bool inBlockDescription = false;
+        var blockDescLines = new List<string>();
+
+        ReadOnlySpan<char> span = content.AsSpan().TrimStart('\uFEFF');
+        foreach (ReadOnlySpan<char> rawLine in span.EnumerateLines())
+        {
+            int indent = 0;
+            while (indent < rawLine.Length && rawLine[indent] is ' ' or '\t')
+            {
+                indent++;
+            }
+
+            ReadOnlySpan<char> trimmed = rawLine[indent..].TrimEnd();
+            if (trimmed.IsEmpty || trimmed[0] == '#')
+            {
+                continue;
+            }
+
+            if (inBlockDescription)
+            {
+                if (indent > 0)
+                {
+                    blockDescLines.Add(trimmed.ToString());
+                    continue;
+                }
+
+                if (blockDescLines.Count > 0)
+                {
+                    description ??= string.Join(" ", blockDescLines);
+                }
+
+                inBlockDescription = false;
+            }
+
+            if (inAuthorsList)
+            {
+                if (trimmed[0] == '-' && (trimmed.Length == 1 || char.IsWhiteSpace(trimmed[1])))
+                {
+                    ReadOnlySpan<char> itemSpan = trimmed.Length > 1 ? trimmed[1..].Trim() : ReadOnlySpan<char>.Empty;
+                    string itemVal = ParseYamlScalar(itemSpan);
+                    if (!string.IsNullOrWhiteSpace(itemVal))
+                    {
+                        authors.Add(itemVal);
+                    }
+
+                    continue;
+                }
+
+                if (indent > 0)
+                {
+                    inAuthorsList = false;
+                    continue;
+                }
+
+                inAuthorsList = false;
+            }
+
+            if (indent > 0)
+            {
+                continue;
+            }
+
+            int colon = trimmed.IndexOf(':');
+            if (colon <= 0 || (colon + 1 < trimmed.Length && !char.IsWhiteSpace(trimmed[colon + 1])))
+            {
+                continue;
+            }
+
+            ReadOnlySpan<char> key = trimmed[..colon].Trim();
+            ReadOnlySpan<char> rawVal = colon + 1 < trimmed.Length ? trimmed[(colon + 1)..].Trim() : ReadOnlySpan<char>.Empty;
+            ReadOnlySpan<char> cleanVal = StripYamlInlineComment(rawVal).Trim();
+
+            if (key.Equals("name", StringComparison.OrdinalIgnoreCase))
+            {
+                name ??= ParseYamlScalar(cleanVal);
+            }
+            else if (key.Equals("version", StringComparison.OrdinalIgnoreCase))
+            {
+                version ??= ParseYamlScalar(cleanVal);
+            }
+            else if (key.Equals("description", StringComparison.OrdinalIgnoreCase))
+            {
+                if (cleanVal is "|" or "|-" or "|+" or ">" or ">-" or ">+")
+                {
+                    inBlockDescription = true;
+                    blockDescLines.Clear();
+                }
+                else
+                {
+                    description ??= ParseYamlScalar(cleanVal);
+                }
+            }
+            else if (key.Equals("api-version", StringComparison.OrdinalIgnoreCase))
+            {
+                apiVersion ??= ParseYamlScalar(cleanVal);
+            }
+            else if (key.Equals("author", StringComparison.OrdinalIgnoreCase))
+            {
+                string singleAuthor = ParseYamlScalar(cleanVal);
+                if (!string.IsNullOrWhiteSpace(singleAuthor))
+                {
+                    authors.Add(singleAuthor);
+                }
+            }
+            else if (key.Equals("authors", StringComparison.OrdinalIgnoreCase))
+            {
+                if (cleanVal.IsEmpty)
+                {
+                    inAuthorsList = true;
+                }
+                else if (cleanVal.Length >= 2 && cleanVal[0] == '[' && cleanVal[^1] == ']')
+                {
+                    ParseYamlInlineList(cleanVal[1..^1], authors);
+                }
+                else
+                {
+                    string single = ParseYamlScalar(cleanVal);
+                    if (!string.IsNullOrWhiteSpace(single))
+                    {
+                        authors.Add(single);
+                    }
+                }
+            }
+        }
+
+        if (inBlockDescription && blockDescLines.Count > 0)
+        {
+            description ??= string.Join(" ", blockDescLines);
+        }
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            meta.SetId(name);
+            meta.SetName(name);
+        }
+
+        meta.SetVersion(version);
+        meta.SetDescription(description);
+
+        if (authors.Count > 0)
+        {
+            meta.SetAuthor(string.Join(", ", authors.Distinct(StringComparer.OrdinalIgnoreCase)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(apiVersion)
+            && MinecraftVersionSemantics.ExtractMinecraftVersionFromText(apiVersion) is { } mcVer)
+        {
+            meta.SetMinecraftVersionIfValid(mcVer);
+        }
+    }
+
+    private static ReadOnlySpan<char> StripYamlInlineComment(ReadOnlySpan<char> value)
+    {
+        bool inSingle = false;
+        bool inDouble = false;
+
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (inSingle)
+            {
+                if (c == '\'')
+                {
+                    if (i + 1 < value.Length && value[i + 1] == '\'')
+                    {
+                        i++;
+                    }
+                    else
+                    {
+                        inSingle = false;
+                    }
+                }
+            }
+            else if (inDouble)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inDouble = false;
+                }
+            }
+            else
+            {
+                if (i == 0 && c == '\'')
+                {
+                    inSingle = true;
+                }
+                else if (i == 0 && c == '"')
+                {
+                    inDouble = true;
+                }
+                else if (c == '#' && (i == 0 || char.IsWhiteSpace(value[i - 1])))
+                {
+                    return value[..i].TrimEnd();
+                }
+            }
+        }
+
+        return value.TrimEnd();
+    }
+
+    private static string ParseYamlScalar(ReadOnlySpan<char> value)
+    {
+        value = StripYamlInlineComment(value).Trim();
+        if (value.IsEmpty)
+        {
+            return string.Empty;
+        }
+
+        if (value.Length >= 2 && value[0] == '\'' && value[^1] == '\'')
+        {
+            ReadOnlySpan<char> inner = value[1..^1];
+            return inner.Contains('\'') ? inner.ToString().Replace("''", "'", StringComparison.Ordinal) : inner.ToString();
+        }
+
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+        {
+            ReadOnlySpan<char> inner = value[1..^1];
+            if (!inner.Contains('\\'))
+            {
+                return inner.ToString();
+            }
+
+            var sb = new StringBuilder(inner.Length);
+            for (int i = 0; i < inner.Length; i++)
+            {
+                if (inner[i] == '\\' && i + 1 < inner.Length)
+                {
+                    char next = inner[i + 1];
+                    sb.Append(next switch
+                    {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        '\\' => '\\',
+                        '"' => '"',
+                        _ => next
+                    });
+                    i++;
+                }
+                else
+                {
+                    sb.Append(inner[i]);
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        return value.ToString();
+    }
+
+    private static void ParseYamlInlineList(ReadOnlySpan<char> inner, List<string> target)
+    {
+        bool inSingle = false;
+        bool inDouble = false;
+        int start = 0;
+
+        for (int i = 0; i <= inner.Length; i++)
+        {
+            if (i == inner.Length)
+            {
+                AddInlineItem(inner[start..], target);
+                break;
+            }
+
+            char c = inner[i];
+            if (inSingle)
+            {
+                if (c == '\'')
+                {
+                    if (i + 1 < inner.Length && inner[i + 1] == '\'')
+                    {
+                        i++;
+                    }
+                    else
+                    {
+                        inSingle = false;
+                    }
+                }
+            }
+            else if (inDouble)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inDouble = false;
+                }
+            }
+            else
+            {
+                if (c == '\'' && inner[start..i].Trim().IsEmpty)
+                {
+                    inSingle = true;
+                }
+                else if (c == '"' && inner[start..i].Trim().IsEmpty)
+                {
+                    inDouble = true;
+                }
+                else if (c == ',')
+                {
+                    AddInlineItem(inner[start..i], target);
+                    start = i + 1;
+                }
+            }
+        }
+
+        static void AddInlineItem(ReadOnlySpan<char> segment, List<string> list)
+        {
+            string item = ParseYamlScalar(segment);
+            if (!string.IsNullOrWhiteSpace(item))
+            {
+                list.Add(item);
+            }
+        }
     }
 
     private static string? DetectLoaderDisplayNameFromText(string text)

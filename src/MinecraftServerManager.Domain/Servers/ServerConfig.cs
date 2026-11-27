@@ -14,6 +14,8 @@ public sealed record ServerConfig
     public string Path { get; }
     public IReadOnlyList<string> JvmArgs { get; }
     public string BackupPath { get; }
+    /// <summary>自訂 Java 執行檔路徑（空字串代表依官方需求自動偵測）</summary>
+    public string JavaPath { get; }
 
     public ServerConfig(
         ServerName name,
@@ -24,7 +26,8 @@ public sealed record ServerConfig
         int? memoryMinMb = null,
         string path = "",
         IEnumerable<string>? jvmArgs = null,
-        string backupPath = "")
+        string backupPath = "",
+        string javaPath = "")
     {
         if (!name.IsValid)
         {
@@ -62,6 +65,7 @@ public sealed record ServerConfig
         Path = path ?? string.Empty;
         JvmArgs = jvmArgs is null ? [] : [.. jvmArgs.Where(static arg => arg is not null)];
         BackupPath = backupPath ?? string.Empty;
+        JavaPath = javaPath?.Trim() ?? string.Empty;
     }
 
     /// <summary>比較所有欄位，JvmArgs 依內容比對</summary>
@@ -76,6 +80,7 @@ public sealed record ServerConfig
                 && MemoryMinMb == other.MemoryMinMb
                 && string.Equals(Path, other.Path, StringComparison.Ordinal)
                 && string.Equals(BackupPath, other.BackupPath, StringComparison.Ordinal)
+                && string.Equals(JavaPath, other.JavaPath, StringComparison.Ordinal)
                 && JvmArgs.SequenceEqual(other.JvmArgs, StringComparer.Ordinal)));
 
     public override int GetHashCode()
@@ -89,6 +94,7 @@ public sealed record ServerConfig
         hash.Add(MemoryMinMb);
         hash.Add(Path, StringComparer.Ordinal);
         hash.Add(BackupPath, StringComparer.Ordinal);
+        hash.Add(JavaPath, StringComparer.Ordinal);
         foreach (string arg in JvmArgs)
         {
             hash.Add(arg, StringComparer.Ordinal);
@@ -99,17 +105,21 @@ public sealed record ServerConfig
 
     /// <summary>複製並替換伺服器路徑（經建構子重新驗證）</summary>
     public ServerConfig WithPath(string path) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, path, JvmArgs, BackupPath);
+        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, path, JvmArgs, BackupPath, JavaPath);
 
     /// <summary>複製並替換記憶體設定（經建構子重新驗證）</summary>
     public ServerConfig WithMemory(int memoryMaxMb, int? memoryMinMb) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, memoryMaxMb, memoryMinMb, Path, JvmArgs, BackupPath);
+        new(Name, MinecraftVersion, LoaderType, LoaderVersion, memoryMaxMb, memoryMinMb, Path, JvmArgs, BackupPath, JavaPath);
 
     /// <summary>複製並替換備份路徑</summary>
     public ServerConfig WithBackupPath(string backupPath) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, backupPath);
+        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, backupPath, JavaPath);
 
     /// <summary>複製並替換 Minecraft 版本與載入器資訊</summary>
     public ServerConfig WithLoader(MinecraftVersion minecraftVersion, LoaderKind loaderType, string loaderVersion) =>
-        new(Name, minecraftVersion, loaderType, loaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath);
+        new(Name, minecraftVersion, loaderType, loaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath, JavaPath);
+
+    /// <summary>複製並替換自訂 Java 執行檔路徑（空字串代表自動偵測）</summary>
+    public ServerConfig WithJavaPath(string javaPath) =>
+        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath, javaPath);
 }

@@ -220,6 +220,65 @@ public sealed class SafeZipArchiveTests
         Assert.Throws<SafeArchiveException>(() => SafeZipArchive.OpenRead(archivePath));
     }
 
+    [Theory]
+    [InlineData("mods/fabric-api.jar")]
+    [InlineData("bundle.zip")]
+    [InlineData("logs/latest.log.gz")]
+    [InlineData("pack.tgz")]
+    [InlineData("server-icon.png")]
+    [InlineData("banner.jpg")]
+    [InlineData("banner.jpeg")]
+    [InlineData("icon.webp")]
+    [InlineData("sound.ogg")]
+    [InlineData("music.mp3")]
+    [InlineData("archive.xz")]
+    [InlineData("archive.7z")]
+    [InlineData("archive.zst")]
+    [InlineData("archive.bz2")]
+    [InlineData("archive.rar")]
+    [InlineData("mods/SODIUM.JAR")]
+    public void WriteArchive_AlreadyCompressedExtensions_UsesNoCompression(string memberName)
+    {
+        using var rootTemp = new TempDirectory("msm-zip-store-");
+        string archivePath = rootTemp.Combine("store.zip");
+        string sourcePath = rootTemp.Combine("payload.bin");
+        byte[] payload = new byte[4096];
+        Array.Fill(payload, (byte)'A');
+        File.WriteAllBytes(sourcePath, payload);
+
+        SafeZipArchive.WriteArchive(archivePath, writer => writer.WriteFile(memberName, sourcePath));
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        ZipArchiveEntry entry = Assert.Single(archive.Entries);
+        Assert.Equal(payload.Length, entry.Length);
+        Assert.Equal(payload.Length, entry.CompressedLength);
+    }
+
+    [Theory]
+    [InlineData("region/r.0.0.mca")]
+    [InlineData("region/r.0.0.mcr")]
+    [InlineData("server.properties")]
+    [InlineData("ops.json")]
+    [InlineData("logs/latest.log")]
+    [InlineData("notes.txt")]
+    [InlineData("README")]
+    public void WriteArchive_CompressibleExtensions_UsesCompression(string memberName)
+    {
+        using var rootTemp = new TempDirectory("msm-zip-compress-");
+        string archivePath = rootTemp.Combine("compress.zip");
+        string sourcePath = rootTemp.Combine("payload.txt");
+        byte[] payload = new byte[4096];
+        Array.Fill(payload, (byte)'A');
+        File.WriteAllBytes(sourcePath, payload);
+
+        SafeZipArchive.WriteArchive(archivePath, writer => writer.WriteFile(memberName, sourcePath));
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        ZipArchiveEntry entry = Assert.Single(archive.Entries);
+        Assert.Equal(payload.Length, entry.Length);
+        Assert.True(entry.CompressedLength < entry.Length);
+    }
+
     private static string ReadEntry(ZipArchive archive, string name)
     {
         using var reader = new StreamReader(archive.GetEntry(name)!.Open());

@@ -106,9 +106,9 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
             return includeSnapshots ? withJavaMajor : stable;
         }
 
-        // 遠端失敗時嘗試過期快取；降級結果不寫入記憶體快取
+        // 遠端失敗時嘗試過期快取；降級結果不寫入記憶體快取，也不回寫快取檔以保留其過期時間
         Logger.Warning("抓取 Mojang 版本清單失敗，改用過期快取");
-        var validStale = LoadValidatedCache(cacheFile, IsStableOfficialRelease);
+        List<LoaderVersion> validStale = [.. MojangVersionCatalog.LoadCachedVersions(cacheFile).Where(IsStableOfficialRelease)];
         return validStale.Count == 0 ? [] : FilterMinecraftVersions(validStale, includeSnapshots);
     }
 

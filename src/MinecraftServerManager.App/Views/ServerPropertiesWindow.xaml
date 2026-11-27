@@ -38,6 +38,7 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
@@ -78,8 +79,16 @@
         Style="{StaticResource DangerButtonStyle}" />
     </Grid>
 
+    <!-- 高風險安全設定警示 -->
+    <InfoBar Grid.Row="2"
+      controls:InfoBarThemeRefresh.IsEnabled="True"
+      IsClosable="False"
+      Severity="Warning"
+      IsOpen="{x:Bind controls:UiBindHelpers.HasText(ViewModel.SecurityWarningMessage), Mode=OneWay}"
+      Message="{x:Bind ViewModel.SecurityWarningMessage, Mode=OneWay}" />
+
     <!-- 屬性清單區域 -->
-    <Border Grid.Row="2"
+    <Border Grid.Row="3"
       Style="{StaticResource CardBorderStyle}"
       Padding="8">
       <Grid>
@@ -141,7 +150,7 @@
     </Border>
 
     <!-- 狀態訊息 -->
-    <InfoBar Grid.Row="3"
+    <InfoBar Grid.Row="4"
       controls:InfoBarThemeRefresh.IsEnabled="True"
       IsClosable="False"
       Severity="{x:Bind controls:UiBindHelpers.ErrorSeverity(ViewModel.IsStatusError), Mode=OneWay}"
@@ -149,7 +158,7 @@
       Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
 
     <!-- 底部動作按鈕 -->
-    <StackPanel Grid.Row="4"
+    <StackPanel Grid.Row="5"
       HorizontalAlignment="Right"
       Orientation="Horizontal"
       Spacing="10">

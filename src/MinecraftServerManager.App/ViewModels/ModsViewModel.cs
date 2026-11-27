@@ -50,6 +50,7 @@ public sealed partial class ModsViewModel : PageViewModel, IDisposable
         _serverManager = serverManager;
         _ui = uiService;
         Local.PropertyChanged += OnLocalPropertyChanged;
+        Context.ServerChanged += OnContextServerChanged;
     }
 
     [ObservableProperty]
@@ -81,6 +82,50 @@ public sealed partial class ModsViewModel : PageViewModel, IDisposable
 
     /// <summary>更新檢查</summary>
     public ModUpdateViewModel Updates { get; }
+
+    public bool IsPluginServer => Context.IsPluginServer;
+
+    public string ContentTerm => Context.ContentTerm;
+
+    public string PageHeading => IsPluginServer ? "外掛管理" : "模組管理";
+
+    public string PageSubheading => $"本地{ContentTerm}清單與線上探索";
+
+    public string LocalTabHeader => $"本地{ContentTerm}";
+
+    public string ImportButtonText => $"匯入{ContentTerm}";
+
+    public string OpenFolderButtonText => $"開啟{ContentTerm}資料夾";
+
+    public string DeleteSelectedButtonText => $"刪除已選取{ContentTerm}";
+
+    public string LocalSearchPlaceholder => $"搜尋本地{ContentTerm}...";
+
+    public string LocalSearchAutomationName => $"搜尋本地{ContentTerm}";
+
+    public string LocalFilterAutomationName => $"篩選本地{ContentTerm}";
+
+    public string ExportButtonText => $"匯出{ContentTerm}清單";
+
+    public string LocalEmptyText => $"沒有符合的{ContentTerm}";
+
+    public string NameColumnHeader => $"{ContentTerm}名稱";
+
+    public string LocalListAutomationName => $"本地{ContentTerm}";
+
+    public string CopyMenuItemText => $"複製{ContentTerm}資訊";
+
+    public string DeleteMenuItemText => $"刪除{ContentTerm}";
+
+    public string OnlineSearchPlaceholder => $"輸入{ContentTerm}名稱搜尋...";
+
+    public string OnlineSearchAutomationName => $"搜尋線上{ContentTerm}";
+
+    public string SearchButtonText => $"搜尋{ContentTerm}";
+
+    public string OnlineListAutomationName => $"線上{ContentTerm}";
+
+    private void OnContextServerChanged() => OnPropertyChanged(string.Empty);
 
     private void OnLocalPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -153,7 +198,7 @@ public sealed partial class ModsViewModel : PageViewModel, IDisposable
             string previous = SelectedServer;
             var allServers = await _serverManager.GetAllServersAsync();
             var serverNames = allServers
-                .Where(static s => s.LoaderType is LoaderKind.Fabric or LoaderKind.Forge or LoaderKind.NeoForge or LoaderKind.Quilt)
+                .Where(static s => s.LoaderType is LoaderKind.Fabric or LoaderKind.Forge or LoaderKind.NeoForge or LoaderKind.Quilt or LoaderKind.Paper)
                 .Select(static s => s.Name.Value)
                 .ToList();
             if (serverNames.Count > 0)
@@ -217,6 +262,7 @@ public sealed partial class ModsViewModel : PageViewModel, IDisposable
         }
 
         _disposed = true;
+        Context.ServerChanged -= OnContextServerChanged;
         Local.PropertyChanged -= OnLocalPropertyChanged;
         Local.Dispose();
         Online.Dispose();

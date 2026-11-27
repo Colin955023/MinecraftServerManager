@@ -151,7 +151,8 @@ public sealed class ServerManager : IServerManager
             // ── Phase 3: Artifact (15% ~ 85%) ──
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Artifact, 15, "正在下載伺服器核心..."));
 
-            ResolvedJavaRuntime? resolvedJava = await ResolveJavaExecutableAsync(plan.UserJavaPath, plan.Config.MinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
+            string? requestedJava = !string.IsNullOrWhiteSpace(plan.UserJavaPath) ? plan.UserJavaPath : plan.Config.JavaPath;
+            ResolvedJavaRuntime? resolvedJava = await ResolveJavaExecutableAsync(requestedJava, plan.Config.MinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
             if (resolvedJava is null)
             {
                 return ServerCreationResult.Failed($"本機找不到與 Minecraft {plan.Config.MinecraftVersion.Value} 官方指定 major 完全一致的 Java，已阻擋建立；請先安裝所需的 Java 版本");
@@ -349,6 +350,132 @@ public sealed class ServerManager : IServerManager
         string jvmText = config.JvmArgs is { Count: > 0 } ? string.Join(" ", config.JvmArgs) : "無";
         Logger.Information("伺服器「{Name}」設定更新成功 (記憶體: {Min}M-{Max}M, JVM參數: {Jvm})", config.Name.Value, config.MemoryMinMb, config.MemoryMaxMb, jvmText);
         return ServerOperationResult.Ok("更新伺服器設定成功");
+    }
+
+    public Task<ServerOperationResult> UpdateServerJavaPathAsync(
+        string serverName,
+        string? javaPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
+        return RunWithServerGateAsync(serverName, ct => UpdateServerJavaPathCoreAsync(serverName, javaPath, ct), cancellationToken);
+    }
+
+    private async Task<ServerOperationResult> UpdateServerJavaPathCoreAsync(
+        string serverName,
+        string? javaPath,
+        CancellationToken cancellationToken)
+    {
+        var existing = await GetServerAsync(serverName, cancellationToken).ConfigureAwait(false);
+        if (existing is null)
+        {
+            return ServerOperationResult.Fail($"找不到要更新的伺服器：{serverName}");
+        }
+
+        string normalizedJavaPath = string.IsNullOrWhiteSpace(javaPath) ? string.Empty : javaPath.Trim();
+        if (!string.IsNullOrEmpty(normalizedJavaPath))
+        {
+            if (!Path.IsPathFullyQualified(normalizedJavaPath))
+            {
+                return ServerOperationResult.Fail("Java 執行檔路徑必須為完整路徑");
+            }
+
+            try
+            {
+                normalizedJavaPath = Path.GetFullPath(normalizedJavaPath);
+                SafeScriptValidator.ValidateJavaPath(normalizedJavaPath);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or InvalidOperationException)
+            {
+                Logger.Warning(ex, "伺服器「{Name}」變更 Java 路徑未通過檢驗: {Path}", existing.Name.Value, normalizedJavaPath);
+                return ServerOperationResult.Fail(ex.Message);
+            }
+        }
+
+        var updatedConfig = existing.WithJavaPath(normalizedJavaPath);
+        _registry.Set(existing.Name.Value, updatedConfig);
+
+        await RefreshManagedStartScriptForJavaPathAsync(updatedConfig, normalizedJavaPath, cancellationToken).ConfigureAwait(false);
+
+        if (string.IsNullOrEmpty(normalizedJavaPath))
+        {
+            Logger.Information("伺服器「{Name}」已還原為自動偵測 Java 環境", existing.Name.Value);
+            return ServerOperationResult.Ok("已還原為自動偵測 Java 環境");
+        }
+
+        Logger.Information("伺服器「{Name}」Java 路徑更新成功: {JavaPath}", existing.Name.Value, normalizedJavaPath);
+        return ServerOperationResult.Ok("更新伺服器 Java 路徑成功");
+    }
+
+    private async Task RefreshManagedStartScriptForJavaPathAsync(
+        ServerConfig config,
+        string normalizedJavaPath,
+        CancellationToken cancellationToken)
+    {
+        if (!SafeFileSystem.DirectoryExists(config.Path))
+        {
+            return;
+        }
+
+        string stableDir = SafeFileSystem.ResolveStableDirectory(config.Path);
+        string scriptPath = Path.Combine(stableDir, ServerDefaults.StartServerBatFileName);
+        if (!SafeFileSystem.FileExists(scriptPath))
+        {
+            return;
+        }
+
+        string scriptContent = await SafeFileSystem.ReadAllTextAsync(scriptPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!StartScriptWriter.IsManagedStartScript(scriptContent))
+        {
+            return;
+        }
+
+        string? effectiveJavaPath = null;
+        int? effectiveJavaMajor = null;
+        if (!string.IsNullOrEmpty(normalizedJavaPath))
+        {
+            effectiveJavaPath = normalizedJavaPath;
+            try
+            {
+                var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+                effectiveJavaMajor = detected
+                    .FirstOrDefault(j => string.Equals(j.ExecutablePath, normalizedJavaPath, StringComparison.OrdinalIgnoreCase))
+                    ?.MajorVersion;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.Warning(ex, "查詢自訂 Java 版本資訊失敗，仍以指定路徑刷新啟動腳本: {Path}", normalizedJavaPath);
+            }
+        }
+        else
+        {
+            var resolved = await ResolveJavaExecutableAsync(null, config.MinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
+            if (resolved is not null && Path.IsPathFullyQualified(resolved.ExecutablePath))
+            {
+                effectiveJavaPath = resolved.ExecutablePath;
+                effectiveJavaMajor = resolved.MajorVersion;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(effectiveJavaPath) || !Path.IsPathFullyQualified(effectiveJavaPath))
+        {
+            return;
+        }
+
+        string launchTarget = ServerLaunchTargetResolver.ResolveLaunchTarget(stableDir, config.LoaderType);
+        int minMemoryMb = MemoryHelpers.ResolveEffectiveMinMemoryMb(
+            config.MemoryMinMb is > 0 and var min && min <= config.MemoryMaxMb ? min : null,
+            config.MemoryMaxMb);
+        StartScriptWriter.Write(
+            stableDir,
+            launchTarget,
+            config.MemoryMaxMb,
+            minMemoryMb,
+            effectiveJavaPath,
+            config.JvmArgs,
+            config.LoaderType,
+            effectiveJavaMajor);
+        Logger.Information("已同步刷新受管啟動腳本 Java 路徑: {Path}", scriptPath);
     }
 
     public Task<ServerImportResult> ImportServerAsync(

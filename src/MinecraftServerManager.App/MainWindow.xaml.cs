@@ -18,6 +18,7 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
     private const int DefaultWidthDip = 1350;
     private const int DefaultHeightDip = 820;
     private const int MaxNotifications = 4;
+    private const string ManageJavaActionTag = "manage_java";
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(MainWindow));
 
@@ -69,6 +70,7 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(compositionRoot);
         _compositionRoot = compositionRoot;
         _viewModel = compositionRoot.MainViewModel;
+        Bindings.Update();
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.ResetWindowSizeRequested += OnResetWindowSizeRequested;
@@ -258,6 +260,9 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
                 break;
             case PageKeys.OpenFolder:
                 _viewModel?.OpenServersFolderCommand.TryExecute();
+                break;
+            case ManageJavaActionTag:
+                _viewModel?.OpenManageJavaCommand.TryExecute();
                 break;
             case { } pageKey:
                 _viewModel?.Navigate(pageKey);

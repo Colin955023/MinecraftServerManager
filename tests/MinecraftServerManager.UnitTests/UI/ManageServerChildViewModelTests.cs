@@ -68,10 +68,10 @@ public sealed class ManageServerChildViewModelTests : IDisposable
 
     public void Dispose() => _rootTemp.Dispose();
 
-    private (ManageServerViewModel Vm, ServerManager Manager) CreateViewModel()
+    private (ManageServerViewModel Vm, ServerManager Manager) CreateViewModel(TimeProvider? timeProvider = null)
     {
         var settings = TestDependencies.CreateSettings(_root);
-        var deps = TestDependencies.Create(_root, _ui, settings: settings, runtimeHost: _host);
+        var deps = TestDependencies.Create(_root, _ui, settings: settings, runtimeHost: _host, timeProvider: timeProvider);
         _coordinator = deps.StopCoordinator;
         return (TestDependencies.CreateManagePage(deps), (ServerManager)deps.ServerManager);
     }
@@ -81,12 +81,13 @@ public sealed class ManageServerChildViewModelTests : IDisposable
     [InlineData(ServerBackupSummaryStatus.DirectoryMissing, "備份資料夾不存在")]
     [InlineData(ServerBackupSummaryStatus.NoBackups, "尚無備份")]
     [InlineData(ServerBackupSummaryStatus.ReadFailed, "讀取備份失敗")]
-    public void FormatBackupStatus_SummaryState_MapsText(ServerBackupSummaryStatus status, string expected) => Assert.Equal(expected, ServerStatusFormatter.FormatBackupStatus(new ServerBackupSummary(status)));
+    public void FormatBackupStatus_SummaryState_MapsText(ServerBackupSummaryStatus status, string expected) => Assert.Equal(expected, ServerStatusFormatter.FormatBackupStatus(new ServerBackupSummary(status), DateTimeOffset.Now));
 
     [Fact]
     public void FormatBackupStatus_HasBackups_IncludesCountAndRelativeTime()
     {
-        string text = ServerStatusFormatter.FormatBackupStatus(new ServerBackupSummary(ServerBackupSummaryStatus.HasBackups, 3, DateTime.Now));
+        var now = DateTimeOffset.Now;
+        string text = ServerStatusFormatter.FormatBackupStatus(new ServerBackupSummary(ServerBackupSummaryStatus.HasBackups, 3, now), now);
 
         Assert.Equal("3 個備份（剛剛）", text);
     }
@@ -97,7 +98,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
     [InlineData(180, "3 小時前")]
     [InlineData(60 * 50, "2 天前")]
     [InlineData(-10, "剛剛")]
-    public void FormatRelativeTime_Elapsed_UsesLargestUnit(int minutesAgo, string expected) => Assert.Equal(expected, ServerStatusFormatter.FormatRelativeTime(DateTime.Now.AddMinutes(-minutesAgo)));
+    public void FormatRelativeTime_Elapsed_UsesLargestUnit(int minutesAgo, string expected) => Assert.Equal(expected, ServerStatusFormatter.FormatRelativeTime(DateTimeOffset.Now.AddMinutes(-minutesAgo), DateTimeOffset.Now));
 
     [Fact]
     public void SelectedServer_Changed_RefreshesChildCommands()
@@ -216,10 +217,10 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             _ui.TickRunningTimers();
             var monitorA = _ui.Windows[0].ViewModel!;
             var monitorB = _ui.Windows[1].ViewModel!;
-            Assert.Contains(monitorA.Logs, static l => l.Contains("only-for-a", StringComparison.Ordinal));
-            Assert.DoesNotContain(monitorA.Logs, static l => l.Contains("only-for-b", StringComparison.Ordinal));
-            Assert.Contains(monitorB.Logs, static l => l.Contains("only-for-b", StringComparison.Ordinal));
-            Assert.DoesNotContain(monitorB.Logs, static l => l.Contains("only-for-a", StringComparison.Ordinal));
+            Assert.Contains(monitorA.Logs, static l => l.ToString().Contains("only-for-a", StringComparison.Ordinal));
+            Assert.DoesNotContain(monitorA.Logs, static l => l.ToString().Contains("only-for-b", StringComparison.Ordinal));
+            Assert.Contains(monitorB.Logs, static l => l.ToString().Contains("only-for-b", StringComparison.Ordinal));
+            Assert.DoesNotContain(monitorB.Logs, static l => l.ToString().Contains("only-for-a", StringComparison.Ordinal));
         }
     }
 
@@ -381,6 +382,42 @@ public sealed class ManageServerChildViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task BackupStatus_PageVisible_RefreshesRelativeTimeOnTimer()
+    {
+        var clock = new MutableTimeProvider(DateTimeOffset.UtcNow);
+        var (vm, manager) = CreateViewModel(clock);
+        using (vm)
+        {
+            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+                name: ServerName.Parse("Timed"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Completed);
+            using var externalDirTemp = new TempDirectory("msm-manage-child-time-");
+            var config = created.Config!;
+            await manager.UpdateServerAsync(
+                new ServerConfig(config.Name, config.MinecraftVersion, config.LoaderType, config.LoaderVersion, config.MemoryMaxMb, config.MemoryMinMb, config.Path, config.JvmArgs, Path.Combine(externalDirTemp.FullName, "root")),
+                TestContext.Current.CancellationToken);
+            await vm.List.RefreshAndSelectServerAsync("Timed");
+            await vm.Backup.BackupServerCommand.ExecuteAsync(null);
+            var row = vm.List.SelectedServer!;
+            Assert.Equal("1 個備份（剛剛）", row.BackupStatus);
+
+            vm.List.SetPageVisible(true);
+            clock.Advance(TimeSpan.FromMinutes(5.5));
+            _ui.TickRunningTimers();
+            Assert.Equal("1 個備份（5 分鐘前）", row.BackupStatus);
+
+            // 頁面隱藏後計時器停止，不再刷新
+            vm.List.SetPageVisible(false);
+            clock.Advance(TimeSpan.FromMinutes(5));
+            _ui.TickRunningTimers();
+            Assert.Equal("1 個備份（5 分鐘前）", row.BackupStatus);
+        }
+    }
+
+    [Fact]
     public async Task BackupServer_WhenRunning_NotifiesAndDoesNotCreateBackup()
     {
         var (vm, manager) = CreateViewModel();
@@ -404,6 +441,35 @@ public sealed class ManageServerChildViewModelTests : IDisposable
 
             Assert.Empty(Directory.EnumerateFiles(externalDirTemp.FullName, "*.zip"));
             Assert.Contains(Notifications, static n => n.Type == NotificationType.Warning && n.Message.Contains("正在執行中", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task RecheckServer_SaveFails_DoesNotReportCompletion()
+    {
+        var (vm, manager) = CreateViewModel();
+        using (vm)
+        {
+            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+                name: ServerName.Parse("Recheck"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Completed);
+            File.WriteAllText(Path.Combine(created.Config!.Path, ServerDefaults.ServerPropertiesFileName), "motd=x");
+            await vm.List.RefreshAndSelectServerAsync("Recheck");
+
+            // 外部寫入不安全的 JVM 參數，使儲存設定時被拒絕
+            string registryFile = Directory.EnumerateFiles(_root, ServerDefaults.RegistryFileName, SearchOption.AllDirectories).Single();
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(registryFile))!;
+            json["Recheck"]!["jvmArgs"] = new System.Text.Json.Nodes.JsonArray("-Dx=%PATH%");
+            File.WriteAllText(registryFile, json.ToJsonString());
+            File.SetLastWriteTimeUtc(registryFile, DateTime.UtcNow.AddMinutes(1));
+
+            await vm.RecheckServerCommand.ExecuteAsync(null);
+
+            Assert.DoesNotContain(_ui.Notifications, static n => n.Type == NotificationType.Success && n.Message.StartsWith("已重新偵測伺服器", StringComparison.Ordinal));
+            Assert.Contains(_ui.Notifications, static n => n.Type == NotificationType.Error && n.Message.StartsWith("重新偵測完成，但更新設定失敗", StringComparison.Ordinal));
         }
     }
 
@@ -484,5 +550,82 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             Assert.Equal("Restorable", vm.List.SelectedServer?.Name);
             Assert.DoesNotContain(Notifications, static n => n.Type == NotificationType.Error);
         }
+    }
+
+    [Fact]
+    public async Task StartServerByName_CustomJavaPathValid_StartsWithCustomJava()
+    {
+        string customJava = Path.Combine(_root, "custom-jdk-21", "bin", "java.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(customJava)!);
+        await File.WriteAllTextAsync(customJava, "custom java 21", TestContext.Current.CancellationToken);
+
+        var settings = TestDependencies.CreateSettings(_root);
+        var deps = TestDependencies.Create(
+            _root,
+            _ui,
+            settings: settings,
+            runtimeHost: _host,
+            javaDetector: new FixedJavaRuntimeDetector([new JavaRuntimeInfo(customJava, 21, DetailedVersion: "21.0.5")]),
+            javaRequirementService: new FixedJavaRequirementService(21));
+        using var vm = TestDependencies.CreateManagePage(deps);
+        var manager = (ServerManager)deps.ServerManager;
+
+        var created = await manager.CreateServerAsync(
+            ServerCreationPlan.Create(
+                name: ServerName.Parse("CustomJavaOk"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024,
+                userJavaPath: customJava,
+                javaPath: customJava),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+
+        bool started = await vm.Lifecycle.StartServerByNameAsync("CustomJavaOk");
+
+        Assert.True(started);
+        Assert.Empty(_ui.ErrorMessages);
+        Assert.Equal(customJava, _host.GetFake("CustomJavaOk").LastPlan?.JavaExecutable);
+    }
+
+    [Fact]
+    public async Task StartServerByName_CustomJavaPathMissingOrMismatched_BlocksWithError()
+    {
+        string missingJava = Path.Combine(_root, "missing", "java.exe");
+        string wrongJava = Path.Combine(_root, "jdk-17", "bin", "java.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(wrongJava)!);
+        await File.WriteAllTextAsync(wrongJava, "java 17", TestContext.Current.CancellationToken);
+
+        var settings = TestDependencies.CreateSettings(_root);
+        var deps = TestDependencies.Create(
+            _root,
+            _ui,
+            settings: settings,
+            runtimeHost: _host,
+            javaDetector: new FixedJavaRuntimeDetector([new JavaRuntimeInfo(wrongJava, 17, DetailedVersion: "17.0.10")]),
+            javaRequirementService: new FixedJavaRequirementService(21));
+        using var vm = TestDependencies.CreateManagePage(deps);
+        var manager = (ServerManager)deps.ServerManager;
+
+        await manager.CreateServerAsync(
+            ServerCreationPlan.Create(
+                name: ServerName.Parse("MissingJava"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024,
+                userJavaPath: wrongJava,
+                javaPath: missingJava),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        bool startedMissing = await vm.Lifecycle.StartServerByNameAsync("MissingJava");
+        Assert.False(startedMissing);
+        Assert.Contains("不存在", Assert.Single(_ui.ErrorMessages), StringComparison.Ordinal);
+
+        _ui.ErrorMessages.Clear();
+        await manager.UpdateServerJavaPathAsync("MissingJava", wrongJava, TestContext.Current.CancellationToken);
+
+        bool startedWrong = await vm.Lifecycle.StartServerByNameAsync("MissingJava");
+        Assert.False(startedWrong);
+        Assert.Contains("不符", Assert.Single(_ui.ErrorMessages), StringComparison.Ordinal);
     }
 }

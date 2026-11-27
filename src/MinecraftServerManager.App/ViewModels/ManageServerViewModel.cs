@@ -20,6 +20,9 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
     private readonly IServerRuntimeHost _runtimeHost;
     private readonly ILocalFileSystem _fileSystem;
     private readonly IExternalLauncher _launcher;
+    private readonly IJavaRuntimeDetector _javaDetector;
+    private readonly IMinecraftJavaRequirementService _javaRequirementService;
+    private readonly IJavaInstaller _javaInstaller;
 
     public ManageServerViewModel(
         ServerListViewModel list,
@@ -34,7 +37,10 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
         IServerRuntimeHost runtimeHost,
         ILocalFileSystem fileSystem,
         IExternalLauncher launcher,
-        IUiService uiService)
+        IUiService uiService,
+        IJavaRuntimeDetector javaDetector,
+        IMinecraftJavaRequirementService javaRequirementService,
+        IJavaInstaller javaInstaller)
         : base("管理現有伺服器")
     {
         ArgumentNullException.ThrowIfNull(list);
@@ -50,6 +56,9 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(launcher);
         ArgumentNullException.ThrowIfNull(uiService);
+        ArgumentNullException.ThrowIfNull(javaDetector);
+        ArgumentNullException.ThrowIfNull(javaRequirementService);
+        ArgumentNullException.ThrowIfNull(javaInstaller);
 
         List = list;
         Lifecycle = lifecycle;
@@ -64,8 +73,19 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
         _fileSystem = fileSystem;
         _launcher = launcher;
         _ui = uiService;
+        _javaDetector = javaDetector;
+        _javaRequirementService = javaRequirementService;
+        _javaInstaller = javaInstaller;
 
-        List.RegisterDependentCommands(ConfigureServerCommand, ManagePlayersCommand, OpenServerFolderCommand, DeleteServerCommand, EditServerMemoryCommand, RecheckServerCommand);
+        List.RegisterDependentCommands(
+            ConfigureServerCommand,
+            ManagePlayersCommand,
+            OpenServerFolderCommand,
+            DeleteServerCommand,
+            EditServerMemoryCommand,
+            ChangeServerJavaCommand,
+            ResetServerJavaCommand,
+            RecheckServerCommand);
     }
 
     /// <summary>伺服器清單與選取狀態</summary>
@@ -243,6 +263,75 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
     }, "編輯伺服器記憶體失敗", Logger);
 
     [RelayCommand(CanExecute = nameof(HasSelectedServer))]
+    public Task ChangeServerJavaAsync() => List.RunForSelectedServerAsync(async selected =>
+    {
+        if (!_ui.EnsureServerStopped(_runtimeHost, selected.Name, "變更 Java 環境"))
+        {
+            return;
+        }
+
+        if (await GetServerOrWarnAsync(selected.Name) is not { } config)
+        {
+            return;
+        }
+
+        using var vm = new ManageJavaViewModel(
+            _javaDetector,
+            _javaRequirementService,
+            _javaInstaller,
+            config.JavaPath,
+            config.MinecraftVersion.Value,
+            _fileSystem,
+            _ui,
+            _runtimeHost);
+
+        if (await _ui.ShowManageJavaAsync(vm) != true || string.IsNullOrWhiteSpace(vm.ResultJavaPath))
+        {
+            return;
+        }
+
+        if (!_ui.EnsureServerStopped(_runtimeHost, selected.Name, "變更 Java 環境"))
+        {
+            return;
+        }
+
+        var result = await _serverManager.UpdateServerJavaPathAsync(selected.Name, vm.ResultJavaPath);
+        if (result.Success)
+        {
+            Logger.Information("伺服器「{Name}」已變更自訂 Java 路徑：{Path}", selected.Name, vm.ResultJavaPath);
+            _ui.Notify($"已更新伺服器「{selected.Name}」Java 環境", NotificationType.Success);
+            await List.RefreshAndSelectServerAsync(selected.Name);
+        }
+        else
+        {
+            Logger.Warning("變更伺服器「{Name}」Java 環境失敗：{Message}", selected.Name, result.Message);
+            _ui.Notify($"變更 Java 環境失敗：{result.Message}", NotificationType.Error);
+        }
+    }, "變更伺服器 Java 環境失敗", Logger);
+
+    [RelayCommand(CanExecute = nameof(HasSelectedServer))]
+    public Task ResetServerJavaAsync() => List.RunForSelectedServerAsync(async selected =>
+    {
+        if (!_ui.EnsureServerStopped(_runtimeHost, selected.Name, "還原自動偵測 Java"))
+        {
+            return;
+        }
+
+        var result = await _serverManager.UpdateServerJavaPathAsync(selected.Name, string.Empty);
+        if (result.Success)
+        {
+            Logger.Information("伺服器「{Name}」已還原為自動偵測 Java 環境", selected.Name);
+            _ui.Notify($"已將伺服器「{selected.Name}」還原為自動偵測 Java 環境", NotificationType.Success);
+            await List.RefreshAndSelectServerAsync(selected.Name);
+        }
+        else
+        {
+            Logger.Warning("還原伺服器「{Name}」自動偵測 Java 失敗：{Message}", selected.Name, result.Message);
+            _ui.Notify($"還原自動偵測 Java 失敗：{result.Message}", NotificationType.Error);
+        }
+    }, "還原伺服器 Java 環境失敗", Logger);
+
+    [RelayCommand(CanExecute = nameof(HasSelectedServer))]
     public Task RecheckServerAsync() => List.RunForSelectedServerAsync(async selected =>
     {
         if (await GetServerOrWarnAsync(selected.Name) is not { } config)
@@ -261,11 +350,15 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
         var mv = inspection.MinecraftVersion ?? config.MinecraftVersion;
         var updated = config.WithLoader(mv, lk, inspection.LoaderVersion ?? ServerDefaults.UnknownLoaderVersion);
 
-        await List.UpdateSelectedServerConfigAsync(
+        bool saved = await List.UpdateSelectedServerConfigAsync(
             _ => updated,
             successMessage: string.Empty,
             failureTitle: "重新偵測完成，但更新設定失敗",
             logger: Logger);
+        if (!saved)
+        {
+            return;
+        }
 
         _ui.ShowNotification($"已重新偵測伺服器：{config.Name.Value}\nMinecraft 版本：{mv.Value}\n載入器類型：{lk}\n載入器版本：{updated.LoaderVersion}", "重新偵測完成", NotificationType.Success);
     }, "伺服器重新偵測失敗", Logger);

@@ -2,21 +2,12 @@ using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.Windows.Storage.Pickers;
 using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.App.Views;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.Logging;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MinecraftServerManager.App.Services;
-
-/// <summary>支援暫時隱藏以讓位給巢狀對話框的 ContentDialog</summary>
-public interface INestableContentDialog
-{
-    public void HideForNestedDialog();
-}
 
 /// <summary>WinUI 3 介面服務：所有 WinUI 物件一律於 UI 執行緒建立與操作</summary>
 public sealed partial class WinUiService : IUiService, IDisposable
@@ -215,135 +206,6 @@ public sealed partial class WinUiService : IUiService, IDisposable
         return tcs.Task;
     }
 
-    /// <summary>於 UI 執行緒建立並排隊顯示 ContentDialog，以 <paramref name="selector"/> 取得結果</summary>
-    private Task<TResult> ShowContentDialogAsync<TDialog, TResult>(Func<TDialog> factory, Func<TDialog, ContentDialogResult, TResult> selector)
-        where TDialog : ContentDialog =>
-        RunOnUiAsync(async () =>
-        {
-            TDialog dialog = factory();
-            ContentDialogResult result = await ShowCreatedDialogAsync(dialog);
-            return selector(dialog, result);
-        });
-
-    private Task<ContentDialogResult> ShowContentDialogAsync(Func<ContentDialog> factory) =>
-        ShowContentDialogAsync(factory, static (_, result) => result);
-
-    /// <summary>於 UI 執行緒顯示已建立的對話框；同一執行緒同時只能開一個 ContentDialog，一律共用主視窗協調器排隊</summary>
-    private Task<ContentDialogResult> ShowCreatedDialogAsync(ContentDialog dialog)
-    {
-        XamlRoot root = GetCurrentXamlRoot();
-        dialog.XamlRoot = root;
-        dialog.RequestedTheme = CurrentTheme;
-
-        var coordinator = _coordinators.GetOrCreateValue(MainWindow?.Content?.XamlRoot ?? root);
-        return coordinator.ShowDialogAsync(
-            () => dialog.ShowAsync().AsTask(),
-            () =>
-            {
-                if (dialog is INestableContentDialog nestable)
-                {
-                    nestable.HideForNestedDialog();
-                }
-                else
-                {
-                    dialog.Hide();
-                }
-            });
-    }
-
-    public Task<bool> ConfirmAsync(string message, string title, UiMessageLevel level = UiMessageLevel.Question)
-    {
-        AudioFeedback.Play(level);
-        return ShowContentDialogAsync(
-            () => new CustomConfirmDialog(message, title, level),
-            static (_, result) => result == ContentDialogResult.Primary);
-    }
-
-    public Task<bool> ConfirmChoiceAsync(string message, string title, string primaryText, string closeText, UiMessageLevel level = UiMessageLevel.Question)
-    {
-        AudioFeedback.Play(level);
-        return ShowContentDialogAsync(
-            () => new CustomConfirmDialog(message, title, level, primaryText, null, closeText),
-            static (_, result) => result == ContentDialogResult.Primary);
-    }
-
-    public Task<bool?> ConfirmYesNoCancelAsync(
-        string message,
-        string title,
-        string yesText = "是",
-        string noText = "否",
-        string cancelText = "取消",
-        UiMessageLevel level = UiMessageLevel.Question)
-    {
-        AudioFeedback.Play(level);
-        return ShowContentDialogAsync(
-            () => new CustomConfirmDialog(message, title, level, yesText, noText, cancelText),
-            static (_, result) => result switch
-            {
-                ContentDialogResult.Primary => true,
-                ContentDialogResult.Secondary => (bool?)false,
-                _ => null,
-            });
-    }
-
-    public void ShowNotification(string message, string? title = null, NotificationType type = NotificationType.Info)
-    {
-        if (NotificationPresentation.UsesDialog(type))
-        {
-            PostToUi(() => _ = ShowErrorDialogSafeAsync(message, title ?? NotificationPresentation.GetDefaultTitle(type)));
-            return;
-        }
-
-        PostToUi(() =>
-        {
-            if (MainWindow is MainWindow mw)
-            {
-                mw.ShowNotification(message, title, type);
-            }
-        });
-    }
-
-    private async Task ShowErrorDialogSafeAsync(string message, string title)
-    {
-        try
-        {
-            await ShowErrorAsync(message, title);
-        }
-        catch (OperationCanceledException)
-        {
-            Logger.Information("顯示通知對話框已取消");
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning(ex, "顯示通知對話方塊失敗");
-        }
-    }
-
-    public Task ShowErrorAsync(string message, string title)
-    {
-        AudioFeedback.PlayError();
-        return ShowContentDialogAsync(() => new NotificationDialog(this, title, message));
-    }
-
-    public void CopyToClipboard(string text)
-    {
-        PostToUi(() =>
-        {
-            try
-            {
-                var package = new DataPackage();
-                package.SetText(text);
-                Clipboard.SetContent(package);
-            }
-            catch (Exception ex)
-            {
-                // 剪貼簿可能被其他程式鎖定
-                Logger.Warning(ex, "複製到剪貼簿失敗");
-                ShowNotification("剪貼簿目前無法使用，請稍後再試。", "複製失敗", NotificationType.Warning);
-            }
-        });
-    }
-
     public void ActivateMainWindow()
     {
         PostToUi(() =>
@@ -433,55 +295,6 @@ public sealed partial class WinUiService : IUiService, IDisposable
     public IUiTimer CreateUiTimer(TimeSpan interval, Action tick) =>
         new WinUiTimer(_dispatcherQueue, interval, tick);
 
-    public Task<IReadOnlyList<string>?> PickFilesAsync(string title, FileTypeChoice fileType, bool multiselect = false) =>
-        RunOnUiAsync<IReadOnlyList<string>?>(async () =>
-        {
-            var picker = new FileOpenPicker(CurrentActiveWindow.AppWindow.Id)
-            {
-                Title = title,
-            };
-            picker.FileTypeFilter.Add(fileType.Extension);
-
-            if (multiselect)
-            {
-                var files = await picker.PickMultipleFilesAsync();
-                return files is { Count: > 0 } ? files.Select(static f => f.Path).ToList() : null;
-            }
-
-            var file = await picker.PickSingleFileAsync();
-            return file is not null ? (string[])[file.Path] : null;
-        });
-
-    public Task<string?> PickSaveFileAsync(string title, string fileName, FileTypeChoice fileType) =>
-        RunOnUiAsync(async () =>
-        {
-            var picker = new FileSavePicker(CurrentActiveWindow.AppWindow.Id)
-            {
-                Title = title,
-                SuggestedFileName = fileName,
-            };
-            picker.FileTypeChoices[fileType.Label] = [fileType.Extension];
-
-            var file = await picker.PickSaveFileAsync();
-            return file?.Path;
-        });
-
-    public Task<string?> PickFolderAsync(string title, string? initialDirectory = null) =>
-        RunOnUiAsync(async () =>
-        {
-            var picker = new FolderPicker(CurrentActiveWindow.AppWindow.Id)
-            {
-                Title = title,
-            };
-            if (!string.IsNullOrWhiteSpace(initialDirectory) && Path.IsPathFullyQualified(initialDirectory))
-            {
-                picker.SuggestedFolder = initialDirectory;
-            }
-
-            var folder = await picker.PickSingleFolderAsync();
-            return folder?.Path;
-        });
-
     public IMonitorWindow OpenServerMonitor(ServerMonitorViewModel viewModel)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
@@ -528,19 +341,4 @@ public sealed partial class WinUiService : IUiService, IDisposable
         window.Activate();
         return window;
     }
-
-    /// <summary>以目前作用中視窗為擁有者，於 UI 執行緒建立並開啟原生模態視窗後回傳宿主記錄之 DialogResult</summary>
-    private Task<bool?> ShowModalAsync<TWindow>(Func<TWindow> factory)
-        where TWindow : Window =>
-        ShowModalAsync(factory, ModalWindowHost.GetDialogResult);
-
-    /// <summary>於 UI 執行緒建立並排隊顯示 ContentDialog，回傳是否按下主按鈕</summary>
-    private Task<bool?> ShowContentBoolDialogAsync<TDialog>(Func<TDialog> factory)
-        where TDialog : ContentDialog =>
-        ShowContentDialogAsync(factory, static (_, result) => (bool?)(result == ContentDialogResult.Primary));
-
-    /// <summary>以目前作用中視窗為擁有者，於 UI 執行緒建立並開啟原生模態視窗後等待結果（統一主題、置中與視窗堆疊）</summary>
-    private Task<TResult> ShowModalAsync<TWindow, TResult>(Func<TWindow> factory, Func<TWindow, TResult> resultSelector)
-        where TWindow : Window =>
-        RunOnUiAsync(() => ModalWindowHost.ShowModalAsync(factory(), CurrentActiveWindow, CurrentTheme, resultSelector, PushModal, PopModal));
 }

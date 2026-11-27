@@ -178,16 +178,16 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
         public bool DownloadInvoked { get; private set; }
         public bool ApplyInvoked { get; private set; }
 
-        public Task<string> DownloadAndVerifyUpdateAsync(
+        public Task<VerifiedUpdate> DownloadAndVerifyUpdateAsync(
             UpdateCheckResult update,
             IProgress<(int Percentage, string StatusMessage)>? progress = null,
             CancellationToken cancellationToken = default)
         {
             DownloadInvoked = true;
-            return Task.FromResult("C:\\fake\\path.exe");
+            return Task.FromResult(new VerifiedUpdate("C:\\fake\\path.exe", new string('a', 64)));
         }
 
-        public void ApplyUpdateAndRestart(string verifiedInstallerPath, Action<Action> launchReplacement) => ApplyInvoked = true;
+        public void ApplyUpdateAndRestart(VerifiedUpdate update, Action<Action> launchReplacement) => ApplyInvoked = true;
 
         public void CleanupPreviousUpdateBackup()
         {

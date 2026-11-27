@@ -38,6 +38,7 @@ public sealed class ServerListConcurrencyTests : IDisposable
             new ServerIntegrityService(),
             new ServerDirectorySizeService(TimeSpan.FromSeconds(60), TimeProvider.System),
             new LocalFileSystem(),
+            TimeProvider.System,
             ui,
             static _ => { });
 

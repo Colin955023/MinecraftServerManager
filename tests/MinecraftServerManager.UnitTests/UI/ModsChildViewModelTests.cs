@@ -307,12 +307,13 @@ public sealed class ModsChildViewModelTests : IDisposable
     private async Task<(ManualUiService Ui, StubModrinthClient Modrinth)> RunUpdateCheckAsync(
         IReadOnlyList<LocalModInfo> installed,
         Dictionary<string, IReadOnlyList<OnlineModVersion>> projects,
-        Dictionary<string, string>? projectIdsByHash = null)
+        Dictionary<string, string>? projectIdsByHash = null,
+        bool hashLookupComplete = true)
     {
         var context = new ModsContext();
         context.SetServer(CreateServer());
         var ui = new ManualUiService();
-        var modrinth = new StubModrinthClient();
+        var modrinth = new StubModrinthClient { HashLookupComplete = hashLookupComplete };
         foreach (var (k, v) in projects)
         {
             modrinth.Versions[k] = v;
@@ -351,6 +352,17 @@ public sealed class ModsChildViewModelTests : IDisposable
         Assert.Contains(ui.ShownModUpdateCandidates, static c => c.LocalMod is not null && c.ModName == "Sodium" && c.NewVersion == "2.0.0");
         Assert.Contains(ui.ShownModUpdateCandidates, static c => c.LocalMod is null && c.CurrentVersion == "未安裝" && c.ModName.Contains("Sodium 需要", StringComparison.Ordinal));
         Assert.DoesNotContain(ui.Notifications, static n => n.Type == NotificationType.Warning);
+    }
+
+    [Fact]
+    public async Task CheckModUpdates_PartialHashLookupFailure_WarnsIncomplete()
+    {
+        var (ui, _) = await RunUpdateCheckAsync(
+            [InstalledSodium],
+            new() { ["sodium"] = [UpdateVersion("v2", "2.0.0", "sodium")] },
+            hashLookupComplete: false);
+
+        Assert.Contains(ui.Notifications, static n => n.Type == NotificationType.Warning && n.Message == "部分模組查詢失敗，結果可能不完整");
     }
 
     [Fact]
@@ -476,6 +488,111 @@ public sealed class ModsChildViewModelTests : IDisposable
         Assert.Equal("sodium-1.0.0.jar", mod.FileName);
     }
 
+    [Fact]
+    public async Task PaperServer_ContextAndOperations_UsePluginTerminologyAndPassPaperLoader()
+    {
+        var context = new ModsContext();
+        ServerConfig paperServer = TestServerConfigs.Create("PaperSrv", loader: LoaderKind.Paper, loaderVersion: "1.21.4-100", path: _serversRoot.Combine("PaperSrv"));
+        context.SetServer(paperServer);
+
+        Assert.True(context.IsPluginServer);
+        Assert.Equal("外掛", context.ContentTerm);
+
+        var ui = new ManualUiService();
+        var launcher = new RecordingLauncher();
+        var manager = new FakeModManager([new LocalModInfo("essentials", "EssentialsX", "EssentialsX.jar", "2.20.1", "1.21.4", "Paper")]);
+        var local = new LocalModsViewModel(context, new ModFileService(), new ModListExporter(), ui, manager, launcher);
+
+        await local.LoadLocalModsAsync();
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
+
+        var plugin = Assert.Single(local.LocalMods);
+        await local.ToggleModCommand.ExecuteAsync(plugin);
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
+
+        await local.OpenModsFolderCommand.ExecuteAsync(null);
+        string expectedPluginsDir = Path.Combine(paperServer.Path, ServerDefaults.PluginsDirectoryName);
+        Assert.True(Directory.Exists(expectedPluginsDir));
+        Assert.Equal(expectedPluginsDir, launcher.OpenedFolders.Last());
+
+        ui.FilesToPick = [_serversRoot.Combine("Vault.jar")];
+        await local.ImportModsCommand.ExecuteAsync(null);
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
+        Assert.Contains("外掛", ui.LastNotification!.Value.Message, StringComparison.Ordinal);
+
+        local.SetSelectedMods(local.LocalMods);
+        await local.DeleteSelectedModCommand.ExecuteAsync(null);
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
+        Assert.Contains("外掛", ui.ConfirmMessages.Last(), StringComparison.Ordinal);
+        Assert.Contains("外掛", ui.LastNotification!.Value.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OnlineModSearch_PaperServer_ShowsPluginHintAndModrinthPluginUrl()
+    {
+        var context = new ModsContext();
+        var launcher = new RecordingLauncher();
+        using var online = new OnlineModSearchViewModel(context, new ManualUiService(), NoOp.Create<IModrinthClient>(), launcher);
+
+        ServerConfig paperServer = TestServerConfigs.Create("PaperSrv", loader: LoaderKind.Paper, loaderVersion: "1.21.4-100", path: _serversRoot.Combine("PaperSrv"));
+        context.SetServer(paperServer);
+
+        Assert.Contains("Paper 外掛", online.OnlineFilterHint, StringComparison.Ordinal);
+        Assert.Contains("相容外掛", online.OnlineFilterHint, StringComparison.Ordinal);
+
+        online.SelectedOnlineMod = new OnlineModRowItem { Id = "vE272011", Slug = "luckperms", Title = "LuckPerms" };
+        online.OpenModPlatformPageCommand.Execute(null);
+        Assert.Equal("https://modrinth.com/plugin/vE272011", launcher.OpenedUrls.Single());
+    }
+
+    [Fact]
+    public async Task ModsViewModel_PaperServer_IncludedInServerListAndUpdatesTerminology()
+    {
+        ServerConfig paperServer = TestServerConfigs.Create("PaperSrv", loader: LoaderKind.Paper, loaderVersion: "1.21.4-100", path: _serversRoot.Combine("PaperSrv"));
+        ServerConfig vanillaServer = TestServerConfigs.Create("VanillaSrv", loader: LoaderKind.Vanilla, loaderVersion: "1.21.4", path: _serversRoot.Combine("VanillaSrv"));
+        var serverManager = new StubServerManagerForMods([vanillaServer, paperServer]);
+        var context = new ModsContext();
+        var ui = NoOpUiService.Instance;
+        var launcher = new RecordingLauncher();
+        var fileService = new ModFileService();
+        var modManager = new FakeModManager([]);
+        var modrinth = NoOp.Create<IModrinthClient>();
+        var planner = new ModDependencyPlanner(modrinth);
+        var host = NoOp.Create<IServerRuntimeHost>();
+
+        using var vm = new ModsViewModel(
+            context,
+            new LocalModsViewModel(context, fileService, new ModListExporter(), ui, modManager, launcher),
+            new OnlineModSearchViewModel(context, ui, modrinth, launcher),
+            new ModInstallQueueViewModel(context, planner, fileService, ui, modManager, modrinth, host),
+            new ModUpdateViewModel(context, planner, fileService, ui, modManager, modrinth, host),
+            serverManager,
+            ui);
+
+        await vm.RefreshServersCommand.ExecuteAsync(null);
+        Assert.Equal(["PaperSrv"], vm.Servers);
+
+        await vm.ReloadSelectedServerAsync();
+        Assert.True(vm.IsPluginServer);
+        Assert.Equal("外掛管理", vm.PageHeading);
+        Assert.Equal("本地外掛", vm.LocalTabHeader);
+        Assert.Equal("開啟外掛資料夾", vm.OpenFolderButtonText);
+        Assert.Equal("外掛名稱", vm.NameColumnHeader);
+    }
+
+    private sealed class StubServerManagerForMods(IReadOnlyList<ServerConfig> servers) : IServerManager
+    {
+        public Task<IReadOnlyList<ServerConfig>> GetAllServersAsync(CancellationToken cancellationToken = default) => Task.FromResult(servers);
+        public Task<ServerConfig?> GetServerAsync(string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult(servers.FirstOrDefault(s => string.Equals(s.Name.Value, name, StringComparison.OrdinalIgnoreCase)));
+        public Task<ServerCreationResult> CreateServerAsync(ServerCreationPlan plan, IProgress<ServerCreationProgressReport>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ServerOperationResult> DeleteServerAsync(string name, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ServerOperationResult> UpdateServerAsync(ServerConfig config, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ServerOperationResult> UpdateServerJavaPathAsync(string serverName, string? javaPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ServerImportResult> ImportServerAsync(string sourceDirectory, string targetName, ImportTransferMode mode = ImportTransferMode.Copy, IProgress<ServerImportProgressReport>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ServerScanReport> ScanAndRegisterAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
     /// <summary>回傳固定模組清單並記錄異動呼叫；<see cref="FailingIds"/> 內的檔名／路徑回傳失敗</summary>
     private sealed class FakeModManager(IReadOnlyList<LocalModInfo> mods) : IModManager
     {
@@ -486,24 +603,31 @@ public sealed class ModsChildViewModelTests : IDisposable
         public List<(string ModId, bool Enable)> StateChanges { get; } = [];
         public List<string> Imported { get; } = [];
         public List<string> Deleted { get; } = [];
+        public LoaderKind LastLoader { get; private set; }
 
-        public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(string serverDirectory, bool includeDisabled = true, CancellationToken cancellationToken = default) =>
-            Task.FromResult(mods);
-
-        public Task<LocalModMutationResult> SetModStateAsync(string serverDirectory, string modId, bool enable, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(string serverDirectory, bool includeDisabled = true, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
         {
+            LastLoader = loader;
+            return Task.FromResult(mods);
+        }
+
+        public Task<LocalModMutationResult> SetModStateAsync(string serverDirectory, string modId, bool enable, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
+        {
+            LastLoader = loader;
             StateChanges.Add((modId, enable));
             return Task.FromResult(FailingIds.Contains(modId) ? Rejected : Done);
         }
 
-        public Task<LocalModMutationResult> DeleteModsAsync(string serverDirectory, IReadOnlyList<string> modIds, CancellationToken cancellationToken = default)
+        public Task<LocalModMutationResult> DeleteModsAsync(string serverDirectory, IReadOnlyList<string> modIds, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
         {
+            LastLoader = loader;
             Deleted.AddRange(modIds);
             return Task.FromResult(modIds.Any(FailingIds.Contains) ? Rejected : Done);
         }
 
-        public Task<LocalModMutationResult> ImportModAsync(string serverDirectory, string sourceFilePath, CancellationToken cancellationToken = default)
+        public Task<LocalModMutationResult> ImportModAsync(string serverDirectory, string sourceFilePath, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
         {
+            LastLoader = loader;
             Imported.Add(sourceFilePath);
             return Task.FromResult(FailingIds.Contains(sourceFilePath) ? Rejected : Done);
         }
@@ -515,7 +639,11 @@ public sealed class ModsChildViewModelTests : IDisposable
             string? expectedHash = null,
             string? hashAlgorithm = null,
             IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ModFileOperationResult(ModOperationStatus.Completed));
+            LoaderKind loader = LoaderKind.Unknown,
+            CancellationToken cancellationToken = default)
+        {
+            LastLoader = loader;
+            return Task.FromResult(new ModFileOperationResult(ModOperationStatus.Completed));
+        }
     }
 }

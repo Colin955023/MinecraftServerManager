@@ -134,8 +134,8 @@ Invoke-DotnetStep "Release 建置（品質與未使用定義檢驗）" @(
     "build", $solutionPath, "-c", "Release", "--no-restore"
 )
 
-$minimumLineCoveragePercent = 80.0
-$minimumBranchCoveragePercent = 70.0
+$minimumLineCoveragePercent = 84.0
+$minimumBranchCoveragePercent = 75.0
 
 # 結合「原始碼靜態下限」與「xUnit 預先列舉展開數」計算期望測試總數，避免低估 [MemberData]/[ClassData]
 function Get-ExpectedTestCount

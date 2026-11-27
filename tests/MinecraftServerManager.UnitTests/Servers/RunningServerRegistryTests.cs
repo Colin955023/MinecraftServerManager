@@ -12,13 +12,22 @@ public sealed class RunningServerRegistryTests : IDisposable
     private sealed class FakeInspector : IProcessInspector
     {
         public Dictionary<int, DateTimeOffset> Alive { get; } = [];
+        public HashSet<int> Denied { get; } = [];
         public List<int> Killed { get; } = [];
 
-        public DateTimeOffset? GetStartTimeUtc(int pid) => Alive.TryGetValue(pid, out var t) ? t : null;
+        public ProcessStartTime QueryStartTime(int pid) =>
+            Denied.Contains(pid) ? ProcessStartTime.AccessDenied
+            : Alive.TryGetValue(pid, out var t) ? ProcessStartTime.Found(t)
+            : ProcessStartTime.NotFound;
 
         public bool KillProcessTree(int pid)
         {
             Killed.Add(pid);
+            if (Denied.Contains(pid))
+            {
+                return false;
+            }
+
             Alive.Remove(pid);
             return true;
         }
@@ -26,44 +35,22 @@ public sealed class RunningServerRegistryTests : IDisposable
 
     private string FilePath => Path.Combine(_temp.FullName, "running_servers.json");
 
-    // 登記與移除為背景寫入，以條件等待檔案內容符合預期
-    private async Task<string> WaitForFileAsync(Func<string, bool> predicate)
-    {
-        string latest = string.Empty;
-        await TestWait.UntilAsync(() =>
-        {
-            if (!File.Exists(FilePath))
-            {
-                return false;
-            }
-
-            try
-            {
-                latest = File.ReadAllText(FilePath);
-                return predicate(latest);
-            }
-            catch (IOException)
-            {
-                return false;
-            }
-        }, "RunningServerRegistry 寫入磁碟完成");
-        return latest;
-    }
-
     [Fact]
     public async Task Record_WritesEntry_AndRemoveDeletesIt()
     {
         var inspector = new FakeInspector();
         inspector.Alive[100] = DateTimeOffset.UtcNow;
+        inspector.Alive[200] = DateTimeOffset.UtcNow;
         var registry = new RunningServerRegistry(_temp.FullName, inspector);
 
         registry.Record("Alpha", 100);
-        string written = await WaitForFileAsync(static t => t.Contains("Alpha", StringComparison.Ordinal));
-        Assert.Contains("Alpha", written, StringComparison.Ordinal);
-
+        registry.Record("Beta", 200);
         registry.Remove("Alpha");
-        string after = await WaitForFileAsync(static t => !t.Contains("Alpha", StringComparison.Ordinal));
-        Assert.DoesNotContain("Alpha", after, StringComparison.Ordinal);
+        await registry.FlushAsync();
+
+        string written = File.ReadAllText(FilePath);
+        Assert.DoesNotContain("Alpha", written, StringComparison.Ordinal);
+        Assert.Contains("Beta", written, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -103,7 +90,7 @@ public sealed class RunningServerRegistryTests : IDisposable
         var previous = new RunningServerRegistry(_temp.FullName, inspector);
         previous.Record("Alive", 100);
         previous.Record("Dead", 200);
-        await WaitForFileAsync(static t => t.Contains("Alive", StringComparison.Ordinal) && t.Contains("Dead", StringComparison.Ordinal));
+        await previous.FlushAsync();
         inspector.Alive.Remove(200);
 
         var current = new RunningServerRegistry(_temp.FullName, inspector);
@@ -121,7 +108,7 @@ public sealed class RunningServerRegistryTests : IDisposable
         inspector.Alive[100] = DateTimeOffset.UtcNow;
         var previous = new RunningServerRegistry(_temp.FullName, inspector);
         previous.Record("Reused", 100);
-        await WaitForFileAsync(static t => t.Contains("Reused", StringComparison.Ordinal));
+        await previous.FlushAsync();
         inspector.Alive[100] = DateTimeOffset.UtcNow.AddHours(1);
 
         var orphans = await new RunningServerRegistry(_temp.FullName, inspector).FindOrphansAsync(TestContext.Current.CancellationToken);
@@ -136,7 +123,7 @@ public sealed class RunningServerRegistryTests : IDisposable
         inspector.Alive[100] = DateTimeOffset.UtcNow;
         var registry = new RunningServerRegistry(_temp.FullName, inspector);
         registry.Record("Mine", 100);
-        await WaitForFileAsync(static t => t.Contains("Mine", StringComparison.Ordinal));
+        await registry.FlushAsync();
 
         Assert.Empty(await registry.FindOrphansAsync(TestContext.Current.CancellationToken));
     }
@@ -146,8 +133,9 @@ public sealed class RunningServerRegistryTests : IDisposable
     {
         var inspector = new FakeInspector();
         inspector.Alive[100] = DateTimeOffset.UtcNow;
-        new RunningServerRegistry(_temp.FullName, inspector).Record("Alpha", 100);
-        await WaitForFileAsync(static t => t.Contains("Alpha", StringComparison.Ordinal));
+        var previous = new RunningServerRegistry(_temp.FullName, inspector);
+        previous.Record("Alpha", 100);
+        await previous.FlushAsync();
         var current = new RunningServerRegistry(_temp.FullName, inspector);
         var orphan = Assert.Single(await current.FindOrphansAsync(TestContext.Current.CancellationToken));
 
@@ -156,5 +144,26 @@ public sealed class RunningServerRegistryTests : IDisposable
         Assert.True(ok);
         Assert.Equal([100], inspector.Killed);
         Assert.DoesNotContain("Alpha", File.ReadAllText(FilePath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FindOrphans_AccessDenied_KeepsEntryAndTerminateReportsFailure()
+    {
+        var inspector = new FakeInspector();
+        inspector.Alive[100] = DateTimeOffset.UtcNow;
+        var previous = new RunningServerRegistry(_temp.FullName, inspector);
+        previous.Record("Locked", 100);
+        await previous.FlushAsync();
+        inspector.Denied.Add(100);
+
+        var current = new RunningServerRegistry(_temp.FullName, inspector);
+        var orphan = Assert.Single(await current.FindOrphansAsync(TestContext.Current.CancellationToken));
+        bool ok = await current.TerminateAsync(orphan, TestContext.Current.CancellationToken);
+        await current.FlushAsync();
+
+        Assert.Equal("Locked", orphan.ServerName);
+        Assert.False(ok);
+        Assert.Equal([100], inspector.Killed);
+        Assert.Contains("Locked", File.ReadAllText(FilePath), StringComparison.Ordinal);
     }
 }

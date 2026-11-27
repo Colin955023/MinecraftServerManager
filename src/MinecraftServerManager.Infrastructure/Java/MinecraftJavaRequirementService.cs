@@ -14,7 +14,7 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(MinecraftJavaRequirementService));
 
     private readonly IHttpPort _httpPort;
-    private readonly string _cacheDirectory;
+    private readonly string _cacheDirectoryPath;
 
     /// <summary>重新載入時整份替換，讀取端永遠看到一致的快照</summary>
     private volatile ConcurrentDictionary<string, int> _memoryCache = new(StringComparer.OrdinalIgnoreCase);
@@ -23,13 +23,28 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
     private readonly SingleFlight<string, int> _inFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _lock = new();
     private volatile bool _cacheLoaded;
+    private volatile string? _resolvedCacheDirectory;
 
     public MinecraftJavaRequirementService(IHttpPort httpPort, string cacheDirectory)
     {
         ArgumentNullException.ThrowIfNull(httpPort);
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheDirectory);
         _httpPort = httpPort;
-        _cacheDirectory = SafeFileSystem.ResolveStableDirectory(cacheDirectory, create: true);
+        _cacheDirectoryPath = Path.GetFullPath(cacheDirectory);
+    }
+
+    /// <summary>延遲驗證並建立快取目錄，避免建構時於 UI 執行緒執行同步磁碟 I/O</summary>
+    private string EnsureCacheDirectory()
+    {
+        if (_resolvedCacheDirectory is { } resolved)
+        {
+            return resolved;
+        }
+
+        lock (_lock)
+        {
+            return _resolvedCacheDirectory ??= SafeFileSystem.ResolveStableDirectory(_cacheDirectoryPath, create: true);
+        }
     }
 
     public async Task<int> GetRequiredJavaMajorAsync(
@@ -132,7 +147,8 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
     /// <summary>取得有官方 server.jar 的穩定版本及其 package URL；快取為空時改抓官方 Manifest</summary>
     private async Task<Dictionary<string, string>> GetMinecraftVersionsWithServerAsync(CancellationToken cancellationToken)
     {
-        var result = MojangVersionCatalog.GetCachedReleasePackageUrls(_cacheDirectory);
+        string cacheDirectory = EnsureCacheDirectory();
+        var result = MojangVersionCatalog.GetCachedReleasePackageUrls(cacheDirectory);
         if (result.Count > 0)
         {
             return result;
@@ -152,7 +168,7 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
 
         if (releases.Count > 0)
         {
-            MojangVersionCatalog.SaveCachedVersions(MojangVersionCatalog.GetVersionsCachePath(_cacheDirectory), releases);
+            MojangVersionCatalog.SaveCachedVersions(MojangVersionCatalog.GetVersionsCachePath(cacheDirectory), releases);
         }
 
         return result;
@@ -180,9 +196,10 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
     /// <summary>將磁碟上的官方與 Paper 版本快取併入指定字典；官方快取優先，Paper 快取（同取自 Mojang JSON）僅補缺</summary>
     private void MergeDiskCache(ConcurrentDictionary<string, int> target)
     {
+        string cacheDirectory = EnsureCacheDirectory();
         ReadOnlySpan<string> cachePaths = [
-            MojangVersionCatalog.GetVersionsCachePath(_cacheDirectory),
-            MojangVersionCatalog.GetPaperVersionsCachePath(_cacheDirectory)
+            MojangVersionCatalog.GetVersionsCachePath(cacheDirectory),
+            MojangVersionCatalog.GetPaperVersionsCachePath(cacheDirectory)
         ];
         foreach (string cachePath in cachePaths)
         {
@@ -266,8 +283,9 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
             var memoryCache = _memoryCache;
             try
             {
-                SyncJavaMajorToCacheFile(MojangVersionCatalog.GetVersionsCachePath(_cacheDirectory), memoryCache, addNewEntries: true);
-                SyncJavaMajorToCacheFile(MojangVersionCatalog.GetPaperVersionsCachePath(_cacheDirectory), memoryCache, addNewEntries: false);
+                string cacheDirectory = EnsureCacheDirectory();
+                SyncJavaMajorToCacheFile(MojangVersionCatalog.GetVersionsCachePath(cacheDirectory), memoryCache, addNewEntries: true);
+                SyncJavaMajorToCacheFile(MojangVersionCatalog.GetPaperVersionsCachePath(cacheDirectory), memoryCache, addNewEntries: false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -281,7 +299,8 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
         CancellationToken cancellationToken)
     {
         // 先查本機快取的 package URL，找不到再查官方 Manifest
-        string? targetUrl = MojangVersionCatalog.TryGetCachedPackageUrl(_cacheDirectory, minecraftVersion);
+        string cacheDirectory = EnsureCacheDirectory();
+        string? targetUrl = MojangVersionCatalog.TryGetCachedPackageUrl(cacheDirectory, minecraftVersion);
         if (string.IsNullOrWhiteSpace(targetUrl))
         {
             var urls = await GetMinecraftVersionsWithServerAsync(cancellationToken).ConfigureAwait(false);

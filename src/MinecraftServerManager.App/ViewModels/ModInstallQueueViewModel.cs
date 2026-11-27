@@ -90,9 +90,10 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
         }
 
         // 偵測伺服器端環境相容性，防範純用戶端模組造成伺服器當機
+        string term = _context.ContentTerm;
         if (string.Equals(mod.ServerSide, "unsupported", StringComparison.OrdinalIgnoreCase)
             && !await _ui.ConfirmAsync(
-                $"模組「{mod.Title}」在 Modrinth 標記為純用戶端模組（server_side: unsupported），在伺服器端執行可能引發當機！\n\n是否仍要強行挑選版本並加入安裝清單？",
+                $"{term}「{mod.Title}」在 Modrinth 標記為純用戶端專案（server_side: unsupported），在伺服器端執行可能引發當機！\n\n是否仍要強行挑選版本並加入安裝清單？",
                 "伺服器端環境不相容警告",
                 UiMessageLevel.Warning))
         {
@@ -145,9 +146,10 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
 
     private async Task QueueMissingDependenciesAsync(string modTitle, string rootProjectId, IReadOnlyList<string> dependencyIds, ServerConfig server)
     {
+        string term = server.LoaderType == LoaderKind.Paper ? "外掛" : "模組";
         try
         {
-            var installed = await _modManager.GetModsAsync(server.Path);
+            var installed = await _modManager.GetModsAsync(server.Path, loader: server.LoaderType);
             var rawDeps = dependencyIds
                 .Select(static d => new OnlineModDependency(d, ModDependencyType.Required))
                 .ToList();
@@ -168,14 +170,14 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
                 return;
             }
 
-            if (!await _ui.ConfirmAsync(BuildDependencyPrompt(modTitle, toAdd), "發現必要相依模組"))
+            if (!await _ui.ConfirmAsync(BuildDependencyPrompt(modTitle, toAdd, term), $"發現必要相依{term}"))
             {
                 return;
             }
 
             if (!string.Equals(_context.Server?.Name.Value, server.Name.Value, StringComparison.OrdinalIgnoreCase))
             {
-                Logger.Information("伺服器已切換，放棄將「{Mod}」的相依模組加入清單", modTitle);
+                Logger.Information("伺服器已切換，放棄將「{Mod}」的相依項目加入清單", modTitle);
                 return;
             }
 
@@ -201,27 +203,27 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
                 });
             }
 
-            _ui.Notify($"已將 {toAdd.Count} 個相依模組加入安裝清單", NotificationType.Success);
+            _ui.Notify($"已將 {toAdd.Count} 個相依{term}加入安裝清單", NotificationType.Success);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Logger.Warning(ex, "檢查相依模組時發生例外");
+            Logger.Warning(ex, "檢查相依{Term}時發生例外", term);
         }
     }
 
-    /// <summary>組合相依模組規劃確認訊息（依全新安裝與更新升級分段）</summary>
-    public static string BuildDependencyPrompt(string modTitle, IReadOnlyList<ModDependencyPlanItem> plans)
+    /// <summary>組合相依模組／外掛規劃確認訊息（依全新安裝與更新升級分段）</summary>
+    public static string BuildDependencyPrompt(string modTitle, IReadOnlyList<ModDependencyPlanItem> plans, string subject = "模組")
     {
         ArgumentNullException.ThrowIfNull(plans);
         var sb = new StringBuilder();
-        sb.AppendLine(CultureInfo.InvariantCulture, $"模組「{modTitle}」偵測到 {plans.Count} 個必要相依模組規劃：");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{subject}「{modTitle}」偵測到 {plans.Count} 個必要相依{subject}規劃：");
 
         AppendPlanSection(sb, "【全新安裝】", plans.Where(static p => p.Action == ModInstallAction.Install),
             static p => $"• {p.TargetVersion.DisplayName} ({p.TargetVersion.PrimaryFile?.FileName})");
         AppendPlanSection(sb, "【更新升級】", plans.Where(static p => p.Action == ModInstallAction.Update),
             static p => $"• {p.TargetVersion.DisplayName} ({p.ExistingLocalMod?.Version} ➔ {p.TargetVersion.VersionNumber})");
 
-        sb.AppendLine("\n是否將這些相依模組一併加入安裝清單？");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"\n是否將這些相依{subject}一併加入安裝清單？");
         return sb.ToString();
     }
 
@@ -268,7 +270,8 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
             return;
         }
 
-        var pending = ModBatchOperations.ExcludeUnofficialSources(_ui, _modFileService, InstallQueue, static u => u.Title, static u => u.DownloadUrl, "待安裝模組");
+        string term = server.LoaderType == LoaderKind.Paper ? "外掛" : "模組";
+        var pending = ModBatchOperations.ExcludeUnofficialSources(_ui, _modFileService, InstallQueue, static u => u.Title, static u => u.DownloadUrl, $"待安裝{term}");
         if (pending.Count == 0)
         {
             return;
@@ -279,6 +282,7 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
         {
             var (succeededItems, failures) = await ExecuteStagedDownloadsAsync(
                 server.Path,
+                server.LoaderType,
                 pending,
                 static item => new ModDownloadTask
                 {
@@ -290,7 +294,7 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
                     OldFileName = item.Action == ModInstallAction.Update ? item.OldFileName : null,
                     PreserveDisabledState = item.PreserveDisabledState || (item.OldFileName is { } oldFileName && ModHelpers.IsDisabledModFileName(oldFileName))
                 },
-                "正在安裝模組",
+                $"正在安裝{term}",
                 "安裝",
                 Logger,
                 cancellationToken);
@@ -299,12 +303,12 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
 
             Logger.Information("批次安裝完成，成功 {Success} / {Total}", succeededItems.Count, pending.Count);
             await _context.NotifyModsChangedAsync();
-            ModBatchOperations.NotifySummary(_ui, "安裝", succeededItems.Count, failures);
+            ModBatchOperations.NotifySummary(_ui, "安裝", succeededItems.Count, failures, term);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Logger.Error(ex, "批次安裝模組發生例外");
-            _ui.Notify($"安裝模組失敗：{ex.Message}", NotificationType.Error);
+            Logger.Error(ex, "批次安裝{Term}發生例外", term);
+            _ui.Notify($"安裝{term}失敗：{ex.Message}", NotificationType.Error);
         }
         finally
         {

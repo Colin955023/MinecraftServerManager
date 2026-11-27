@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -125,11 +126,21 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
         "自訂屬性"
     ];
 
+    private const int MinimumRconPasswordLength = 8;
+    private const string EnableRconKey = "enable-rcon";
+    private const string RconPasswordKey = "rcon.password";
+    private const string OnlineModeKey = "online-mode";
+    private const string RconWeakPasswordWarning = "已啟用 RCON 但密碼過短或未設定，可能造成遠端未授權存取風險";
+    private const string OfflineModeWarning = "已關閉正版驗證（online-mode=false），請務必搭配白名單或防火牆防護";
+
     private readonly IUiService _ui;
     private readonly IServerPropertiesStore _propertiesStore;
     private readonly string _serverName;
     private readonly List<PropertyEditItem> _allItems = [];
     private ServerPropertiesSnapshot? _snapshot;
+    private PropertyEditItem? _enableRconItem;
+    private PropertyEditItem? _rconPasswordItem;
+    private PropertyEditItem? _onlineModeItem;
 
     public ServerPropertiesViewModel(
         IServerPropertiesStore propertiesStore,
@@ -164,6 +175,10 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
     [ObservableProperty]
     public partial bool IsStatusError { get; set; }
 
+    /// <summary>高風險安全設定警示訊息（空字串代表無警示）</summary>
+    [ObservableProperty]
+    public partial string SecurityWarningMessage { get; private set; } = string.Empty;
+
     /// <summary>已載入屬性但篩選後無符合項目</summary>
     [ObservableProperty]
     public partial bool HasNoMatches { get; set; }
@@ -196,6 +211,7 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
             _snapshot = await _propertiesStore.ReadAsync(_serverName);
             var props = _snapshot.Properties;
 
+            DetachSecurityPropertyListeners();
             _allItems.Clear();
 
             // 收集所有已知的 key 與實際存在的 key
@@ -238,10 +254,12 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
                 }
 
                 PropertyEditItem item = new(key, currentValue, category, description, defaultValue, editorType, options);
+                AttachSecurityPropertyListener(item);
                 _allItems.Add(item);
             }
 
             ApplyFilter();
+            UpdateSecurityWarning();
             IsLoaded = true;
         }
         catch (OperationCanceledException)
@@ -369,5 +387,64 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
     {
         IsStatusError = isError;
         StatusMessage = message;
+    }
+
+    private void AttachSecurityPropertyListener(PropertyEditItem item)
+    {
+        if (string.Equals(item.Key, EnableRconKey, StringComparison.OrdinalIgnoreCase))
+        {
+            _enableRconItem = item;
+            item.PropertyChanged += OnSecurityPropertyChanged;
+        }
+        else if (string.Equals(item.Key, RconPasswordKey, StringComparison.OrdinalIgnoreCase))
+        {
+            _rconPasswordItem = item;
+            item.PropertyChanged += OnSecurityPropertyChanged;
+        }
+        else if (string.Equals(item.Key, OnlineModeKey, StringComparison.OrdinalIgnoreCase))
+        {
+            _onlineModeItem = item;
+            item.PropertyChanged += OnSecurityPropertyChanged;
+        }
+    }
+
+    private void DetachSecurityPropertyListeners()
+    {
+        _enableRconItem?.PropertyChanged -= OnSecurityPropertyChanged;
+        _enableRconItem = null;
+        _rconPasswordItem?.PropertyChanged -= OnSecurityPropertyChanged;
+        _rconPasswordItem = null;
+        _onlineModeItem?.PropertyChanged -= OnSecurityPropertyChanged;
+        _onlineModeItem = null;
+    }
+
+    private void OnSecurityPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PropertyEditItem.Value) or null or "")
+        {
+            UpdateSecurityWarning();
+        }
+    }
+
+    private void UpdateSecurityWarning()
+    {
+        bool rconEnabled = bool.TryParse((_enableRconItem?.Value).AsSpan().Trim(), out bool rcon) && rcon;
+        int rconPasswordLength = (_rconPasswordItem?.Value).AsSpan().Trim().Length;
+        bool onlineModeDisabled = bool.TryParse((_onlineModeItem?.Value).AsSpan().Trim(), out bool onlineMode) && !onlineMode;
+
+        string? rconWarning = rconEnabled && rconPasswordLength < MinimumRconPasswordLength
+            ? RconWeakPasswordWarning
+            : null;
+        string? onlineWarning = onlineModeDisabled
+            ? OfflineModeWarning
+            : null;
+
+        SecurityWarningMessage = (rconWarning, onlineWarning) switch
+        {
+            (not null, not null) => $"{rconWarning}；{onlineWarning}",
+            (not null, null) => rconWarning,
+            (null, not null) => onlineWarning,
+            _ => string.Empty,
+        };
     }
 }

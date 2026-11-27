@@ -1,6 +1,6 @@
 using System.Buffers;
 using System.Reflection.PortableExecutable;
-using System.Text.RegularExpressions;
+using MinecraftServerManager.Core;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -14,9 +14,6 @@ public sealed partial class AppUpdateService : IAppUpdateService
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(AppUpdateService));
     private static readonly SearchValues<char> InvalidFileNameChars = SearchValues.Create(Path.GetInvalidFileNameChars());
-
-    [GeneratedRegex(@"\b[a-fA-F0-9]{64}\b")]
-    private static partial Regex Sha256Regex();
 
     private readonly IHttpPort _httpPort;
     private readonly string _updatesDirectory;
@@ -35,12 +32,19 @@ public sealed partial class AppUpdateService : IAppUpdateService
         _processRunner = processRunner;
     }
 
-    public async Task<string> DownloadAndVerifyUpdateAsync(
+    public async Task<VerifiedUpdate> DownloadAndVerifyUpdateAsync(
         UpdateCheckResult update,
         IProgress<(int Percentage, string StatusMessage)>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(update);
+
+        if (!VersionValue.TryParse(update.LatestVersion, out var latestVersion) ||
+            !VersionValue.TryParse(AppInfo.Version, out var currentVersion) ||
+            latestVersion <= currentVersion)
+        {
+            throw new InvalidDataException($"更新版本（{update.LatestVersion}）必須嚴格大於目前版本（{AppInfo.Version}），已拒絕降級或重裝。");
+        }
 
         if (string.IsNullOrWhiteSpace(update.DownloadUrl) || !Uri.TryCreate(update.DownloadUrl, UriKind.Absolute, out var downloadUri))
         {
@@ -60,13 +64,11 @@ public sealed partial class AppUpdateService : IAppUpdateService
 
         progress?.Report((5, "正在取得安全驗證資訊 (SHA-256)..."));
         string? checksumText = await _httpPort.GetTextAsync(checksumUri, cancellationToken).ConfigureAwait(false);
-        Match match = string.IsNullOrWhiteSpace(checksumText) ? Match.Empty : Sha256Regex().Match(checksumText);
-        if (!match.Success)
+        if (ParseExpectedSha256(checksumText, Path.GetFileName(downloadUri.LocalPath)) is not { } expectedSha256)
         {
             throw new InvalidDataException("無法取得有效的 SHA-256 雜湊值，已拒絕自動更新。");
         }
 
-        string expectedSha256 = match.Value.ToLowerInvariant();
         Logger.Information("成功取得預期 SHA-256 雜湊值: {Hash}", expectedSha256);
 
         string targetDir = _updatesDirectory;
@@ -82,7 +84,7 @@ public sealed partial class AppUpdateService : IAppUpdateService
             {
                 Logger.Information("更新檔案已存在且通過 SHA-256 驗證: {Path}", targetFilePath);
                 progress?.Report((100, "更新檔案已備妥且驗證通過。"));
-                return targetFilePath;
+                return new VerifiedUpdate(targetFilePath, expectedSha256);
             }
         }
 
@@ -121,12 +123,30 @@ public sealed partial class AppUpdateService : IAppUpdateService
 
         progress?.Report((100, "更新檔案驗證通過！"));
         Logger.Information("主程式更新檔下載並通過所有安全驗證: {Path}", targetFilePath);
-        return targetFilePath;
+        return new VerifiedUpdate(targetFilePath, expectedSha256);
     }
 
-    public void ApplyUpdateAndRestart(string verifiedInstallerPath, Action<Action> launchReplacement)
+    public void ApplyUpdateAndRestart(VerifiedUpdate update, Action<Action> launchReplacement)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(verifiedInstallerPath);
+        ArgumentNullException.ThrowIfNull(update);
+        ArgumentNullException.ThrowIfNull(launchReplacement);
+
+        string? currentExePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(currentExePath) || !SafeFileSystem.FileExists(currentExePath))
+        {
+            throw new InvalidOperationException("無法判斷目前應用程式的執行檔路徑，無法套用自動更新。");
+        }
+
+        ApplyUpdateAndRestartCore(currentExePath, update, launchReplacement);
+    }
+
+    /// <summary>執行主程式交換與啟動，失敗時自動復原舊版執行檔</summary>
+    internal void ApplyUpdateAndRestartCore(string currentExePath, VerifiedUpdate update, Action<Action> launchReplacement)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(currentExePath);
+        ArgumentNullException.ThrowIfNull(update);
+        ArgumentException.ThrowIfNullOrWhiteSpace(update.FilePath);
+        string verifiedInstallerPath = update.FilePath;
         ArgumentNullException.ThrowIfNull(launchReplacement);
 
         if (!SafeFileSystem.FileExists(verifiedInstallerPath))
@@ -134,8 +154,7 @@ public sealed partial class AppUpdateService : IAppUpdateService
             throw new FileNotFoundException("找不到已驗證的更新檔案。", verifiedInstallerPath);
         }
 
-        string? currentExePath = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(currentExePath) || !SafeFileSystem.FileExists(currentExePath))
+        if (!SafeFileSystem.FileExists(currentExePath))
         {
             throw new InvalidOperationException("無法判斷目前應用程式的執行檔路徑，無法套用自動更新。");
         }
@@ -153,6 +172,14 @@ public sealed partial class AppUpdateService : IAppUpdateService
         {
             // 先複製到同目錄暫存檔，確保之後的交換只是同磁碟區的重新命名
             SafeFileSystem.CopyFile(verifiedInstallerPath, stagedExePath, overwrite: true);
+
+            // 對實際要置換的暫存檔重算雜湊，防止下載驗證後檔案遭替換
+            string stagedHash = HashCalculator.ComputeFileSha256(stagedExePath);
+            if (!string.Equals(stagedHash, update.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("更新檔案的 SHA-256 與驗證時不符，已拒絕套用。");
+            }
+
             SafeFileSystem.DeleteFile(oldExePath);
 
             // Windows 支援將執行中的檔案重新命名（原檔移至 .old）
@@ -180,7 +207,7 @@ public sealed partial class AppUpdateService : IAppUpdateService
             // 嘗試清理已複製的下載更新暫存檔
             SafeFileSystem.TryDeleteFile(verifiedInstallerPath);
         }
-        catch (Exception ex) when (ex is not InvalidOperationException and not FileNotFoundException)
+        catch (Exception ex) when (ex is not InvalidOperationException and not FileNotFoundException and not InvalidDataException)
         {
             Logger.Error(ex, "套用自動更新失敗");
             throw new InvalidOperationException($"套用自動更新發生錯誤: {ex.Message}", ex);
@@ -208,7 +235,7 @@ public sealed partial class AppUpdateService : IAppUpdateService
     }
 
     /// <summary>由下載位址取得安全檔名；非 .exe 或含無效字元時改用版本命名，並確認位於更新目錄內</summary>
-    private static string ResolveTargetFilePath(string targetDir, Uri downloadUri, string latestVersion)
+    internal static string ResolveTargetFilePath(string targetDir, Uri downloadUri, string latestVersion)
     {
         string fileName = Path.GetFileName(downloadUri.LocalPath);
         if (!IsSafeExecutableFileName(fileName))
@@ -236,6 +263,49 @@ public sealed partial class AppUpdateService : IAppUpdateService
         fileName.AsSpan().IndexOfAny(InvalidFileNameChars) < 0 &&
         fileName.Trim().Length == fileName.Length &&
         !fileName.StartsWith('.');
+
+    /// <summary>逐行解析「雜湊 檔名」格式，優先取檔名相符者；僅有一行且無檔名時接受該雜湊</summary>
+    internal static string? ParseExpectedSha256(string? checksumText, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(checksumText))
+        {
+            return null;
+        }
+
+        string? bareHash = null;
+        int hashLines = 0;
+        foreach (var lineRange in checksumText.AsSpan().EnumerateLines())
+        {
+            ReadOnlySpan<char> line = lineRange.Trim();
+            if (line.IsEmpty)
+            {
+                continue;
+            }
+
+            int separator = line.IndexOfAny(' ', '\t');
+            ReadOnlySpan<char> hash = separator < 0 ? line : line[..separator];
+            if (!HashCalculator.IsHexDigest(hash, 64))
+            {
+                continue;
+            }
+
+            hashLines++;
+            if (separator < 0)
+            {
+                bareHash = hash.ToString().ToLowerInvariant();
+                continue;
+            }
+
+            // 二進位模式以 * 前綴標示檔名
+            ReadOnlySpan<char> name = line[separator..].TrimStart().TrimStart('*');
+            if (name.Equals(fileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return hash.ToString().ToLowerInvariant();
+            }
+        }
+
+        return hashLines == 1 ? bareHash : null;
+    }
 
     /// <summary>主程式僅發布 x64；拒絕 DLL 與其他架構</summary>
     private static bool IsX64Executable(string filePath) =>

@@ -536,7 +536,7 @@ export function initWinUiSimulator() {
               bannedIps: []
             };
             state.servers.push(newServer);
-            if (loader !== "Paper" && !state.modsByServer[name]) {
+            if (!state.modsByServer[name]) {
               state.modsByServer[name] = [];
             }
             state.selectedServerId = name;
@@ -2112,7 +2112,29 @@ export function initWinUiSimulator() {
   const btnInstallQueue = document.getElementById("sim-install-queue-btn");
 
   function getModCapableServers() {
-    return state.servers.filter((s) => ["Fabric", "Forge", "NeoForge", "Quilt"].includes(s.loader));
+    return state.servers.filter((s) => ["Paper", "Fabric", "Forge", "NeoForge", "Quilt"].includes(s.loader));
+  }
+
+  /** 依目標伺服器切換「模組／外掛」用語（Paper 管理 plugins/ 外掛） */
+  function syncModTerms() {
+    const term = getActiveModServer()?.loader === "Paper" ? "外掛" : "模組";
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText("sim-mods-subheading", `本地${term}清單與線上探索`);
+    setText("sim-mods-local-tab", `本地${term}`);
+    setText("sim-mod-import-btn", `匯入${term}`);
+    if (modSearchInput) {
+      modSearchInput.placeholder = `搜尋${term}名稱或檔名...`;
+      modSearchInput.setAttribute("aria-label", `搜尋本地${term}`);
+    }
+    if (onlineQueryEl) {
+      onlineQueryEl.placeholder = term === "外掛"
+        ? "搜尋 Modrinth 外掛名稱 (例如 LuckPerms, Chunky)..."
+        : "搜尋 Modrinth 模組名稱 (例如 Sodium, FerriteCore, Lithium)...";
+      onlineQueryEl.setAttribute("aria-label", `搜尋線上${term}`);
+    }
   }
 
   function syncModServerOptions() {
@@ -2123,7 +2145,7 @@ export function initWinUiSimulator() {
     if (eligible.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "目前尚無支援模組的伺服器";
+      opt.textContent = "目前尚無支援模組或外掛的伺服器";
       modsServerSelect.appendChild(opt);
       return;
     }
@@ -2136,6 +2158,7 @@ export function initWinUiSimulator() {
     if (eligible.some((s) => s.name === prev)) {
       modsServerSelect.value = prev;
     }
+    syncModTerms();
   }
 
   function getActiveModServer() {
@@ -2618,6 +2641,7 @@ export function initWinUiSimulator() {
     modsServerSelect.addEventListener("change", () => {
       state.selectedOnlineModId = null;
       state.installQueue = [];
+      syncModTerms();
       renderModsTable();
       renderOnlineModsPane();
     });

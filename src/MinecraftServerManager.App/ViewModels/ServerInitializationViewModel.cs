@@ -129,7 +129,7 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
             StatusText = "狀態：啟動伺服器時發生例外錯誤，請檢查輸出";
             EnableClose();
             IsSuccess = false;
-            StartCountdown(60, isSuccess: false);
+            ShowFailureNotice();
         }
     }
 
@@ -226,14 +226,14 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
             StatusText = "狀態：伺服器初次啟動初始化完成！";
             AppendLog($"[系統] 伺服器行程已安全結束（結束代碼：{exitCode}），初次初始化完成！");
             CompleteButtonText = "完成初始化";
-            StartCountdown(2, isSuccess: true);
+            StartSuccessCountdown(2);
         }
         else
         {
             IsSuccess = false;
             StatusText = $"狀態：伺服器未完成初始化即結束（代碼：{exitCode}）";
             AppendLog($"[警告] 伺服器行程已結束（結束代碼：{exitCode}），未收到就緒標記。");
-            StartCountdown(60, isSuccess: false);
+            ShowFailureNotice();
         }
     }
 
@@ -243,15 +243,25 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
         CompleteButtonText = "關閉";
     }
 
-    private void StartCountdown(int seconds, bool isSuccess)
+    private void StartSuccessCountdown(int seconds)
     {
         _countdownTimer?.Dispose();
         CountdownSeconds = seconds;
-        CountdownState = isSuccess ? InitializationCountdownState.Success : InitializationCountdownState.Warning;
+        CountdownState = InitializationCountdownState.Success;
         UpdateCountdownText();
 
         _countdownTimer = _ui.CreateUiTimer(TimeSpan.FromSeconds(1), OnCountdownTick);
         _countdownTimer.StartTimer();
+    }
+
+    /// <summary>失敗時不自動關閉，保留日誌讓使用者檢視</summary>
+    private void ShowFailureNotice()
+    {
+        _countdownTimer?.Dispose();
+        _countdownTimer = null;
+        CountdownSeconds = 0;
+        CountdownState = InitializationCountdownState.Warning;
+        CountdownText = "初始化未完成，請檢視日誌後關閉";
     }
 
     private void OnCountdownTick()
@@ -272,9 +282,7 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
     }
 
     private void UpdateCountdownText() =>
-        CountdownText = CountdownState == InitializationCountdownState.Success
-            ? $"初始化完成！倒數 {CountdownSeconds} 秒後自動進入管理頁面..."
-            : $"初始化未完成，倒數 {CountdownSeconds} 秒後自動關閉...";
+        CountdownText = $"初始化完成！倒數 {CountdownSeconds} 秒後自動進入管理頁面...";
 
     private void AppendLog(string line) => ConsoleLines.AppendAndTrim((string[])[line], MaxConsoleLines, TrimmedConsoleLines);
 

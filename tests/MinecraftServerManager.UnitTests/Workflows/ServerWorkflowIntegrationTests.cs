@@ -172,7 +172,7 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         });
         var modManager = new ModManager(scanner, installer);
 
-        var importResult = await modManager.ImportModAsync(serverDir, dummyModSource, TestContext.Current.CancellationToken);
+        var importResult = await modManager.ImportModAsync(serverDir, dummyModSource, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(importResult.Completed);
         Assert.True(File.Exists(Path.Combine(modsDir, "testmod-1.0.0.jar")));
 
@@ -201,7 +201,7 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         Assert.DoesNotContain("✅", txtContent, StringComparison.Ordinal);
         Assert.Contains("Test Mod", await File.ReadAllTextAsync(jsonExportPath, TestContext.Current.CancellationToken));
 
-        var deleteResult = await modManager.DeleteModsAsync(serverDir, ["testmod"], TestContext.Current.CancellationToken);
+        var deleteResult = await modManager.DeleteModsAsync(serverDir, ["testmod"], cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(deleteResult.Completed);
         Assert.False(File.Exists(Path.Combine(modsDir, "testmod-1.0.0.jar.disabled")));
     }

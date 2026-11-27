@@ -1,9 +1,9 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.App.Collections;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -13,24 +13,35 @@ namespace MinecraftServerManager.App.ViewModels;
 /// <summary>伺服器即時監控視窗 ViewModel</summary>
 public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 {
+    public const double MinLogFontSize = 10;
+    public const double MaxLogFontSize = 20;
+    public const double DefaultLogFontSize = 12;
+
     private const int DisplayedLogsHighWatermark = 2200;
     private const int DisplayedLogsLowWatermark = 1800;
     private const int MaxCommandHistory = 100;
     private const int DefaultMaxPlayers = 20;
 
+    private static readonly string[] LogLevelFiltersCache = ["全部", "資訊", "警告", "錯誤"];
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerMonitorViewModel));
 
     private readonly IUiService _ui;
     private readonly IServerRuntime _serverRuntime;
     private readonly IServerLogReader _logReader;
     private readonly IServerPropertiesStore _propertiesStore;
+    private readonly ILocalFileSystem _fileSystem;
+    private readonly IExternalLauncher _launcher;
     private readonly ServerStopCoordinator _stopCoordinator;
     private readonly Func<Task> _startRequestHandler;
     private readonly IUiTimer _flushTimer;
-    private readonly IUiTimer _statsTimer;
+    private readonly IUiTimer _activeStatsTimer;
+    private readonly IUiTimer _inactiveStatsTimer;
 
     // 超過高水位即修剪至低水位，緩衝只需比高水位多一行即可觸發修剪
     private readonly LogLineBuffer _logBuffer = new(DisplayedLogsHighWatermark + 1);
+    private readonly List<ConsoleLogEntry> _allLogs = [];
+    private readonly List<string> _flushBatch = [];
+    private readonly List<ConsoleLogEntry> _filteredBatch = [];
     private readonly ConsoleCommandHistory _commandHistory = new(MaxCommandHistory);
     private readonly string _serverPath;
     private readonly string _serverName;
@@ -49,7 +60,9 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         string serverPath,
         string mcVersion,
         ServerStopCoordinator stopCoordinator,
-        Func<Task> startRequestHandler)
+        Func<Task> startRequestHandler,
+        ILocalFileSystem fileSystem,
+        IExternalLauncher launcher)
     {
         ArgumentNullException.ThrowIfNull(stopCoordinator);
         ArgumentNullException.ThrowIfNull(startRequestHandler);
@@ -57,6 +70,8 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         ArgumentNullException.ThrowIfNull(logReader);
         ArgumentNullException.ThrowIfNull(propertiesStore);
         ArgumentNullException.ThrowIfNull(uiService);
+        ArgumentNullException.ThrowIfNull(fileSystem);
+        ArgumentNullException.ThrowIfNull(launcher);
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
 
         _stopCoordinator = stopCoordinator;
@@ -65,6 +80,8 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _serverRuntime = serverRuntime;
         _logReader = logReader;
         _propertiesStore = propertiesStore;
+        _fileSystem = fileSystem;
+        _launcher = launcher;
         _serverName = serverName;
         _serverPath = serverPath;
 
@@ -85,13 +102,19 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             _ = RunSafeAsync(LoadLatestLogHistoryAsync, "載入歷史 latest.log", Logger);
         }
 
+        if (!string.IsNullOrWhiteSpace(_serverPath))
+        {
+            _ = RunSafeAsync(CheckLatestCrashReportAsync, "偵測最新崩潰報告", Logger);
+        }
+
         _serverRuntime.OutputLineReceived += OnOutputLineReceived;
         _serverRuntime.ServerStarted += OnServerStarted;
         _serverRuntime.ServerExited += OnServerExited;
         _serverRuntime.ServerReady += OnServerReady;
 
         _flushTimer = _ui.CreateUiTimer(TimeSpan.FromMilliseconds(100), OnFlushTimerTick);
-        _statsTimer = _ui.CreateUiTimer(TimeSpan.FromSeconds(1), OnStatsTimerTick);
+        _activeStatsTimer = _ui.CreateUiTimer(TimeSpan.FromSeconds(1), OnStatsTimerTick);
+        _inactiveStatsTimer = _ui.CreateUiTimer(TimeSpan.FromSeconds(5), OnStatsTimerTick);
         if (IsServerRunning)
         {
             StartTimers();
@@ -105,7 +128,16 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStartServer))]
-    [NotifyCanExecuteChangedFor(nameof(StartServerCommand), nameof(StopServerCommand), nameof(SendCommandCommand), nameof(ForceKillCommand))]
+    [NotifyCanExecuteChangedFor(
+        nameof(StartServerCommand),
+        nameof(StopServerCommand),
+        nameof(SendCommandCommand),
+        nameof(ForceKillCommand),
+        nameof(ExecuteQuickCommandCommand),
+        nameof(OpSelectedPlayerCommand),
+        nameof(DeopSelectedPlayerCommand),
+        nameof(KickSelectedPlayerCommand),
+        nameof(BanSelectedPlayerCommand))]
     public partial bool IsServerRunning { get; set; }
 
     public bool CanStartServer => !IsServerRunning;
@@ -124,11 +156,65 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     [ObservableProperty]
     public partial bool IsAutoScrollEnabled { get; set; } = true;
 
-    public BulkObservableCollection<string> Logs { get; } = [];
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ZoomInLogsCommand), nameof(ZoomOutLogsCommand))]
+    public partial double LogFontSize { get; set; } = DefaultLogFontSize;
+
+    [ObservableProperty]
+    public partial string LogSearchText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string SelectedLogLevelFilter { get; set; } = "全部";
+
+    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "x:Bind 靜態路徑在 SelectedLogLevelFilter 之後才更新，ItemsSource 為空時 SelectedItem 會被回寫為 null")]
+    public IReadOnlyList<string> LogLevelFilters => LogLevelFiltersCache;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCrashReport))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCrashReportCommand))]
+    public partial string? LatestCrashReportPath { get; private set; }
+
+    public bool HasCrashReport => !string.IsNullOrWhiteSpace(LatestCrashReportPath);
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(
+        nameof(CopySelectedPlayerNameCommand),
+        nameof(OpSelectedPlayerCommand),
+        nameof(DeopSelectedPlayerCommand),
+        nameof(KickSelectedPlayerCommand),
+        nameof(BanSelectedPlayerCommand))]
+    public partial string? SelectedPlayer { get; set; }
+
+    /// <summary>監控視窗是否處於前景使用狀態（用於背景降頻輪詢）</summary>
+    public bool IsWindowActive { get; private set; } = true;
+
+    public BulkObservableCollection<ConsoleLogEntry> Logs { get; } = [];
 
     public BulkObservableCollection<string> OnlinePlayers { get; } = [];
 
     public bool HasNoOnlinePlayers => OnlinePlayers.Count == 0;
+
+    partial void OnLogFontSizeChanged(double value)
+    {
+        double clamped = Math.Clamp(value, MinLogFontSize, MaxLogFontSize);
+        if (clamped != value)
+        {
+            LogFontSize = clamped;
+        }
+    }
+
+    partial void OnLogSearchTextChanged(string value) => RebuildFilteredLogs();
+
+    partial void OnSelectedLogLevelFilterChanged(string value)
+    {
+        if (value is null)
+        {
+            SelectedLogLevelFilter = "全部";
+            return;
+        }
+
+        RebuildFilteredLogs();
+    }
 
     /// <summary>啟動畫面更新計時器；已處置後不再啟動</summary>
     private void StartTimers()
@@ -139,36 +225,49 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         }
 
         _flushTimer.StartTimer();
-        _statsTimer.StartTimer();
+        if (IsWindowActive)
+        {
+            _inactiveStatsTimer.StopTimer();
+            _activeStatsTimer.StartTimer();
+        }
+        else
+        {
+            _activeStatsTimer.StopTimer();
+            _inactiveStatsTimer.StartTimer();
+        }
     }
 
-    /// <summary>背景讀取 latest.log 尾端並合併至主控台</summary>
-    private async Task LoadLatestLogHistoryAsync()
+    private void StopStatsTimers()
     {
-        if (string.IsNullOrWhiteSpace(_serverPath))
+        _activeStatsTimer.StopTimer();
+        _inactiveStatsTimer.StopTimer();
+    }
+
+    /// <summary>依視窗是否處於前景使用狀態切換統計輪詢頻率（前景 1 秒，背景降頻為 5 秒）</summary>
+    public void SetWindowActive(bool isActive)
+    {
+        if (_disposed || IsWindowActive == isActive)
         {
             return;
         }
 
-        int currentSession = _logSessionId;
-        IReadOnlyList<string> history = await _logReader.ReadLatestLogTailAsync(_serverPath);
-        if (_disposed || history.Count == 0)
+        IsWindowActive = isActive;
+        if (!IsServerRunning)
         {
             return;
         }
 
-        RunOnUiIfAlive(() =>
+        if (isActive)
         {
-            if (currentSession != _logSessionId || IsServerRunning)
-            {
-                // 載入期間伺服器已啟動或日誌已清除時，丟棄舊歷史
-                return;
-            }
-
-            string[] combined = [.. history, .. Logs];
-            Logs.ReplaceAll(combined.Length > DisplayedLogsHighWatermark ? combined[^DisplayedLogsLowWatermark..] : combined);
-            Logger.Information("已載入歷史 latest.log，共 {Count} 行", Logs.Count);
-        });
+            _inactiveStatsTimer.StopTimer();
+            _activeStatsTimer.StartTimer();
+            OnStatsTimerTick();
+        }
+        else
+        {
+            _activeStatsTimer.StopTimer();
+            _inactiveStatsTimer.StartTimer();
+        }
     }
 
     /// <summary>格式化運行時間；小時數不以 24 取餘</summary>
@@ -197,32 +296,6 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>複製線上玩家名稱至系統剪貼簿</summary>
-    [RelayCommand]
-    private void CopyPlayerName(string? playerName)
-    {
-        if (string.IsNullOrWhiteSpace(playerName))
-        {
-            return;
-        }
-
-        string name = playerName.Trim();
-        _ui.CopyToClipboard(name);
-        AddLogLine($"[系統] 已複製玩家名稱「{name}」至剪貼簿");
-        Logger.Information("已複製玩家名稱至剪貼簿");
-    }
-
-    /// <summary>複製主控台全部紀錄至系統剪貼簿</summary>
-    [RelayCommand]
-    private void CopyAllLogs()
-    {
-        if (Logs.Count > 0)
-        {
-            _ui.CopyToClipboard(string.Join(Environment.NewLine, Logs));
-            Logger.Information("已將主控台全部紀錄複製至剪貼簿");
-        }
-    }
-
     [RelayCommand]
     public void RefreshState()
     {
@@ -237,42 +310,6 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             StartTimers();
         }
         Logger.Information("手動重新整理監控視窗狀態");
-    }
-
-    [RelayCommand(CanExecute = nameof(IsServerRunning))]
-    public async Task SendCommandAsync()
-    {
-        if (string.IsNullOrWhiteSpace(CommandText))
-        {
-            return;
-        }
-
-        string cmd = CommandText.Trim();
-        CommandText = string.Empty;
-        _commandHistory.Add(cmd);
-
-        AddLogLine($"> {cmd}");
-        try
-        {
-            await _serverRuntime.SendCommandAsync(cmd);
-        }
-        catch (Exception ex) when (ProcessControlExceptions.IsExpected(ex))
-        {
-            Logger.Warning(ex, "傳送主控台指令失敗");
-            AddLogLine($"[系統] 指令傳送失敗：{ex.Message}");
-        }
-    }
-
-    /// <summary>瀏覽已傳送的指令；離開歷史時還原草稿，無歷史回傳 null</summary>
-    public string? NavigateHistory(bool previous)
-    {
-        if (_commandHistory.Navigate(previous, CommandText) is not { } text)
-        {
-            return null;
-        }
-
-        CommandText = text;
-        return text;
     }
 
     [RelayCommand(CanExecute = nameof(CanStartServer))]
@@ -317,89 +354,6 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         await _serverRuntime.StopAsync(TimeSpan.Zero);
     }
 
-    [RelayCommand]
-    public void ClearLogs()
-    {
-        Interlocked.Increment(ref _logSessionId);
-        _logBuffer.Clear();
-        Logs.Clear();
-    }
-
-    /// <summary>於背景執行緒接收輸出；不讀取 UI 屬性，改以執行階段狀態判斷</summary>
-    private void OnOutputLineReceived(string rawLine)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        string cleaned = ModHelpers.StripColorAndFormattingCodes(rawLine).TrimEnd('\r', '\n');
-        ProcessPlayerEvents(cleaned);
-        _logBuffer.Post(cleaned);
-        if (!_serverRuntime.IsRunning)
-        {
-            RunOnUiIfAlive(OnFlushTimerTick);
-        }
-    }
-
-    private void ProcessPlayerEvents(string line)
-    {
-        if (ServerPlayerLogParser.TryParsePlayerList(line) is { } list)
-        {
-            RunOnUiIfAlive(() =>
-            {
-                if (list.MaxPlayers is int value)
-                {
-                    _maxPlayers = value;
-                }
-
-                OnlinePlayersText = $"{list.OnlineCount} / {_maxPlayers}";
-                OnlinePlayers.ReplaceAll(list.Players);
-            });
-        }
-
-        if (ServerPlayerLogParser.TryParseJoin(line) is { } player)
-        {
-            RunOnUiIfAlive(() =>
-            {
-                if (IndexOfPlayer(player) < 0)
-                {
-                    OnlinePlayers.Add(player);
-                    UpdateOnlinePlayersText();
-                }
-            });
-        }
-
-        if (ServerPlayerLogParser.TryParseLeave(line) is { } leftPlayer)
-        {
-            RunOnUiIfAlive(() =>
-            {
-                int index = IndexOfPlayer(leftPlayer);
-                if (index >= 0)
-                {
-                    OnlinePlayers.RemoveAt(index);
-                    UpdateOnlinePlayersText();
-                }
-            });
-        }
-    }
-
-    /// <summary>玩家名稱不分大小寫比對</summary>
-    private int IndexOfPlayer(string player)
-    {
-        for (int i = 0; i < OnlinePlayers.Count; i++)
-        {
-            if (string.Equals(OnlinePlayers[i], player, StringComparison.OrdinalIgnoreCase))
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private void UpdateOnlinePlayersText() => OnlinePlayersText = $"{OnlinePlayers.Count} / {_maxPlayers}";
-
     /// <summary>派送至 UI 執行緒；執行時已處置則略過</summary>
     private void RunOnUiIfAlive(Action action) => _ui.RunOnUi(() =>
     {
@@ -415,6 +369,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         RunOnUiIfAlive(() =>
         {
             ClearLogs();
+            LatestCrashReportPath = null;
             IsServerRunning = true;
             _startTimestamp = _serverRuntime.StartedTimestamp ?? Stopwatch.GetTimestamp();
             _serverReadyNotified = false;
@@ -469,6 +424,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         RunOnUiIfAlive(() =>
         {
             IsServerRunning = false;
+            SelectedPlayer = null;
             OnlinePlayers.Clear();
             UpdateOnlinePlayersText();
             MemoryUsageText = "-";
@@ -477,28 +433,14 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             AddLogLine($"[系統] 伺服器行程已結束，結束代碼：{exitCode}");
             OnFlushTimerTick();
             _flushTimer.StopTimer();
-            _statsTimer.StopTimer();
+            StopStatsTimers();
+            if (exitCode != 0 && !string.IsNullOrWhiteSpace(_serverPath))
+            {
+                _ = RunSafeAsync(CheckLatestCrashReportAsync, "偵測最新崩潰報告", Logger);
+            }
+
             Logger.Information("伺服器監控已捕捉伺服器結束事件，結束代碼：{ExitCode}", exitCode);
         });
-    }
-
-    private void OnFlushTimerTick()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _logBuffer.FlushTo(Logs, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark);
-    }
-
-    private void AddLogLine(string line)
-    {
-        _logBuffer.Post(line);
-        if (!IsServerRunning)
-        {
-            OnFlushTimerTick();
-        }
     }
 
     public void Dispose()
@@ -510,7 +452,8 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 
         _disposed = true;
         _flushTimer.Dispose();
-        _statsTimer.Dispose();
+        _activeStatsTimer.Dispose();
+        _inactiveStatsTimer.Dispose();
         _serverRuntime.OutputLineReceived -= OnOutputLineReceived;
         _serverRuntime.ServerStarted -= OnServerStarted;
         _serverRuntime.ServerExited -= OnServerExited;

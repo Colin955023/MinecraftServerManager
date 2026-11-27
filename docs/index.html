@@ -8,9 +8,9 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <script src="assets/js/theme-init.js"></script>
-  <title data-app-version>Minecraft 伺服器管理器 v2.2.1 — Windows 11 原生管理工具</title>
+  <title data-app-version>Minecraft 伺服器管理器 v2.3.0 — Windows 11 原生管理工具</title>
   <meta name="description"
-    content="以 C# 14、.NET 10 與原生 WinUI 3 打造的 Windows 11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、Modrinth 相依解析與可回復式安全備份。">
+    content="以 C# 14、.NET 10 與原生 WinUI 3 打造的 Windows 11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、Modrinth 模組與 Paper 外掛、winget Java 管理與可回復式安全備份。">
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://colin955023.github.io/MinecraftServerManager/">
@@ -47,7 +47,7 @@
           <use href="#icon-gear" />
         </svg>
         <span>Minecraft 伺服器管理器</span>
-        <span class="brand-version" data-app-version>v2.2.1</span>
+        <span class="brand-version" data-app-version>v2.3.0</span>
       </a>
 
       <nav class="site-nav" aria-label="主導覽">
@@ -85,7 +85,7 @@
     <section id="top" class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="hero-kicker">Windows 11 21H2+ (x64) · .NET 10 / 原生 WinUI 3 · 單檔自包含 (~30 MB) · GPL-3.0-only</p>
+          <p class="hero-kicker">Windows 11 21H2+ (x64) · .NET 10 / 原生 WinUI 3 · 單檔自包含 (~37 MB) · GPL-3.0-only</p>
           <h1>Minecraft 伺服器管理器</h1>
           <p class="hero-desc">
             針對 Windows 11 本機運作設計的桌面管理程式。整合官方目錄與載入器下載、動態 Java 版本配對、獨立即時主控台視窗、Modrinth 相依解析與可回復式備份還原。下載單一執行檔即可執行，不需額外安裝
@@ -389,7 +389,7 @@
               <!-- 頁面 3：模組管理 -->
               <div class="winui-page" data-sim-page="mods" hidden>
                 <div class="winui-page-head">
-                  <div class="winui-page-title">模組管理 <span class="text-muted winui-title-sub">本地模組清單與線上探索</span>
+                  <div class="winui-page-title">模組管理 <span class="text-muted winui-title-sub" id="sim-mods-subheading">本地模組清單與線上探索</span>
                   </div>
                   <div class="winui-input-row">
                     <label for="sim-mods-server" class="winui-label">伺服器：</label>
@@ -401,7 +401,7 @@
 
                 <div class="winui-tab-row" role="tablist">
                   <button type="button" class="winui-btn winui-btn-accent" role="tab" aria-selected="true" tabindex="0"
-                    data-mod-tab="local">本地模組</button>
+                    data-mod-tab="local" id="sim-mods-local-tab">本地模組</button>
                   <button type="button" class="winui-btn" role="tab" aria-selected="false" tabindex="-1"
                     data-mod-tab="online">線上瀏覽</button>
                 </div>
@@ -409,7 +409,7 @@
                 <div id="sim-mods-local-pane">
                   <div class="winui-input-row mb-1 winui-justify-between">
                     <div class="winui-actions-wrap">
-                      <button type="button" class="winui-btn" data-sim-action="mod-import">匯入模組</button>
+                      <button type="button" class="winui-btn" data-sim-action="mod-import" id="sim-mod-import-btn">匯入模組</button>
                       <button type="button" class="winui-btn" data-sim-action="mod-refresh" data-sim-f5>重新整理</button>
                       <button type="button" class="winui-btn" id="sim-mod-check-update"
                         data-sim-action="mod-check-update" disabled>檢查更新</button>
@@ -518,7 +518,7 @@
                     <div>
                       <div class="winui-page-title winui-title-md">Minecraft Server Manager</div>
                       <div class="winui-sub-label mt-1">Minecraft 伺服器管理器</div>
-                      <div class="winui-sub-label" data-app-version>版本 2.2.1</div>
+                      <div class="winui-sub-label" data-app-version>版本 2.3.0</div>
                     </div>
 
                     <div class="winui-card">
@@ -642,7 +642,7 @@
           <article class="shot-card">
             <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
               data-shot-src="assets/screenshots/create-server.avif" data-shot-title="建立新伺服器（CreateServerView）"
-              data-shot-desc="整合 Mojang 與載入器官方 JSON 目錄，依 Minecraft 版本動態配對 Java 並過濾危險 JVM 命令參數。">
+              data-shot-desc="整合 Mojang 與載入器官方 JSON 目錄，選擇版本後即時顯示所需 Java 與本機是否就緒，提供記憶體快捷鈕並過濾危險 JVM 命令參數。">
               <img srcset="assets/screenshots/create-server-640.avif 640w, assets/screenshots/create-server.avif 1669w"
                 sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/create-server-640.avif" width="1669"
                 height="1015" loading="lazy" decoding="async" alt="建立新伺服器畫面預覽，包含 EULA 連結提示、載入器選單與記憶體設定。">
@@ -656,7 +656,7 @@
           <article class="shot-card">
             <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
               data-shot-src="assets/screenshots/manage-servers.avif" data-shot-title="管理伺服器（ManageServerView）"
-              data-shot-desc="清單支援拖曳欄寬與自然排序；點選列顯示詳細資訊與操作列，按兩下列開啟監控視窗，右鍵可調整記憶體或備份路徑。">
+              data-shot-desc="清單支援拖曳欄寬與自然排序；點選列顯示詳細資訊與操作列，按兩下列開啟監控視窗，狀態圓點標示執行中、停止與缺少檔案；右鍵可調整記憶體、備份路徑與單一伺服器的 Java 環境。">
               <img
                 srcset="assets/screenshots/manage-servers-640.avif 640w, assets/screenshots/manage-servers.avif 1669w"
                 sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/manage-servers-640.avif" width="1669"
@@ -671,7 +671,7 @@
           <article class="shot-card">
             <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
               data-shot-src="assets/screenshots/server-monitor.avif" data-shot-title="即時主控台監控（ServerMonitorWindow）"
-              data-shot-desc="非同步日誌緩衝維持介面流暢；支援上下鍵切換歷史指令，點選線上玩家名稱即可快速複製。">
+              data-shot-desc="日誌依等級上色，支援 Ctrl+F 搜尋、等級篩選與字體縮放；提供常用指令按鈕，右鍵線上玩家可 op／deop／kick／ban，有崩潰報告時可直接開啟。">
               <img
                 srcset="assets/screenshots/server-monitor-640.avif 640w, assets/screenshots/server-monitor.avif 1294w"
                 sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/server-monitor-640.avif" width="1294"
@@ -679,7 +679,7 @@
             </button>
             <div class="shot-body">
               <h3>即時主控台與終端輸入</h3>
-              <p>每台執行中伺服器各有獨立監控視窗，即時統計記憶體、線上人數與運作時間，啟動完成立即通知。</p>
+              <p>每台執行中伺服器各有獨立監控視窗，即時統計記憶體、線上人數與運作時間；日誌可搜尋、篩選，常用指令與玩家操作一鍵完成。</p>
             </div>
           </article>
 
@@ -702,14 +702,14 @@
           <article class="shot-card">
             <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
               data-shot-src="assets/screenshots/mods-local.avif" data-shot-title="模組管理與線上探索（ModsView）"
-              data-shot-desc="針對 Fabric、Quilt、Forge 與 NeoForge 伺服器掃描 .jar / .jar.disabled，支援 Modrinth 相依解析、更新檢查與多格式清單匯出。">
+              data-shot-desc="Fabric、Quilt、Forge 與 NeoForge 管理 mods/，Paper 管理 plugins/ 外掛；掃描 .jar / .jar.disabled，支援 Modrinth 相依解析、更新檢查與多格式清單匯出。">
               <img srcset="assets/screenshots/mods-local-640.avif 640w, assets/screenshots/mods-local.avif 1669w"
                 sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/mods-local-640.avif" width="1669"
                 height="1015" loading="lazy" decoding="async" alt="模組管理畫面預覽，列出本地 Fabric 模組、版本、來源平台與啟用核取方塊。">
             </button>
             <div class="shot-body">
-              <h3>模組相依性與清單匯出</h3>
-              <p>掃描與識別模組來源，支援批次停用、Modrinth 前置相依帶入，以及匯出純文字、JSON、HTML 與 <code>.xlsx</code>。</p>
+              <h3>模組、外掛與清單匯出</h3>
+              <p>掃描與識別模組或 Paper 外掛來源，支援批次停用、Modrinth 前置相依帶入，以及匯出純文字、JSON、HTML 與 <code>.xlsx</code>。</p>
             </div>
           </article>
 
@@ -744,14 +744,15 @@
             <h3>動態 Java 版本配對</h3>
             <p>嚴格依據 Mojang 官方 JSON 中的 <code>javaVersion.majorVersion</code>（與快取 <code>java_version.major</code>）選擇
               Java，未標註之舊版為 <code>jre-legacy</code> (Java 8)；並過濾 <code>javapath</code>、檢查 PE 64 位元格式，無相容版本時可透過
-              <code>winget</code> 安裝。
+              <code>winget</code> 安裝，並可檢查與升級已安裝的 JDK；個別伺服器也能指定專用 Java，啟動前驗證主版本。
             </p>
           </li>
           <li class="spec-item">
             <h3>安全啟動與行程偵測</h3>
             <p>統一產生含絕對路徑 Java 的 <code>start_server.bat</code>，並主動排除
               <code>@argfile</code>、<code>-XX:OnError</code>、<code>-XX:OnOutOfMemoryError</code>、<code>-XX:VMOptionsFile</code>、<code>-XX:OptionsFile</code>、<code>-XX:Flags</code>、<code>-javaagent:</code>、<code>-agentpath</code>、<code>-agentlib</code>、<code>-Xrun</code>
-              與 <code>-Xbootclasspath</code> 等參數；程式會登記執行中 PID 與時間戳以便重開後清理遺留行程。
+              、<code>-Xbootclasspath</code>、<code>-XX:ErrorFile=</code> 與 <code>-Djava.system.class.loader=</code>
+              等參數，並在啟動時忽略 <code>JAVA_TOOL_OPTIONS</code> 等環境變數；程式會登記執行中 PID 與時間戳以便重開後清理遺留行程。
             </p>
           </li>
           <li class="spec-item">
@@ -782,7 +783,7 @@
                 <th scope="row">Paper</th>
                 <td>可一鍵建立；<code>start_server.bat</code> 執行 <code>paper.jar</code></td>
                 <td>檢查 <code>paper.jar</code>／<code>server.jar</code>／<code>paper*.jar</code></td>
-                <td><code>plugins/</code> 外掛伺服器（多人生存首選；不列入模組頁）</td>
+                <td><code>plugins/</code> 外掛（多人生存首選；於模組頁管理並可從 Modrinth 搜尋）</td>
               </tr>
               <tr>
                 <th scope="row">Fabric</th>
@@ -905,7 +906,7 @@ pwsh -NoProfile -File scripts\dotnet_publish.ps1</code></pre>
               </tr>
               <tr>
                 <th scope="row">模組索引快取</th>
-                <td><code>&lt;ServerDir&gt;\mods\.modcache\mod_index.json</code></td>
+                <td><code>&lt;ServerDir&gt;\mods\.modcache\mod_index.json</code>（Paper 為 <code>plugins\</code>）</td>
                 <td>依檔案大小與 UTC 修改時間略過未異動 JAR 之重複雜湊解析</td>
               </tr>
             </tbody>
@@ -935,7 +936,8 @@ pwsh -NoProfile -File scripts\dotnet_publish.ps1</code></pre>
             <div class="faq-body">
               <p>介面採用原生 WinUI 3 與 Windows App SDK 建置（<code>TargetPlatformMinVersion=10.0.22000.0</code>）。Java 主要版本完全依據
                 Mojang 官方 JSON 的 <code>javaVersion.majorVersion</code>（與快取 <code>java_version.major</code>）動態選擇（未標註舊版為
-                <code>jre-legacy</code> Java 8）；找不到合適 64 位元 Java 時可在「管理 Java」視窗呼叫 <code>winget</code> 安裝。
+                <code>jre-legacy</code> Java 8）；找不到合適 64 位元 Java 時可在「管理 Java」視窗以 <code>winget</code> 安裝，或檢查並升級已安裝的
+                JDK；也可為個別伺服器指定專用 Java。
               </p>
             </div>
           </details>
@@ -974,7 +976,7 @@ pwsh -NoProfile -File scripts\dotnet_publish.ps1</code></pre>
   <footer class="site-footer">
     <div class="container footer-flex">
       <div>
-        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v2.2.1</span> · Copyright (C) 2025-2026 Colin955023 ·
+        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v2.3.0</span> · Copyright (C) 2025-2026 Colin955023 ·
         <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/LICENSE" target="_blank"
           rel="noopener noreferrer">GPL-3.0-only</a>
       </div>

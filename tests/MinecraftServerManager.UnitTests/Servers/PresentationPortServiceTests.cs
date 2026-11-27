@@ -47,14 +47,14 @@ public sealed class PresentationPortServiceTests : IDisposable
     {
         IModFileService service = new ModFileService();
         string serverDir = Path.Combine(_serversRoot, "ModServer");
-        string modsDir = await service.EnsureModsDirectoryAsync(serverDir, TestContext.Current.CancellationToken);
+        string modsDir = await service.EnsureModsDirectoryAsync(serverDir, cancellationToken: TestContext.Current.CancellationToken);
         File.WriteAllText(Path.Combine(modsDir, "enabled.jar"), "x");
         File.WriteAllText(Path.Combine(modsDir, "off.jar.disabled"), "x");
 
         Assert.True(Directory.Exists(modsDir));
-        Assert.Equal(Path.Combine(modsDir, "enabled.jar"), await service.ResolveModFilePathAsync(serverDir, "enabled.jar", TestContext.Current.CancellationToken));
-        Assert.Equal(Path.Combine(modsDir, "off.jar.disabled"), await service.ResolveModFilePathAsync(serverDir, "off.jar", TestContext.Current.CancellationToken));
-        Assert.Equal(Path.Combine(serverDir, "mods"), await service.ResolveModFilePathAsync(serverDir, "missing.jar", TestContext.Current.CancellationToken));
+        Assert.Equal(Path.Combine(modsDir, "enabled.jar"), await service.ResolveModFilePathAsync(serverDir, "enabled.jar", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(Path.Combine(modsDir, "off.jar.disabled"), await service.ResolveModFilePathAsync(serverDir, "off.jar", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(Path.Combine(serverDir, "mods"), await service.ResolveModFilePathAsync(serverDir, "missing.jar", cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -62,12 +62,12 @@ public sealed class PresentationPortServiceTests : IDisposable
     {
         IModFileService service = new ModFileService();
         string serverDir = Path.Combine(_serversRoot, "ModServer");
-        await service.EnsureModsDirectoryAsync(serverDir, TestContext.Current.CancellationToken);
+        await service.EnsureModsDirectoryAsync(serverDir, cancellationToken: TestContext.Current.CancellationToken);
         string outside = Path.Combine(serverDir, "server.jar");
         File.WriteAllText(outside, "x");
 
-        await service.DeleteModFileVariantsAsync(serverDir, @"..\server.jar", TestContext.Current.CancellationToken);
-        await service.DeleteModFileVariantsAsync(serverDir, "notes.txt", TestContext.Current.CancellationToken);
+        await service.DeleteModFileVariantsAsync(serverDir, @"..\server.jar", cancellationToken: TestContext.Current.CancellationToken);
+        await service.DeleteModFileVariantsAsync(serverDir, "notes.txt", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(File.Exists(outside));
     }
@@ -77,7 +77,7 @@ public sealed class PresentationPortServiceTests : IDisposable
     {
         IModFileService service = new ModFileService();
         string serverDir = Path.Combine(_serversRoot, "ModServer");
-        string modsDir = await service.EnsureModsDirectoryAsync(serverDir, TestContext.Current.CancellationToken);
+        string modsDir = await service.EnsureModsDirectoryAsync(serverDir, cancellationToken: TestContext.Current.CancellationToken);
         File.WriteAllText(Path.Combine(modsDir, "old.jar"), "x");
         File.WriteAllText(Path.Combine(modsDir, "old.jar.disabled"), "x");
         File.WriteAllText(Path.Combine(modsDir, "keep.jar"), "x");
@@ -85,8 +85,8 @@ public sealed class PresentationPortServiceTests : IDisposable
         Directory.CreateDirectory(staging);
         File.WriteAllText(Path.Combine(staging, "partial.tmp"), "x");
 
-        await service.DeleteModFileVariantsAsync(serverDir, "old.jar", TestContext.Current.CancellationToken);
-        await service.CleanupStagingDirectoryAsync(serverDir, TestContext.Current.CancellationToken);
+        await service.DeleteModFileVariantsAsync(serverDir, "old.jar", cancellationToken: TestContext.Current.CancellationToken);
+        await service.CleanupStagingDirectoryAsync(serverDir, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(File.Exists(Path.Combine(modsDir, "old.jar")));
         Assert.False(File.Exists(Path.Combine(modsDir, "old.jar.disabled")));

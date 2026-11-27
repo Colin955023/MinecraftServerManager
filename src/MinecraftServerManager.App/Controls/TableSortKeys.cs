@@ -63,8 +63,10 @@ public static class TableSortKeys
 
     public static readonly SortKeyMap<JavaItemViewModel> Javas = new SortKeyMap<JavaItemViewModel>(
         ("MajorVersion", static r => r.MajorVersion),
+        ("DetailedVersion", static r => r.DetailedVersion),
         ("Vendor", static r => r.Vendor),
         ("StatusText", static r => r.StatusText),
+        ("UpdateStatusText", static r => r.UpdateStatusText),
         ("ExecutablePath", static r => r.ExecutablePath))
         .WithDisplay(("MajorVersion", static r => r.DisplayName));
 

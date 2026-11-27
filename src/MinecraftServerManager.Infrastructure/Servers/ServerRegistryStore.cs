@@ -113,7 +113,8 @@ internal sealed class ServerRegistryStore
                 memoryMinMb: payload.MemoryMinMb is > 0 and var min && min <= memoryMax ? min : null,
                 path: payload.Path ?? Path.Combine(serversRoot, payload.Name),
                 jvmArgs: payload.JvmArgs,
-                backupPath: payload.BackupPath ?? string.Empty);
+                backupPath: payload.BackupPath ?? string.Empty,
+                javaPath: payload.JavaPath ?? string.Empty);
             return true;
         }
 
@@ -261,7 +262,8 @@ internal sealed record ServerConfigPayload(
     [property: JsonPropertyName("memoryMinMb")] int? MemoryMinMb,
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("jvmArgs")] IReadOnlyList<string> JvmArgs,
-    [property: JsonPropertyName("backupPath")] string BackupPath)
+    [property: JsonPropertyName("backupPath")] string BackupPath,
+    [property: JsonPropertyName("javaPath")][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? JavaPath = null)
 {
     public static ServerConfigPayload FromDomain(ServerConfig config) => new(
         Name: config.Name.Value,
@@ -272,5 +274,6 @@ internal sealed record ServerConfigPayload(
         MemoryMinMb: config.MemoryMinMb,
         Path: config.Path,
         JvmArgs: config.JvmArgs,
-        BackupPath: config.BackupPath);
+        BackupPath: config.BackupPath,
+        JavaPath: string.IsNullOrWhiteSpace(config.JavaPath) ? null : config.JavaPath);
 }

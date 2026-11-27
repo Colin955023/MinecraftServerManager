@@ -21,7 +21,7 @@ public static class ThemeBrush
         obj.SetValue(ForegroundKeyProperty, value);
 
     /// <summary>依實際主題自應用程式主題字典解析筆刷；找不到時退回一般資源</summary>
-    private static Brush? ResolveBrush(string key, ElementTheme theme)
+    internal static Brush? ResolveBrush(string key, ElementTheme theme)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         var resources = Application.Current?.Resources;

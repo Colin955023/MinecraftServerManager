@@ -1,3 +1,4 @@
+using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Loaders;
@@ -87,6 +88,25 @@ public sealed class LoaderCatalogServiceTests : IDisposable
         var versions = await offline.GetLoaderVersionsAsync(LoaderKind.Fabric, "1.20.4", TestContext.Current.CancellationToken);
 
         Assert.Equal("0.15.7", Assert.Single(versions).Version);
+    }
+
+    [Fact]
+    public async Task GetMinecraftVersionsAsync_RemoteFailsWithStaleCache_DoesNotRewriteCacheFile()
+    {
+        string cacheFile = MojangVersionCatalog.GetVersionsCachePath(_cacheDir);
+        MojangVersionCatalog.SaveCachedVersions(cacheFile,
+        [
+            new LoaderVersion("1.20.4", Stable: true, JavaMajor: 17),
+            new LoaderVersion("24w05a", Stable: false)
+        ]);
+        var staleTime = DateTime.UtcNow.AddDays(-30);
+        File.SetLastWriteTimeUtc(cacheFile, staleTime);
+
+        var offline = CreateService(new StubHttpPort((string?)null));
+        var versions = await offline.GetMinecraftVersionsAsync(includeSnapshots: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("1.20.4", Assert.Single(versions).Version);
+        Assert.Equal(staleTime, File.GetLastWriteTimeUtc(cacheFile));
     }
 
     [Fact]

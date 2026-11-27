@@ -139,7 +139,8 @@ public sealed partial class CreateServerViewModel
             memoryMaxMb: ParsedMaxMemoryMb,
             memoryMinMb: ParsedMinMemoryMb,
             jvmArgs: _customJvmArgs,
-            userJavaPath: javaPath);
+            userJavaPath: javaPath,
+            javaPath: JavaPath.Trim());
     }
 
     /// <summary>執行初次啟動初始化並導向管理頁；未完成時保留檔案並提示可稍後手動啟動</summary>

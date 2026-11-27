@@ -37,6 +37,7 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
     private readonly long _systemMemoryMb;
     private readonly SerialCancellation _versionFetch = new();
     private readonly SerialCancellation _selectionFetch = new();
+    private readonly SerialCancellation _javaHintFetch = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly CancellationToken _lifetimeToken;
     private List<string>? _customJvmArgs;
@@ -107,6 +108,12 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
 
     [ObservableProperty]
     public partial string JavaPath { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string JavaRequirementHint { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsJavaRequirementMissing { get; set; }
 
     [ObservableProperty]
     public partial string SelectedLoader { get; set; } = DefaultLoader;
@@ -202,6 +209,14 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
     partial void OnMinMemoryMbChanged(string value) => UpdateMemoryWarning();
 
     partial void OnMaxMemoryMbChanged(string value) => UpdateMemoryWarning();
+
+    partial void OnJavaPathChanged(string value)
+    {
+        if (!_disposed && !string.IsNullOrWhiteSpace(SelectedMinecraftVersion))
+        {
+            _ = RunSafeAsync(RefreshJavaRequirementHintAsync, "更新 Java 就緒狀態提示", Logger);
+        }
+    }
 
     private async Task InitializeVersionsAsync()
     {
@@ -329,6 +344,15 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
     public void OpenEula() => _ui.OpenUrlOrWarn(_launcher, EulaUrl);
 
     [RelayCommand]
+    public void ApplyMaxMemoryPreset(string? memoryMbText)
+    {
+        if (!string.IsNullOrWhiteSpace(memoryMbText))
+        {
+            MaxMemoryMb = memoryMbText.Trim();
+        }
+    }
+
+    [RelayCommand]
     public async Task OpenManageJavaAsync()
     {
         using var vm = new ManageJavaViewModel(
@@ -338,11 +362,17 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
             JavaPath,
             SelectedMinecraftVersion,
             _fileSystem,
-            _ui);
+            _ui,
+            _runtimeHost);
 
         if (await _ui.ShowManageJavaAsync(vm) == true && !string.IsNullOrWhiteSpace(vm.ResultJavaPath))
         {
             JavaPath = vm.ResultJavaPath;
+        }
+
+        if (!_disposed && !string.IsNullOrWhiteSpace(SelectedMinecraftVersion))
+        {
+            await RefreshJavaRequirementHintAsync();
         }
     }
 
@@ -430,6 +460,7 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
         _lifetime.Cancel();
         _versionFetch.Dispose();
         _selectionFetch.Dispose();
+        _javaHintFetch.Dispose();
         _lifetime.Dispose();
     }
 }

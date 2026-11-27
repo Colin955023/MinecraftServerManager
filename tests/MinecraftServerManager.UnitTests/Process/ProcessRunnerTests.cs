@@ -180,11 +180,62 @@ public sealed class ProcessRunnerTests
     }
 
     [Fact]
-    public void GetStartTimeUtc_CurrentAndMissingPid_ReturnsValueOrNull()
+    public void QueryStartTime_CurrentAndMissingPid_ReturnsFoundOrNotFound()
     {
         var runner = new ProcessRunner();
 
-        Assert.NotNull(runner.GetStartTimeUtc(Environment.ProcessId));
-        Assert.Null(runner.GetStartTimeUtc(int.MaxValue));
+        var current = runner.QueryStartTime(Environment.ProcessId);
+        Assert.Equal(ProcessStartTimeStatus.Found, current.Status);
+        Assert.NotNull(current.Value);
+        Assert.Equal(ProcessStartTime.NotFound, runner.QueryStartTime(int.MaxValue));
+    }
+
+    [Theory]
+    [InlineData("winget")]
+    [InlineData("winget.exe")]
+    [InlineData("WINGET.EXE")]
+    public void ResolveAndValidateExecutableCore_WingetWithoutTrustedAlias_RejectsPathFallback(string fileName)
+    {
+        using var emptyLocalAppData = new TempDirectory("msm-proc-winget-empty-");
+
+        var ex = Assert.Throws<FileNotFoundException>(() =>
+            ProcessRunner.ResolveAndValidateExecutableCore(new ProcessStartSpec(fileName, ["--version"]), emptyLocalAppData.FullName));
+
+        Assert.Contains("找不到受信任的 winget 執行檔", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(fileName, ex.FileName);
+    }
+
+    [Theory]
+    [InlineData("winget")]
+    [InlineData("winget.exe")]
+    public void ResolveAndValidateExecutableCore_WingetEmptyLocalAppData_ThrowsFileNotFoundException(string fileName)
+    {
+        var ex = Assert.Throws<FileNotFoundException>(() =>
+            ProcessRunner.ResolveAndValidateExecutableCore(new ProcessStartSpec(fileName, ["--version"]), string.Empty));
+
+        Assert.Equal(fileName, ex.FileName);
+    }
+
+    [Fact]
+    public void ResolveAndValidateExecutableCore_WingetWithUntrustedRegularFileInWindowsApps_Rejects()
+    {
+        using var fakeLocalAppData = new TempDirectory("msm-proc-winget-untrusted-");
+        string windowsApps = fakeLocalAppData.CreateSubdirectory(Path.Combine("Microsoft", "WindowsApps"));
+        File.WriteAllBytes(Path.Combine(windowsApps, "winget.exe"), [0x4D, 0x5A]);
+
+        Assert.Throws<FileNotFoundException>(() =>
+            ProcessRunner.ResolveAndValidateExecutableCore(new ProcessStartSpec("winget", ["--version"]), fakeLocalAppData.FullName));
+    }
+
+    [Fact]
+    public void ResolveAndValidateExecutableCore_NonWingetPureFileName_ReturnsOriginalName()
+    {
+        using var emptyLocalAppData = new TempDirectory("msm-proc-other-");
+
+        string resolved = ProcessRunner.ResolveAndValidateExecutableCore(
+            new ProcessStartSpec("dotnet", ["--version"]),
+            emptyLocalAppData.FullName);
+
+        Assert.Equal("dotnet", resolved);
     }
 }

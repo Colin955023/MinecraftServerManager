@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Process;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -161,7 +162,7 @@ public static class CrashDiagnostics
             return false;
         }
 
-        return ProcessRunner.QueryStartTimeUtc(pid) is { } processStart &&
+        return ProcessRunner.QueryStartTimeCore(pid) is { Status: ProcessStartTimeStatus.Found, Value: { } processStart } &&
             DateTimeOffset.TryParseExact(startedAt, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset markerTime) &&
             processStart <= markerTime.AddSeconds(2);
     }

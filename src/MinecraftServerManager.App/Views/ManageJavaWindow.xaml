@@ -44,6 +44,14 @@
           VerticalAlignment="Center"
           Orientation="Horizontal"
           Spacing="8">
+          <Button Command="{x:Bind ViewModel.CheckUpdatesCommand}">
+            <controls:IconLabel Icon="{StaticResource IconCheckUpdate}"
+              Text="檢查更新" />
+          </Button>
+          <Button Command="{x:Bind ViewModel.UpgradeSelectedJavaCommand}">
+            <controls:IconLabel Icon="{StaticResource IconUpgrade}"
+              Text="更新所選 Java" />
+          </Button>
           <Button Content="自動偵測配對"
             Command="{x:Bind ViewModel.AutoDetectCommand}" />
           <Button Content="手動瀏覽..."
@@ -97,7 +105,7 @@
           Style="{StaticResource SecondaryCaptionTextStyle}"
           Margin="6,0,0,0"
           VerticalAlignment="Center"
-          Text="* 依版本快取篩選可用版本，安裝需允許系統管理員權限" />
+          Text="* 依版本快取篩選可用版本，安裝或升級需允許系統管理員權限" />
       </Grid>
     </Border>
 
@@ -108,23 +116,32 @@
       <controls:TableFrame.Header>
         <Grid>
           <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="110" />
-            <ColumnDefinition Width="140" />
-            <ColumnDefinition Width="160" />
+            <ColumnDefinition Width="95" />
+            <ColumnDefinition Width="115" />
+            <ColumnDefinition Width="135" />
+            <ColumnDefinition Width="150" />
+            <ColumnDefinition Width="155" />
             <ColumnDefinition Width="*" />
           </Grid.ColumnDefinitions>
           <controls:SortableTableHeader Grid.Column="0"
             Text="主要版本"
             SortPropertyName="MajorVersion" />
           <controls:SortableTableHeader Grid.Column="1"
+            Text="詳細版本"
+            SortPropertyName="DetailedVersion" />
+          <controls:SortableTableHeader Grid.Column="2"
             Text="發行廠商"
             SortPropertyName="Vendor" />
-          <controls:SortableTableHeader Grid.Column="2"
+          <controls:SortableTableHeader Grid.Column="3"
             Text="相容狀態"
             SortPropertyName="StatusText" />
-          <controls:SortableTableHeader Grid.Column="3"
+          <controls:SortableTableHeader Grid.Column="4"
+            Text="新版本"
+            SortPropertyName="UpdateStatusText" />
+          <controls:SortableTableHeader Grid.Column="5"
             Text="執行檔路徑"
-            SortPropertyName="ExecutablePath" />
+            SortPropertyName="ExecutablePath"
+            ShowSplitter="False" />
         </Grid>
       </controls:TableFrame.Header>
 
@@ -141,12 +158,19 @@
               <controls:TableCell Grid.Column="0"
                 Text="{x:Bind DisplayName}" />
               <controls:TableCell Grid.Column="1"
-                Text="{x:Bind Vendor}" />
+                Text="{x:Bind DetailedVersion}" />
               <controls:TableCell Grid.Column="2"
+                Text="{x:Bind Vendor}" />
+              <controls:TableCell Grid.Column="3"
                 Text="{x:Bind StatusText}"
                 TextFontWeight="{x:Bind controls:UiBindHelpers.FormatStatusWeight(IsRecommended)}"
                 ForegroundKey="{x:Bind controls:UiBindHelpers.FormatStatusBrushKey(IsRecommended)}" />
-              <controls:TableCell Grid.Column="3"
+              <controls:TableCell Grid.Column="4"
+                Text="{x:Bind UpdateStatusText, Mode=OneWay}"
+                TextFontWeight="{x:Bind controls:UiBindHelpers.JavaUpdateWeight(UpdateState), Mode=OneWay}"
+                ForegroundKey="{x:Bind controls:UiBindHelpers.JavaUpdateBrushKey(UpdateState), Mode=OneWay}"
+                DotBrushKey="{x:Bind controls:UiBindHelpers.JavaUpdateDotBrushKey(UpdateState), Mode=OneWay}" />
+              <controls:TableCell Grid.Column="5"
                 Text="{x:Bind ExecutablePath}"
                 ShowRightBorder="False" />
             </Grid>

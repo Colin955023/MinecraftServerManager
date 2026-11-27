@@ -53,6 +53,13 @@ public sealed class UpdateCheckerService : IUpdateCheckerService
                 VersionValue.TryParse(currentVersionStr, out var currentVer) &&
                 latestVer > currentVer;
 
+            // 僅接受 GitHub 標記為不可變更的 Release，避免發布後資產遭替換
+            if (hasUpdate && release.Immutable != true)
+            {
+                Logger.Warning("最新 Release {Tag} 未標記為不可變更，不提供更新", tagName);
+                return Unavailable("無法驗證更新來源", "最新 Release 未標記為不可變更，已略過此更新");
+            }
+
             // 只接受 MinecraftServerManager.exe 與其 .sha256
             List<GitHubReleaseAsset> assets = release.Assets ?? [];
             string? FindTrustedAssetUrl(string name) => assets
@@ -89,7 +96,8 @@ internal sealed record GitHubReleasePayload(
     [property: JsonPropertyName("name")] string? Name,
     [property: JsonPropertyName("body")] string? Body,
     [property: JsonPropertyName("html_url")] string? HtmlUrl,
-    [property: JsonPropertyName("assets")] List<GitHubReleaseAsset>? Assets);
+    [property: JsonPropertyName("assets")] List<GitHubReleaseAsset>? Assets,
+    [property: JsonPropertyName("immutable")] bool? Immutable);
 
 /// <summary>GitHub Release 附件</summary>
 internal sealed record GitHubReleaseAsset(
