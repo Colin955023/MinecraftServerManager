@@ -292,7 +292,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
         await _saveGate.WaitAsync();
         try
         {
-            await Task.Run(() => _settingsManager.SetPreferences(preferences));
+            await _settingsManager.SetPreferencesAsync(preferences);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

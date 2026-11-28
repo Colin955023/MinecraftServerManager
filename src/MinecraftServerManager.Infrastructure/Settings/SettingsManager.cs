@@ -76,9 +76,9 @@ public sealed class SettingsManager : ISettingsManager
         }
     }
 
-    public void SetServersRoot(string? path) => ApplyServersRoot(path, NormalizeServersRootPath(path));
+    public Task SetServersRootAsync(string? path) => Task.Run(() => ApplyServersRoot(path, NormalizeServersRootPath(path)));
 
-    public void SetExactServersRoot(string? path) => ApplyServersRoot(path, NormalizeExactServersRootPath(path));
+    public Task SetExactServersRootAsync(string? path) => Task.Run(() => ApplyServersRoot(path, NormalizeExactServersRootPath(path)));
 
     /// <summary>非空輸入卻無法正規化時拒絕，避免無效路徑被靜默清空；有效路徑先確認可建立再寫入</summary>
     private void ApplyServersRoot(string? input, string normalized)
@@ -170,22 +170,20 @@ public sealed class SettingsManager : ISettingsManager
 
     public MainWindowSettings GetMainWindowSettings() => GetWindowPreferences().MainWindow;
 
-    public void SetMainWindowSettings(int width, int height, int? x = null, int? y = null, bool maximized = false)
-    {
-        UpdateWindowPreferences(preferences => preferences with
+    public Task SetMainWindowSettingsAsync(int width, int height, int? x = null, int? y = null, bool maximized = false) =>
+        Task.Run(() => UpdateWindowPreferences(preferences => preferences with
         {
             MainWindow = new MainWindowSettings(width, height, x, y, maximized),
-        });
-    }
+        }));
 
     public string GetThemeMode() => GetWindowPreferences().ThemeMode;
 
     public string? GetCustomAccentColor() => GetWindowPreferences().CustomAccentColor;
 
-    public void SetPreferences(UserPreferences preferences)
+    public Task SetPreferencesAsync(UserPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
-        Update(settings => settings with
+        return Task.Run(() => Update(settings => settings with
         {
             AutoUpdateEnabled = preferences.AutoUpdateEnabled,
             AutoBackupBeforeStart = preferences.AutoBackupBeforeStart,
@@ -195,7 +193,7 @@ public sealed class SettingsManager : ISettingsManager
                 ThemeMode = NormalizeThemeMode(preferences.ThemeMode),
                 CustomAccentColor = NormalizeAccentColor(preferences.CustomAccentColor),
             },
-        });
+        }));
     }
 
     private static WindowPreferences NormalizeWindowPreferences(WindowPreferences? preferences)

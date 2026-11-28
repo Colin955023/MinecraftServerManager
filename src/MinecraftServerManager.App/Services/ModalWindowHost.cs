@@ -139,6 +139,7 @@ public static partial class ModalWindowHost
     private static void ApplyDialogSize(Window window, DialogWindowState state, double scale)
     {
         WindowLayoutHelper.ResizeToDip(window, state.WidthDip, state.HeightDip, scale);
+        state.AppliedScale = scale;
         WindowLayoutHelper.SetMinimumSizeDip(window, Math.Max(480, state.WidthDip * 2 / 3), Math.Max(360, state.HeightDip * 2 / 3), scale);
     }
 
@@ -355,10 +356,14 @@ public static partial class ModalWindowHost
         IntPtr childHwnd = WindowNative.GetWindowHandle(childWindow);
         IntPtr parentHwnd = parentWindow is not null ? WindowNative.GetWindowHandle(parentWindow) : IntPtr.Zero;
 
-        // 子視窗尚未顯示前 DPI 取自預設螢幕；改依父視窗所在螢幕 DPI 重算尺寸
+        // 子視窗尚未顯示前 DPI 取自預設螢幕；父視窗所在螢幕縮放不同時才重算尺寸
         if (parentWindow is not null && States.TryGetValue(childWindow, out var state) && state.WidthDip > 0)
         {
-            ApplyDialogSize(childWindow, state, WindowLayoutHelper.GetScale(parentWindow));
+            double parentScale = WindowLayoutHelper.GetScale(parentWindow);
+            if (parentScale != state.AppliedScale)
+            {
+                ApplyDialogSize(childWindow, state, parentScale);
+            }
         }
 
         if (parentHwnd != IntPtr.Zero)
@@ -433,6 +438,7 @@ public static partial class ModalWindowHost
     {
         public int WidthDip;
         public int HeightDip;
+        public double AppliedScale;
         public int PromptActive;
         public bool? DialogResult;
         public Action? CloseRequestHandler;

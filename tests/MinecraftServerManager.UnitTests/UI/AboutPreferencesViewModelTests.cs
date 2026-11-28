@@ -286,9 +286,9 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
 
         public string GetServersRoot() => inner.GetServersRoot();
 
-        public void SetServersRoot(string? path) => inner.SetServersRoot(path);
+        public Task SetServersRootAsync(string? path) => inner.SetServersRootAsync(path);
 
-        public void SetExactServersRoot(string? path) => inner.SetExactServersRoot(path);
+        public Task SetExactServersRootAsync(string? path) => inner.SetExactServersRootAsync(path);
 
         public string GetValidatedServersRootPath(bool create = false) => inner.GetValidatedServersRootPath(create);
 
@@ -300,16 +300,16 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
 
         public MainWindowSettings GetMainWindowSettings() => inner.GetMainWindowSettings();
 
-        public void SetMainWindowSettings(int width, int height, int? x = null, int? y = null, bool maximized = false) => inner.SetMainWindowSettings(width, height, x, y, maximized);
+        public Task SetMainWindowSettingsAsync(int width, int height, int? x = null, int? y = null, bool maximized = false) => inner.SetMainWindowSettingsAsync(width, height, x, y, maximized);
 
         public string GetThemeMode() => inner.GetThemeMode();
 
         public string? GetCustomAccentColor() => inner.GetCustomAccentColor();
 
-        public void SetPreferences(UserPreferences preferences)
+        public Task SetPreferencesAsync(UserPreferences preferences)
         {
             SaveCount++;
-            inner.SetPreferences(preferences);
+            return inner.SetPreferencesAsync(preferences);
         }
     }
 

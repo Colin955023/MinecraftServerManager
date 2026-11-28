@@ -110,7 +110,7 @@ public sealed partial class MainWindow
             int width = (int)Math.Round(bounds.Width / scale);
             int height = (int)Math.Round(bounds.Height / scale);
             ISettingsManager settings = _settings;
-            await Task.Run(() => settings.SetMainWindowSettings(width, height, bounds.X, bounds.Y, isMax));
+            await settings.SetMainWindowSettingsAsync(width, height, bounds.X, bounds.Y, isMax);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

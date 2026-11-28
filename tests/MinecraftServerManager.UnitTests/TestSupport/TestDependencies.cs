@@ -14,7 +14,7 @@ internal static class TestDependencies
     public static SettingsManager CreateSettings(string root)
     {
         var settings = new SettingsManager(root);
-        settings.SetExactServersRoot(root);
+        settings.SetExactServersRootAsync(root).GetAwaiter().GetResult();
         return settings;
     }
 

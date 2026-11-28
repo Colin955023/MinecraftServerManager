@@ -150,7 +150,7 @@ public sealed partial class ServersRootViewModel : ViewModelBase
     /// <summary>於背景執行緒寫入設定檔後更新清單偵測路徑</summary>
     private async Task SaveServersRootAsync(string normalizedNew)
     {
-        await Task.Run(() => _settingsManager.SetExactServersRoot(normalizedNew));
+        await _settingsManager.SetExactServersRootAsync(normalizedNew);
         _list.DetectPath = normalizedNew;
     }
 

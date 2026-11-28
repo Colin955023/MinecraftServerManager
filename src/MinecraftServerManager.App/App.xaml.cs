@@ -161,11 +161,8 @@ public partial class App : Application
         if (IsSmokeTest && string.IsNullOrWhiteSpace(current))
         {
             string smokeServers = Path.Combine(RuntimePaths.GetUserDataDir(), "servers");
-            return await Task.Run(() =>
-            {
-                settings.SetServersRoot(smokeServers);
-                return settings.GetValidatedServersRootPath(create: true);
-            });
+            await settings.SetServersRootAsync(smokeServers);
+            return await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
         }
 
         if (!string.IsNullOrWhiteSpace(current))
@@ -190,11 +187,8 @@ public partial class App : Application
             {
                 try
                 {
-                    string validated = await Task.Run(() =>
-                    {
-                        settings.SetServersRoot(selectedFolder);
-                        return settings.GetValidatedServersRootPath(create: true);
-                    });
+                    await settings.SetServersRootAsync(selectedFolder);
+                    string validated = await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
                     Logger.Information("使用者成功設定伺服器存放目錄：{Path}", validated);
                     return validated;
                 }

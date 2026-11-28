@@ -56,7 +56,7 @@ tests/
 - **`ServerIntegrityService`**：依載入器檢查核心檔案，缺少即停用啟動。
 - **`ServerDirectorySizeService`**：背景計算，僅排除根層 `backups/`，同路徑並發共用結果；大小顯示用 `UnitFormatter.FormatBytes`。
 - **`ServersRootRelocator`**：根目錄為「所選資料夾\servers」，目標須為空，失敗自動回復；原位置刪不掉的項目回報殘留路徑。
-- **設定檔**：無法解析時以 `SafeFileSystem.TryPreserveCorruptFile` 另存 `.bad`。`server.properties` 用 `PropertiesDocumentCodec`、`ServerPropertiesMetadata`、`ServerPropertiesValidator`；RCON 弱密碼與 `online-mode=false` 顯示非阻斷警示。
+- **設定檔**：無法解析時以 `SafeFileSystem.TryPreserveCorruptFile` 另存 `.bad`；`ISettingsManager.Set*Async` 於背景執行緒依序寫入，呼叫端不自行 `Task.Run`。`server.properties` 用 `PropertiesDocumentCodec`、`ServerPropertiesMetadata`、`ServerPropertiesValidator`；RCON 弱密碼與 `online-mode=false` 顯示非阻斷警示。
 - **`ServerManager`**：建立、刪除、更新、掃描；清單檔由 `ServerRegistryStore`、匯入由 `ServerImportWorkflow` 負責。首次存取清理未完成暫存目錄；鍵控互斥用 `KeyedAsyncLock`；目錄經 `ServerSetupHelpers.ResolveServerDirectory` 解析。
 - **單服 Java**：`ServerConfig.JavaPath` 選填，經 `UpdateServerJavaPathAsync` 更新並重寫 `start_server.bat`；留空即自動偵測。
 - **版本辨識**：`ServerInspector` 依 `version.json`、`MANIFEST.MF` 與載入器函式庫目錄判斷，語意統一用 `MinecraftVersionSemantics`；辨識不出即匯入失敗、掃描略過。

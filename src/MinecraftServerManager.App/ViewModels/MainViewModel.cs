@@ -128,8 +128,9 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <summary>記錄主視窗最新尺寸並同步至「關於與設定」頁（頁面尚未建立時於建立時套用）</summary>
     public void UpdateWindowMetrics(WindowMetrics metrics)
     {
+        // 僅「關於與設定」為目前頁面時更新顯示；切換到該頁時再補推最新值
         _windowMetrics = metrics;
-        if (_pages.TryGetValue(PageKeys.AboutPreferences, out var page) && page is AboutPreferencesViewModel about)
+        if (CurrentPage is AboutPreferencesViewModel about)
         {
             about.UpdateWindowMetrics(metrics);
         }
@@ -225,6 +226,9 @@ public sealed partial class MainViewModel : ViewModelBase
                 break;
             case ModsViewModel modsVm:
                 _ = RunSafeAsync(modsVm.RefreshServersAsync, "重新整理模組頁面伺服器清單", Logger);
+                break;
+            case AboutPreferencesViewModel about when _windowMetrics is { } metrics:
+                about.UpdateWindowMetrics(metrics);
                 break;
         }
     }
