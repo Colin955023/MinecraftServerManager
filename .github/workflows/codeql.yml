@@ -7,8 +7,6 @@ concurrency:
 on:
   push:
     branches: ["master"]
-  pull_request:
-    branches: ["master"]
   workflow_dispatch:
   schedule:
     - cron: "0 0 * * 1"
@@ -27,6 +25,9 @@ jobs:
     timeout-minutes: 30
     env:
       DOTNET_CLI_FORCE_UTF8_ENCODING: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
     permissions:
       security-events: write
       contents: read
@@ -54,6 +55,8 @@ jobs:
       - name: Setup .NET SDK
         if: matrix.language == 'csharp'
         uses: ./.github/actions/setup-dotnet
+        with:
+          cache: "true"
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
@@ -66,7 +69,11 @@ jobs:
         if: matrix.language == 'csharp'
         env:
           MSBUILDDISABLENODEREUSE: "1"
-        run: dotnet build src/MinecraftServerManager.App/MinecraftServerManager.App.csproj -c Release
+        run: |
+          dotnet restore src/MinecraftServerManager.App/MinecraftServerManager.App.csproj --locked-mode
+          if ($LASTEXITCODE -ne 0) { throw "還原失敗" }
+          dotnet build src/MinecraftServerManager.App/MinecraftServerManager.App.csproj -c Release --no-restore
+          if ($LASTEXITCODE -ne 0) { throw "建置失敗" }
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4

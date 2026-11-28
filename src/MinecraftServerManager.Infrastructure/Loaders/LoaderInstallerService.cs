@@ -171,8 +171,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         {
 
             // 安裝器卡住時不可無限等待；逾時後離開 using 會強制終止行程樹
-            using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            installTimeout.CancelAfter(InstallerTimeout);
+            using var timeoutSource = new CancellationTokenSource(InstallerTimeout, _timeProvider);
+            using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
             ProcessExitResult exitResult;
             try
             {

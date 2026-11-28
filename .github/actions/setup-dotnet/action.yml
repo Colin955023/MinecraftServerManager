@@ -1,5 +1,10 @@
 name: Setup .NET SDK
-description: 依 global.json 安裝 .NET SDK 並快取 NuGet 套件
+description: 依 global.json 安裝 .NET SDK，可選擇快取 NuGet 套件
+
+inputs:
+  cache:
+    description: 是否快取 NuGet 套件（具簽章權限的發布建置須關閉）
+    required: true
 
 runs:
   using: composite
@@ -7,5 +12,5 @@ runs:
     - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         global-json-file: global.json
-        cache: true
+        cache: ${{ inputs.cache == 'true' }}
         cache-dependency-path: "**/packages.lock.json"

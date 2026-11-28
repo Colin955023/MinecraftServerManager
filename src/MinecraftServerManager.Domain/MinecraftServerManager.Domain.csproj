@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 純邏輯層不依賴 Windows API，由編譯器阻擋誤用 -->
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
   <ItemGroup>
     <!-- A9：純邏輯層禁止隱含引用 I/O、網路與行程命名空間 -->
     <Using Remove="System.IO" />

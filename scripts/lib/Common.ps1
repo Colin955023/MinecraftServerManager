@@ -43,13 +43,16 @@ function Initialize-ScriptEnvironment
 {
     <#
     .SYNOPSIS
-        統一設定 UTF-8 主控台編碼並停用 MSBuild 節點重用。
+        統一設定 UTF-8 主控台編碼、停用 MSBuild 節點重用與 .NET CLI 遙測。
     #>
     [CmdletBinding()]
     param()
 
     $env:DOTNET_CLI_FORCE_UTF8_ENCODING = "1"
     $env:MSBUILDDISABLENODEREUSE = "1"
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+    $env:DOTNET_NOLOGO = "1"
+    $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1"
 
     try
     {

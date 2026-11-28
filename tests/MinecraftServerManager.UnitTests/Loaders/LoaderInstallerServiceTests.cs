@@ -219,13 +219,14 @@ public sealed class LoaderInstallerServiceTests : IDisposable
     {
         await File.WriteAllTextAsync(Path.Combine(_serverDir, "server.jar"), "dummy vanilla", TestContext.Current.CancellationToken);
         var runner = new StubProcessRunner(interactive: true);
-        var service = new LoaderInstallerService(CreateHttpPort("", ""), runner, _cacheDir, _versionCacheDir, TimeProvider.System)
-        {
-            InstallerTimeout = TimeSpan.FromMilliseconds(200),
-        };
+        var time = new ManualTimerProvider();
+        var service = new LoaderInstallerService(CreateHttpPort("", ""), runner, _cacheDir, _versionCacheDir, time);
 
-        await Assert.ThrowsAsync<TimeoutException>(() =>
-            service.InstallLoaderAsync(LoaderKind.Fabric, "1.20.4", "0.15.7", _serverDir, "java.exe", cancellationToken: TestContext.Current.CancellationToken));
+        var install = service.InstallLoaderAsync(LoaderKind.Fabric, "1.20.4", "0.15.7", _serverDir, "java.exe", cancellationToken: TestContext.Current.CancellationToken);
+        await TestWait.UntilAsync(() => runner.LastCreatedProcess is not null && time.ScheduledTimerCount > 0, "安裝器啟動並排定逾時");
+        time.Advance(TimeSpan.FromMinutes(30));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => install);
 
         Assert.NotNull(runner.LastCreatedProcess);
         await runner.LastCreatedProcess.Disposed.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

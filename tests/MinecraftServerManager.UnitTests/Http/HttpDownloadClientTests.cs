@@ -389,17 +389,22 @@ public sealed class HttpDownloadClientTests
     {
         using var temp = new TempDirectory("msm-http-");
         string target = temp.Combine("download.bin");
-        using var fixture = new DownloadFixture(new HttpResponseMessage(HttpStatusCode.OK)
+        var time = new ManualTimerProvider();
+        var stream = new PacedStream(chunks: 1, delay: TimeSpan.Zero, stallAfterLastChunk: true, time);
+        using var fixture = new DownloadFixture(time, new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StreamContent(new PacedStream(chunks: 1, delay: TimeSpan.Zero, stallAfterLastChunk: true)),
+            Content = new StreamContent(stream),
         });
         var (_, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(
+        var download = downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
-            new HttpDownloadOptions { Timeout = TimeSpan.FromMilliseconds(300), MaxAttempts = 1 },
+            new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 },
             cancellationToken: TestContext.Current.CancellationToken);
+        await TestWait.UntilAsync(() => stream.IsStalled, "回應本文停滯");
+        time.Advance(TimeSpan.FromSeconds(30));
+        var result = await download;
 
         Assert.False(result.Success);
         Assert.Equal("HTTP 請求逾時", result.Error);
@@ -411,18 +416,28 @@ public sealed class HttpDownloadClientTests
     {
         using var temp = new TempDirectory("msm-http-");
         string target = temp.Combine("download.bin");
-        using var fixture = new DownloadFixture(new HttpResponseMessage(HttpStatusCode.OK)
+        // 單段延遲 10 秒小於逾時 30 秒；總時長 70 秒超過逾時，確認判定為閒置而非總時長
+        var time = new ManualTimerProvider();
+        var stream = new PacedStream(chunks: 8, delay: TimeSpan.FromSeconds(10), stallAfterLastChunk: false, time);
+        using var fixture = new DownloadFixture(time, new HttpResponseMessage(HttpStatusCode.OK)
         {
-            // 單段延遲 100 ms 遠小於逾時 600 ms（約 6 倍裕度）；總時長 700 ms 超過逾時，確認判定為閒置而非總時長
-            Content = new StreamContent(new PacedStream(chunks: 8, delay: TimeSpan.FromMilliseconds(100), stallAfterLastChunk: false)),
+            Content = new StreamContent(stream),
         });
         var (_, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(
+        var download = downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
-            new HttpDownloadOptions { Timeout = TimeSpan.FromMilliseconds(600), MaxAttempts = 1 },
+            new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 },
             cancellationToken: TestContext.Current.CancellationToken);
+        for (int delays = 1; delays <= 7; delays++)
+        {
+            int expected = delays;
+            await TestWait.UntilAsync(() => stream.DelaysStarted == expected, $"第 {expected} 段延遲");
+            time.Advance(TimeSpan.FromSeconds(10));
+        }
+
+        var result = await download;
 
         Assert.True(result.Success);
         Assert.Equal(8, new FileInfo(target).Length);
@@ -529,10 +544,16 @@ public sealed class HttpDownloadClientTests
         }
     }
 
-    /// <summary>每次讀出一個位元組並於區塊間延遲；可於最後一塊後永久停滯</summary>
-    private sealed class PacedStream(int chunks, TimeSpan delay, bool stallAfterLastChunk) : AsyncReadOnlyStream
+    /// <summary>每次讀出一個位元組並於區塊間依時間來源延遲；可於最後一塊後永久停滯</summary>
+    private sealed class PacedStream(int chunks, TimeSpan delay, bool stallAfterLastChunk, TimeProvider time) : AsyncReadOnlyStream
     {
         private int _sent;
+        private int _delaysStarted;
+        private volatile bool _stalled;
+
+        public int DelaysStarted => Volatile.Read(ref _delaysStarted);
+
+        public bool IsStalled => _stalled;
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
@@ -540,6 +561,7 @@ public sealed class HttpDownloadClientTests
             {
                 if (stallAfterLastChunk)
                 {
+                    _stalled = true;
                     await Task.Delay(Timeout.Infinite, cancellationToken);
                 }
 
@@ -548,7 +570,10 @@ public sealed class HttpDownloadClientTests
 
             if (_sent > 0)
             {
-                await Task.Delay(delay, cancellationToken);
+                // 先建立計時器再遞增計數，測試推進時間時延遲必定已排定
+                var wait = Task.Delay(delay, time, cancellationToken);
+                Interlocked.Increment(ref _delaysStarted);
+                await wait;
             }
 
             buffer.Span[0] = 1;

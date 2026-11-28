@@ -123,15 +123,15 @@ public sealed class ProcessRunnerTests
     public async Task OutputSubscribe_LateSubscriber_ReceivesBacklogInOrder()
     {
         const int lineCount = 200;
+        int observedLines = 0;
         var runner = new ProcessRunner();
-        await using var process = await runner.StartAsync(new ProcessStartSpec(
-            "cmd.exe",
-            ["/d", "/c", $"for /L %i in (1,1,{lineCount}) do @echo %i"]), cancellationToken: TestContext.Current.CancellationToken);
+        await using var process = await runner.StartAsync(
+            new ProcessStartSpec("cmd.exe", ["/d", "/c", $"for /L %i in (1,1,{lineCount}) do @echo %i"]),
+            _ => Interlocked.Increment(ref observedLines),
+            cancellationToken: TestContext.Current.CancellationToken);
 
-        // 延後訂閱，讓部分輸出先進入積壓佇列。
-        // 注意：此為時間式設定（非負向斷言），無法以行程結束當作確定性訊號，因為目標是驗證「執行中」的積壓；
-        // 即使輸出已全部完成，積壓行為仍成立，故 200 ms 僅為讓部分輸出先到達的寬鬆下限。
-        await Task.Delay(200, TestContext.Current.CancellationToken);
+        // 至少一行輸出已進入積壓佇列後才訂閱
+        await TestWait.UntilAsync(() => Volatile.Read(ref observedLines) > 0, "第一行輸出");
 
         var received = new List<int>();
         int active = 0;

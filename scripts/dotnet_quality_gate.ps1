@@ -66,7 +66,8 @@ function Test-VersionConsistency
     $version = Get-ProjectVersion -RepoRoot $solutionDir
     Write-Host "專案版本 (Directory.Build.props): $version"
 
-    foreach ($project in Get-ChildItem -LiteralPath $solutionDir -Filter "*.csproj" -Recurse -File)
+    $projects = foreach ($dir in "src", "tests") { Get-ChildItem -LiteralPath (Join-Path $solutionDir $dir) -Filter "*.csproj" -Recurse -File }
+    foreach ($project in $projects)
     {
         [xml]$projectXml = Get-Content -LiteralPath $project.FullName -Raw -Encoding UTF8
         if ($null -ne $projectXml.SelectSingleNode("//Version"))
@@ -144,9 +145,12 @@ function Get-ExpectedTestCount
     $staticCount = 0
     $dynamicMethods = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 
-    foreach ($file in Get-ChildItem -LiteralPath $testsDir -Filter "*.cs" -Recurse -File)
+    # 只列版控與未忽略的新檔，不走訪 bin／obj
+    $testFiles = @(git -C $solutionDir ls-files --cached --others --exclude-standard -- "tests/*.cs")
+    if ($LASTEXITCODE -ne 0) { throw "C# 門禁失敗：無法列出測試原始碼" }
+    foreach ($relative in $testFiles)
     {
-        if ($file.FullName -match '[\\/](obj|bin)[\\/]') { continue }
+        $file = Get-Item -LiteralPath (Join-Path $solutionDir $relative)
         $theorySkipped = $false
         $hasDynamicData = $false
         foreach ($line in [System.IO.File]::ReadAllLines($file.FullName))
@@ -219,7 +223,7 @@ function Assert-CoverageThreshold
     $reports = @()
     if (Test-Path -LiteralPath $ResultsDirectory)
     {
-        $reports = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter "*.cobertura.xml" -Recurse -File)
+        $reports = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter "*.cobertura.xml" -Recurse -Depth 1 -File)
     }
 
     if ($reports.Count -eq 0)

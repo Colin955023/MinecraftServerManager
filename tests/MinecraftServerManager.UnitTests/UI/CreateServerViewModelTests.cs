@@ -133,10 +133,8 @@ public sealed class CreateServerViewModelTests
         catalog.Complete(Domain.Servers.LoaderKind.Fabric, "F1");
         catalog.Complete(Domain.Servers.LoaderKind.Paper, "P1");
 
-        await TestWait.UntilAsync(() => !vm.IsLoadingVersions && vm.AvailableMinecraftVersions.Count > 0, "最新選擇的版本清單載入");
-
-        // 負向斷言：保留時間讓過期回應的接續工作執行，確認其不會覆寫
-        await Task.Delay(200, TestContext.Current.CancellationToken);
+        // 接續工作於 Complete 內同步執行，返回時過期回應已處理完畢
+        Assert.Null(SynchronizationContext.Current);
         Assert.Equal(["Q1"], vm.AvailableMinecraftVersions);
     }
 
@@ -329,6 +327,7 @@ public sealed class CreateServerViewModelTests
         public Task WarmupLoadersAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
+    /// <summary>版本請求待測試完成；接續工作於 <see cref="Complete"/> 內同步執行</summary>
     private sealed class PendingLoaderCatalog : Core.Ports.ILoaderCatalogService
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<Domain.Servers.LoaderKind, TaskCompletionSource<IReadOnlyList<Core.Loaders.LoaderVersion>>> _pending = new();
@@ -337,7 +336,7 @@ public sealed class CreateServerViewModelTests
             Request(loader).SetResult([new(version)]);
 
         private TaskCompletionSource<IReadOnlyList<Core.Loaders.LoaderVersion>> Request(Domain.Servers.LoaderKind loader) =>
-            _pending.GetOrAdd(loader, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+            _pending.GetOrAdd(loader, static _ => new());
 
         public Task<IReadOnlyList<Core.Loaders.LoaderVersion>> GetMinecraftVersionsForLoaderAsync(Domain.Servers.LoaderKind loader, bool includeSnapshots = false, bool forceReload = false, CancellationToken cancellationToken = default) =>
             Request(loader).Task;

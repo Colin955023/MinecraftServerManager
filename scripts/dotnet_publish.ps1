@@ -36,7 +36,8 @@ if (Test-Path -LiteralPath $outputRoot)
 }
 
 Write-Host "=== 發布單一自包含執行檔 ==="
-& dotnet publish $projectPath -c Release -o $outputRoot
+# 分析器與程式碼樣式已由品質門禁驗證，發布時略過以縮短建置
+& dotnet publish $projectPath -c Release -o $outputRoot -p:RestoreLockedMode=true -p:RunAnalyzers=false -p:EnforceCodeStyleInBuild=false -p:GenerateDocumentationFile=false
 if ($LASTEXITCODE -ne 0)
 {
     throw "發布建置失敗 (ExitCode: $LASTEXITCODE)"

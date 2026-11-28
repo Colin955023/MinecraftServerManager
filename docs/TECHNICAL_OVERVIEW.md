@@ -156,7 +156,7 @@ tests/
 | A6 | 正規表示式 | `[GeneratedRegex]`；禁止 `new Regex(`、目標型別 `Regex r = new(…)` 與 `Regex` 靜態方法（含跨行寫法） | 無 |
 | A7 | UI、對話框、選取器、計時器 | `IUiService`；選取器以 `FileTypeChoice` 預設集合（Zip／Jar／JavaExecutable／Json／Html／Xlsx／Text，私有建構）限定副檔名；禁止 `MessageBoxW`、`FileOpenPicker`、`FileSavePicker`、`FolderPicker`、`DispatcherTimer`、`DispatcherQueueTimer`、`new ContentDialog`、直接引用 `DispatcherQueue` 型別 | `WinUiService`、`MainWindow`（`.xaml.cs`、`.Notifications.cs`）、`TableSortExtensions`（控制項經 `element.DispatcherQueue` 存取不在此限） |
 | A8 | unsafe | `src/`、`tests/` 禁止 `unsafe` | 無（自動排除 `obj/`、`bin/`、`.g.cs`） |
-| A9 | 分層相依 | Domain 不參照任何專案、不使用 `System.IO`／`System.Net`／`System.Diagnostics`；Core 僅參照 Domain、不使用 `System.IO`／`System.Net.Http`／`System.Diagnostics`（含 `global using` 與完整限定名稱，`System.Diagnostics.CodeAnalysis` 除外）；Domain、Core 不得有 `PackageReference`（白名單為空）；Infrastructure 不參照 App | 無 |
+| A9 | 分層相依 | Domain 不參照任何專案、不使用 `System.IO`／`System.Net`／`System.Diagnostics`；Core 僅參照 Domain、不使用 `System.IO`／`System.Net.Http`／`System.Diagnostics`（含 `global using` 與完整限定名稱，`System.Diagnostics.CodeAnalysis` 除外）；Domain、Core 不得有 `PackageReference`（白名單為空），且目標框架為 `net10.0`（不含 Windows API）；Infrastructure 不參照 App | 無 |
 | A10 | ViewModel 邊界 | `App/ViewModels` 嚴禁持有原生 `Process` 實體（含 `Process?`、`Process[]`、泛型引數） | 無 |
 | A11 | 雜湊 | `HashCalculator`（`TryResolveAlgorithm`、`IsHexDigest`）+ `HashAlgorithmNames`（標準演算法名稱常數）；禁止 `SHA256`、`SHA1`、`MD5`、`SHA512`、`IncrementalHash`、`HashAlgorithmName.`、`CryptographicOperations.HashData` | `HashCalculator`、`HttpDownloadClient`（串流同步計算） |
 | A12 | 記錄輸出 | `ComponentLogger`／`AppLogging`；禁止 `Console`（含 `Error`／`Out`）、`Trace`、`Debug`、`Debugger.Log` 直接輸出 | 無 |

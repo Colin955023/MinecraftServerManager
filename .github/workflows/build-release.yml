@@ -9,6 +9,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
 defaults:
   run:
     shell: pwsh
@@ -39,14 +44,6 @@ jobs:
       - name: Extract version and verify CHANGELOG
         id: extract_notes
         run: ./scripts/extract_release_notes.ps1
-
-      - name: Upload release notes
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release_notes
-          path: release_notes.md
-          if-no-files-found: error
-          retention-days: 1
 
       - name: Verify Tag Availability
         env:
@@ -104,8 +101,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # 具 id-token／attestations 權限的建置不使用共用快取，避免快取汙染影響簽章成品
       - name: Setup .NET SDK
         uses: ./.github/actions/setup-dotnet
+        with:
+          cache: "false"
 
       - name: Publish Single Executable (Self-contained)
         run: ./scripts/dotnet_publish.ps1
@@ -164,6 +164,12 @@ jobs:
             output/*.exe
             output/*.spdx.json
 
+      - name: Attest SBOM for executable
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: output/MinecraftServerManager.exe
+          sbom-path: output/MinecraftServerManager.spdx.json
+
       - name: Export SLSA provenance for GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -204,6 +210,8 @@ jobs:
           path: output/
           if-no-files-found: error
           retention-days: 2
+          # 執行檔不再重複壓縮
+          compression-level: 0
 
   publish:
     name: Publish Release
@@ -228,10 +236,8 @@ jobs:
           name: release_payload
           path: output
 
-      - name: Download release notes
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release_notes
+      - name: Extract release notes
+        run: ./scripts/extract_release_notes.ps1
 
       - name: Create release tag
         env:
@@ -319,60 +325,50 @@ jobs:
               exit $LASTEXITCODE
           }
 
-      - name: Verify Draft Release Assets End-to-End
+      - name: Verify Draft Release Assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           . ./scripts/lib/Common.ps1
           $tag = $env:RELEASE_TAG
-          Write-Host "=== 開始對草稿 Release $tag 進行端對端資產驗證 ==="
-          $verifyDir = Join-Path $env:RUNNER_TEMP "release-verify"
-          if (Test-Path -LiteralPath $verifyDir) {
-              Remove-Item -LiteralPath $verifyDir -Recurse -Force
+          Write-Host "=== 驗證草稿 Release $tag 的資產 ==="
+          Assert-ReleaseAssets -Directory 'output'
+          foreach ($shaFile in Get-ChildItem -LiteralPath 'output' -Filter '*.sha256' -File) {
+              Assert-Sha256File -ShaPath $shaFile.FullName
           }
-          New-Item -ItemType Directory -Path $verifyDir -Force | Out-Null
 
-          try {
-              Write-Host "正在自 GitHub Release 下載資產至驗證目錄..."
-              Invoke-WithRetry -Description "下載 Release $tag 資產" -Action {
-                  gh release download $tag --dir $verifyDir --repo $env:GITHUB_REPOSITORY --clobber
+          # 草稿無法以 tags 端點查詢，改由清單比對 tag_name；資產 digest 由 GitHub 於上傳後計算
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=20" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw '無法查詢 Release 清單' }
+          $release = @($releases | Where-Object { $_.tag_name -eq $tag -and $_.draft })
+          if ($release.Count -ne 1) { throw "找不到草稿 Release $tag" }
+
+          foreach ($name in Get-ReleaseAssetNames) {
+              $asset = @($release[0].assets | Where-Object { $_.name -eq $name })
+              if ($asset.Count -ne 1) { throw "Release 缺少資產：$name" }
+              $digest = [string]$asset[0].digest
+              if (-not $digest.StartsWith('sha256:', [StringComparison]::Ordinal)) {
+                  throw "資產 $name 沒有 SHA-256 digest：$digest"
               }
-
-              $downloadedFiles = @(Get-ChildItem -LiteralPath $verifyDir -File)
-              Write-Host "成功下載 $($downloadedFiles.Count) 個發布資產："
-              $downloadedFiles | Select-Object Name, Length | Format-Table -AutoSize
-
-              Assert-ReleaseAssets -Directory $verifyDir
-
-              $exeFiles = @(Get-ChildItem -LiteralPath $verifyDir -Filter '*.exe' -File)
-              if ($exeFiles.Count -ne 1) {
-                  throw "驗證失敗：預期 1 個 .exe，實際找到 $($exeFiles.Count) 個"
+              $local = (Get-FileHash -LiteralPath (Join-Path 'output' $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($digest.Substring(7) -ne $local) {
+                  throw "資產 $name 雜湊不符：Release $digest，本機 sha256:$local"
               }
-
-              $expectedShaCount = @(Get-ReleaseAssetNames | Where-Object { $_ -like '*.sha256' }).Count
-              $shaFiles = @(Get-ChildItem -LiteralPath $verifyDir -Filter '*.sha256' -File)
-              if ($shaFiles.Count -ne $expectedShaCount) {
-                  throw "驗證失敗：預期 $expectedShaCount 個 .sha256，實際找到 $($shaFiles.Count) 個"
-              }
-
-              Write-Host "--- 步驟 1：比對 SHA-256 雜湊值 ---"
-              foreach ($shaFile in $shaFiles) {
-                  Assert-Sha256File -ShaPath $shaFile.FullName
-              }
-
-              Write-Host "--- 步驟 2：驗證 .exe 與 SBOM 的 Attestation ---"
-              foreach ($asset in Get-ChildItem -LiteralPath $verifyDir -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.spdx.json' }) {
-                  Invoke-WithRetry -Description "驗證 $($asset.Name) 的 Attestation" -Action {
-                      gh attestation verify $asset.FullName --repo $env:GITHUB_REPOSITORY
-                  }
-                  Write-Host " [Attestation 驗證通過] $($asset.Name)"
-              }
-
-              Write-Host "=== 草稿 Release 端對端資產驗證全數通過！==="
+              Write-Host " [雜湊一致] $name"
           }
-          finally {
-              Remove-Item -LiteralPath $verifyDir -Recurse -Force -ErrorAction SilentlyContinue
+
+          foreach ($asset in Get-ChildItem -LiteralPath 'output' -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.spdx.json' }) {
+              Invoke-WithRetry -Description "驗證 $($asset.Name) 的 Attestation" -Action {
+                  gh attestation verify $asset.FullName --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml"
+              }
+              Write-Host " [Attestation 驗證通過] $($asset.Name)"
           }
+
+          $exe = Join-Path 'output' 'MinecraftServerManager.exe'
+          Invoke-WithRetry -Description "驗證執行檔的 SBOM Attestation" -Action {
+              gh attestation verify $exe --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml" --predicate-type 'https://spdx.dev/Document/v2.3'
+          }
+          Write-Host "=== 草稿 Release 資產驗證全數通過 ==="
 
       - name: Publish Verified Release
         env:

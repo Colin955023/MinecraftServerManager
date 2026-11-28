@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
 defaults:
   run:
     shell: pwsh
@@ -33,10 +38,25 @@ jobs:
           persist-credentials: false
 
       - name: 隱私與機密資訊檢查 (Gitleaks)
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          # 直接下載釘選版本並以寫死的 SHA-256 驗證後執行
+          . ./scripts/lib/Common.ps1
+          $archive = Join-Path $env:RUNNER_TEMP "gitleaks.tar.gz"
+          $url = "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_$($env:GITLEAKS_VERSION)_linux_x64.tar.gz"
+          Invoke-WithRetry -Description "下載 Gitleaks" -Action { Invoke-WebRequest -Uri $url -OutFile $archive }
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($actual -ne $env:GITLEAKS_SHA256.ToUpperInvariant()) {
+              throw "Gitleaks SHA-256 不符：預期 $env:GITLEAKS_SHA256，實際 $actual"
+          }
+          $toolDir = Join-Path $env:RUNNER_TEMP "gitleaks"
+          New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
+          tar -xzf $archive -C $toolDir gitleaks
+          if ($LASTEXITCODE -ne 0) { throw "解壓 Gitleaks 失敗" }
+          & (Join-Path $toolDir "gitleaks") git --redact --verbose --exit-code 1 .
+          if ($LASTEXITCODE -ne 0) { throw "Gitleaks 偵測到機密資訊" }
 
   quality:
     name: C# Quality & Tests
@@ -50,6 +70,8 @@ jobs:
 
       - name: Setup .NET SDK
         uses: ./.github/actions/setup-dotnet
+        with:
+          cache: "true"
 
       - name: C# 品質門禁 (Restore, Format, Build, Tests)
         run: ./scripts/dotnet_quality_gate.ps1
@@ -86,6 +108,8 @@ jobs:
 
       - name: Setup .NET SDK
         uses: ./.github/actions/setup-dotnet
+        with:
+          cache: "true"
 
       - name: 發布單一執行檔（裁剪檢查）
         run: ./scripts/dotnet_publish.ps1

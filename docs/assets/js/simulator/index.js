@@ -1,3 +1,4 @@
+// innerHTML 規則：字串插值一律經 escHtml；僅數字與程式內常數可直接插值；純文字內容改用 textContent
 import {
   DANGEROUS_JVM_PREFIXES,
   DEFAULT_PROPERTIES,

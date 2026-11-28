@@ -214,14 +214,14 @@
           "Microsoft.Windows.CsWinRT": "[2.3.1, )",
           "Microsoft.WindowsAppSDK.Runtime": "[2.7.0, )",
           "Microsoft.WindowsAppSDK.WinUI": "[2.7.0, )",
-          "MinecraftServerManager.Core": "[2.2.1, )",
-          "MinecraftServerManager.Infrastructure": "[2.2.1, )"
+          "MinecraftServerManager.Core": "[2.3.0, )",
+          "MinecraftServerManager.Infrastructure": "[2.3.0, )"
         }
       },
       "minecraftservermanager.core": {
         "type": "Project",
         "dependencies": {
-          "MinecraftServerManager.Domain": "[2.2.1, )"
+          "MinecraftServerManager.Domain": "[2.3.0, )"
         }
       },
       "minecraftservermanager.domain": {
@@ -231,7 +231,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
-          "MinecraftServerManager.Core": "[2.2.1, )"
+          "MinecraftServerManager.Core": "[2.3.0, )"
         }
       },
       "CommunityToolkit.Mvvm": {

@@ -365,7 +365,13 @@ public sealed partial class SharedEntryArchitectureTests
 
         var corePackages = GetCsprojIncludes(coreCsproj, "PackageReference");
         Assert.Empty(corePackages.Except(CorePackageAllowlist, StringComparer.OrdinalIgnoreCase));
+
+        Assert.Equal("net10.0", GetTargetFramework(domainCsproj));
+        Assert.Equal("net10.0", GetTargetFramework(coreCsproj));
     }
+
+    private static string? GetTargetFramework(string csprojPath) =>
+        XDocument.Load(csprojPath).Descendants("TargetFramework").Select(static e => e.Value.Trim()).SingleOrDefault();
 
     /// <summary>A9-2：Domain／Core 不得使用 System.IO、System.Net 或 System.Diagnostics 命名空間（含 global using 與完整限定名稱）</summary>
     [Fact]
