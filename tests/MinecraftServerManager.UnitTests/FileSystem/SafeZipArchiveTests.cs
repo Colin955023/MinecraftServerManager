@@ -70,6 +70,63 @@ public sealed class SafeZipArchiveTests
     }
 
     [Fact]
+    public void TryWriteLiveFile_SourceOpenForWriting_CopiesSnapshot()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-live-");
+        string sourcePath = Path.Combine(rootTemp.FullName, "level.dat");
+        File.WriteAllText(sourcePath, "world");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+        using (var writer = new FileStream(sourcePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            Assert.Throws<IOException>(() => SafeZipArchive.WriteArchive(Path.Combine(rootTemp.FullName, "offline.zip"), w => w.WriteFile("level.dat", sourcePath)));
+            SafeZipArchive.WriteArchive(archivePath, w => Assert.Equal(5, w.TryWriteLiveFile("level.dat", sourcePath)));
+        }
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        using var reader = new StreamReader(Assert.Single(archive.Entries).Open());
+        Assert.Equal("world", reader.ReadToEnd());
+    }
+
+    [Fact]
+    public void TryWriteLiveFile_ExclusivelyLocked_SkipsWithoutMember()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-live-");
+        string lockedPath = Path.Combine(rootTemp.FullName, "plugin.db");
+        string freePath = Path.Combine(rootTemp.FullName, "free.txt");
+        File.WriteAllText(lockedPath, "locked");
+        File.WriteAllText(freePath, "free");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            SafeZipArchive.WriteArchive(archivePath, w =>
+            {
+                Assert.Null(w.TryWriteLiveFile("plugin.db", lockedPath));
+                Assert.Equal(4, w.TryWriteLiveFile("free.txt", freePath));
+            });
+        }
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        Assert.Equal("free.txt", Assert.Single(archive.Entries).FullName);
+    }
+
+    [Fact]
+    public void TryWriteLiveFile_ByteRangeLocked_SkipsWithoutMember()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-live-");
+        string lockedPath = Path.Combine(rootTemp.FullName, "region.mca");
+        File.WriteAllText(lockedPath, "region-data");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+        using (var holder = new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            holder.Lock(0, holder.Length);
+            SafeZipArchive.WriteArchive(archivePath, w => Assert.Null(w.TryWriteLiveFile("region.mca", lockedPath)));
+        }
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        Assert.Empty(archive.Entries);
+    }
+
+    [Fact]
     public void WriteArchive_ExceedsMemberLimit_Rejects()
     {
         using var rootTemp = new TempDirectory("msm-zip-");

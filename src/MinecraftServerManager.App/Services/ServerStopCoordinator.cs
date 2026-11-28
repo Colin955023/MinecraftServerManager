@@ -12,15 +12,18 @@ public sealed class ServerStopCoordinator
 
     private readonly IUiService _ui;
     private readonly IServerRuntimeHost _runtimeHost;
+    private readonly LiveBackupCoordinator _backups;
     private readonly ConcurrentDictionary<string, bool> _stopping = new(StringComparer.OrdinalIgnoreCase);
 
-    public ServerStopCoordinator(IUiService ui, IServerRuntimeHost runtimeHost)
+    public ServerStopCoordinator(IUiService ui, IServerRuntimeHost runtimeHost, LiveBackupCoordinator backups)
     {
         ArgumentNullException.ThrowIfNull(ui);
         ArgumentNullException.ThrowIfNull(runtimeHost);
+        ArgumentNullException.ThrowIfNull(backups);
 
         _ui = ui;
         _runtimeHost = runtimeHost;
+        _backups = backups;
     }
 
     /// <summary>停止中狀態變更時觸發，參數為伺服器名稱</summary>
@@ -110,6 +113,14 @@ public sealed class ServerStopCoordinator
         IReadOnlyList<string> sendStopTargets,
         IOperationProgress? progress = null)
     {
+        // 執行中備份結束並恢復自動存檔後才送出 stop，避免中斷備份
+        var backingUp = sendStopTargets.Where(_backups.IsBackingUp).ToList();
+        if (backingUp.Count > 0)
+        {
+            _ui.Notify($"等待備份完成後停止：{string.Join("、", backingUp)}", NotificationType.Info);
+            await Task.WhenAll(backingUp.Select(_backups.WaitForIdleAsync));
+        }
+
         foreach (string name in sendStopTargets)
         {
             try

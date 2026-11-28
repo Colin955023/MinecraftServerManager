@@ -10,7 +10,7 @@ public sealed class ServerStopCoordinatorTests : IAsyncDisposable
     public ValueTask DisposeAsync() => _host.DisposeAsync();
     private readonly ManualUiService _ui = new();
 
-    private ServerStopCoordinator CreateCoordinator() => new(_ui, _host);
+    private ServerStopCoordinator CreateCoordinator() => TestStopCoordinators.Create(_ui, _host);
 
     private static ProcessExitResult Exited() => new(0, false);
 

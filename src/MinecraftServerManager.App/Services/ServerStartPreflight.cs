@@ -106,7 +106,8 @@ public sealed class ServerStartPreflight
             ServerBackupInfo backup;
             using (var session = _ui.ShowServerBackupProgress(name))
             {
-                backup = await _backupService.CreateBackupAsync(name, destinationPath: destinationPath, progress: session.Progress, cancellationToken: cancellationToken);
+                // 啟動前伺服器尚未執行，一律離線備份
+                backup = (await _backupService.CreateBackupAsync(name, BackupMode.Offline, destinationPath: destinationPath, progress: session.Progress, cancellationToken: cancellationToken)).Backup;
             }
 
             _ui.Notify($"已完成啟動前自動備份：{backup.FileName}", NotificationType.Success);

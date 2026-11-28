@@ -11,6 +11,7 @@ public sealed record PageServices(
     IServerBackupService BackupService,
     IServerRuntimeHost RuntimeHost,
     ServerStopCoordinator StopCoordinator,
+    LiveBackupCoordinator LiveBackup,
     ServerStartPreflight StartPreflight,
     IRunningServerRegistry RunningServerRegistry,
     IServerInspector ServerInspector,

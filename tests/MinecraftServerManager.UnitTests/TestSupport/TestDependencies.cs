@@ -36,13 +36,15 @@ internal static class TestDependencies
         var propertiesStore = new ServerPropertiesStore(root);
         var host = runtimeHost ?? new FakeServerRuntimeHost();
         var ui = uiService ?? NoOpUiService.Instance;
+        var liveBackup = TestStopCoordinators.CreateLiveBackup(ui, host, backupService);
         var modrinthClient = NoOp.Create<IModrinthClient>();
         return new PageServices(
             SettingsManager: settingsManager,
             ServerManager: TestServerManagers.Create(root, inspector),
             BackupService: backupService,
             RuntimeHost: host,
-            StopCoordinator: new ServerStopCoordinator(ui, host),
+            StopCoordinator: TestStopCoordinators.Create(ui, host, liveBackup),
+            LiveBackup: liveBackup,
             StartPreflight: new ServerStartPreflight(ui, settingsManager, backupService, propertiesStore, host),
             RunningServerRegistry: runningServerRegistry ?? NoOp.Create<IRunningServerRegistry>(),
             ServerInspector: inspector,

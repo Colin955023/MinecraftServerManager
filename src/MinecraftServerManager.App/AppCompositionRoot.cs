@@ -66,7 +66,6 @@ public sealed class AppCompositionRoot : IAsyncDisposable
         _sharedProcessRunner = processRunner;
         var runningServerRegistry = new RunningServerRegistry(RuntimePaths.GetUserDataDir(), _sharedProcessRunner);
         _runtimeHost = new ServerRuntimeHost(_sharedProcessRunner, runningServerRegistry);
-        _stopCoordinator = new ServerStopCoordinator(uiService, _runtimeHost);
         _settingsManager = settingsManager;
 
         _javaDetector = new JavaRuntimeDetector(_sharedProcessRunner, JavaSearchSources.FromCurrentEnvironment());
@@ -84,6 +83,8 @@ public sealed class AppCompositionRoot : IAsyncDisposable
             javaDetector: _javaDetector,
             javaRequirementService: javaRequirements);
         var backupService = new ServerBackupService(serversRoot, _settingsManager.GetBackupRetentionCount, TimeProvider.System);
+        var liveBackup = new LiveBackupCoordinator(uiService, backupService, _runtimeHost, runningServerRegistry, TimeProvider.System);
+        _stopCoordinator = new ServerStopCoordinator(uiService, _runtimeHost, liveBackup);
         var integrityService = new ServerIntegrityService();
         var launchPlanner = new ServerLaunchPlanner();
         var playerConfigStore = new ServerPlayerConfigStore();
@@ -105,6 +106,7 @@ public sealed class AppCompositionRoot : IAsyncDisposable
             BackupService: backupService,
             RuntimeHost: _runtimeHost,
             StopCoordinator: _stopCoordinator,
+            LiveBackup: liveBackup,
             StartPreflight: new ServerStartPreflight(uiService, _settingsManager, backupService, propertiesStore, _runtimeHost),
             RunningServerRegistry: runningServerRegistry,
             LoaderCatalog: _loaderCatalog,

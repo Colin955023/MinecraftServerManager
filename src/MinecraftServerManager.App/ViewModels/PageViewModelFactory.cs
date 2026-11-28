@@ -71,6 +71,7 @@ public sealed class PageViewModelFactory
         var backup = new ServerBackupViewModel(
             services.ServerManager,
             services.BackupService,
+            services.LiveBackup,
             services.RuntimeHost,
             services.FileSystem,
             list,

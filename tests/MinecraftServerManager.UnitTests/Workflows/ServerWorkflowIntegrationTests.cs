@@ -81,11 +81,11 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         SafeFileSystem.ResolveStableDirectory(externalBackupsDir, create: true);
         var backupService = new ServerBackupService(_serversRoot, static () => 2, TimeProvider.System);
 
-        var backup1 = await backupService.CreateBackupAsync(
-            "BackupServer",
+        var backup1 = (await backupService.CreateBackupAsync(
+            "BackupServer", BackupMode.Offline,
             destinationPath: externalBackupsDir,
             comment: "第一個測試備份",
-            cancellationToken: TestContext.Current.CancellationToken);
+            cancellationToken: TestContext.Current.CancellationToken)).Backup;
         Assert.NotNull(backup1);
         Assert.True(File.Exists(backup1.FullPath));
 
@@ -103,14 +103,14 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         Assert.Equal("original world data", File.ReadAllText(dataFile));
         Assert.False(File.Exists(extraFile));
 
-        var backup2 = await backupService.CreateBackupAsync(
-            "BackupServer",
+        var backup2 = (await backupService.CreateBackupAsync(
+            "BackupServer", BackupMode.Offline,
             destinationPath: externalBackupsDir,
-            cancellationToken: TestContext.Current.CancellationToken);
-        var backup3 = await backupService.CreateBackupAsync(
-            "BackupServer",
+            cancellationToken: TestContext.Current.CancellationToken)).Backup;
+        var backup3 = (await backupService.CreateBackupAsync(
+            "BackupServer", BackupMode.Offline,
             destinationPath: externalBackupsDir,
-            cancellationToken: TestContext.Current.CancellationToken);
+            cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         var list = await backupService.ListBackupsAsync("BackupServer", externalBackupsDir, TestContext.Current.CancellationToken);
         Assert.Equal(2, list.Count);

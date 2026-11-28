@@ -71,25 +71,75 @@ public static partial class SafeZipArchive
             // 單次開啟：以同一串流取得長度並讀取，避免檢查後檔案被替換
             // 外層已使用 80 KB 緩衝，停用 FileStream 內部緩衝避免重複複製
             using var input = SafeFileSystem.OpenRead(sourcePath, FileShare.Read, bufferSize: 0);
-            string source = input.Name;
-            long fileLength = input.Length;
-            string normalized = PrepareMember(memberName, fileLength);
-            ReadOnlySpan<char> extension = Path.GetExtension(normalized.AsSpan());
-            CompressionLevel compressionLevel = !extension.IsEmpty &&
-                AlreadyCompressedExtensions.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extension)
-                ? CompressionLevel.NoCompression
-                : CompressionLevel.Fastest;
-            // ZIP 規範要求成員名稱以 '/' 分隔，其他解壓工具才能正確還原目錄結構
-            var entry = _archive.CreateEntry(normalized.Replace(Path.DirectorySeparatorChar, '/'), compressionLevel);
-            using var output = entry.Open();
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
-            long copied = 0L;
+            return WriteMember(memberName, input, live: false)!.Value;
+        }
+
+        /// <summary>執行中伺服器的來源檔：允許同時寫入、只複製開檔當下的長度；被其他行程鎖定時略過並回傳 null</summary>
+        public long? TryWriteLiveFile(string memberName, string sourcePath)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfCompleted();
+            using var input = TryOpenShared(sourcePath);
+            return input is null ? null : WriteMember(memberName, input, live: true);
+        }
+
+        private static FileStream? TryOpenShared(string sourcePath)
+        {
             try
             {
+                return SafeFileSystem.OpenRead(sourcePath, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+            }
+            catch (IOException ex) when (IsLockConflict(ex))
+            {
+                return null;
+            }
+        }
+
+        /// <summary>共用衝突或位元組範圍鎖定（ERROR_SHARING_VIOLATION／ERROR_LOCK_VIOLATION）</summary>
+        private static bool IsLockConflict(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;
+
+        private long? WriteMember(string memberName, FileStream input, bool live)
+        {
+            string source = input.Name;
+            long fileLength = input.Length;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
+            try
+            {
+                // 執行中模式先讀第一段再建立成員：成員一旦建立就無法移除，被鎖定的檔案須在此之前略過
+                int pending = 0;
+                if (live && fileLength > 0)
+                {
+                    try
+                    {
+                        pending = input.Read(buffer, 0, (int)Math.Min(buffer.Length, fileLength));
+                    }
+                    catch (IOException ex) when (IsLockConflict(ex))
+                    {
+                        return null;
+                    }
+
+                    if (pending == 0)
+                    {
+                        throw new SafeArchiveException($"壓縮來源檔案在讀取期間縮短： {source}");
+                    }
+                }
+
+                string normalized = PrepareMember(memberName, fileLength);
+                ReadOnlySpan<char> extension = Path.GetExtension(normalized.AsSpan());
+                CompressionLevel compressionLevel = !extension.IsEmpty &&
+                    AlreadyCompressedExtensions.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extension)
+                    ? CompressionLevel.NoCompression
+                    : CompressionLevel.Fastest;
+                // ZIP 規範要求成員名稱以 '/' 分隔，其他解壓工具才能正確還原目錄結構
+                var entry = _archive.CreateEntry(normalized.Replace(Path.DirectorySeparatorChar, '/'), compressionLevel);
+                using var output = entry.Open();
+                output.Write(buffer, 0, pending);
+                long copied = pending;
                 while (copied < fileLength)
                 {
                     long remaining = fileLength - copied;
-                    int requested = (int)Math.Min(buffer.Length, remaining + 1);
+                    // 離線模式多讀一個位元組以偵測成長；執行中模式只複製到開檔時的長度
+                    int requested = (int)Math.Min(buffer.Length, live ? remaining : remaining + 1);
                     int read = input.Read(buffer, 0, requested);
                     if (read == 0)
                     {
@@ -111,17 +161,17 @@ public static partial class SafeZipArchive
                 }
 
                 // 確認已達 EOF（涵蓋 0 位元組檔案於讀取期間成長）
-                if (input.ReadByte() != -1)
+                if (!live && input.ReadByte() != -1)
                 {
                     throw new SafeArchiveException($"壓縮來源檔案在讀取期間成長： {source}");
                 }
+
+                return copied;
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(buffer);
             }
-
-            return copied;
         }
 
         public void Complete()

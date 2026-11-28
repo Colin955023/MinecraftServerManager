@@ -19,7 +19,7 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
     public void Dispose() => _testDirTemp.Dispose();
 
     private AboutPreferencesViewModel Create(IUiService uiService, SettingsManager? settings = null, IUpdateCheckerService? updateChecker = null, IAppUpdateService? appUpdateService = null, Action? onResetWindowSizeRequested = null, IExternalLauncher? launcher = null) =>
-        new(uiService, settings ?? new SettingsManager(_testDir), new ServerStopCoordinator(uiService, NoOp.Create<IServerRuntimeHost>()), updateChecker ?? NoOp.Create<IUpdateCheckerService>(), static _ => { }, onResetWindowSizeRequested ?? (static () => { }), launcher ?? NoOp.Create<IExternalLauncher>(), appUpdateService ?? NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
+        new(uiService, settings ?? new SettingsManager(_testDir), TestStopCoordinators.Create(uiService, NoOp.Create<IServerRuntimeHost>()), updateChecker ?? NoOp.Create<IUpdateCheckerService>(), static _ => { }, onResetWindowSizeRequested ?? (static () => { }), launcher ?? NoOp.Create<IExternalLauncher>(), appUpdateService ?? NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
 
     [Fact]
     public void OpenLicense_Invoked_OpensGplV3Text()
@@ -251,7 +251,7 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
     {
         var settings = new CountingSettings(new SettingsManager(_testDir));
 
-        using var vm = new AboutPreferencesViewModel(new NoOpUiService(), settings, new ServerStopCoordinator(NoOpUiService.Instance, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
+        using var vm = new AboutPreferencesViewModel(new NoOpUiService(), settings, TestStopCoordinators.Create(NoOpUiService.Instance, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
         await vm.FlushPendingSaveAsync();
 
         Assert.Equal(0, settings.SaveCount);
@@ -262,7 +262,7 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
     {
         var inner = new SettingsManager(_testDir);
         var settings = new CountingSettings(inner);
-        using var vm = new AboutPreferencesViewModel(new NoOpUiService(), settings, new ServerStopCoordinator(NoOpUiService.Instance, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
+        using var vm = new AboutPreferencesViewModel(new NoOpUiService(), settings, TestStopCoordinators.Create(NoOpUiService.Instance, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
 
         await vm.ResetAllSettingsCommand.ExecuteAsync(null);
         await vm.FlushPendingSaveAsync();

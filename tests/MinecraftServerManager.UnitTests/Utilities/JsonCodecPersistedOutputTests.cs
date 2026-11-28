@@ -24,7 +24,7 @@ public sealed class JsonCodecPersistedOutputTests
             """{"name":"A","minecraftVersion":"1.21","loaderType":"Vanilla","loaderVersion":"","memoryMaxMb":2048,"memoryMinMb":null,"path":"C:\\s","jvmArgs":["-Da"],"backupPath":""}""",
             JsonCodec.Serialize(new ServerConfigPayload("A", "1.21", "Vanilla", string.Empty, 2048, null, @"C:\s", ["-Da"], string.Empty)));
         Assert.Equal("""{"Version":"1.0","Stable":true}""", JsonCodec.Serialize(new LoaderVersion("1.0")));
-        Assert.Equal("""[{"ServerName":"S","Pid":1,"StartTimeUtcTicks":2}]""", JsonCodec.Serialize(new List<TrackedServerProcess> { new("S", 1, 2) }));
+        Assert.Equal("""[{"ServerName":"S","Pid":1,"StartTimeUtcTicks":2,"LiveBackupActive":false}]""", JsonCodec.Serialize(new List<TrackedServerProcess> { new("S", 1, 2, LiveBackupActive: false) }));
         Assert.Equal("""{"tag_name":"v1","name":null,"body":null,"html_url":null,"assets":null,"immutable":true}""", JsonCodec.Serialize(new GitHubReleasePayload("v1", null, null, null, null, true)));
         Assert.Equal("""[["a"],["b"]]""", JsonCodec.Serialize(new[] { new[] { "a" }, ["b"] }));
         Assert.Equal("""{"hashes":["h"],"algorithm":"sha512"}""", JsonCodec.Serialize(new ModrinthVersionFilesRequest(["h"], "sha512")));

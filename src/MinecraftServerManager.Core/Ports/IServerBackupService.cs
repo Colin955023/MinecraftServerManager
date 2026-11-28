@@ -7,6 +7,16 @@ public sealed record ServerBackupInfo(
     long SizeBytes,
     DateTimeOffset CreatedAt);
 
+/// <summary>備份模式：離線（伺服器已停止）或執行中（已暫停自動存檔）</summary>
+public enum BackupMode
+{
+    Offline,
+    Live,
+}
+
+/// <summary>建立備份結果；<see cref="SkippedFiles"/> 為執行中備份時因被鎖定而略過的相對路徑</summary>
+public sealed record ServerBackupResult(ServerBackupInfo Backup, IReadOnlyList<string> SkippedFiles);
+
 /// <summary>備份進度回報資訊</summary>
 public sealed record ServerBackupProgressReport(
     int PercentCompleted,
@@ -39,9 +49,10 @@ public interface IServerBackupService
         string? backupDirectory = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>為指定伺服器建立新備份（支援自訂備份檔案存放路徑與進度回報）</summary>
-    public Task<ServerBackupInfo> CreateBackupAsync(
+    /// <summary>為指定伺服器建立新備份；<see cref="BackupMode.Live"/> 允許來源檔案同時被寫入並略過被鎖定的檔案</summary>
+    public Task<ServerBackupResult> CreateBackupAsync(
         string serverName,
+        BackupMode mode,
         string? destinationPath = null,
         string? comment = null,
         IProgress<ServerBackupProgressReport>? progress = null,

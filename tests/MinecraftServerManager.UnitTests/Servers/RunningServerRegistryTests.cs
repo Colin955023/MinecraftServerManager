@@ -107,6 +107,35 @@ public sealed class RunningServerRegistryTests : IDisposable
     }
 
     [Fact]
+    public async Task SetLiveBackupActive_Persists_AndOrphanReportsInterruptedBackup()
+    {
+        var inspector = new FakeInspector();
+        inspector.Alive[100] = DateTimeOffset.UtcNow;
+        var previous = new RunningServerRegistry(_temp.FullName, inspector);
+        previous.Record("Live", 100);
+        await previous.SetLiveBackupActiveAsync("Live", true);
+        await previous.SetLiveBackupActiveAsync("Missing", true);
+
+        var orphan = Assert.Single(await new RunningServerRegistry(_temp.FullName, inspector).FindOrphansAsync(TestContext.Current.CancellationToken));
+
+        Assert.True(orphan.LiveBackupActive);
+        Assert.DoesNotContain("Missing", File.ReadAllText(FilePath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FindOrphans_LegacyEntryWithoutLiveBackupFlag_DefaultsToFalse()
+    {
+        var inspector = new FakeInspector();
+        var start = DateTimeOffset.UtcNow;
+        inspector.Alive[100] = start;
+        File.WriteAllText(FilePath, $$"""[{"ServerName":"Old","Pid":100,"StartTimeUtcTicks":{{start.UtcTicks}}}]""");
+
+        var orphan = Assert.Single(await new RunningServerRegistry(_temp.FullName, inspector).FindOrphansAsync(TestContext.Current.CancellationToken));
+
+        Assert.False(orphan.LiveBackupActive);
+    }
+
+    [Fact]
     public async Task FindOrphans_SamePidDifferentStartTime_IsNotOrphan()
     {
         var inspector = new FakeInspector();

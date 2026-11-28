@@ -7,8 +7,9 @@ namespace MinecraftServerManager.Infrastructure.Servers;
 
 public sealed partial class ServerBackupService
 {
-    public async Task<ServerBackupInfo> CreateBackupAsync(
+    public async Task<ServerBackupResult> CreateBackupAsync(
         string serverName,
+        BackupMode mode,
         string? destinationPath = null,
         string? comment = null,
         IProgress<ServerBackupProgressReport>? progress = null,
@@ -58,7 +59,7 @@ public sealed partial class ServerBackupService
             backupFilePath = Path.Combine(backupDirectory, backupFileName);
         }
 
-        await Task.Run(() =>
+        IReadOnlyList<string> skippedFiles = await Task.Run(() =>
         {
             string serverRoot = Path.TrimEndingDirectorySeparator(serverDir);
             List<FileSystemEntry> filesToBackup;
@@ -68,6 +69,7 @@ public sealed partial class ServerBackupService
                     serverDir,
                     rejectReparse: true,
                     // 只略過根目錄下的 logs、crash-reports 與 backups；先比對名稱再解析父目錄
+                    // .lock（含世界的 session.lock）由執行中伺服器持有，一律不備份
                     pruneDirectory: (fullPath, name) =>
                         (name.Equals(ServerDefaults.LogsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
                          name.Equals(ServerDefaults.CrashReportsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
@@ -92,7 +94,7 @@ public sealed partial class ServerBackupService
             }
 
             var progressThrottle = new ProgressThrottle(ProgressReportInterval, _timeProvider);
-            WriteBackupArchive(backupFilePath, serverRoot, filesToBackup, totalBytes, comment, progress, progressThrottle, cancellationToken);
+            return WriteBackupArchive(backupFilePath, serverRoot, filesToBackup, totalBytes, mode, comment, progress, progressThrottle, cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
 
         FileSystemMetadata fileInfo = SafeFileSystem.GetFileMetadata(backupFilePath);
@@ -100,24 +102,28 @@ public sealed partial class ServerBackupService
         // 依備份保留政策自動清理最舊備份
         await PruneOldBackupsAsync(serverName, backupDirectory, cancellationToken).ConfigureAwait(false);
 
-        return new ServerBackupInfo(
+        var backup = new ServerBackupInfo(
             FileName: fileInfo.Name,
             FullPath: fileInfo.FullPath,
             SizeBytes: fileInfo.Length,
             CreatedAt: fileInfo.LastWriteTimeUtc);
+        return new ServerBackupResult(backup, skippedFiles);
     }
 
-    private static void WriteBackupArchive(
+    /// <summary>寫入備份封存；回傳執行中模式下因被鎖定而略過的相對路徑</summary>
+    private static List<string> WriteBackupArchive(
         string backupFilePath,
         string serverRoot,
         List<FileSystemEntry> filesToBackup,
         long totalBytes,
+        BackupMode mode,
         string? comment,
         IProgress<ServerBackupProgressReport>? progress,
         ProgressThrottle progressThrottle,
         CancellationToken cancellationToken)
     {
         long processedBytes = 0;
+        var skipped = new List<string>();
         // 上限與列舉一致，伺服器目錄可完整備份
         SafeZipArchive.WriteArchive(
             backupFilePath,
@@ -134,8 +140,22 @@ public sealed partial class ServerBackupService
 
                     string filePath = entry.FullPath;
                     string relativePath = filePath[(serverRoot.Length + 1)..];
-                    long writtenBytes = writer.WriteFile(relativePath, filePath);
-                    processedBytes += writtenBytes;
+                    if (mode == BackupMode.Live)
+                    {
+                        if (writer.TryWriteLiveFile(relativePath, filePath) is { } liveBytes)
+                        {
+                            processedBytes += liveBytes;
+                        }
+                        else
+                        {
+                            skipped.Add(relativePath);
+                            processedBytes += entry.Length;
+                        }
+                    }
+                    else
+                    {
+                        processedBytes += writer.WriteFile(relativePath, filePath);
+                    }
 
                     if (progress is null)
                     {
@@ -161,6 +181,7 @@ public sealed partial class ServerBackupService
                     TotalBytes: totalBytes));
             },
             maxTotalBytes: SafeFileSystem.DefaultMaxTotalBytes);
+        return skipped;
     }
 
     public Task<bool> DeleteBackupAsync(

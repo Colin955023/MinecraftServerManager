@@ -29,7 +29,7 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         _runtime = new FakeServerRuntime();
         var host = new FakeServerRuntimeHost();
         host.Add("TestServer", _runtime);
-        StopCoordinator = new ServerStopCoordinator(NoOpUiService.Instance, host);
+        StopCoordinator = TestStopCoordinators.Create(NoOpUiService.Instance, host);
     }
 
     private ServerStopCoordinator StopCoordinator { get; }

@@ -159,6 +159,8 @@ public sealed class MainViewModelTests : IDisposable
 
         public void Remove(string serverName) { }
 
+        public Task SetLiveBackupActiveAsync(string serverName, bool active) => Task.CompletedTask;
+
         public Task<IReadOnlyList<Core.Ports.TrackedServerProcess>> FindOrphansAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Core.Ports.TrackedServerProcess>>(orphans);
 
@@ -187,7 +189,7 @@ public sealed class MainViewModelTests : IDisposable
     {
         var ui = new ManualUiService();
         ui.ChoiceResults.Enqueue(true);
-        var registry = new OrphanRegistry(new Core.Ports.TrackedServerProcess("A", 100, 1), new Core.Ports.TrackedServerProcess("B", 200, 2));
+        var registry = new OrphanRegistry(new Core.Ports.TrackedServerProcess("A", 100, 1, LiveBackupActive: false), new Core.Ports.TrackedServerProcess("B", 200, 2, LiveBackupActive: false));
         var vm = CreateIsolatedViewModel(uiService: ui, registry: registry);
 
         await vm.CheckOrphanedServersOnStartupAsync(TestContext.Current.CancellationToken);
@@ -198,11 +200,28 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckOrphanedServers_InterruptedLiveBackup_AddsAutoSaveNote()
+    {
+        var ui = new ManualUiService();
+        ui.ChoiceResults.Enqueue(false);
+        var registry = new OrphanRegistry(
+            new Core.Ports.TrackedServerProcess("A", 100, 1, LiveBackupActive: true),
+            new Core.Ports.TrackedServerProcess("B", 200, 2, LiveBackupActive: false));
+        var vm = CreateIsolatedViewModel(uiService: ui, registry: registry);
+
+        await vm.CheckOrphanedServersOnStartupAsync(TestContext.Current.CancellationToken);
+
+        string message = ui.ChoiceMessages[0].Message;
+        Assert.Contains("「A」的備份中斷，自動存檔可能仍是關閉狀態", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("「B」", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task CheckOrphanedServers_WhenUserDefers_DoesNotTerminate()
     {
         var ui = new ManualUiService();
         ui.ChoiceResults.Enqueue(false);
-        var registry = new OrphanRegistry(new Core.Ports.TrackedServerProcess("A", 100, 1));
+        var registry = new OrphanRegistry(new Core.Ports.TrackedServerProcess("A", 100, 1, LiveBackupActive: false));
         var vm = CreateIsolatedViewModel(uiService: ui, registry: registry);
 
         await vm.CheckOrphanedServersOnStartupAsync(TestContext.Current.CancellationToken);

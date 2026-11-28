@@ -460,30 +460,87 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         }
     }
 
+    /// <summary>建立已設定外部備份資料夾的伺服器並選取</summary>
+    private static async Task<string> CreateBackupReadyServerAsync(ManageServerViewModel vm, ServerManager manager, string name, string backupDir)
+    {
+        var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+            name: ServerName.Parse(name),
+            minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+        var config = created.Config!;
+        await manager.UpdateServerAsync(
+            new ServerConfig(config.Name, config.MinecraftVersion, config.LoaderType, config.LoaderVersion, config.MemoryMaxMb, config.MemoryMinMb, config.Path, config.JvmArgs, backupDir),
+            TestContext.Current.CancellationToken);
+        await vm.List.RefreshAndSelectServerAsync(name);
+        return config.Path;
+    }
+
     [Fact]
-    public async Task BackupServer_WhenRunning_NotifiesAndDoesNotCreateBackup()
+    public async Task BackupServer_WhenRunningNotReady_WarnsAndDoesNotCreateBackup()
     {
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("RunningBackup"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
             using var externalDirTemp = new TempDirectory("msm-manage-child-ext-");
-            var config = created.Config!;
-            await manager.UpdateServerAsync(
-                new ServerConfig(config.Name, config.MinecraftVersion, config.LoaderType, config.LoaderVersion, config.MemoryMaxMb, config.MemoryMinMb, config.Path, config.JvmArgs, externalDirTemp.FullName),
-                TestContext.Current.CancellationToken);
-            await vm.List.RefreshAndSelectServerAsync("RunningBackup");
-            _host.GetFake("RunningBackup").IsRunning = true;
+            await CreateBackupReadyServerAsync(vm, manager, "RunningBackup", externalDirTemp.FullName);
+            var runtime = _host.GetFake("RunningBackup");
+            runtime.IsRunning = true;
 
             await vm.Backup.BackupServerCommand.ExecuteAsync(null);
 
             Assert.Empty(Directory.EnumerateFiles(externalDirTemp.FullName, "*.zip"));
-            Assert.Contains(Notifications, static n => n.Type == NotificationType.Warning && n.Message.Contains("正在執行中", StringComparison.Ordinal));
+            Assert.Empty(runtime.SentCommands);
+            Assert.Contains(Notifications, static n => n.Type == NotificationType.Warning && n.Message.Contains("尚在啟動中", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task BackupServer_WhenRunningAndReady_PausesAutoSaveAndCreatesBackup()
+    {
+        var (vm, manager) = CreateViewModel();
+        using (vm)
+        {
+            using var externalDirTemp = new TempDirectory("msm-manage-child-ext-");
+            await CreateBackupReadyServerAsync(vm, manager, "LiveBackup", externalDirTemp.FullName);
+            var runtime = _host.GetFake("LiveBackup");
+            runtime.IsRunning = true;
+            runtime.IsReady = true;
+            runtime.CommandReceived = command =>
+            {
+                if (command == "save-all flush")
+                {
+                    runtime.RaiseOutputLine("[Server thread/INFO]: Saved the game");
+                }
+            };
+
+            await vm.Backup.BackupServerCommand.ExecuteAsync(null);
+
+            Assert.Single(Directory.EnumerateFiles(externalDirTemp.FullName, "backup-LiveBackup-*.zip"));
+            Assert.Equal(["save-off", "save-all flush", "save-on"], runtime.SentCommands);
+            Assert.Contains(_ui.ConfirmMessages, static m => m.Contains("暫停自動存檔", StringComparison.Ordinal));
+            Assert.Contains(Notifications, static n => n.Type == NotificationType.Success);
+        }
+    }
+
+    [Fact]
+    public async Task BackupServer_WhenRunningAndUserDeclines_DoesNothing()
+    {
+        var (vm, manager) = CreateViewModel();
+        using (vm)
+        {
+            using var externalDirTemp = new TempDirectory("msm-manage-child-ext-");
+            await CreateBackupReadyServerAsync(vm, manager, "Declined", externalDirTemp.FullName);
+            var runtime = _host.GetFake("Declined");
+            runtime.IsRunning = true;
+            runtime.IsReady = true;
+            _ui.ConfirmResult = false;
+
+            await vm.Backup.BackupServerCommand.ExecuteAsync(null);
+
+            Assert.Empty(Directory.EnumerateFiles(externalDirTemp.FullName, "*.zip"));
+            Assert.Empty(runtime.SentCommands);
         }
     }
 

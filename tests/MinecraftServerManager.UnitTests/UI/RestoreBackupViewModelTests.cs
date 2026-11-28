@@ -88,8 +88,9 @@ public sealed class RestoreBackupViewModelTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(backups);
 
-        public Task<ServerBackupInfo> CreateBackupAsync(
+        public Task<ServerBackupResult> CreateBackupAsync(
             string serverName,
+            BackupMode mode,
             string? destinationPath = null,
             string? comment = null,
             IProgress<ServerBackupProgressReport>? progress = null,

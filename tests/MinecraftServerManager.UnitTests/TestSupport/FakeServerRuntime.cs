@@ -12,6 +12,8 @@ internal sealed class FakeServerRuntime : IServerRuntime
     public bool IsReady { get; set; }
     public int? ExitCode { get; set; } = 0;
     public List<string> SentCommands { get; } = [];
+    /// <summary>收到指令後呼叫，可模擬伺服器回應輸出</summary>
+    public Action<string>? CommandReceived { get; set; }
     public Queue<ProcessExitResult?> WaitResults { get; } = new();
     public int StartCount { get; private set; }
     public int StopCount { get; private set; }
@@ -45,6 +47,7 @@ internal sealed class FakeServerRuntime : IServerRuntime
     {
         _ = cancellationToken;
         SentCommands.Add(command);
+        CommandReceived?.Invoke(command);
         return Task.FromResult(true);
     }
 

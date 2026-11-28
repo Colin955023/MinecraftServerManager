@@ -41,9 +41,23 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
 
         lock (_lock)
         {
-            _session[serverName] = new TrackedServerProcess(serverName, pid, startTime.UtcTicks);
+            _session[serverName] = new TrackedServerProcess(serverName, pid, startTime.UtcTicks, LiveBackupActive: false);
             _removed.Remove(serverName);
             QueueWriteLockedAsync();
+        }
+    }
+
+    public Task SetLiveBackupActiveAsync(string serverName, bool active)
+    {
+        lock (_lock)
+        {
+            if (!_session.TryGetValue(serverName, out var entry) || entry.LiveBackupActive == active)
+            {
+                return Task.CompletedTask;
+            }
+
+            _session[serverName] = entry with { LiveBackupActive = active };
+            return QueueWriteLockedAsync();
         }
     }
 

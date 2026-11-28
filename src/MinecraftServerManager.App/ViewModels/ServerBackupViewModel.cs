@@ -13,6 +13,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
     private readonly IUiService _ui;
     private readonly IServerManager _serverManager;
     private readonly IServerBackupService _backupService;
+    private readonly LiveBackupCoordinator _liveBackup;
     private readonly IServerRuntimeHost _runtimeHost;
     private readonly ILocalFileSystem _fileSystem;
     private readonly IExternalLauncher _launcher;
@@ -21,6 +22,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
     public ServerBackupViewModel(
         IServerManager serverManager,
         IServerBackupService backupService,
+        LiveBackupCoordinator liveBackup,
         IServerRuntimeHost runtimeHost,
         ILocalFileSystem fileSystem,
         ServerListViewModel list,
@@ -31,6 +33,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         ArgumentNullException.ThrowIfNull(uiService);
         ArgumentNullException.ThrowIfNull(serverManager);
         ArgumentNullException.ThrowIfNull(backupService);
+        ArgumentNullException.ThrowIfNull(liveBackup);
         ArgumentNullException.ThrowIfNull(runtimeHost);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(list);
@@ -38,6 +41,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         _ui = uiService;
         _serverManager = serverManager;
         _backupService = backupService;
+        _liveBackup = liveBackup;
         _runtimeHost = runtimeHost;
         _fileSystem = fileSystem;
         _launcher = launcher;
@@ -52,7 +56,13 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
     {
         string serverName = selected.Name;
 
-        if (!_ui.EnsureServerStopped(_runtimeHost, serverName, "備份", "無法備份"))
+        if (_liveBackup.IsBackingUp(serverName))
+        {
+            _ui.Notify($"伺服器「{serverName}」正在備份中，請稍候", NotificationType.Info);
+            return;
+        }
+
+        if (_runtimeHost.IsRunning(serverName) && !CanBackupWhileRunning(selected))
         {
             return;
         }
@@ -94,19 +104,34 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
             return;
         }
 
+        if (_runtimeHost.IsRunning(serverName) &&
+            !await _ui.ConfirmAsync(
+                $"伺服器「{serverName}」執行中，將暫停自動存檔進行備份，完成後自動恢復。\n\n是否繼續？",
+                "執行中備份"))
+        {
+            return;
+        }
+
         try
         {
-            ServerBackupInfo backup;
+            ServerBackupResult result;
             using (var progressDialog = _ui.ShowServerBackupProgress(serverName))
             {
-                backup = await _backupService.CreateBackupAsync(
-                    serverName,
-                    destinationPath: destinationPath,
-                    progress: progressDialog.Progress);
+                result = await _liveBackup.CreateBackupAsync(serverName, destinationPath, progressDialog.Progress);
             }
 
+            ServerBackupInfo backup = result.Backup;
             Logger.Information("伺服器「{Name}」備份建立成功：{File}", serverName, backup.FullPath);
-            _ui.Notify($"已成功建立伺服器「{serverName}」備份：{backup.FileName}", NotificationType.Success);
+            if (result.SkippedFiles.Count == 0)
+            {
+                _ui.Notify($"已成功建立伺服器「{serverName}」備份：{backup.FileName}", NotificationType.Success);
+            }
+            else
+            {
+                Logger.Warning("伺服器「{Name}」備份略過 {Count} 個使用中的檔案：{Files}", serverName, result.SkippedFiles.Count, string.Join(", ", result.SkippedFiles));
+                _ui.Notify($"已建立伺服器「{serverName}」備份：{backup.FileName}，已略過 {result.SkippedFiles.Count} 個使用中的檔案（清單見日誌）", NotificationType.Warning);
+            }
+
             await _list.RefreshServersAsync();
         }
         catch (OperationCanceledException)
@@ -115,6 +140,24 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
             _ui.Notify($"已取消備份「{serverName}」", NotificationType.Info);
         }
     }, "備份伺服器失敗", Logger);
+
+    /// <summary>執行中備份前置條件：未在停止中且已就緒</summary>
+    private bool CanBackupWhileRunning(ServerRowItem selected)
+    {
+        if (selected.IsStopping)
+        {
+            _ui.Notify($"伺服器「{selected.Name}」正在停止，請待停止後再備份", NotificationType.Warning);
+            return false;
+        }
+
+        if (!_runtimeHost.GetRuntime(selected.Name).IsReady)
+        {
+            _ui.Notify($"伺服器「{selected.Name}」尚在啟動中，請待就緒後再備份", NotificationType.Warning);
+            return false;
+        }
+
+        return true;
+    }
 
     [RelayCommand(CanExecute = nameof(HasSelectedServer))]
     public Task RestoreBackupAsync() => _list.RunForSelectedServerAsync(async selected =>

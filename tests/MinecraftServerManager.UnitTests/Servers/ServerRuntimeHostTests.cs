@@ -19,6 +19,8 @@ public sealed class ServerRuntimeHostTests : IDisposable
 
         public void Remove(string serverName) => Removed.Add(serverName);
 
+        public Task SetLiveBackupActiveAsync(string serverName, bool active) => Task.CompletedTask;
+
         public Task<IReadOnlyList<TrackedServerProcess>> FindOrphansAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<TrackedServerProcess>>([]);
 

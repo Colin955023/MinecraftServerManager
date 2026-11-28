@@ -49,7 +49,9 @@ tests/
 - 先解壓至暫存區驗證；覆蓋前建快照，失敗即回復，回復未完成則保留快照。
 - `BoundedZipWriter`：已壓縮格式（`.jar`、`.zip`、`.gz`、`.png`、`.ogg`、`.webp` 等）不壓縮；區域檔 `.mca`、`.mcr` 以最快壓縮（約 29%）。
 - 還原前暫存 `logs/`、`crash-reports/`，完成後合併移回。
-- 保留份數可設定，超過刪最舊；執行中不可備份；`auto_backup_before_start` 控制啟動前備份。
+- 保留份數可設定，超過刪最舊；`auto_backup_before_start` 控制啟動前備份（離線）。
+- **執行中備份**：`LiveBackupCoordinator` 需伺服器已就緒；先在 `running_servers.json` 標記 `LiveBackupActive`，送 `save-off`、`save-all flush`，等 `Saved the game`／`Saved the world`（60 秒逾時中止；不支援 `flush` 時改送 `save-all`），以 `BackupMode.Live` 備份，`finally` 一定送 `save-on` 並清除標記。
+- `BackupMode.Live`：以 `FileShare.ReadWrite | Delete` 開檔，只複製開檔時的長度；共用衝突或位元組範圍鎖定的檔案在建立成員前略過並回報（`ServerBackupResult.SkippedFiles`）；讀取中縮短仍中止備份。`.lock`（含 `session.lock`）一律不備份。
 
 ### 3. 伺服器管理
 
@@ -67,8 +69,8 @@ tests/
 - 每台伺服器一個 `IServerRuntime`，由 `IServerRuntimeHost` 管理。
 - **就緒**：輸出不分大小寫含 `"Done ("` 或 `"Done in "` 即設 `IsReady` 並觸發 `ServerReady`。
 - **`ServerStartPreflight`**：連接埠衝突與啟動前備份。
-- **`ServerStopCoordinator`**：送 `stop` 後等 `ServerDefaults.GracefulStopTimeout`，逾時由使用者決定；`StopAllForShutdownAsync` 供關閉程式與自動更新共用。
-- **`RunningServerRegistry`**：以 PID 與啟動時間登記，下次啟動偵測遺留行程；無權限查詢時保留紀錄。
+- **`ServerStopCoordinator`**：先等該伺服器的執行中備份結束，再送 `stop` 後等 `ServerDefaults.GracefulStopTimeout`，逾時由使用者決定；`StopAllForShutdownAsync` 供關閉程式與自動更新共用。
+- **`RunningServerRegistry`**：以 PID 與啟動時間登記，下次啟動偵測遺留行程；無權限查詢時保留紀錄；遺留行程帶 `LiveBackupActive` 時提醒自動存檔可能仍關閉。
 - **主控台**：`LogLineBuffer` 批次排入 `BulkObservableCollection<ConsoleLogEntry>`；`ServerLogReader` 讀 `latest.log` 尾端；共用 `ConsoleLogListViewStyle` 與 `LogListAutoScroller`。`ConsoleLogEntry` 分一般／系統／警告／錯誤，供配色、搜尋與篩選；視窗停用或最小化時降低統計頻率。
 - **`StartScriptWriter`**：唯一寫入 `start_server.bat`、`user_jvm_args.txt`；Java 用絕對路徑，路徑含批次特殊字元即拒絕。
 - **JVM 參數**：`JvmOptionPolicy.IsRejectedCustomArgument` 為唯一判斷，拒絕可執行外部命令或改寫載入行為的選項（`@argfile`、`-XX:VMOptionsFile=`、`-javaagent:`、`-XX:ErrorFile=`、`-Djava.system.class.loader=` 等）與批次特殊字元；ViewModel、`ServerManager`、`StartScriptWriter`、`ServerLaunchPlanner` 皆經此檢查。啟動時移除 `JAVA_TOOL_OPTIONS`、`JDK_JAVA_OPTIONS`、`_JAVA_OPTIONS`。

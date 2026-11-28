@@ -170,8 +170,12 @@ public sealed partial class MainViewModel : ViewModelBase
             }
 
             string list = string.Join("\n", orphans.Select(static o => $"• {o.ServerName}（PID {o.Pid}）"));
+            var interruptedBackups = orphans.Where(static o => o.LiveBackupActive).Select(static o => $"「{o.ServerName}」").ToList();
+            string backupNote = interruptedBackups.Count == 0
+                ? string.Empty
+                : $"\n\n{string.Join("、", interruptedBackups)}的備份中斷，自動存檔可能仍是關閉狀態，建議結束伺服器後重新啟動。";
             bool terminate = await _ui.ConfirmChoiceAsync(
-                $"偵測到上次程式未正常結束時遺留的伺服器行程，仍在背景執行且無法從本程式控制：\n{list}\n\n強制終止可能導致尚未寫入的世界資料遺失；若暫不處理，這些伺服器在行程結束前無法再次啟動。",
+                $"偵測到上次程式未正常結束時遺留的伺服器行程，仍在背景執行且無法從本程式控制：\n{list}\n\n強制終止可能導致尚未寫入的世界資料遺失；若暫不處理，這些伺服器在行程結束前無法再次啟動。{backupNote}",
                 "偵測到遺留的伺服器行程",
                 primaryText: "強制終止",
                 closeText: "暫不處理",
