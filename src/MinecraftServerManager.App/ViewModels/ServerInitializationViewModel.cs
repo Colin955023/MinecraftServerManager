@@ -36,8 +36,11 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
     private readonly ServerInitializationWorkflow _workflow;
     private readonly ServerConfig _config;
     private readonly string _javaExecutablePath;
-    private readonly LogLineBuffer _pendingLines = new(MaxPendingLines);
+    private readonly LogLineBuffer<string> _pendingLines = new(MaxPendingLines);
     private readonly List<string> _flushBatch = [];
+
+    // AppendLog 重用的單元素陣列（僅 UI 執行緒使用；AppendAndTrim 會複製內容）
+    private readonly string[] _singleLine = new string[1];
     private IUiTimer? _flushTimer;
     private IUiTimer? _countdownTimer;
     private bool _isClosingExpected;
@@ -284,7 +287,12 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
     private void UpdateCountdownText() =>
         CountdownText = $"初始化完成！倒數 {CountdownSeconds} 秒後自動進入管理頁面...";
 
-    private void AppendLog(string line) => ConsoleLines.AppendAndTrim((string[])[line], MaxConsoleLines, TrimmedConsoleLines);
+    private void AppendLog(string line)
+    {
+        _singleLine[0] = line;
+        ConsoleLines.AppendAndTrim(_singleLine, MaxConsoleLines, TrimmedConsoleLines);
+        _singleLine[0] = null!;
+    }
 
     /// <summary>排出待處理輸出（每次最多 500 行）並依關鍵字更新狀態文字（釋放後忽略）</summary>
     public void FlushPendingLines()

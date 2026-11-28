@@ -19,6 +19,8 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 
     private const int DisplayedLogsHighWatermark = 2200;
     private const int DisplayedLogsLowWatermark = 1800;
+    private static readonly TimeSpan InactiveFlushInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan SearchDebounceInterval = TimeSpan.FromMilliseconds(200);
     private const int MaxCommandHistory = 100;
     private const int DefaultMaxPlayers = 20;
 
@@ -34,13 +36,15 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     private readonly ServerStopCoordinator _stopCoordinator;
     private readonly Func<Task> _startRequestHandler;
     private readonly IUiTimer _flushTimer;
+    private readonly IUiTimer _inactiveFlushTimer;
     private readonly IUiTimer _activeStatsTimer;
     private readonly IUiTimer _inactiveStatsTimer;
+    private readonly IUiTimer _searchDebounceTimer;
 
-    // 超過高水位即修剪至低水位，緩衝只需比高水位多一行即可觸發修剪
-    private readonly LogLineBuffer _logBuffer = new(DisplayedLogsHighWatermark + 1);
+    // 超過高水位即修剪至低水位，緩衝只需比高水位多一行即可觸發修剪；項目於背景執行緒解析完成
+    private readonly LogLineBuffer<ConsoleLogEntry> _logBuffer = new(DisplayedLogsHighWatermark + 1);
     private readonly List<ConsoleLogEntry> _allLogs = [];
-    private readonly List<string> _flushBatch = [];
+    private readonly List<ConsoleLogEntry> _flushBatch = [];
     private readonly List<ConsoleLogEntry> _filteredBatch = [];
     private readonly ConsoleCommandHistory _commandHistory = new(MaxCommandHistory);
     private readonly string _serverPath;
@@ -50,6 +54,10 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     private int _logSessionId;
     private int _maxPlayers = DefaultMaxPlayers;
     private volatile bool _disposed;
+    private int _memoryProbePending;
+
+    // 篩選用的搜尋字串，每次重建篩選時 Trim 一次
+    private string _logQuery = string.Empty;
 
     public ServerMonitorViewModel(
         IServerRuntime serverRuntime,
@@ -115,6 +123,8 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _flushTimer = _ui.CreateUiTimer(TimeSpan.FromMilliseconds(100), OnFlushTimerTick);
         _activeStatsTimer = _ui.CreateUiTimer(TimeSpan.FromSeconds(1), OnStatsTimerTick);
         _inactiveStatsTimer = _ui.CreateUiTimer(TimeSpan.FromSeconds(5), OnStatsTimerTick);
+        _inactiveFlushTimer = _ui.CreateUiTimer(InactiveFlushInterval, OnFlushTimerTick);
+        _searchDebounceTimer = _ui.CreateUiTimer(SearchDebounceInterval, OnSearchDebounceTick);
         if (IsServerRunning)
         {
             StartTimers();
@@ -203,7 +213,26 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         }
     }
 
-    partial void OnLogSearchTextChanged(string value) => RebuildFilteredLogs();
+    /// <summary>搜尋輸入防彈跳：停止輸入 200 ms 後才重建篩選</summary>
+    partial void OnLogSearchTextChanged(string value)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _searchDebounceTimer.StopTimer();
+        _searchDebounceTimer.StartTimer();
+    }
+
+    private void OnSearchDebounceTick()
+    {
+        _searchDebounceTimer.StopTimer();
+        if (!_disposed)
+        {
+            RebuildFilteredLogs();
+        }
+    }
 
     partial void OnSelectedLogLevelFilterChanged(string value)
     {
@@ -224,17 +253,26 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        _flushTimer.StartTimer();
         if (IsWindowActive)
         {
+            _inactiveFlushTimer.StopTimer();
+            _flushTimer.StartTimer();
             _inactiveStatsTimer.StopTimer();
             _activeStatsTimer.StartTimer();
         }
         else
         {
+            _flushTimer.StopTimer();
+            _inactiveFlushTimer.StartTimer();
             _activeStatsTimer.StopTimer();
             _inactiveStatsTimer.StartTimer();
         }
+    }
+
+    private void StopFlushTimers()
+    {
+        _flushTimer.StopTimer();
+        _inactiveFlushTimer.StopTimer();
     }
 
     private void StopStatsTimers()
@@ -243,7 +281,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _inactiveStatsTimer.StopTimer();
     }
 
-    /// <summary>依視窗是否處於前景使用狀態切換統計輪詢頻率（前景 1 秒，背景降頻為 5 秒）</summary>
+    /// <summary>依視窗是否處於前景切換頻率：統計前景 1 秒、背景 5 秒；日誌排出前景 100 ms、背景 1 秒</summary>
     public void SetWindowActive(bool isActive)
     {
         if (_disposed || IsWindowActive == isActive)
@@ -257,16 +295,11 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        StartTimers();
         if (isActive)
         {
-            _inactiveStatsTimer.StopTimer();
-            _activeStatsTimer.StartTimer();
+            OnFlushTimerTick();
             OnStatsTimerTick();
-        }
-        else
-        {
-            _activeStatsTimer.StopTimer();
-            _inactiveStatsTimer.StartTimer();
         }
     }
 
@@ -287,13 +320,40 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             _startTimestamp ??= _serverRuntime.StartedTimestamp ?? Stopwatch.GetTimestamp();
             UptimeText = FormatUptime(Stopwatch.GetElapsedTime(_startTimestamp.Value));
 
-            long? workingSet = _serverRuntime.GetWorkingSet64();
-            MemoryUsageText = workingSet.HasValue ? UnitFormatter.FormatBytes(workingSet.Value) : "-";
+            RefreshMemoryUsage();
         }
         else
         {
             MemoryUsageText = "-";
         }
+    }
+
+    /// <summary>於背景取得工作集（列舉系統行程資訊），完成後回 UI 更新；前一次未完成時略過</summary>
+    private void RefreshMemoryUsage()
+    {
+        if (Interlocked.Exchange(ref _memoryProbePending, 1) == 1)
+        {
+            return;
+        }
+
+        _ = RunSafeAsync(async () =>
+        {
+            try
+            {
+                long? workingSet = await Task.Run(_serverRuntime.GetWorkingSet64).ConfigureAwait(false);
+                RunOnUiIfAlive(() =>
+                {
+                    if (IsServerRunning)
+                    {
+                        MemoryUsageText = workingSet.HasValue ? UnitFormatter.FormatBytes(workingSet.Value) : "-";
+                    }
+                });
+            }
+            finally
+            {
+                Volatile.Write(ref _memoryProbePending, 0);
+            }
+        }, "取得伺服器記憶體用量", Logger);
     }
 
     [RelayCommand]
@@ -432,7 +492,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             _startTimestamp = null;
             AddLogLine($"[系統] 伺服器行程已結束，結束代碼：{exitCode}");
             OnFlushTimerTick();
-            _flushTimer.StopTimer();
+            StopFlushTimers();
             StopStatsTimers();
             if (exitCode != 0 && !string.IsNullOrWhiteSpace(_serverPath))
             {
@@ -452,8 +512,10 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 
         _disposed = true;
         _flushTimer.Dispose();
+        _inactiveFlushTimer.Dispose();
         _activeStatsTimer.Dispose();
         _inactiveStatsTimer.Dispose();
+        _searchDebounceTimer.Dispose();
         _serverRuntime.OutputLineReceived -= OnOutputLineReceived;
         _serverRuntime.ServerStarted -= OnServerStarted;
         _serverRuntime.ServerExited -= OnServerExited;

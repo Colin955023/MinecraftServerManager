@@ -2,17 +2,16 @@ using System.Threading.Channels;
 
 namespace MinecraftServerManager.App.Collections;
 
-/// <summary>主控台記錄行緩衝：有界 Channel，滿載捨棄最舊行，由 UI 計時器批次排出</summary>
-public sealed class LogLineBuffer
+/// <summary>主控台記錄緩衝：有界 Channel，滿載捨棄最舊項目，由 UI 計時器批次排出</summary>
+public sealed class LogLineBuffer<T>
 {
-    private readonly Channel<string> _channel;
-    private readonly List<string> _reusableBatch = [];
+    private readonly Channel<T> _channel;
 
     /// <summary>建立指定容量之記錄行緩衝</summary>
     public LogLineBuffer(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
-        _channel = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity)
+        _channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
@@ -22,18 +21,18 @@ public sealed class LogLineBuffer
 
     public int Count => _channel.Reader.Count;
 
-    /// <summary>寫入一行記錄（任意執行緒）</summary>
-    public void Post(string line) => _channel.Writer.TryWrite(line);
+    /// <summary>寫入一筆記錄（任意執行緒）</summary>
+    public void Post(T line) => _channel.Writer.TryWrite(line);
 
     /// <summary>捨棄所有待排出行</summary>
     public void Clear() => Skip(int.MaxValue);
 
     /// <summary>排出最多 <paramref name="maxLines"/> 行至 <paramref name="destination"/>，回傳行數</summary>
-    public int DrainTo(List<string> destination, int maxLines = int.MaxValue)
+    public int DrainTo(List<T> destination, int maxLines = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(destination);
         int taken = 0;
-        while (taken < maxLines && _channel.Reader.TryRead(out string? line))
+        while (taken < maxLines && _channel.Reader.TryRead(out T? line))
         {
             destination.Add(line);
             taken++;
@@ -42,11 +41,11 @@ public sealed class LogLineBuffer
         return taken;
     }
 
-    /// <summary>排出待處理行至 <paramref name="target"/>，超過高水位時修剪至低水位；回傳是否有新行</summary>
-    /// <remarks>待處理行超過高水位時只排出最新的低水位筆數，單次 UI 工作量以高水位為上限</remarks>
-    public bool FlushTo(BulkObservableCollection<string> target, int highWatermark, int lowWatermark)
+    /// <summary>排出最多高水位筆數至 <paramref name="destination"/>；待處理超過高水位時捨棄較舊者，只排出最新的低水位筆數</summary>
+    /// <remarks>超量的舊項目即使排出也會被修剪，直接捨棄，單次 UI 工作量以高水位為上限</remarks>
+    public int DrainLatest(List<T> destination, int highWatermark, int lowWatermark)
     {
-        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(destination);
         ArgumentOutOfRangeException.ThrowIfLessThan(highWatermark, 1);
         ArgumentOutOfRangeException.ThrowIfNegative(lowWatermark);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(lowWatermark, highWatermark);
@@ -55,25 +54,11 @@ public sealed class LogLineBuffer
         int maxLines = highWatermark;
         if (pending > highWatermark)
         {
-            // 超量的舊行即使排出也會被修剪，直接捨棄
             Skip(pending - lowWatermark);
             maxLines = lowWatermark;
         }
 
-        try
-        {
-            if (DrainTo(_reusableBatch, maxLines) == 0)
-            {
-                return false;
-            }
-
-            target.AppendAndTrim(_reusableBatch, highWatermark, lowWatermark);
-            return true;
-        }
-        finally
-        {
-            _reusableBatch.Clear();
-        }
+        return DrainTo(destination, maxLines);
     }
 
     private void Skip(int count)

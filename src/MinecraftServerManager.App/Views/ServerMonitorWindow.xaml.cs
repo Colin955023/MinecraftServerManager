@@ -1,4 +1,3 @@
-using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -20,8 +19,7 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
 
     private readonly ServerMonitorViewModel _viewModel;
     private readonly IUiService _ui;
-    private ScrollViewer? _logScrollViewer;
-    private bool _scrollQueued;
+    private readonly LogListAutoScroller<ConsoleLogEntry> _autoScroller;
     private bool _disposed;
 
     public ServerMonitorWindow(ServerMonitorViewModel viewModel, IUiService ui, ElementTheme theme)
@@ -50,7 +48,7 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
         RootGrid.RequestedTheme = theme;
         WindowChromeService.ApplyTheme(AppWindow, theme);
 
-        _viewModel.Logs.CollectionChanged += OnLogsCollectionChanged;
+        _autoScroller = new LogListAutoScroller<ConsoleLogEntry>(LogListView, _viewModel.Logs, _ui, () => _viewModel.IsAutoScrollEnabled);
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         Activated += OnServerMonitorWindowActivated;
         AppWindow.Changed += OnAppWindowChanged;
@@ -68,49 +66,10 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
         }
 
         _disposed = true;
-        _logScrollViewer = null;
-        _viewModel.Logs.CollectionChanged -= OnLogsCollectionChanged;
+        _autoScroller.Dispose();
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Activated -= OnServerMonitorWindowActivated;
         AppWindow.Changed -= OnAppWindowChanged;
-    }
-
-    private void OnLogsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_scrollQueued || !_viewModel.IsAutoScrollEnabled || _viewModel.Logs.Count == 0 ||
-            e.Action is not (NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Reset))
-        {
-            return;
-        }
-
-        _scrollQueued = true;
-        _ui.PostToUi(ScrollLogsToEnd, afterLayout: true);
-    }
-
-    private void ScrollLogsToEnd()
-    {
-        _scrollQueued = false;
-        if (_disposed || !_viewModel.IsAutoScrollEnabled || _viewModel.Logs.Count == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            _logScrollViewer ??= LogListView.FindDescendant<ScrollViewer>();
-            if (_logScrollViewer is not null)
-            {
-                _logScrollViewer.ChangeView(null, _logScrollViewer.ScrollableHeight, null, disableAnimation: true);
-            }
-            else
-            {
-                LogListView.ScrollIntoView(_viewModel.Logs[^1]);
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning(ex, "日誌自動捲動失敗");
-        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

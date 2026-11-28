@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.App.Services;
@@ -20,6 +21,12 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly Dictionary<string, PageViewModel> _pages = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Func<PageViewModel>> _pageFactories = new(StringComparer.OrdinalIgnoreCase);
     private WindowMetrics? _windowMetrics;
+
+    // 導覽至管理頁時，上次掃描 10 秒內、伺服器資料夾未變且無狀態變更即略過重掃（F5／重新整理按鈕仍強制）
+    private static readonly TimeSpan ManageRescanWindow = TimeSpan.FromSeconds(10);
+    private long _lastManageScanTimestamp;
+    private string? _lastManageScanRoot;
+    private volatile bool _serversChangedSinceScan = true;
 
     public MainViewModel(
         IUiService uiService,
@@ -47,6 +54,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             if (string.IsNullOrWhiteSpace(serverName))
             {
+                _ui.ActivateMainWindow();
                 Navigate(pageKey);
             }
             else
@@ -107,8 +115,11 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <summary>目前是否有正在執行中的伺服器</summary>
     public bool HasRunningServers => RunningServerCount > 0;
 
-    private void OnServerStateChanged(string _) =>
+    private void OnServerStateChanged(string _)
+    {
+        _serversChangedSinceScan = true;
         _ui.RunOnUi(RefreshRunningServerCount);
+    }
 
     private void RefreshRunningServerCount() =>
         RunningServerCount = _pageViewModelFactory.RuntimeHost.GetRunningServerNames().Count;
@@ -208,7 +219,8 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         switch (ShowPage(pageKey))
         {
-            case ManageServerViewModel manageVm:
+            case ManageServerViewModel manageVm when ShouldRescanManagePage():
+                MarkManageScanned();
                 _ = RunSafeAsync(manageVm.List.RefreshServersAsync, "重新整理伺服器清單", Logger);
                 break;
             case ModsViewModel modsVm:
@@ -217,24 +229,37 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    /// <summary>切換頁面並於管理頁選取指定伺服器</summary>
+    private bool ShouldRescanManagePage() =>
+        _serversChangedSinceScan
+        || _lastManageScanTimestamp == 0
+        || !string.Equals(_lastManageScanRoot, _settingsManager.GetServersRoot(), StringComparison.OrdinalIgnoreCase)
+        || Stopwatch.GetElapsedTime(_lastManageScanTimestamp) >= ManageRescanWindow;
+
+    private void MarkManageScanned()
+    {
+        _serversChangedSinceScan = false;
+        _lastManageScanTimestamp = Stopwatch.GetTimestamp();
+        _lastManageScanRoot = _settingsManager.GetServersRoot();
+    }
+
+    /// <summary>外部流程（建立、匯入）完成後啟用主視窗、切換頁面並於管理頁選取指定伺服器</summary>
     private void NavigateAndSelectServer(string pageKey, string serverName)
     {
+        _ui.ActivateMainWindow();
         if (ShowPage(pageKey) is ManageServerViewModel manageVm)
         {
+            MarkManageScanned();
             _ = RunSafeAsync(() => manageVm.List.RefreshAndSelectServerAsync(serverName), "重新整理並選取伺服器", Logger);
         }
     }
 
-    /// <summary>啟用主視窗並切換目前頁面；找不到頁面時通知使用者並回傳 null</summary>
+    /// <summary>切換目前頁面（不啟用視窗）；找不到頁面時通知使用者並回傳 null</summary>
     private PageViewModel? ShowPage(string pageKey)
     {
         if (string.IsNullOrWhiteSpace(pageKey))
         {
             return null;
         }
-
-        _ui.ActivateMainWindow();
 
         var targetPage = GetOrCreatePage(pageKey);
         if (targetPage is null)

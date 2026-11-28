@@ -187,7 +187,7 @@ public sealed partial class ServerMonitorViewModel
 
         string cleaned = ModHelpers.StripColorAndFormattingCodes(rawLine).TrimEnd('\r', '\n');
         ProcessPlayerEvents(cleaned);
-        _logBuffer.Post(cleaned);
+        _logBuffer.Post(ConsoleLogEntry.Parse(cleaned));
         if (!_serverRuntime.IsRunning)
         {
             RunOnUiIfAlive(OnFlushTimerTick);
@@ -201,19 +201,8 @@ public sealed partial class ServerMonitorViewModel
             return;
         }
 
-        int pending = _logBuffer.Count;
-        int maxLines = DisplayedLogsHighWatermark;
-        if (pending > DisplayedLogsHighWatermark)
-        {
-            int skipCount = pending - DisplayedLogsLowWatermark;
-            _flushBatch.Clear();
-            _logBuffer.DrainTo(_flushBatch, skipCount);
-            _flushBatch.Clear();
-            maxLines = DisplayedLogsLowWatermark;
-        }
-
         _flushBatch.Clear();
-        if (_logBuffer.DrainTo(_flushBatch, maxLines) == 0)
+        if (_logBuffer.DrainLatest(_flushBatch, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark) == 0)
         {
             return;
         }
@@ -221,9 +210,8 @@ public sealed partial class ServerMonitorViewModel
         try
         {
             _filteredBatch.Clear();
-            foreach (string line in _flushBatch)
+            foreach (var entry in _flushBatch)
             {
-                var entry = ConsoleLogEntry.Parse(line);
                 _allLogs.Add(entry);
                 if (MatchesLogFilter(entry))
                 {
@@ -250,7 +238,8 @@ public sealed partial class ServerMonitorViewModel
 
     private void RebuildFilteredLogs()
     {
-        if (string.IsNullOrWhiteSpace(LogSearchText) && string.Equals(SelectedLogLevelFilter, "全部", StringComparison.Ordinal))
+        _logQuery = LogSearchText.Trim();
+        if (_logQuery.Length == 0 && string.Equals(SelectedLogLevelFilter, "全部", StringComparison.Ordinal))
         {
             Logs.ReplaceAll(_allLogs);
             return;
@@ -273,13 +262,12 @@ public sealed partial class ServerMonitorViewModel
             return false;
         }
 
-        string query = LogSearchText.Trim();
-        return string.IsNullOrEmpty(query) || entry.Text.Contains(query, StringComparison.OrdinalIgnoreCase);
+        return _logQuery.Length == 0 || entry.Text.Contains(_logQuery, StringComparison.OrdinalIgnoreCase);
     }
 
     private void AddLogLine(string line)
     {
-        _logBuffer.Post(line);
+        _logBuffer.Post(ConsoleLogEntry.Parse(line));
         if (!IsServerRunning)
         {
             OnFlushTimerTick();

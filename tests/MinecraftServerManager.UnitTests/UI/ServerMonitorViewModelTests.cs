@@ -365,10 +365,13 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         Assert.Equal(6, vm.Logs.Count);
 
         vm.LogSearchText = "crash";
+        Assert.Equal(6, vm.Logs.Count);
+        mockUi.TickRunningTimers();
         Assert.Single(vm.Logs);
         Assert.Contains("Plugin crash", vm.Logs[0].Text);
 
         vm.LogSearchText = string.Empty;
+        mockUi.TickRunningTimers();
         Assert.Equal(6, vm.Logs.Count);
     }
 
@@ -477,7 +480,7 @@ public sealed class ServerMonitorViewModelTests : IDisposable
     }
 
     [Fact]
-    public void SetWindowActive_BackgroundThrottling_SwitchesStatsTimerAndRefreshesOnRestore()
+    public async Task SetWindowActive_BackgroundThrottling_SwitchesTimersAndRefreshesOnRestore()
     {
         var ui = new TimerRecordingUiService();
         var runtime = new TrackingRuntime
@@ -488,23 +491,43 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         };
         using var vm = CreateMonitor(ui, runtime);
 
-        var activeTimer = Assert.Single(ui.RecordedTimers, static t => t.Interval == TimeSpan.FromSeconds(1)).Timer;
-        var inactiveTimer = Assert.Single(ui.RecordedTimers, static t => t.Interval == TimeSpan.FromSeconds(5)).Timer;
+        // 建立順序：排出 100 ms、統計 1 秒、統計 5 秒、背景排出 1 秒、搜尋防彈跳
+        var activeFlush = ui.RecordedTimers[0].Timer;
+        var activeTimer = ui.RecordedTimers[1].Timer;
+        var inactiveTimer = ui.RecordedTimers[2].Timer;
+        var inactiveFlush = ui.RecordedTimers[3].Timer;
+        Assert.Equal(TimeSpan.FromMilliseconds(100), ui.RecordedTimers[0].Interval);
+        Assert.Equal(TimeSpan.FromSeconds(5), ui.RecordedTimers[2].Interval);
+        Assert.Equal(TimeSpan.FromSeconds(1), ui.RecordedTimers[3].Interval);
 
         Assert.True(vm.IsWindowActive);
         Assert.True(activeTimer.IsRunning);
         Assert.False(inactiveTimer.IsRunning);
+        Assert.True(activeFlush.IsRunning);
+        Assert.False(inactiveFlush.IsRunning);
 
         vm.SetWindowActive(false);
         Assert.False(vm.IsWindowActive);
         Assert.False(activeTimer.IsRunning);
         Assert.True(inactiveTimer.IsRunning);
+        Assert.False(activeFlush.IsRunning);
+        Assert.True(inactiveFlush.IsRunning);
 
         runtime.WorkingSet64 = 512L * 1024 * 1024;
         vm.SetWindowActive(true);
         Assert.True(vm.IsWindowActive);
         Assert.True(activeTimer.IsRunning);
         Assert.False(inactiveTimer.IsRunning);
+        Assert.True(activeFlush.IsRunning);
+        Assert.False(inactiveFlush.IsRunning);
+
+        // 工作集於背景取得後回 UI 更新
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!vm.MemoryUsageText.Contains("512", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
         Assert.Contains("512", vm.MemoryUsageText);
     }
 

@@ -11,7 +11,7 @@ public sealed partial class ServerInitializationWindow : Window, IDisposable
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerInitializationWindow));
 
-    private readonly LogListAutoScroller _autoScroller;
+    private readonly LogListAutoScroller<string> _autoScroller;
     private readonly Microsoft.UI.Windowing.AppWindow _appWindow;
 
     public ServerInitializationWindow(ServerInitializationViewModel viewModel, IUiService ui)
@@ -20,7 +20,7 @@ public sealed partial class ServerInitializationWindow : Window, IDisposable
         ArgumentNullException.ThrowIfNull(ui);
         ViewModel = viewModel;
         InitializeComponent();
-        _autoScroller = new LogListAutoScroller(ConsoleListView, viewModel.ConsoleLines, ui);
+        _autoScroller = new LogListAutoScroller<string>(ConsoleListView, viewModel.ConsoleLines, ui);
         // 初始化期間不可由 Escape 中斷
         ModalWindowHost.ConfigureDialogWindow(this, viewModel.TitleText, 780, 540, Bindings.StopTracking, closeOnEscape: false);
         ModalWindowHost.BindRequestClose(this, ViewModel);

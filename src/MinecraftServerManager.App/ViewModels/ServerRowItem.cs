@@ -21,8 +21,7 @@ public sealed partial class ServerRowItem : ObservableObject
     [ObservableProperty]
     public partial string Size { get; set; } = "-";
 
-    [ObservableProperty]
-    public partial long RawSizeBytes { get; set; } = -1;
+    public long RawSizeBytes { get; set; } = -1;
 
     private ServerBackupSummary? _backupSummary;
 
@@ -36,14 +35,11 @@ public sealed partial class ServerRowItem : ObservableObject
     [ObservableProperty]
     public partial string RelativePath { get; set; } = string.Empty;
 
-    [ObservableProperty]
-    public partial int MemoryMaxMb { get; set; } = ServerDefaults.DefaultMemoryMaxMb;
+    public int MemoryMaxMb { get; set; } = ServerDefaults.DefaultMemoryMaxMb;
 
-    [ObservableProperty]
-    public partial int? MemoryMinMb { get; set; }
+    public int? MemoryMinMb { get; set; }
 
-    [ObservableProperty]
-    public partial string? BackupPath { get; set; }
+    public string? BackupPath { get; set; }
 
     [ObservableProperty]
     public partial bool HasMissingFiles { get; set; }
@@ -51,16 +47,14 @@ public sealed partial class ServerRowItem : ObservableObject
     [ObservableProperty]
     public partial string LastModified { get; set; } = "-";
 
-    [ObservableProperty]
-    public partial long RawLastModifiedTicks { get; set; } = -1;
+    public long RawLastModifiedTicks { get; set; } = -1;
 
     /// <summary>行程執行中（含停止中）</summary>
     [ObservableProperty]
     public partial bool IsRunning { get; set; }
 
     /// <summary>正在執行平順停止流程</summary>
-    [ObservableProperty]
-    public partial bool IsStopping { get; set; }
+    public bool IsStopping { get; set; }
 
     /// <summary>狀態探測序號，用於過濾慢速過期探測結果</summary>
     public long StatusProbeSequence { get; set; }

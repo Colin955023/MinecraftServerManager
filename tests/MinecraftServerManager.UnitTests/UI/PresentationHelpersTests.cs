@@ -20,7 +20,7 @@ public sealed partial class PresentationHelpersTests
     [Fact]
     public void LogLineBuffer_Full_DropsOldest()
     {
-        var buffer = new LogLineBuffer(3);
+        var buffer = new LogLineBuffer<string>(3);
         foreach (string line in (string[])["a", "b", "c", "d", "e"])
         {
             buffer.Post(line);
@@ -35,7 +35,7 @@ public sealed partial class PresentationHelpersTests
     [Fact]
     public void LogLineBuffer_DrainWithLimit_RespectsMaxLines()
     {
-        var buffer = new LogLineBuffer(10);
+        var buffer = new LogLineBuffer<string>(10);
         for (int i = 0; i < 5; i++)
         {
             buffer.Post($"L{i}");
@@ -48,31 +48,30 @@ public sealed partial class PresentationHelpersTests
     }
 
     [Fact]
-    public void LogLineBuffer_FlushOverHighWatermark_TrimsToLowWatermark()
+    public void LogLineBuffer_DrainLatestOverHighWatermark_KeepsNewestLowWatermark()
     {
-        var buffer = new LogLineBuffer(100);
-        var target = new BulkObservableCollection<string>();
+        var buffer = new LogLineBuffer<string>(100);
+        var target = new List<string>();
         for (int i = 0; i < 30; i++)
         {
             buffer.Post($"L{i}");
         }
 
-        Assert.True(buffer.FlushTo(target, highWatermark: 20, lowWatermark: 10));
-        Assert.Equal(10, target.Count);
+        Assert.Equal(10, buffer.DrainLatest(target, highWatermark: 20, lowWatermark: 10));
         Assert.Equal("L20", target[0]);
         Assert.Equal("L29", target[^1]);
-        Assert.False(buffer.FlushTo(target, 20, 10));
+        Assert.Equal(0, buffer.DrainLatest(target, 20, 10));
     }
 
     [Fact]
     public void LogLineBuffer_Clear_DiscardsPending()
     {
-        var buffer = new LogLineBuffer(10);
+        var buffer = new LogLineBuffer<string>(10);
         buffer.Post("x");
         buffer.Clear();
 
         Assert.Equal(0, buffer.Count);
-        Assert.Throws<ArgumentOutOfRangeException>(static () => new LogLineBuffer(0));
+        Assert.Throws<ArgumentOutOfRangeException>(static () => new LogLineBuffer<string>(0));
     }
 
     [Theory]
@@ -307,16 +306,16 @@ public sealed partial class PresentationHelpersTests
     }
 
     [Fact]
-    public void LogLineBuffer_FlushBelowHighWatermark_KeepsExisting()
+    public void LogLineBuffer_DrainLatestBelowHighWatermark_DrainsAll()
     {
-        var buffer = new LogLineBuffer(100);
-        var target = new BulkObservableCollection<string>(["A", "B"]);
+        var buffer = new LogLineBuffer<string>(100);
+        var target = new List<string> { "A", "B" };
         for (int i = 0; i < 5; i++)
         {
             buffer.Post($"L{i}");
         }
 
-        Assert.True(buffer.FlushTo(target, highWatermark: 20, lowWatermark: 10));
+        Assert.Equal(5, buffer.DrainLatest(target, highWatermark: 20, lowWatermark: 10));
         Assert.Equal(["A", "B", "L0", "L1", "L2", "L3", "L4"], target);
         Assert.Equal(0, buffer.Count);
     }

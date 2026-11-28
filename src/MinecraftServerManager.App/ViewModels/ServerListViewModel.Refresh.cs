@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.App.Services;
@@ -158,6 +159,9 @@ public sealed partial class ServerListViewModel
         var existingByName = Servers.ToDictionary(static s => s.Name, StringComparer.OrdinalIgnoreCase);
         var newNames = new HashSet<string>(snapshots.Count, StringComparer.OrdinalIgnoreCase);
 
+        // 首次載入全為新列：以單次 Reset 加入，免逐列觸發 N 次通知；已有列時逐筆新增以保留捲動與選取
+        List<ServerRowItem>? initialRows = Servers.Count == 0 ? new(snapshots.Count) : null;
+
         foreach (var snapshot in snapshots)
         {
             string name = snapshot.Config.Name.Value;
@@ -171,8 +175,21 @@ public sealed partial class ServerListViewModel
             {
                 var newRow = new ServerRowItem { Name = name };
                 ApplySnapshot(newRow, snapshot, DetectPath);
-                Servers.Add(newRow);
+                if (initialRows is not null)
+                {
+                    initialRows.Add(newRow);
+                }
+                else
+                {
+                    Servers.Add(newRow);
+                }
             }
+        }
+
+        if (initialRows is not null)
+        {
+            Servers.ReplaceAll(initialRows);
+            return;
         }
 
         for (int i = Servers.Count - 1; i >= 0; i--)
@@ -181,6 +198,26 @@ public sealed partial class ServerListViewModel
             {
                 Servers.RemoveAt(i);
             }
+        }
+    }
+
+    // 背景大小計算結果先排入佇列，由單一 UI 派送批次套用
+    private readonly ConcurrentQueue<(ServerRowItem Row, long Bytes, string Formatted, CancellationToken Token)> _pendingSizes = new();
+    private int _sizeApplyScheduled;
+
+    private void ApplyPendingSizes()
+    {
+        Volatile.Write(ref _sizeApplyScheduled, 0);
+        while (_pendingSizes.TryDequeue(out var item))
+        {
+            if (item.Token.IsCancellationRequested)
+            {
+                continue;
+            }
+
+            // 大小只顯示於清單列，不需重算選取詳情
+            item.Row.RawSizeBytes = item.Bytes;
+            item.Row.Size = item.Formatted;
         }
     }
 
@@ -202,17 +239,11 @@ public sealed partial class ServerListViewModel
                         long bytes = await _directorySizeService.CalculateServerSizeAsync(target.Path, ct).ConfigureAwait(false);
                         string formatted = bytes <= 0 ? "-" : UnitFormatter.FormatBytes(bytes);
 
-                        _ui.PostToUi(() =>
+                        _pendingSizes.Enqueue((target.Row, bytes, formatted, ct));
+                        if (Interlocked.Exchange(ref _sizeApplyScheduled, 1) == 0)
                         {
-                            if (ct.IsCancellationRequested)
-                            {
-                                return;
-                            }
-
-                            // 大小只顯示於清單列，不需重算選取詳情
-                            target.Row.RawSizeBytes = bytes;
-                            target.Row.Size = formatted;
-                        });
+                            _ui.PostToUi(ApplyPendingSizes);
+                        }
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
