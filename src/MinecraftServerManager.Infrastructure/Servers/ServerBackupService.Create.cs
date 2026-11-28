@@ -60,18 +60,19 @@ public sealed partial class ServerBackupService
 
         await Task.Run(() =>
         {
+            string serverRoot = Path.TrimEndingDirectorySeparator(serverDir);
             List<FileSystemEntry> filesToBackup;
             try
             {
                 var entries = SafeFileSystem.EnumerateBoundedTree(
                     serverDir,
                     rejectReparse: true,
-                    // 只略過根目錄下的 logs、crash-reports 與 backups
+                    // 只略過根目錄下的 logs、crash-reports 與 backups；先比對名稱再解析父目錄
                     pruneDirectory: (fullPath, name) =>
-                        string.Equals(Path.GetDirectoryName(fullPath), serverDir, StringComparison.OrdinalIgnoreCase) &&
                         (name.Equals(ServerDefaults.LogsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
                          name.Equals(ServerDefaults.CrashReportsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
-                         name.Equals(ServerDefaults.BackupsDirectoryName, StringComparison.OrdinalIgnoreCase)));
+                         name.Equals(ServerDefaults.BackupsDirectoryName, StringComparison.OrdinalIgnoreCase)) &&
+                        Path.GetDirectoryName(fullPath.AsSpan()).Equals(serverRoot, StringComparison.OrdinalIgnoreCase));
 
                 filesToBackup = [.. entries
                     .Where(static e => !e.IsDirectory &&
@@ -80,14 +81,47 @@ public sealed partial class ServerBackupService
             }
             catch (SafeFileSystemException ex) when (ex.IsLimitExceeded)
             {
-                throw new InvalidOperationException($"伺服器檔案數量或大小超過安全備份上限（安全上限：{SafeFileSystem.DefaultMaxEntries} 個項目或 128 GB）。請清理地圖快取或暫存檔案後重試。", ex);
+                throw new InvalidOperationException(BackupLimitExceededMessage, ex);
             }
 
             long totalBytes = filesToBackup.Sum(static f => f.Length);
-            long processedBytes = 0;
-            var progressThrottle = new ProgressThrottle(ProgressReportInterval, _timeProvider);
+            // 以未壓縮大小作為上限檢查，避免寫到一半磁碟已滿
+            if (ServerSetupHelpers.CheckFreeSpace(backupDirectory, totalBytes) is { } insufficientSpace)
+            {
+                throw new IOException(insufficientSpace);
+            }
 
-            SafeZipArchive.WriteArchive(backupFilePath, writer =>
+            var progressThrottle = new ProgressThrottle(ProgressReportInterval, _timeProvider);
+            WriteBackupArchive(backupFilePath, serverRoot, filesToBackup, totalBytes, comment, progress, progressThrottle, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+
+        FileSystemMetadata fileInfo = SafeFileSystem.GetFileMetadata(backupFilePath);
+
+        // 依備份保留政策自動清理最舊備份
+        await PruneOldBackupsAsync(serverName, backupDirectory, cancellationToken).ConfigureAwait(false);
+
+        return new ServerBackupInfo(
+            FileName: fileInfo.Name,
+            FullPath: fileInfo.FullPath,
+            SizeBytes: fileInfo.Length,
+            CreatedAt: fileInfo.LastWriteTimeUtc);
+    }
+
+    private static void WriteBackupArchive(
+        string backupFilePath,
+        string serverRoot,
+        List<FileSystemEntry> filesToBackup,
+        long totalBytes,
+        string? comment,
+        IProgress<ServerBackupProgressReport>? progress,
+        ProgressThrottle progressThrottle,
+        CancellationToken cancellationToken)
+    {
+        long processedBytes = 0;
+        // 上限與列舉一致，伺服器目錄可完整備份
+        SafeZipArchive.WriteArchive(
+            backupFilePath,
+            writer =>
             {
                 if (!string.IsNullOrWhiteSpace(comment))
                 {
@@ -99,7 +133,7 @@ public sealed partial class ServerBackupService
                     cancellationToken.ThrowIfCancellationRequested();
 
                     string filePath = entry.FullPath;
-                    string relativePath = Path.GetRelativePath(serverDir, filePath);
+                    string relativePath = filePath[(serverRoot.Length + 1)..];
                     long writtenBytes = writer.WriteFile(relativePath, filePath);
                     processedBytes += writtenBytes;
 
@@ -125,19 +159,8 @@ public sealed partial class ServerBackupService
                     CurrentFile: string.Empty,
                     ProcessedBytes: totalBytes,
                     TotalBytes: totalBytes));
-            });
-        }, cancellationToken).ConfigureAwait(false);
-
-        FileSystemMetadata fileInfo = SafeFileSystem.GetFileMetadata(backupFilePath);
-
-        // 依備份保留政策自動清理最舊備份
-        await PruneOldBackupsAsync(serverName, backupDirectory, cancellationToken).ConfigureAwait(false);
-
-        return new ServerBackupInfo(
-            FileName: fileInfo.Name,
-            FullPath: fileInfo.FullPath,
-            SizeBytes: fileInfo.Length,
-            CreatedAt: fileInfo.LastWriteTimeUtc);
+            },
+            maxTotalBytes: SafeFileSystem.DefaultMaxTotalBytes);
     }
 
     public Task<bool> DeleteBackupAsync(
@@ -163,18 +186,20 @@ public sealed partial class ServerBackupService
             return Task.FromResult(false);
         }
 
-        return Task.Run(() =>
-        {
-            string backupsDir = ResolveExternalBackupDirectory(backupDirectory);
-            string targetPath = Path.Combine(backupsDir, backupFileName);
-            if (!SafeFileSystem.IsPathWithin(backupsDir, targetPath, strict: true) || !SafeFileSystem.FileExists(targetPath))
-            {
-                return false;
-            }
+        return Task.Run(() => DeleteBackupCore(ResolveExternalBackupDirectory(backupDirectory), backupFileName), cancellationToken);
+    }
 
-            SafeFileSystem.DeleteFile(targetPath);
-            return true;
-        }, cancellationToken);
+    /// <summary>於已解析的備份資料夾刪除單一備份檔</summary>
+    private static bool DeleteBackupCore(string resolvedBackupDirectory, string backupFileName)
+    {
+        string targetPath = Path.Combine(resolvedBackupDirectory, backupFileName);
+        if (!SafeFileSystem.IsPathWithin(resolvedBackupDirectory, targetPath, strict: true) || !SafeFileSystem.FileExists(targetPath))
+        {
+            return false;
+        }
+
+        SafeFileSystem.DeleteFile(targetPath);
+        return true;
     }
 
     private async Task PruneOldBackupsAsync(
@@ -189,17 +214,23 @@ public sealed partial class ServerBackupService
             return;
         }
 
-        foreach (var backup in existing.Skip(maxRetentionCount))
+        // 清單皆來自同一資料夾且已比對伺服器名稱，只解析一次目錄
+        await Task.Run(() =>
         {
-            try
+            string resolvedDirectory = ResolveExternalBackupDirectory(backupDirectory);
+            foreach (var backup in existing.Skip(maxRetentionCount))
             {
-                await DeleteBackupAsync(serverName, backup.FileName, backupDirectory, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    DeleteBackupCore(resolvedDirectory, backup.FileName);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // 單筆清理失敗不影響已完成的備份
+                    Logger.Warning(ex, "清理舊備份失敗: {FileName}", backup.FileName);
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // 單筆清理失敗不影響已完成的備份
-                Logger.Warning(ex, "清理舊備份失敗: {FileName}", backup.FileName);
-            }
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 }

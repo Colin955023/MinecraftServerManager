@@ -26,7 +26,8 @@ public static class AtomicFileWriter
         return StripeGates[hash % StripeCount];
     }
 
-    public static bool WriteBytes(string filePath, ReadOnlySpan<byte> content, bool skipIfUnchanged = false)
+    /// <summary>原子寫入位元組；<paramref name="durable"/> 為 true 時提交前強制寫入磁碟，可重建的快取傳 false</summary>
+    public static bool WriteBytes(string filePath, ReadOnlySpan<byte> content, bool durable, bool skipIfUnchanged = false)
     {
         if (TryResolveTarget(filePath) is not { } target)
         {
@@ -48,7 +49,10 @@ public static class AtomicFileWriter
             using (SafeFileHandle handle = File.OpenHandle(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, FileOptions.None, content.Length))
             {
                 RandomAccess.Write(handle, content, fileOffset: 0);
-                RandomAccess.FlushToDisk(handle);
+                if (durable)
+                {
+                    RandomAccess.FlushToDisk(handle);
+                }
             }
 
             CommitReplace(temporary, target);
@@ -71,18 +75,18 @@ public static class AtomicFileWriter
         }
     }
 
-    public static bool WriteText(string filePath, string content, bool skipIfUnchanged = false) => WriteBytes(filePath, System.Text.Encoding.UTF8.GetBytes(content), skipIfUnchanged);
+    public static bool WriteText(string filePath, string content, bool durable, bool skipIfUnchanged = false) => WriteBytes(filePath, System.Text.Encoding.UTF8.GetBytes(content), durable, skipIfUnchanged);
 
-    public static bool WriteJson<T>(string filePath, T? value, bool indented = true, bool skipIfUnchanged = false)
+    public static bool WriteJson<T>(string filePath, T? value, bool durable, bool indented = true, bool skipIfUnchanged = false)
     {
         byte[]? payload = JsonCodec.SerializeToUtf8Bytes(value, indented);
-        return payload is not null && WriteBytes(filePath, payload, skipIfUnchanged);
+        return payload is not null && WriteBytes(filePath, payload, durable, skipIfUnchanged);
     }
 
     /// <summary>寫入失敗時擲出 <see cref="IOException"/></summary>
     public static void WriteTextOrThrow(string filePath, string content)
     {
-        if (!WriteText(filePath, content))
+        if (!WriteText(filePath, content, durable: true))
         {
             throw new IOException($"無法寫入檔案：{filePath}");
         }
@@ -91,7 +95,7 @@ public static class AtomicFileWriter
     /// <summary>寫入失敗時擲出 <see cref="IOException"/></summary>
     public static void WriteJsonOrThrow<T>(string filePath, T? value, bool indented = true)
     {
-        if (!WriteJson(filePath, value, indented))
+        if (!WriteJson(filePath, value, durable: true, indented))
         {
             throw new IOException($"無法寫入檔案：{filePath}");
         }

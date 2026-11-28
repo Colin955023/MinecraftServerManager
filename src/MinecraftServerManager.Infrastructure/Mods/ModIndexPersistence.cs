@@ -131,7 +131,7 @@ public sealed class ModIndexPersistence
                     return;
                 }
                 // 寫入失敗時保留 dirty 旗標，下次 Flush 會重試
-                _dirty = !AtomicFileWriter.WriteBytes(_indexFilePath, utf8Bytes);
+                _dirty = !AtomicFileWriter.WriteBytes(_indexFilePath, utf8Bytes, durable: false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

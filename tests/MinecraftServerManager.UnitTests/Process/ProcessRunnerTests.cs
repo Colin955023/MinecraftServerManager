@@ -190,6 +190,34 @@ public sealed class ProcessRunnerTests
         Assert.Equal(ProcessStartTime.NotFound, runner.QueryStartTime(int.MaxValue));
     }
 
+    [Fact]
+    public void KillProcessTree_StartTimeMismatch_SkipsKillAndReportsSuccess()
+    {
+        var runner = new ProcessRunner();
+        var current = runner.QueryStartTime(Environment.ProcessId);
+
+        bool ok = runner.KillProcessTree(Environment.ProcessId, current.Value!.Value.AddHours(-1), TimeSpan.FromSeconds(1));
+
+        Assert.True(ok);
+        Assert.Equal(ProcessStartTimeStatus.Found, runner.QueryStartTime(Environment.ProcessId).Status);
+    }
+
+    [Fact]
+    public async Task KillProcessTree_MatchingStartTime_TerminatesProcess()
+    {
+        var runner = new ProcessRunner();
+        await using var process = await runner.StartAsync(
+            new ProcessStartSpec("cmd.exe", ["/c", "ping -n 30 127.0.0.1 >nul"]),
+            cancellationToken: TestContext.Current.CancellationToken);
+        var started = runner.QueryStartTime(process.Pid);
+
+        bool ok = runner.KillProcessTree(process.Pid, started.Value!.Value, TimeSpan.FromSeconds(1));
+        var result = await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(ok);
+        Assert.NotEqual(0, result.ExitCode);
+    }
+
     [Theory]
     [InlineData("winget")]
     [InlineData("winget.exe")]

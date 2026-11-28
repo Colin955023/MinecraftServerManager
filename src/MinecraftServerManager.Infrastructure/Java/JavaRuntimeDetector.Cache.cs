@@ -157,7 +157,7 @@ public sealed partial class JavaRuntimeDetector
 
             var payload = new JavaCachePayload(entries, fingerprint);
 
-            AtomicFileWriter.WriteJson(cachePath, payload);
+            AtomicFileWriter.WriteJson(cachePath, payload, durable: false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

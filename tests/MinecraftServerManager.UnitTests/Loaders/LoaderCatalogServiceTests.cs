@@ -459,7 +459,7 @@ public sealed class LoaderCatalogServiceTests : IDisposable
         string mcCache = Path.Combine(_cacheDir, "mc_versions_cache.json");
         Assert.True(File.Exists(mcCache));
         string mcContent = await File.ReadAllTextAsync(mcCache, TestContext.Current.CancellationToken);
-        Assert.Contains("\"JavaMajor\": 21", mcContent);
+        Assert.Contains("\"JavaMajor\":21", mcContent);
     }
 
     [Fact]

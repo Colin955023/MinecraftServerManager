@@ -304,7 +304,7 @@ public sealed class SettingsManager : ISettingsManager
 
     private void Save(UserSettings settings)
     {
-        if (!AtomicFileWriter.WriteJson(_settingsPath, settings, indented: true, skipIfUnchanged: true))
+        if (!AtomicFileWriter.WriteJson(_settingsPath, settings, durable: true, indented: true, skipIfUnchanged: true))
         {
             throw new IOException($"無法寫入設定檔： {_settingsPath}");
         }

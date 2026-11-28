@@ -59,7 +59,7 @@ public static class ServerTombstoneManager
 
         // 寫入外部紀錄
         // 紀錄是當機復原的依據；寫入失敗時不得搬移目錄
-        if (!AtomicFileWriter.WriteBytes(journalPath, json))
+        if (!AtomicFileWriter.WriteBytes(journalPath, json, durable: true))
         {
             throw new IOException($"無法寫入刪除紀錄： {journalPath}");
         }
@@ -77,7 +77,7 @@ public static class ServerTombstoneManager
 
         // 寫入內部標記
         string internalMarker = Path.Combine(tombstonePath, DeleteMarker);
-        if (!AtomicFileWriter.WriteBytes(internalMarker, json))
+        if (!AtomicFileWriter.WriteBytes(internalMarker, json, durable: true))
         {
             // 外部紀錄已足以復原，內部標記僅為輔助
             Logger.Warning("寫入刪除標記失敗: {Path}", internalMarker);

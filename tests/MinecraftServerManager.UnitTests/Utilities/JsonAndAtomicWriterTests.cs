@@ -31,9 +31,9 @@ public sealed class JsonAndAtomicWriterTests
         using var directory = new TempDirectory("msm-atomic-");
         string file = Path.Combine(directory.FullName, "settings.json");
         var prefs = new Infrastructure.Settings.WindowPreferences { ThemeMode = "dark" };
-        Assert.True(AtomicFileWriter.WriteJson(file, prefs));
+        Assert.True(AtomicFileWriter.WriteJson(file, prefs, durable: true));
         var before = File.GetLastWriteTimeUtc(file);
-        Assert.True(AtomicFileWriter.WriteJson(file, prefs, skipIfUnchanged: true));
+        Assert.True(AtomicFileWriter.WriteJson(file, prefs, durable: true, skipIfUnchanged: true));
         Assert.Equal(before, File.GetLastWriteTimeUtc(file));
         Assert.True(JsonDocument.Parse(File.ReadAllBytes(file)).RootElement.TryGetProperty("theme_mode", out var prop) && prop.GetString() == "dark");
     }
@@ -45,7 +45,7 @@ public sealed class JsonAndAtomicWriterTests
         // 50 個不同路徑並行寫入：每個檔案內容皆須正確
         bool[] results = new bool[50];
         Parallel.For(0, results.Length, i =>
-            results[i] = AtomicFileWriter.WriteText(Path.Combine(directory.FullName, $"file_{i}.txt"), $"content_{i}"));
+            results[i] = AtomicFileWriter.WriteText(Path.Combine(directory.FullName, $"file_{i}.txt"), $"content_{i}", durable: false));
 
         Assert.All(results, Assert.True);
         for (int i = 0; i < results.Length; i++)
@@ -56,7 +56,7 @@ public sealed class JsonAndAtomicWriterTests
         // 同一路徑並行競爭：最終內容須完整等於其中一次寫入，不得交錯或截斷
         string sharedPath = Path.Combine(directory.FullName, "shared.txt");
         string[] candidates = [.. Enumerable.Range(0, 20).Select(static i => $"val_{i}")];
-        Parallel.ForEach(candidates, value => AtomicFileWriter.WriteText(sharedPath, value));
+        Parallel.ForEach(candidates, value => AtomicFileWriter.WriteText(sharedPath, value, durable: false));
 
         Assert.Contains(File.ReadAllText(sharedPath), candidates);
         Assert.Equal(results.Length + 1, Directory.GetFiles(directory.FullName).Length);

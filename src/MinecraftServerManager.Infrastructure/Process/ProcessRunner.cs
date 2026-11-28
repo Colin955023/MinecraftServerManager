@@ -35,11 +35,19 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
         }
     }
 
-    public bool KillProcessTree(int pid)
+    public bool KillProcessTree(int pid, DateTimeOffset expectedStartUtc, TimeSpan tolerance)
     {
         try
         {
+            // 同一控制代碼內比對啟動時間後才終止，避免查詢與終止之間 PID 被其他行程重用
             using var process = System.Diagnostics.Process.GetProcessById(pid);
+            var actualStartUtc = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
+            if ((actualStartUtc - expectedStartUtc).Duration() > tolerance)
+            {
+                Logger.Information("PID {Pid} 已被其他行程重用，略過終止", pid);
+                return true;
+            }
+
             process.Kill(entireProcessTree: true);
             Logger.Information("已強制終止行程樹 (PID: {Pid})", pid);
             return true;

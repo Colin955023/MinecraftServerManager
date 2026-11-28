@@ -69,7 +69,8 @@ public static partial class SafeZipArchive
             ObjectDisposedException.ThrowIf(_disposed, this);
             ThrowIfCompleted();
             // 單次開啟：以同一串流取得長度並讀取，避免檢查後檔案被替換
-            using var input = SafeFileSystem.OpenRead(sourcePath, FileShare.Read);
+            // 外層已使用 80 KB 緩衝，停用 FileStream 內部緩衝避免重複複製
+            using var input = SafeFileSystem.OpenRead(sourcePath, FileShare.Read, bufferSize: 0);
             string source = input.Name;
             long fileLength = input.Length;
             string normalized = PrepareMember(memberName, fileLength);
@@ -133,6 +134,7 @@ public static partial class SafeZipArchive
             }
 
             CloseArchive(flushToDisk: true);
+            VerifyMemberCount();
             if (!AtomicFileWriter.ReplaceFile(_temporaryPath, _targetPath))
             {
                 throw new SafeArchiveException($"無法完成 ZIP 原子替換： {_targetPath}");
@@ -153,6 +155,24 @@ public static partial class SafeZipArchive
             {
                 CloseArchive(flushToDisk: false);
                 SafeFileSystem.TryDeleteFile(_temporaryPath);
+            }
+        }
+
+        /// <summary>替換前重新開啟暫存檔核對成員數，確保中央目錄完整</summary>
+        private void VerifyMemberCount()
+        {
+            int actual;
+            using (var verify = new ZipArchive(
+                new FileStream(_temporaryPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.None),
+                ZipArchiveMode.Read,
+                leaveOpen: false))
+            {
+                actual = verify.Entries.Count;
+            }
+
+            if (actual != _collisions.Count)
+            {
+                throw new SafeArchiveException($"ZIP 成員數驗證失敗（預期 {_collisions.Count}，實際 {actual}）： {_targetPath}");
             }
         }
 

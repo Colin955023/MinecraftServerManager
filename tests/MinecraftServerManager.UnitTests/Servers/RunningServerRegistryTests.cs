@@ -20,8 +20,13 @@ public sealed class RunningServerRegistryTests : IDisposable
             : Alive.TryGetValue(pid, out var t) ? ProcessStartTime.Found(t)
             : ProcessStartTime.NotFound;
 
-        public bool KillProcessTree(int pid)
+        public bool KillProcessTree(int pid, DateTimeOffset expectedStartUtc, TimeSpan tolerance)
         {
+            if (Alive.TryGetValue(pid, out var actual) && (actual - expectedStartUtc).Duration() > tolerance)
+            {
+                return true;
+            }
+
             Killed.Add(pid);
             if (Denied.Contains(pid))
             {

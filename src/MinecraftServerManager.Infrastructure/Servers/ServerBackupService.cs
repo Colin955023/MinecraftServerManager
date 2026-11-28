@@ -13,6 +13,7 @@ public sealed partial class ServerBackupService : IServerBackupService
     private const string BackupPrefix = "backup-";
     private const string ZipExtension = ".zip";
     private const string TimestampFormat = "yyyyMMdd-HHmmss";
+    private static readonly string BackupLimitExceededMessage = $"伺服器檔案數量或大小超過安全備份上限（安全上限：{SafeFileSystem.DefaultMaxEntries} 個項目或 128 GB）。請清理地圖快取或暫存檔案後重試。";
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerBackupService));
     private static readonly TimeSpan CleanupRetryDelay = TimeSpan.FromMilliseconds(200);

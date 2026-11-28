@@ -175,7 +175,7 @@ public sealed class ServerPropertiesStore : IServerPropertiesStore
         {
             string path = GetPropertiesFilePath(serverName);
             string serialized = PropertiesDocumentCodec.Serialize(merged);
-            if (!AtomicFileWriter.WriteText(path, serialized))
+            if (!AtomicFileWriter.WriteText(path, serialized, durable: true))
             {
                 return new ServerPropertiesUpdateResult(
                     Success: false,

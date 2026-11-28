@@ -8,7 +8,8 @@ public sealed record FileSystemEntry(
     bool IsDirectory,
     long Length,
     DateTime LastWriteTimeUtc = default,
-    DateTime CreationTimeUtc = default);
+    DateTime CreationTimeUtc = default,
+    bool IsReparsePoint = false);
 
 public sealed record FileSystemMetadata(
     string FullPath,

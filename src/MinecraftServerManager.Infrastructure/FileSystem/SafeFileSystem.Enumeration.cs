@@ -133,7 +133,13 @@ public static partial class SafeFileSystem
 
             _entryCount++;
             _totalBytes += length;
-            return new FileSystemEntry(entry.ToFullPath(), isDirectory, length, entry.LastWriteTimeUtc.UtcDateTime, entry.CreationTimeUtc.UtcDateTime);
+            return new FileSystemEntry(
+                entry.ToFullPath(),
+                isDirectory,
+                length,
+                entry.LastWriteTimeUtc.UtcDateTime,
+                entry.CreationTimeUtc.UtcDateTime,
+                (entry.Attributes & FileAttributes.ReparsePoint) != 0);
         }
     }
 

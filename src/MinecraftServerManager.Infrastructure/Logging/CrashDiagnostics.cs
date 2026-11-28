@@ -109,7 +109,7 @@ public static class CrashDiagnostics
     {
         string startedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
         string content = string.Create(CultureInfo.InvariantCulture, $"{processId}|{startedAt}|{logFilePath}");
-        if (!AtomicFileWriter.WriteText(Path.Combine(logDir, SessionMarkerFileName), content))
+        if (!AtomicFileWriter.WriteText(Path.Combine(logDir, SessionMarkerFileName), content, durable: true))
         {
             throw new IOException("無法寫入當機診斷工作階段標記");
         }

@@ -127,7 +127,7 @@ public sealed partial class JavaRuntimeDetector
     {
         foreach (var entry in entries)
         {
-            if (entry.IsDirectory && !SafeFileSystem.IsReparsePoint(entry.FullPath))
+            if (entry.IsDirectory && !entry.IsReparsePoint)
             {
                 AddCandidate(candidates, Path.Combine(entry.FullPath, "bin", "java.exe"));
             }
@@ -141,10 +141,11 @@ public sealed partial class JavaRuntimeDetector
             return;
         }
 
-        // FileExists 經穩定路徑檢查，路徑或任一上層為 reparse point 時回傳 false，路徑即為實體檔案
-        if (!IsIgnoredJavaPath(path) && SafeFileSystem.FileExists(path) && !IsShimLauncher(path))
+        // 已收錄者略過，避免重複讀取版本資訊；FileExists 經穩定路徑檢查，路徑或任一上層為 reparse point 時回傳 false
+        string fullPath = Path.GetFullPath(path);
+        if (!candidates.Contains(fullPath) && !IsIgnoredJavaPath(fullPath) && SafeFileSystem.FileExists(fullPath) && !IsShimLauncher(fullPath))
         {
-            candidates.Add(Path.GetFullPath(path));
+            candidates.Add(fullPath);
         }
     }
 

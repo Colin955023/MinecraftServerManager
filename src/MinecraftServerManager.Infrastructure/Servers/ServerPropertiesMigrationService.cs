@@ -149,7 +149,7 @@ public static class ServerPropertiesMigrationService
         }
 
         string serialized = PropertiesDocumentCodec.Serialize(plan.MigratedProperties);
-        bool success = AtomicFileWriter.WriteText(propsPath, serialized);
+        bool success = AtomicFileWriter.WriteText(propsPath, serialized, durable: true);
         if (success)
         {
             Logger.Information("已成功套用 server.properties 遷移：共 {Count} 項更動", plan.Changes.Count);

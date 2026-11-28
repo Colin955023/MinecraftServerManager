@@ -8,7 +8,7 @@ namespace MinecraftServerManager.Infrastructure.Servers;
 public sealed class RunningServerRegistry : IRunningServerRegistry
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(RunningServerRegistry));
-    private static readonly long StartTimeToleranceTicks = TimeSpan.FromSeconds(1).Ticks;
+    private static readonly TimeSpan StartTimeTolerance = TimeSpan.FromSeconds(1);
 
     private readonly string _filePath;
     private readonly IProcessInspector _inspector;
@@ -92,7 +92,7 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
         ArgumentNullException.ThrowIfNull(process);
         return Task.Run(async () =>
         {
-            bool success = MatchProcess(process) is ProcessMatch.Gone || _inspector.KillProcessTree(process.Pid);
+            bool success = MatchProcess(process) is ProcessMatch.Gone || _inspector.KillProcessTree(process.Pid, new DateTimeOffset(process.StartTimeUtcTicks, TimeSpan.Zero), StartTimeTolerance);
             if (!success)
             {
                 Logger.Warning("無法終止遺留伺服器「{Server}」行程 (PID: {Pid})", process.ServerName, process.Pid);
@@ -134,7 +134,7 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
         switch (query.Status)
         {
             case ProcessStartTimeStatus.Found:
-                return Math.Abs(query.Value!.Value.UtcTicks - entry.StartTimeUtcTicks) <= StartTimeToleranceTicks ? ProcessMatch.Same : ProcessMatch.Gone;
+                return Math.Abs(query.Value!.Value.UtcTicks - entry.StartTimeUtcTicks) <= StartTimeTolerance.Ticks ? ProcessMatch.Same : ProcessMatch.Gone;
             case ProcessStartTimeStatus.AccessDenied:
                 Logger.Warning("無權限查詢伺服器「{Server}」行程 (PID: {Pid})，保留登記紀錄", entry.ServerName, entry.Pid);
                 return ProcessMatch.Unknown;
@@ -148,7 +148,7 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
 
     private void Persist(List<TrackedServerProcess> entries)
     {
-        if (!AtomicFileWriter.WriteJson(_filePath, entries))
+        if (!AtomicFileWriter.WriteJson(_filePath, entries, durable: true))
         {
             Logger.Warning("寫入伺服器行程登記檔失敗: {Path}", _filePath);
         }

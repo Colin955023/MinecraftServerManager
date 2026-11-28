@@ -22,36 +22,47 @@ public static partial class SafeFileSystem
         }
     }
 
+    /// <summary>先直接刪除；遭唯讀屬性拒絕時才清除屬性並重試一次</summary>
     private static bool DeleteValidatedEntry(string path, bool isDirectory, bool recursive = true)
     {
         if (isDirectory)
         {
-            if (recursive)
+            try
             {
-                RemoveReadOnlyAttributesRecursive(path);
+                Directory.Delete(path, recursive);
             }
-            else
+            catch (UnauthorizedAccessException)
             {
-                ClearReadOnlyAttribute(path);
+                if (recursive)
+                {
+                    RemoveReadOnlyAttributesRecursive(path);
+                }
+                else
+                {
+                    ClearReadOnlyAttribute(path);
+                }
+
+                Directory.Delete(path, recursive);
             }
 
-            Directory.Delete(path, recursive);
             return true;
         }
 
-        ClearReadOnlyAttribute(path);
-        File.Delete(path);
+        try
+        {
+            File.Delete(path);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            ClearReadOnlyAttribute(path);
+            File.Delete(path);
+        }
+
         return true;
     }
 
-    public static void DeleteFile(string filePath)
-    {
-        string stablePath = ResolveStablePath(filePath);
-        if (File.Exists(stablePath))
-        {
-            DeleteValidatedEntry(stablePath, isDirectory: false);
-        }
-    }
+    /// <summary>刪除檔案；檔案不存在時不動作</summary>
+    public static void DeleteFile(string filePath) => DeleteValidatedEntry(ResolveStablePath(filePath), isDirectory: false);
 
     /// <summary>盡力刪除檔案；失敗記錄警告並回傳 false</summary>
     public static bool TryDeleteFile(string? filePath)
@@ -103,7 +114,7 @@ public static partial class SafeFileSystem
             }
 
             string destination = Path.Combine(destinationRoot, Path.GetFileName(entry.FullPath));
-            if (IsReparsePoint(entry.FullPath) || IsReparsePoint(destination))
+            if (entry.IsReparsePoint || IsReparsePoint(destination))
             {
                 throw new SafeFileSystemException($"移動來源與目的地不得為 reparse point： {entry.FullPath}");
             }
@@ -117,12 +128,8 @@ public static partial class SafeFileSystem
     {
         string source = ResolveStablePath(sourcePath);
         bool isDirectory = Directory.Exists(source);
+        // ResolveStablePath 已拒絕 reparse point
         string destination = ResolveStablePath(destinationPath, createParent: true);
-
-        if (IsReparsePoint(source) || IsReparsePoint(destination))
-        {
-            throw new SafeFileSystemException("移動來源與目的地不得為 reparse point");
-        }
 
         if (isDirectory && overwrite && Directory.Exists(destination))
         {
@@ -228,18 +235,14 @@ public static partial class SafeFileSystem
 
     public static void CopyFile(string sourcePath, string destinationPath, bool overwrite = false)
     {
+        // ResolveStablePath 已拒絕 reparse point
         string source = ResolveStablePath(sourcePath);
-        if (!File.Exists(source) || IsReparsePoint(source))
+        if (!File.Exists(source))
         {
             throw new FileNotFoundException("找不到一般檔案來源", source);
         }
 
         string destination = ResolveStablePath(destinationPath, createParent: true);
-        if (IsReparsePoint(destination))
-        {
-            throw new SafeFileSystemException("複製目的地不得為 reparse point");
-        }
-
         File.Copy(source, destination, overwrite);
     }
 

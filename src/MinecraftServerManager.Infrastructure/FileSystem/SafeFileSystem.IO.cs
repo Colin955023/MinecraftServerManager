@@ -89,20 +89,22 @@ public static partial class SafeFileSystem
         }
     }
 
+    /// <summary>以穩定路徑開啟唯讀串流；呼叫端已自備大型緩衝時 <paramref name="bufferSize"/> 傳 0 停用內部緩衝</summary>
     public static FileStream OpenRead(
         string filePath,
         FileShare share = FileShare.Read,
-        FileOptions options = FileOptions.SequentialScan) =>
-        OpenResolvedRead(ResolveStablePath(filePath), share, options);
+        FileOptions options = FileOptions.SequentialScan,
+        int bufferSize = 4096) =>
+        OpenResolvedRead(ResolveStablePath(filePath), share, options, bufferSize);
 
-    private static FileStream OpenResolvedRead(string stablePath, FileShare share, FileOptions options)
+    private static FileStream OpenResolvedRead(string stablePath, FileShare share, FileOptions options, int bufferSize)
     {
         if (!File.Exists(stablePath))
         {
             throw new FileNotFoundException("找不到檔案", stablePath);
         }
 
-        return new FileStream(stablePath, FileMode.Open, FileAccess.Read, share, 4096, options);
+        return new FileStream(stablePath, FileMode.Open, FileAccess.Read, share, bufferSize, options);
     }
 
     /// <summary>UTF-8 解碼並去除開頭 BOM</summary>
@@ -269,7 +271,7 @@ public static partial class SafeFileSystem
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!await Task.Run(() => AtomicFileWriter.WriteBytes(filePath, content.Span), cancellationToken).ConfigureAwait(false))
+        if (!await Task.Run(() => AtomicFileWriter.WriteBytes(filePath, content.Span, durable: true), cancellationToken).ConfigureAwait(false))
         {
             throw new IOException($"無法安全寫入檔案：{filePath}");
         }
@@ -321,7 +323,7 @@ public static partial class SafeFileSystem
         }
 
         // 以單一串流檢查長度並讀取，避免檢查後檔案變大的競態
-        using var stream = OpenResolvedRead(stablePath, FileShare.Read, FileOptions.SequentialScan);
+        using var stream = OpenResolvedRead(stablePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 4096);
         return ReadStreamBounded(stream, maxBytes, filePath);
     }
 }

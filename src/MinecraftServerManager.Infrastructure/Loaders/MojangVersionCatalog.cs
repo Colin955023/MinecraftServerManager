@@ -127,7 +127,7 @@ internal static class MojangVersionCatalog
     {
         try
         {
-            AtomicFileWriter.WriteJson(cachePath, versions, indented: true);
+            AtomicFileWriter.WriteJson(cachePath, versions, durable: false, indented: false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
