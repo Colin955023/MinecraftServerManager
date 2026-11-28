@@ -109,7 +109,7 @@ public sealed class ServerDirectorySizeService : IServerDirectorySizeService
                 rejectReparse: false,
                 pruneDirectory: (fullPath, name) =>
                     string.Equals(name, RootBackupsDirectoryName, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(Path.GetDirectoryName(fullPath), normalizedPath, StringComparison.OrdinalIgnoreCase));
+                    && Path.GetDirectoryName(fullPath.AsSpan()).Equals(normalizedPath, StringComparison.OrdinalIgnoreCase));
 
             long totalBytes = 0;
             foreach (var entry in entries)

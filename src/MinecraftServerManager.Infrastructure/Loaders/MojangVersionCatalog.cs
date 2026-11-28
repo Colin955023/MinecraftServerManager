@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -5,6 +6,7 @@ using System.Text.Json;
 using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
+using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -30,6 +32,14 @@ internal static class MojangVersionCatalog
 
     // 依快取路徑分條上鎖，不同快取檔互不阻塞
     private static readonly Lock[] CacheLocks = [new(), new(), new(), new(), new(), new(), new(), new()];
+
+    // 記憶體快取：以檔案修改時間與長度判斷是否失效，避免重複解析整份 JSON
+    private sealed record MemoryCacheEntry(DateTime LastWriteTimeUtc, long Length, LoaderVersion[] Versions);
+
+    private static readonly ConcurrentDictionary<string, MemoryCacheEntry> MemoryCache = new(StringComparer.OrdinalIgnoreCase);
+
+    // 同一 package URL 同時只發一次請求；以 (HTTP 連接埠, URL) 為鍵
+    private static readonly SingleFlight<(IHttpPort Port, string Url), int?> JavaMajorSingleFlight = new();
 
     private static Lock GetCacheLock(string cachePath)
     {
@@ -120,13 +130,44 @@ internal static class MojangVersionCatalog
         }
     }
 
-    private static List<LoaderVersion> LoadCachedCore(string cachePath) =>
-        JsonCodec.TryReadFile<List<LoaderVersion>>(cachePath) ?? [];
+    /// <summary>回傳可修改的複本；檔案未變動時沿用記憶體快取</summary>
+    private static List<LoaderVersion> LoadCachedCore(string cachePath)
+    {
+        string key = Path.GetFullPath(cachePath);
+        FileSystemMetadata? metadata;
+        try
+        {
+            metadata = SafeFileSystem.TryGetFileMetadata(key);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(ex, "讀取版本快取資訊失敗: {Path}", key);
+            metadata = null;
+        }
+
+        if (metadata is null)
+        {
+            MemoryCache.TryRemove(key, out _);
+            return [];
+        }
+
+        if (MemoryCache.TryGetValue(key, out var entry) &&
+            entry.LastWriteTimeUtc == metadata.LastWriteTimeUtc &&
+            entry.Length == metadata.Length)
+        {
+            return [.. entry.Versions];
+        }
+
+        var loaded = JsonCodec.TryReadFile<List<LoaderVersion>>(key) ?? [];
+        MemoryCache[key] = new MemoryCacheEntry(metadata.LastWriteTimeUtc, metadata.Length, [.. loaded]);
+        return loaded;
+    }
 
     private static void SaveCachedCore(string cachePath, IReadOnlyList<LoaderVersion> versions)
     {
         try
         {
+            MemoryCache.TryRemove(Path.GetFullPath(cachePath), out _);
             AtomicFileWriter.WriteJson(cachePath, versions, durable: false, indented: false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -240,15 +281,23 @@ internal static class MojangVersionCatalog
         return v.Major > 1 || (v.Major == 1 && (v.Minor > 2 || (v.Minor == 2 && v.Patch >= 5)));
     }
 
-    public static async Task<int?> FetchOfficialJavaMajorAsync(IHttpPort httpPort, string packageUrl, CancellationToken cancellationToken)
+    /// <summary>取得官方 Java major；同一 URL 的並行呼叫共用同一請求，完成後即移除（失敗可再試）</summary>
+    public static Task<int?> FetchOfficialJavaMajorAsync(IHttpPort httpPort, string packageUrl, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(httpPort);
         if (!IsOfficialPackageUrl(packageUrl))
         {
             Logger.Warning("略過非 Mojang 官方版本 package 位址: {Url}", packageUrl);
-            return null;
+            return Task.FromResult<int?>(null);
         }
 
-        using var doc = await httpPort.TryGetJsonDocumentAsync(new Uri(packageUrl), Logger, "抓取版本 package JSON 失敗 ({Url})", cancellationToken).ConfigureAwait(false);
+        return JavaMajorSingleFlight.WaitAsync((httpPort, packageUrl), FetchJavaMajorSharedAsync, cancellationToken);
+    }
+
+    private static async Task<int?> FetchJavaMajorSharedAsync((IHttpPort Port, string Url) key)
+    {
+        // 共用請求不綁定單一呼叫端的取消權杖，各呼叫端以 WaitAsync 各自取消等待
+        using var doc = await key.Port.TryGetJsonDocumentAsync(new Uri(key.Url), Logger, "抓取版本 package JSON 失敗 ({Url})", CancellationToken.None).ConfigureAwait(false);
         return doc is null ? null : ParseJavaMajorFromVersionJson(doc.RootElement);
     }
 

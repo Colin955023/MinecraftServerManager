@@ -370,13 +370,21 @@ public static partial class SafeFileSystem
     {
         cancellationToken.ThrowIfCancellationRequested();
         string sourceRoot = ResolveStableDirectory(source);
-        string destinationRoot = GetFullPath(destination);
-        if (IsSameOrDescendant(sourceRoot, destinationRoot))
-        {
-            throw new SafeFileSystemException($"複製目的地不可位於來源目錄內： {destinationRoot}");
-        }
+        EnsureDestinationOutsideSource(sourceRoot, destination);
+        CopyEnumeratedTree(sourceRoot, [.. EnumerateBoundedTree(sourceRoot, rejectReparse: true)], destination, cancellationToken);
+    }
 
-        var entries = EnumerateBoundedTree(sourceRoot, rejectReparse: true).ToList();
+    /// <summary>以呼叫端已用 <see cref="EnumerateBoundedTree"/>（rejectReparse: true）列舉的項目複製目錄樹，省去第二次走訪</summary>
+    public static void CopyEnumeratedTree(
+        string sourceDirectory,
+        IReadOnlyList<FileSystemEntry> entries,
+        string destination,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        cancellationToken.ThrowIfCancellationRequested();
+        string sourceRoot = ResolveStableDirectory(sourceDirectory);
+        string destinationRoot = EnsureDestinationOutsideSource(sourceRoot, destination);
         EnsureNoReparseAlongPath(destinationRoot);
         foreach (var entry in entries)
         {
@@ -396,6 +404,17 @@ public static partial class SafeFileSystem
                 File.Copy(entry.FullPath, stableTarget, overwrite: true);
             }
         }
+    }
+
+    private static string EnsureDestinationOutsideSource(string sourceRoot, string destination)
+    {
+        string destinationRoot = GetFullPath(destination);
+        if (IsSameOrDescendant(sourceRoot, destinationRoot))
+        {
+            throw new SafeFileSystemException($"複製目的地不可位於來源目錄內： {destinationRoot}");
+        }
+
+        return destinationRoot;
     }
 
     public static void RemoveReadOnlyAttributesRecursive(string directoryPath)

@@ -283,12 +283,9 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
             return null;
         }
 
+        // 空結果同樣快取（受記憶體 TTL 限制），避免無對應版本時每次重讀
         var filtered = FilterLoaderByMcVersion(cached, loader, minecraftVersion);
-        if (filtered.Count > 0)
-        {
-            _memoryLoaderCache[memoryKey] = CreateMemoryEntry(filtered);
-        }
-
+        _memoryLoaderCache[memoryKey] = CreateMemoryEntry(filtered);
         return filtered;
     }
 
@@ -467,12 +464,17 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
 
     private bool IsCacheFresh(string cachePath)
     {
-        if (!SafeFileSystem.FileExists(cachePath))
+        FileSystemMetadata? metadata;
+        try
         {
+            metadata = SafeFileSystem.TryGetFileMetadata(cachePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Logger.Warning(ex, "讀取快取資訊失敗: {Path}", cachePath);
             return false;
         }
 
-        var writeTime = SafeFileSystem.GetFileLastWriteTimeUtc(cachePath);
-        return _timeProvider.GetUtcNow().UtcDateTime - writeTime < CacheTtl;
+        return metadata is not null && _timeProvider.GetUtcNow().UtcDateTime - metadata.LastWriteTimeUtc < CacheTtl;
     }
 }

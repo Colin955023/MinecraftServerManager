@@ -163,7 +163,8 @@ public sealed class SettingsManager : ISettingsManager
     {
         lock (_syncRoot)
         {
-            return NormalizeWindowPreferences(_settings.WindowPreferences);
+            // 載入與每次更新皆已正規化，讀取直接回傳
+            return _settings.WindowPreferences ?? NormalizeWindowPreferences(null);
         }
     }
 
@@ -246,7 +247,7 @@ public sealed class SettingsManager : ISettingsManager
         if (loaded is null)
         {
             // 檔案不存在直接寫入預設值；內容損毀須先成功備份為 .bad 才可覆寫
-            var defaults = new UserSettings();
+            var defaults = NormalizeSettings(new UserSettings());
             if (bytes is null || PreserveUnreadableSettings())
             {
                 TrySave(defaults, "無法寫入預設設定檔: {Path}");

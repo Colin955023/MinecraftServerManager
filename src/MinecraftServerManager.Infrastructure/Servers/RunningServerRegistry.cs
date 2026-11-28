@@ -19,6 +19,9 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
     // 以單一鏈式工作序列化背景寫入，確保最後寫入者為最新狀態
     private Task _writeChain = Task.CompletedTask;
 
+    // 已排入但尚未開始的一般寫入；開始時才擷取快照，故可合併後續變更
+    private bool _plainWriteQueued;
+
     public RunningServerRegistry(string userDataDirectory, IProcessInspector inspector)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userDataDirectory);
@@ -146,17 +149,30 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
     private List<TrackedServerProcess> ReadFile() =>
         JsonCodec.TryReadFile<List<TrackedServerProcess>>(_filePath) ?? [];
 
-    private void Persist(List<TrackedServerProcess> entries)
+    private bool Persist(List<TrackedServerProcess> entries)
     {
-        if (!AtomicFileWriter.WriteJson(_filePath, entries, durable: true))
+        if (AtomicFileWriter.WriteJson(_filePath, entries, durable: true))
         {
-            Logger.Warning("寫入伺服器行程登記檔失敗: {Path}", _filePath);
+            return true;
         }
+
+        Logger.Warning("寫入伺服器行程登記檔失敗: {Path}", _filePath);
+        return false;
     }
 
     /// <summary>排入背景寫入：鎖內擷取目前工作階段快照，鎖外由寫入鏈序列化讀寫，避免磁碟 I/O 阻塞呼叫端；呼叫端須已持有 _lock</summary>
     private Task QueueWriteLockedAsync(Func<TrackedServerProcess, bool>? discard = null)
     {
+        if (discard is null)
+        {
+            if (_plainWriteQueued)
+            {
+                return _writeChain;
+            }
+
+            _plainWriteQueued = true;
+        }
+
         _writeChain = _writeChain.ContinueWith(
             _ =>
             {
@@ -166,6 +182,11 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
                     HashSet<string> removedSnapshot;
                     lock (_lock)
                     {
+                        if (discard is null)
+                        {
+                            _plainWriteQueued = false;
+                        }
+
                         sessionSnapshot = [.. _session.Values];
                         removedSnapshot = new HashSet<string>(_removed, StringComparer.OrdinalIgnoreCase);
                     }
@@ -175,7 +196,14 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
                         .Where(e => !sessionNames.Contains(e.ServerName) && !removedSnapshot.Contains(e.ServerName) && discard?.Invoke(e) != true)
                         .Concat(sessionSnapshot)
                         .ToList();
-                    Persist(merged);
+                    if (Persist(merged))
+                    {
+                        // 已自檔案移除者不必再追蹤；期間重新登記者已不在 _removed 內
+                        lock (_lock)
+                        {
+                            _removed.ExceptWith(removedSnapshot);
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {

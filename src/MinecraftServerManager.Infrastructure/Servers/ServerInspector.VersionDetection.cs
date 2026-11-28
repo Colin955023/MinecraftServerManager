@@ -334,7 +334,7 @@ public sealed partial class ServerInspector
     {
         try
         {
-            using var zip = SafeZipArchive.OpenRead(jarPath);
+            using var zip = SafeZipArchive.OpenReadForMetadata(jarPath);
             var versionEntry = zip.GetEntry("version.json");
             if (versionEntry is not null && SafeZipArchive.ReadEntryBytesBounded(versionEntry, (int)MaxMetadataBytes) is { } versionBytes)
             {

@@ -121,7 +121,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
 
         try
         {
-            using var archive = SafeZipArchive.OpenRead(filePath);
+            using var archive = SafeZipArchive.OpenReadForMetadata(filePath);
 
             // 1~2. fabric.mod.json / quilt.mod.json / mods.toml / neoforge.mods.toml
             if (TryParseModDescriptor(archive, meta))
@@ -175,7 +175,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
             try
             {
                 using var ms = new MemoryStream(innerJarBytes, writable: false);
-                using var innerZip = SafeZipArchive.OpenRead(ms, leaveOpen: true, maxArchiveBytes: MaxEmbeddedJarBytes);
+                using var innerZip = SafeZipArchive.OpenReadForMetadata(ms, leaveOpen: true, maxArchiveBytes: MaxEmbeddedJarBytes);
 
                 if (TryParseModDescriptor(innerZip, meta))
                 {

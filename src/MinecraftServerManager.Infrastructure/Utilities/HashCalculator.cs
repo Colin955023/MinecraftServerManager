@@ -76,7 +76,8 @@ public static class HashCalculator
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         try
         {
-            using var stream = SafeFileSystem.OpenRead(filePath, FileShare.Read, FileOptions.SequentialScan);
+            // 雜湊 API 自備讀取緩衝，停用 FileStream 內部緩衝
+            using var stream = SafeFileSystem.OpenRead(filePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 0);
             return Convert.ToHexStringLower(SHA256.HashData(stream));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -108,7 +109,8 @@ public static class HashCalculator
             using var stream = SafeFileSystem.OpenRead(
                 filePath,
                 FileShare.Read,
-                FileOptions.SequentialScan | FileOptions.Asynchronous);
+                FileOptions.SequentialScan | FileOptions.Asynchronous,
+                bufferSize: 0);
             if (stream.Length > maxBytes)
             {
                 Logger.Warning("檔案超過雜湊計算大小上限 ({Length} > {MaxBytes}): {Path}", stream.Length, maxBytes, filePath);

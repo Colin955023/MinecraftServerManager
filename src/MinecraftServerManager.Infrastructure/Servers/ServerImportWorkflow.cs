@@ -93,8 +93,10 @@ internal sealed class ServerImportWorkflow
             {
                 progress?.Report(new ServerImportProgressReport(15, "正在檢查磁碟可用空間..."));
                 string stableSource = SafeFileSystem.ResolveStableDirectory(sourceDirectory);
+                // 單次列舉同時供空間檢查與複製使用
+                List<FileSystemEntry> sourceEntries = [.. SafeFileSystem.EnumerateBoundedTree(stableSource, rejectReparse: true)];
                 long requiredBytes = 0;
-                foreach (var entry in SafeFileSystem.EnumerateBoundedTree(stableSource, rejectReparse: true))
+                foreach (var entry in sourceEntries)
                 {
                     if (!entry.IsDirectory)
                     {
@@ -108,7 +110,7 @@ internal sealed class ServerImportWorkflow
                 }
 
                 progress?.Report(new ServerImportProgressReport(20, "正在複製伺服器檔案..."));
-                await Task.Run(() => SafeFileSystem.CopyDirectoryTreeSafe(stableSource, stableStaging, cancellationToken), cancellationToken).ConfigureAwait(false);
+                await Task.Run(() => SafeFileSystem.CopyEnumeratedTree(stableSource, sourceEntries, stableStaging, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
 
             progress?.Report(new ServerImportProgressReport(60, "正在正規化伺服器檔案結構..."));

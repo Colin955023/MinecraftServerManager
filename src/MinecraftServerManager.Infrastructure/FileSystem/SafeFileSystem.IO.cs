@@ -59,23 +59,26 @@ public static partial class SafeFileSystem
 
     public static DateTime GetFileLastWriteTimeUtc(string path) => File.GetLastWriteTimeUtc(ResolveStablePath(path));
 
-    public static FileSystemMetadata GetFileMetadata(string path)
+    public static FileSystemMetadata GetFileMetadata(string path) =>
+        TryGetFileMetadata(path) ?? throw new FileNotFoundException("找不到檔案", GetFullPath(path));
+
+    /// <summary>以單次查詢取得檔案中繼資料；檔案或上層目錄不存在回傳 null，reparse point 擲出</summary>
+    public static FileSystemMetadata? TryGetFileMetadata(string path)
     {
-        string stablePath = ResolveStablePath(path);
-        var info = new FileInfo(stablePath);
-        info.Refresh();
-        if (!info.Exists)
+        string stablePath;
+        try
         {
-            throw new FileNotFoundException("找不到檔案", stablePath);
+            stablePath = ResolveStablePath(path);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
         }
 
-        return new FileSystemMetadata(
-            info.FullName,
-            info.Name,
-            info.Length,
-            info.LastWriteTimeUtc,
-            info.CreationTimeUtc,
-            info.Attributes);
+        var info = new FileInfo(stablePath);
+        return info.Exists
+            ? new FileSystemMetadata(info.FullName, info.Name, info.Length, info.LastWriteTimeUtc, info.CreationTimeUtc, info.Attributes)
+            : null;
     }
 
     public static void SetDirectoryHidden(string path, bool hidden)
