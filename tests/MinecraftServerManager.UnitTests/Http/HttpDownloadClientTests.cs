@@ -200,6 +200,26 @@ public sealed class HttpDownloadClientTests
         Assert.Equal(1, handler.RequestCount);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task DownloadAsync_NonResumable_LeavesNoPartialFile(HttpStatusCode status)
+    {
+        using var temp = new TempDirectory("msm-http-");
+        string target = temp.Combine("download.bin");
+        using var fixture = new DownloadFixture(new HttpResponseMessage(status)
+        {
+            Content = new ByteArrayContent("Content"u8.ToArray()),
+        });
+        var (_, downloader) = fixture;
+
+        var result = await downloader.DownloadAsync(new Uri("https://example.com/file"), target, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(status == HttpStatusCode.OK, result.Success);
+        Assert.Equal(status == HttpStatusCode.OK, File.Exists(target));
+        Assert.False(File.Exists(target + ".part"));
+    }
+
     [Fact]
     public async Task DownloadAsync_PartialFileWith206_Resumes()
     {

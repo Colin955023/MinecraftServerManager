@@ -17,13 +17,19 @@ public sealed partial class HttpDownloadClient
         int maxRedirects,
         CancellationToken cancellationToken,
         long? fromByte = null,
-        string? ifRangeTag = null)
+        string? ifRangeTag = null,
+        string? ifNoneMatch = null)
     {
         var currentUri = initialUri;
         for (int redirect = 0; ; redirect++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
             EnsureUserAgent(request);
+            if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+            {
+                request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            }
+
             if (fromByte.HasValue && fromByte.Value >= 0)
             {
                 request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(fromByte.Value, null);

@@ -220,6 +220,66 @@ internal static class MojangVersionCatalog
         return null;
     }
 
+    /// <summary>條件式抓取結果：<paramref name="NotModified"/> 為 true 表示伺服器回 304，<paramref name="Versions"/> 為 null</summary>
+    public sealed record ManifestFetchResult(List<LoaderVersion>? Versions, bool NotModified, string? ETag);
+
+    /// <summary>V2 Manifest 帶 <c>If-None-Match</c> 條件請求；失敗時改用後備網址（不帶 ETag）</summary>
+    public static async Task<ManifestFetchResult> FetchManifestIfChangedAsync(IHttpPort httpPort, string? etag, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpPort);
+        try
+        {
+            using var response = await httpPort.GetJsonDocumentIfChangedAsync(new Uri(ManifestV2Url), etag, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == 304 && !string.IsNullOrEmpty(etag))
+            {
+                return new ManifestFetchResult(null, NotModified: true, etag);
+            }
+
+            if (response.IsSuccess && response.Payload is not null)
+            {
+                return new ManifestFetchResult(ParseManifest(response.Payload), NotModified: false, response.ETag);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "抓取 Mojang Manifest 失敗 ({Url})", ManifestV2Url);
+        }
+
+        using var doc = await httpPort.TryGetJsonDocumentAsync(new Uri(ManifestFallbackUrl), Logger, "抓取 Mojang Manifest 失敗 ({Url})", cancellationToken).ConfigureAwait(false);
+        return new ManifestFetchResult(doc is null ? null : ParseManifest(doc), NotModified: false, ETag: null);
+    }
+
+    /// <summary>版本快取旁的 ETag 檔路徑</summary>
+    public static string GetManifestETagPath(string cachePath) => cachePath + ".etag";
+
+    /// <summary>讀取 ETag；不存在或讀取失敗回傳 null</summary>
+    public static string? TryReadETag(string etagPath)
+    {
+        try
+        {
+            return SafeFileSystem.FileExists(etagPath) && SafeFileSystem.ReadAllText(etagPath, maxBytes: 1024).Trim() is { Length: > 0 } etag
+                ? etag
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "讀取版本清單 ETag 失敗: {Path}", etagPath);
+            return null;
+        }
+    }
+
+    /// <summary>寫入 ETag；null 時刪除舊檔，避免沿用不相符的 ETag</summary>
+    public static void SaveETag(string etagPath, string? etag)
+    {
+        if (string.IsNullOrWhiteSpace(etag))
+        {
+            SafeFileSystem.TryDeleteFile(etagPath);
+            return;
+        }
+
+        AtomicFileWriter.WriteText(etagPath, etag, durable: false);
+    }
+
     /// <summary>解析官方 Manifest；有官方 server.jar 的正式版標記為穩定，依 <c>releaseTime</c> 由新到舊排序</summary>
     internal static List<LoaderVersion> ParseManifest(JsonDocument doc)
     {

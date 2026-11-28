@@ -79,7 +79,25 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
             }
         }
 
-        var parsed = await MojangVersionCatalog.FetchManifestAsync(_httpPort, cancellationToken).ConfigureAwait(false);
+        // 快取檔存在時帶 ETag 條件請求；304 即延長快取期限，不重新下載整份清單
+        string etagFile = MojangVersionCatalog.GetManifestETagPath(cacheFile);
+        string? etag = !includeSnapshots && SafeFileSystem.FileExists(cacheFile) ? MojangVersionCatalog.TryReadETag(etagFile) : null;
+        var fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag, cancellationToken).ConfigureAwait(false);
+        if (fetch.NotModified)
+        {
+            var unchanged = LoadValidatedCache(cacheFile, IsStableOfficialRelease);
+            if (unchanged.Count > 0)
+            {
+                ExtendCacheLifetime(cacheFile);
+                var filtered = FilterMinecraftVersions(unchanged, includeSnapshots: false);
+                _memoryMinecraftVersions = CreateMemoryEntry(filtered);
+                return filtered;
+            }
+
+            fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        var parsed = fetch.Versions;
         if (parsed is { Count: > 0 })
         {
             // 寫回時保留快取既有的 JavaMajor，避免每次重抓清單都需重新查詢
@@ -100,6 +118,7 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
                     : v)];
                 return [.. withJavaMajor.Where(IsStableOfficialRelease)];
             });
+            MojangVersionCatalog.SaveETag(etagFile, fetch.ETag);
 
             var stable = FilterMinecraftVersions(withJavaMajor, includeSnapshots: false);
             _memoryMinecraftVersions = CreateMemoryEntry(stable);
@@ -461,6 +480,19 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
         bool includeSnapshots) => includeSnapshots
         ? versions
         : [.. versions.Where(static v => v.Stable && MinecraftVersionSemantics.IsOfficialReleaseVersion(v.Version))];
+
+    /// <summary>304 時把快取檔修改時間推進到現在，重新起算 TTL</summary>
+    private void ExtendCacheLifetime(string cachePath)
+    {
+        try
+        {
+            SafeFileSystem.SetFileLastWriteTimeUtc(cachePath, _timeProvider.GetUtcNow().UtcDateTime);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(ex, "延長版本快取期限失敗: {Path}", cachePath);
+        }
+    }
 
     private bool IsCacheFresh(string cachePath)
     {

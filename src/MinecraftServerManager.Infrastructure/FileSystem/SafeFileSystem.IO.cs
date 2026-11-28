@@ -59,6 +59,8 @@ public static partial class SafeFileSystem
 
     public static DateTime GetFileLastWriteTimeUtc(string path) => File.GetLastWriteTimeUtc(ResolveStablePath(path));
 
+    public static void SetFileLastWriteTimeUtc(string path, DateTime lastWriteTimeUtc) => File.SetLastWriteTimeUtc(ResolveStablePath(path), lastWriteTimeUtc);
+
     public static FileSystemMetadata GetFileMetadata(string path) =>
         TryGetFileMetadata(path) ?? throw new FileNotFoundException("找不到檔案", GetFullPath(path));
 

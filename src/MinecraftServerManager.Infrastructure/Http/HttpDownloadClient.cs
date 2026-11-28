@@ -52,6 +52,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
 
     private readonly HttpClient _client;
     private readonly TimeProvider _timeProvider;
+    private readonly HostCircuitBreaker _breaker;
     private const int DefaultRequestMaxAttempts = 3;
     private const int DefaultRequestMaxRedirects = 10;
     private static readonly TimeSpan ProgressReportInterval = TimeSpan.FromMilliseconds(100);
@@ -78,6 +79,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
         ArgumentNullException.ThrowIfNull(timeProvider);
         _client = client;
         _timeProvider = timeProvider;
+        _breaker = new HostCircuitBreaker(timeProvider);
     }
 
     /// <summary>安全下載檔案（使用預設下載選項）</summary>
@@ -101,6 +103,13 @@ public sealed partial class HttpDownloadClient : IHttpPort
         Func<AttemptFailureKind, string, TResult> failureFactory,
         CancellationToken cancellationToken)
     {
+        string host = uri.Host;
+        if (_breaker.IsOpen(host))
+        {
+            Logger.Warning("{Operation}略過：主機連續連線失敗，暫停 {Seconds} 秒: {Uri}", operationName, HostCircuitBreaker.OpenDuration.TotalSeconds, uri);
+            return failureFactory(AttemptFailureKind.Transport, "主機暫時無法連線");
+        }
+
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
             using var attemptTimeout = new CancellationTokenSource(timeout, _timeProvider);
@@ -111,6 +120,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
                 var cycle = await attemptAction(attempt, attemptTimeout, attemptCancellation.Token).ConfigureAwait(false);
                 if (!cycle.ShouldRetry)
                 {
+                    _breaker.RecordSuccess(host);
                     return cycle.Result;
                 }
             }
@@ -132,6 +142,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
             catch (Exception exception) when (IsRetryableTransportException(exception))
             {
                 Logger.Warning(exception, "{Operation}重試後仍失敗: {Uri}", operationName, uri);
+                _breaker.RecordFailure(host);
                 return failureFactory(AttemptFailureKind.Transport, exception.Message);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < maxAttempts)
@@ -142,6 +153,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
             {
                 Logger.Warning(exception, "{Operation}逾時: {Uri}", operationName, uri);
+                _breaker.RecordFailure(host);
                 return failureFactory(AttemptFailureKind.Timeout, "HTTP 請求逾時");
             }
         }
@@ -213,6 +225,12 @@ public sealed partial class HttpDownloadClient : IHttpPort
             async (response, token) =>
             {
                 int statusCode = (int)response.StatusCode;
+                string? etag = response.Headers.ETag?.ToString();
+                if (response.StatusCode == HttpStatusCode.NotModified)
+                {
+                    return new HttpJsonResponse<T>(statusCode, default, "not_modified", etag);
+                }
+
                 if (response.StatusCode == HttpStatusCode.NotFound)
                 {
                     return new HttpJsonResponse<T>(statusCode, default, "not_found");
@@ -251,7 +269,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
                     {
                         var (success, value) = await parser(bodyStream, token).ConfigureAwait(false);
                         return success && value is not null
-                            ? new HttpJsonResponse<T>(statusCode, value, string.Empty)
+                            ? new HttpJsonResponse<T>(statusCode, value, string.Empty, etag)
                             : new HttpJsonResponse<T>(statusCode, default, "invalid_response");
                     }
                     catch (JsonException exception)
@@ -276,6 +294,16 @@ public sealed partial class HttpDownloadClient : IHttpPort
         Uri uri,
         CancellationToken cancellationToken = default) =>
         ExecuteJsonRequestAsync(uri, ParseJsonDocumentAsync, cancellationToken);
+
+    public Task<HttpJsonResponse<JsonDocument>> GetJsonDocumentIfChangedAsync(
+        Uri uri,
+        string? etag,
+        CancellationToken cancellationToken = default) =>
+        ExecuteJsonRequestAsync(
+            uri,
+            ParseJsonDocumentAsync,
+            cancellationToken,
+            requestSender: token => SendWithRedirectsAsync(uri, DefaultRequestMaxRedirects, token, ifNoneMatch: etag));
 
     public Task<string?> GetTextAsync(
         Uri uri,
