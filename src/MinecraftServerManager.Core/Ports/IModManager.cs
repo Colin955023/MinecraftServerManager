@@ -6,11 +6,12 @@ namespace MinecraftServerManager.Core.Ports;
 /// <summary>模組／外掛管理外觀服務介面</summary>
 public interface IModManager
 {
-    /// <summary>取得指定伺服器的模組或外掛清單</summary>
+    /// <summary>取得指定伺服器的模組或外掛清單；僅顯示清單時 <paramref name="computeMissingHashes"/> 傳 false 略過冷掃描雜湊</summary>
     public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(
         string serverDirectory,
         bool includeDisabled = true,
         LoaderKind loader = LoaderKind.Unknown,
+        bool computeMissingHashes = true,
         CancellationToken cancellationToken = default);
 
     /// <summary>切換模組或外掛啟用或停用狀態</summary>

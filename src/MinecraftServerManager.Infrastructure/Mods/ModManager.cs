@@ -23,10 +23,11 @@ public sealed class ModManager : IModManager
         string serverDirectory,
         bool includeDisabled = true,
         LoaderKind loader = LoaderKind.Unknown,
+        bool computeMissingHashes = true,
         CancellationToken cancellationToken = default)
     {
         string modsDir = await ResolveModsDirectoryAsync(serverDirectory, loader, cancellationToken).ConfigureAwait(false);
-        var mods = await _scanner.ScanModsAsync(modsDir, cancellationToken).ConfigureAwait(false);
+        var mods = await _scanner.ScanModsAsync(modsDir, computeMissingHashes, cancellationToken).ConfigureAwait(false);
         return includeDisabled ? mods : [.. mods.Where(static m => m.Status == ModStatus.Enabled)];
     }
 

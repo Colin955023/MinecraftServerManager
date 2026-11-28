@@ -335,6 +335,22 @@ public sealed class ModsChildViewModelTests : IDisposable
         return (ui, modrinth);
     }
 
+    [Fact]
+    public async Task CheckModUpdates_RowWithoutHash_FillsHashFromFullScan()
+    {
+        var context = new ModsContext();
+        context.SetServer(CreateServer());
+        var modrinth = new StubModrinthClient();
+        var installed = new LocalModInfo("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric", currentHash: "abc", hashAlgorithm: "sha512");
+        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), new ManualUiService(), new FakeModManager([installed]), modrinth, NoOp.Create<IServerRuntimeHost>());
+        var row = new LocalModRowItem { Id = "sodium", Name = "Sodium", FileName = "sodium-1.0.0.jar", Version = "1.0.0" };
+
+        await updates.CheckModUpdatesAsync([row], TestContext.Current.CancellationToken);
+
+        Assert.Equal("abc", row.CurrentHash);
+        Assert.Equal("sha512", row.HashAlgorithm);
+    }
+
     private static readonly LocalModInfo InstalledSodium = new("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric");
 
     [Fact]
@@ -605,7 +621,7 @@ public sealed class ModsChildViewModelTests : IDisposable
         public List<string> Deleted { get; } = [];
         public LoaderKind LastLoader { get; private set; }
 
-        public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(string serverDirectory, bool includeDisabled = true, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(string serverDirectory, bool includeDisabled = true, LoaderKind loader = LoaderKind.Unknown, bool computeMissingHashes = true, CancellationToken cancellationToken = default)
         {
             LastLoader = loader;
             return Task.FromResult(mods);

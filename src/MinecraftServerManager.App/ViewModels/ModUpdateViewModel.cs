@@ -55,6 +55,7 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
         try
         {
             IReadOnlyList<LocalModInfo> installedMods = await _modManager.GetModsAsync(server.Path, loader: loaderKind, cancellationToken: cancellationToken);
+            FillMissingHashes(targets, installedMods);
             progressDialog.UpdateProgress(0, targets.Count, $"正在向 Modrinth 批次查詢 {targets.Count} 個模組雜湊資訊...");
             // 本機掃描不含專案識別碼，先以雜湊反查，才能判定相依是否已安裝
             List<(string Hash, string Algorithm)> hashedFiles =
@@ -203,6 +204,29 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
         }
 
         return (projectMapByHash, complete);
+    }
+
+    /// <summary>清單列延後計算雜湊時，以完整掃描結果依檔名補齊</summary>
+    private static void FillMissingHashes(IReadOnlyList<LocalModRowItem> targets, IReadOnlyList<LocalModInfo> installedMods)
+    {
+        Dictionary<string, LocalModInfo>? byFileName = null;
+        foreach (var row in targets)
+        {
+            if (!string.IsNullOrWhiteSpace(row.CurrentHash))
+            {
+                continue;
+            }
+
+            byFileName ??= installedMods
+                .Where(static m => !string.IsNullOrWhiteSpace(m.CurrentHash))
+                .DistinctBy(static m => m.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(static m => m.FileName, StringComparer.OrdinalIgnoreCase);
+            if (byFileName.TryGetValue(row.FileName, out var scanned))
+            {
+                row.CurrentHash = scanned.CurrentHash;
+                row.HashAlgorithm = scanned.HashAlgorithm;
+            }
+        }
     }
 
     /// <summary>依雜湊、模組 Id、名稱搜尋的順序取得相容版本清單</summary>

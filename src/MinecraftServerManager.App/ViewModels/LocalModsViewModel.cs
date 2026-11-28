@@ -111,7 +111,8 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            var mods = await _modManager.GetModsAsync(server.Path, loader: server.LoaderType, cancellationToken: token);
+            // 清單僅顯示，冷掃描不計算雜湊；檢查更新時再補齊
+            var mods = await _modManager.GetModsAsync(server.Path, loader: server.LoaderType, computeMissingHashes: false, cancellationToken: token);
             token.ThrowIfCancellationRequested();
             if (generation != _loadGeneration)
             {

@@ -24,7 +24,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
     // 每個穩定目錄共用一份索引實例，於 _directoryGates 範圍內使用，免去每次掃描重讀索引檔
     private readonly ConcurrentDictionary<string, ModIndexPersistence> _indexes = new(StringComparer.OrdinalIgnoreCase);
 
-    public async Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, bool computeMissingHashes = true, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modsDirectory);
         cancellationToken.ThrowIfCancellationRequested();
@@ -41,18 +41,18 @@ public sealed partial class LocalModScanner : ILocalModScanner
         // 平行掃描上限設為 4，避免磁碟 I/O 與 CPU 爭搶；各項結果依索引寫入陣列，免去並行集合
         var scanned = new LocalModInfo?[entries.Count];
         await Parallel.ForAsync(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken }, async (i, ct) =>
-            scanned[i] = await ScanSingleModAsync(entries[i], persistence, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            scanned[i] = await ScanSingleModAsync(entries[i], persistence, computeMissingHashes, ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         persistence.Flush();
         return [.. scanned.OfType<LocalModInfo>().OrderBy(static m => m.FileName, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>單一模組失敗只略過該筆，不中斷整體掃描</summary>
-    private static async Task<LocalModInfo?> ScanSingleModAsync(FileSystemEntry entry, ModIndexPersistence persistence, CancellationToken cancellationToken)
+    private static async Task<LocalModInfo?> ScanSingleModAsync(FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
     {
         try
         {
-            return await ScanSingleModCoreAsync(entry, persistence, cancellationToken).ConfigureAwait(false);
+            return await ScanSingleModCoreAsync(entry, persistence, computeMissingHashes, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -61,7 +61,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
         }
     }
 
-    private static async Task<LocalModInfo?> ScanSingleModCoreAsync(FileSystemEntry entry, ModIndexPersistence persistence, CancellationToken cancellationToken)
+    private static async Task<LocalModInfo?> ScanSingleModCoreAsync(FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -88,9 +88,9 @@ public sealed partial class LocalModScanner : ILocalModScanner
             persistence.CacheMetadata(fileName, metadata.ToDictionary(), fileLength, lastWriteTicks);
         }
 
-        // 計算或取得雜湊
+        // 索引命中即帶出雜湊；未命中且呼叫端需要時才計算（清單顯示不需雜湊，延後到檢查更新或安裝）
         string? cachedHash = persistence.GetCachedHash(fileName, ModHelpers.PreferredHashAlgorithm, fileLength, lastWriteTicks);
-        if (string.IsNullOrEmpty(cachedHash))
+        if (string.IsNullOrEmpty(cachedHash) && computeMissingHashes)
         {
             try
             {

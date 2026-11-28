@@ -39,7 +39,7 @@ public sealed class LocalModScannerTests : IDisposable
         }
         """));
         var scanner = new LocalModScanner();
-        var mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var mods = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(mods);
         Assert.Equal("fabric_example", mod.Id);
@@ -63,7 +63,7 @@ public sealed class LocalModScannerTests : IDisposable
             : """{"schema_version":1,"quilt_loader":{"id":"bom_mod","version":"2.0.0","metadata":{"name":"Bom Mod"}}}""";
         TestZip.Create(Path.Combine(_modsDir, "bom-mod.jar"), (descriptor, (withBom ? "\uFEFF" : "") + json));
 
-        var mods = await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var mods = await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(mods);
         Assert.Equal("bom_mod", mod.Id);
@@ -77,12 +77,30 @@ public sealed class LocalModScannerTests : IDisposable
         TestZip.Create(Path.Combine(_modsDir, "reuse-mod.jar"), ("fabric.mod.json", """{"schemaVersion":1,"id":"reuse","version":"1.0","name":"Reuse"}"""));
         var scanner = new LocalModScanner();
 
-        var first = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var first = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
         File.Delete(Path.Combine(_modsDir, "reuse-mod.jar"));
-        var second = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var second = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Single(first);
         Assert.Empty(second);
+    }
+
+    [Fact]
+    public async Task ScanMods_WithoutComputingHashes_SkipsColdHashButReusesCachedHash()
+    {
+        TestZip.Create(Path.Combine(_modsDir, "lazy.jar"), ("fabric.mod.json", """{"schemaVersion":1,"id":"lazy","version":"1.0","name":"Lazy"}"""));
+        var scanner = new LocalModScanner();
+        var ct = TestContext.Current.CancellationToken;
+
+        var cold = Assert.Single(await scanner.ScanModsAsync(_modsDir, computeMissingHashes: false, ct));
+        var full = Assert.Single(await scanner.ScanModsAsync(_modsDir, computeMissingHashes: true, ct));
+        var warm = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, computeMissingHashes: false, ct));
+
+        Assert.Empty(cold.CurrentHash);
+        Assert.Empty(cold.HashAlgorithm);
+        Assert.NotEmpty(full.CurrentHash);
+        Assert.Equal(full.CurrentHash, warm.CurrentHash);
+        Assert.Equal(full.HashAlgorithm, warm.HashAlgorithm);
     }
 
     [Fact]
@@ -90,12 +108,12 @@ public sealed class LocalModScannerTests : IDisposable
     {
         TestZip.Create(Path.Combine(_modsDir, "first.jar"), ("fabric.mod.json", """{"schemaVersion":1,"id":"first","version":"1.0","name":"First"}"""));
         var scanner = new LocalModScanner();
-        await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         string cacheDir = Path.Combine(_modsDir, ".modcache");
         Directory.Delete(cacheDir, recursive: true);
         TestZip.Create(Path.Combine(_modsDir, "second.jar"), ("fabric.mod.json", """{"schemaVersion":1,"id":"second","version":"1.0","name":"Second"}"""));
-        var mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var mods = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(2, mods.Count);
         Assert.True(File.Exists(Path.Combine(cacheDir, "mod_index.json")));
@@ -116,7 +134,7 @@ public sealed class LocalModScannerTests : IDisposable
         description="A test mod for Forge"
         """));
         var scanner = new LocalModScanner();
-        var mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var mods = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(mods);
         Assert.Equal("forge_test", mod.Id);
@@ -134,7 +152,7 @@ public sealed class LocalModScannerTests : IDisposable
         string jarPath = Path.Combine(_modsDir, "jei-1.20.1-forge-15.2.0.27.jar");
         TestZip.Create(jarPath, ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n"));
         var scanner = new LocalModScanner();
-        var mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var mods = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(mods);
         Assert.Equal("jei", mod.Id);
@@ -169,7 +187,7 @@ public sealed class LocalModScannerTests : IDisposable
         side="BOTH"
         """));
         var scanner = new LocalModScanner();
-        var mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var mods = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(mods);
         Assert.Equal("complex_mod", mod.Id);
@@ -210,7 +228,7 @@ public sealed class LocalModScannerTests : IDisposable
                 """);
         }
         var scanner = new LocalModScanner();
-        var mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        var mods = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(mods);
         Assert.Equal("nested_mod", mod.Id);
@@ -246,7 +264,7 @@ public sealed class LocalModScannerTests : IDisposable
         persistence.Flush();
 
         LocalModScanner scanner = new();
-        IReadOnlyList<LocalModInfo> mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        IReadOnlyList<LocalModInfo> mods = await scanner.ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         LocalModInfo mod = Assert.Single(mods);
         Assert.Equal("legacy-mod", mod.Id);
@@ -269,7 +287,7 @@ public sealed class LocalModScannerTests : IDisposable
         description="""line\none"""
         """"));
 
-        var mod = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+        var mod = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("neo_mod", mod.Id);
         Assert.Equal("Neo Mod", mod.Name);
@@ -292,7 +310,7 @@ public sealed class LocalModScannerTests : IDisposable
         }
         """));
 
-        var mod = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+        var mod = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("quilt_mod", mod.Id);
         Assert.Equal("Quilt Mod", mod.Name);
@@ -309,7 +327,7 @@ public sealed class LocalModScannerTests : IDisposable
         {"modListVersion":2,"modList":[{"modid":"legacy_mod","name":"Legacy","version":5,"mcversion":"1.7.10","authorList":["Bob",3]}]}
         """));
 
-        var mod = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+        var mod = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("legacy_mod", mod.Id);
         Assert.Equal("Legacy", mod.Name);
@@ -340,7 +358,7 @@ public sealed class LocalModScannerTests : IDisposable
         """));
 
         var scanner = new LocalModScanner();
-        var plugins = await scanner.ScanModsAsync(pluginsDir, TestContext.Current.CancellationToken);
+        var plugins = await scanner.ScanModsAsync(pluginsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         var plugin = Assert.Single(plugins);
         Assert.Equal("EssentialsX", plugin.Id);
@@ -369,7 +387,7 @@ public sealed class LocalModScannerTests : IDisposable
         api-version: 1.20.4
         """));
 
-        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("MyPlugin", plugin.Id);
         Assert.Equal("MyPlugin", plugin.Name);
@@ -399,7 +417,7 @@ public sealed class LocalModScannerTests : IDisposable
             api-version: 1.21.4
             """));
 
-        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("PaperName", plugin.Id);
         Assert.Equal("PaperName", plugin.Name);
@@ -416,7 +434,7 @@ public sealed class LocalModScannerTests : IDisposable
         string jarPath = Path.Combine(_modsDir, "custom-paper-1.2.3.jar");
         TestZip.Create(jarPath, ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n"));
 
-        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken));
+        var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("Paper", plugin.LoaderType);
     }

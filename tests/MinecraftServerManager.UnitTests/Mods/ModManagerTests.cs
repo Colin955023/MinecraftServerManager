@@ -66,7 +66,7 @@ public sealed class ModManagerTests : IDisposable
         Assert.True(disableResult.Completed);
         Assert.True(File.Exists(Path.Combine(pluginsDir, "sample-plugin-1.0.jar.disabled")));
 
-        var onlyEnabled = await manager.GetModsAsync(serverDir, includeDisabled: false, LoaderKind.Paper, ct);
+        var onlyEnabled = await manager.GetModsAsync(serverDir, includeDisabled: false, LoaderKind.Paper, cancellationToken: ct);
         Assert.Empty(onlyEnabled);
 
         var installResult = await manager.InstallOnlineModAsync(
@@ -90,7 +90,7 @@ public sealed class ModManagerTests : IDisposable
     {
         public string? LastScannedDirectory { get; private set; }
 
-        public Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, bool computeMissingHashes = true, CancellationToken cancellationToken = default)
         {
             LastScannedDirectory = modsDirectory;
             return Task.FromResult(mods);

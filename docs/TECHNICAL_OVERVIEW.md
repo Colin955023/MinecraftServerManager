@@ -79,7 +79,7 @@ tests/
 ### 5. 模組與外掛管理
 
 - **目錄**：依載入器切換 `mods/` 或 `plugins/`（Paper），UI 用語隨之切換「模組／外掛」；同時處理 `.jar`／`.jar.disabled`，匯入先寫暫存再原子替換。
-- **掃描**：平行讀取並計算雜湊，世代編號捨棄過期結果，單檔失敗只略過；描述檔依序 `fabric.mod.json`、`quilt.mod.json`、`neoforge.mods.toml`、`mods.toml`、`mcmod.info`，Paper 為 `paper-plugin.yml`、`plugin.yml`。
+- **掃描**：平行讀取；雜湊依大小與修改時間存於 `.modcache` 索引，清單顯示（`computeMissingHashes: false`）不計算未命中者，檢查更新、相依規劃與安裝前的完整掃描才補算並寫回；世代編號捨棄過期結果，單檔失敗只略過；描述檔依序 `fabric.mod.json`、`quilt.mod.json`、`neoforge.mods.toml`、`mods.toml`、`mcmod.info`，Paper 為 `paper-plugin.yml`、`plugin.yml`。
 - **`ModDependencyPlanner`**：逐層 BFS，同層最多 4 個並行查詢並依佇列順序套用；只計啟用中模組，不降級，無相容版本即不列入；Quilt 改查 Fabric，NeoForge 1.20.1 改查 Forge。
 - **`ModrinthClient`**：JSON 經 `JsonElementReader` 讀取，單筆異常只略過；載入器識別字用 `ModHelpers.ToModrinthLoaderId`（含 Paper），演算法名稱用 `HashAlgorithmNames`；雜湊批次查詢回報是否完整。
 - **`FlexVersion`**：移植自 Prism Launcher（GPL-3.0-only，見 `COPYING.md`）。

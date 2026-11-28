@@ -28,9 +28,10 @@ public sealed partial class LocalModRowItem : ObservableObject
 
     public string Description { get; init; } = string.Empty;
 
-    public string CurrentHash { get; init; } = string.Empty;
+    /// <summary>清單載入時可能為空（延後計算）；檢查更新前由完整掃描補齊</summary>
+    public string CurrentHash { get; set; } = string.Empty;
 
-    public string HashAlgorithm { get; init; } = string.Empty;
+    public string HashAlgorithm { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
