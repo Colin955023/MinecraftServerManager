@@ -27,18 +27,24 @@ public sealed partial class JavaRuntimeDetector
 
             bool fingerprintMatched = string.Equals(cacheData.SourceFingerprint, fingerprint, StringComparison.Ordinal);
             var validRuntimes = new List<JavaRuntimeInfo>();
+            var toProbe = new List<string>();
             bool cacheChanged = false;
             foreach (var item in cacheData.Candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!string.IsNullOrWhiteSpace(item.Path) &&
                     Path.IsPathFullyQualified(item.Path) &&
-                    SafeFileSystem.FileExists(item.Path) &&
                     !IsIgnoredJavaPath(item.Path))
                 {
                     try
                     {
-                        FileSystemMetadata fileInfo = SafeFileSystem.GetFileMetadata(item.Path);
+                        // 單次 stat 同時判斷存在與取得大小、時間
+                        if (SafeFileSystem.TryGetFileMetadata(item.Path) is not { } fileInfo)
+                        {
+                            cacheChanged = true;
+                            continue;
+                        }
+
                         if (item.LastWriteTimeUtcTicks > 0 &&
                             fileInfo.LastWriteTimeUtc.Ticks == item.LastWriteTimeUtcTicks &&
                             fileInfo.Length == item.FileSizeBytes &&
@@ -68,15 +74,26 @@ public sealed partial class JavaRuntimeDetector
                         continue;
                     }
 
-                    if (await TryReadRuntimeAsync(item.Path, cancellationToken).ConfigureAwait(false) is { } runtime)
-                    {
-                        validRuntimes.Add(runtime);
-                    }
+                    toProbe.Add(item.Path);
                 }
                 else
                 {
                     cacheChanged = true;
                 }
+            }
+
+            // 變動的項目平行重新偵測，參數與完整列舉相同
+            if (toProbe.Count > 0)
+            {
+                var probed = new System.Collections.Concurrent.ConcurrentBag<JavaRuntimeInfo>();
+                await Parallel.ForEachAsync(toProbe, CreateProbeOptions(cancellationToken), async (path, ct) =>
+                {
+                    if (await TryReadRuntimeAsync(path, ct).ConfigureAwait(false) is { } runtime)
+                    {
+                        probed.Add(runtime);
+                    }
+                }).ConfigureAwait(false);
+                validRuntimes.AddRange(probed);
             }
 
             var normalized = Normalize(validRuntimes);

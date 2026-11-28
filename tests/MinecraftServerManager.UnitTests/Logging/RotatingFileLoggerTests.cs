@@ -129,6 +129,23 @@ public sealed class RotatingFileLoggerTests
     }
 
     [Fact]
+    public void PruneLogs_FilesOlderThan30Days_DeletedEvenWithinKeepCount()
+    {
+        using var tempDirTemp = new TempDirectory("msm-log-test-");
+        string tempDir = tempDirTemp.FullName;
+        string recent = Path.Combine(tempDir, "recent-p1.log");
+        string expired = Path.Combine(tempDir, "expired-p2.log");
+        File.WriteAllText(recent, "recent");
+        File.WriteAllText(expired, "expired");
+        File.SetLastWriteTimeUtc(expired, DateTime.UtcNow.AddDays(-31));
+
+        RotatingFileLoggerProvider.PruneLogs(tempDir, 10);
+
+        Assert.True(File.Exists(recent));
+        Assert.False(File.Exists(expired));
+    }
+
+    [Fact]
     public async Task Log_ConcurrentWrites_KeepsLinesIntact()
     {
         using var tempDirTemp = new TempDirectory("msm-log-test-");

@@ -28,7 +28,15 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
         {
             lock (_lock)
             {
-                return _runtimes.Values.Any(static r => r.IsRunning);
+                foreach (var runtime in _runtimes.Values)
+                {
+                    if (runtime.IsRunning)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             }
         }
     }
@@ -78,7 +86,16 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
     {
         lock (_lock)
         {
-            return [.. _runtimes.Where(static p => p.Value.IsRunning).Select(static p => p.Key)];
+            var names = new List<string>(_runtimes.Count);
+            foreach (var (name, runtime) in _runtimes)
+            {
+                if (runtime.IsRunning)
+                {
+                    names.Add(name);
+                }
+            }
+
+            return names;
         }
     }
 

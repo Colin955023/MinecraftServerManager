@@ -59,6 +59,13 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
             cancellationToken);
     }
 
+    /// <summary>探測 java 執行檔的平行度設定，完整列舉與快取重新偵測共用</summary>
+    private static ParallelOptions CreateProbeOptions(CancellationToken cancellationToken) => new()
+    {
+        CancellationToken = cancellationToken,
+        MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 6)
+    };
+
     private async Task<IReadOnlyList<JavaRuntimeInfo>> DetectInternalAsync(
         bool forceRefresh,
         long generation,
@@ -84,13 +91,7 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
         var candidates = EnumerateCandidates();
 
         var detectedBag = new System.Collections.Concurrent.ConcurrentBag<JavaRuntimeInfo>();
-        var parallelOptions = new ParallelOptions
-        {
-            CancellationToken = cancellationToken,
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 6)
-        };
-
-        await Parallel.ForEachAsync(candidates, parallelOptions, async (candidate, ct) =>
+        await Parallel.ForEachAsync(candidates, CreateProbeOptions(cancellationToken), async (candidate, ct) =>
         {
             // 來源有變動時，檔案未變的快取項目沿用，只探測新路徑
             if (reusable.TryGetValue(candidate, out var known))

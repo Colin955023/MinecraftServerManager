@@ -9,6 +9,19 @@ namespace MinecraftServerManager.UnitTests.Http;
 public sealed class HttpDownloadClientTests
 {
     [Fact]
+    public void ScaleDelay_AppliesBoundedJitterAndCap()
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            double ms = HttpDownloadClient.ScaleDelay(TimeSpan.FromSeconds(1), 2).TotalMilliseconds;
+            Assert.InRange(ms, 1600, 2400);
+        }
+
+        Assert.Equal(TimeSpan.FromMinutes(1), HttpDownloadClient.ScaleDelay(TimeSpan.FromMinutes(5), 3));
+        Assert.Equal(TimeSpan.Zero, HttpDownloadClient.ScaleDelay(TimeSpan.Zero, 1));
+    }
+
+    [Fact]
     public async Task DownloadAsync_Success_WritesAtomicallyAndReportsProgress()
     {
         using var fixture = new DownloadFixture(new HttpResponseMessage(HttpStatusCode.OK)

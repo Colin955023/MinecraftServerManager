@@ -122,7 +122,8 @@ public sealed partial class ProcessRunner
 
         private void EmitLine(ProcessOutputKind kind, StringBuilder line)
         {
-            var output = new ProcessOutput(kind, SanitizeOutputLine(line.ToString()));
+            // 先截斷再轉字串，超長行不必配置完整字串
+            var output = new ProcessOutput(kind, SanitizeOutputLine(line.ToString(0, Math.Min(line.Length, MaxOutputLineLength))));
             NotifyOutputLineObserved(output);
             _outputChannel.Writer.TryWrite(new DispatchItem(output));
             line.Clear();

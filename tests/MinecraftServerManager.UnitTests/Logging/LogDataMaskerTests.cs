@@ -3,6 +3,21 @@ namespace MinecraftServerManager.UnitTests.Logging;
 public sealed class LogDataMaskerTests
 {
     [Fact]
+    public void Mask_NoSensitiveContent_ReturnsSameInstance()
+    {
+        const string message = "Server started on port 25565 with 4 players";
+
+        Assert.Same(message, LogDataMasker.Mask(message));
+    }
+
+    [Theory]
+    [InlineData("connect https://example.com/path@v2", "connect https://example.com/path@v2")]
+    [InlineData("api_key=abc123", "api_key=***")]
+    [InlineData("Authorization: Bearer xyz", "Authorization: ***")]
+    public void Mask_PerRegexKeywordGate_StillMasksMatches(string input, string expected) =>
+        Assert.Equal(expected, LogDataMasker.Mask(input));
+
+    [Fact]
     public void Mask_PasswordsAndTokens_HidesSecrets()
     {
         string input = "連線字串包含 password=mySecretPassword123 與 token=xyz890 以及 Bearer eyJhbGciOiJIUzI1Ni";

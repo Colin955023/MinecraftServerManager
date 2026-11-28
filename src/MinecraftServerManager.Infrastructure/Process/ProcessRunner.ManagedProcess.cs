@@ -9,7 +9,7 @@ public sealed partial class ProcessRunner
     private sealed partial class ManagedProcess : IManagedProcess
     {
         private const int MaxPendingOutputLines = 256;
-        private const int ReadBufferSize = 4096;
+        private const int ReadBufferSize = 8192;
         private static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(5);
 
         private readonly System.Diagnostics.Process _process;
@@ -216,8 +216,12 @@ public sealed partial class ProcessRunner
             }
             else if (!HasExited)
             {
-                Logger.Information("正在請求子行程 (PID: {Pid}) 關閉主視窗，等候逾時: {Timeout}", _pid, gracefulTimeout);
-                _process.CloseMainWindow();
+                // 已重新導向 stdin 的主控台行程沒有主視窗，關閉請求無效，直接等候結束
+                if (!_process.StartInfo.RedirectStandardInput)
+                {
+                    Logger.Information("正在請求子行程 (PID: {Pid}) 關閉主視窗，等候逾時: {Timeout}", _pid, gracefulTimeout);
+                    _process.CloseMainWindow();
+                }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 linked.CancelAfter(gracefulTimeout);
                 try

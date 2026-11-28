@@ -10,6 +10,7 @@ public sealed class ModIndexPersistence
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModIndexPersistence));
     private readonly string _indexFilePath;
     private readonly Lock _lock = new();
+    private readonly Lock _writeLock = new();
     private Dictionary<string, ModCacheEntry> _index = new(StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
 
@@ -70,19 +71,23 @@ public sealed class ModIndexPersistence
         }
     }
 
-    public string? GetCachedHash(string fileName, string algorithm)
+    /// <summary>取得快取雜湊；檔案大小或最後修改時間不符時視為失效</summary>
+    public string? GetCachedHash(string fileName, string algorithm, long fileSizeBytes, long lastWriteTimeUtcTicks)
     {
         lock (_lock)
         {
-            if (_index.TryGetValue(fileName, out var entry) && entry.Hashes is not null)
-            {
-                return entry.Hashes.TryGetValue(algorithm, out string? hash) ? hash : null;
-            }
-            return null;
+            return _index.TryGetValue(fileName, out var entry)
+                && entry.FileSizeBytes == fileSizeBytes
+                && entry.LastWriteTimeUtcTicks == lastWriteTimeUtcTicks
+                && entry.Hashes is not null
+                && entry.Hashes.TryGetValue(algorithm, out string? hash)
+                    ? hash
+                    : null;
         }
     }
 
-    public void CacheHash(string fileName, string algorithm, string hash)
+    /// <summary>寫入雜湊；檔案大小或最後修改時間與既有項目不符時，先清除舊中繼資料與雜湊</summary>
+    public void CacheHash(string fileName, string algorithm, string hash, long fileSizeBytes, long lastWriteTimeUtcTicks)
     {
         lock (_lock)
         {
@@ -91,6 +96,14 @@ public sealed class ModIndexPersistence
                 entry = new ModCacheEntry();
                 _index[fileName] = entry;
             }
+            else if (entry.FileSizeBytes != fileSizeBytes || entry.LastWriteTimeUtcTicks != lastWriteTimeUtcTicks)
+            {
+                entry.Metadata = null;
+                entry.Hashes = null;
+            }
+
+            entry.FileSizeBytes = fileSizeBytes;
+            entry.LastWriteTimeUtcTicks = lastWriteTimeUtcTicks;
             entry.Hashes ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             entry.Hashes[algorithm] = hash;
             _dirty = true;
@@ -102,40 +115,65 @@ public sealed class ModIndexPersistence
         var existingSet = new HashSet<string>(existingFileNames, StringComparer.OrdinalIgnoreCase);
         lock (_lock)
         {
-            var keysToRemove = _index.Keys.Where(k => !existingSet.Contains(k)).ToList();
-            if (keysToRemove.Count > 0)
+            // .NET Core 起 Dictionary 允許列舉時 Remove
+            foreach (string key in _index.Keys)
             {
-                foreach (string? k in keysToRemove)
+                if (!existingSet.Contains(key))
                 {
-                    _index.Remove(k);
+                    _index.Remove(key);
+                    _dirty = true;
                 }
-                _dirty = true;
             }
         }
     }
 
+    /// <summary>鎖內序列化，鎖外寫檔；寫入失敗時恢復 dirty 旗標，下次 Flush 重試</summary>
     public void Flush()
     {
-        lock (_lock)
+        lock (_writeLock)
         {
-            if (!_dirty)
+            byte[]? utf8Bytes;
+            lock (_lock)
             {
-                return;
-            }
+                if (!_dirty)
+                {
+                    return;
+                }
 
-            try
-            {
-                byte[]? utf8Bytes = JsonCodec.SerializeToUtf8Bytes(_index, indented: false);
+                try
+                {
+                    utf8Bytes = JsonCodec.SerializeToUtf8Bytes(_index, indented: false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Logger.Warning(ex, "序列化模組索引失敗: {IndexFilePath}", _indexFilePath);
+                    return;
+                }
+
                 if (utf8Bytes is null)
                 {
                     return;
                 }
-                // 寫入失敗時保留 dirty 旗標，下次 Flush 會重試
-                _dirty = !AtomicFileWriter.WriteBytes(_indexFilePath, utf8Bytes, durable: false);
+
+                _dirty = false;
+            }
+
+            bool written = false;
+            try
+            {
+                written = AtomicFileWriter.WriteBytes(_indexFilePath, utf8Bytes, durable: false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Logger.Warning(ex, "寫入模組索引檔案失敗: {IndexFilePath}", _indexFilePath);
+            }
+
+            if (!written)
+            {
+                lock (_lock)
+                {
+                    _dirty = true;
+                }
             }
         }
     }

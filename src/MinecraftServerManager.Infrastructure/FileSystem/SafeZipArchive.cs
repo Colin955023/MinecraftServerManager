@@ -143,6 +143,20 @@ public static partial class SafeZipArchive
         return read == targetLength && stream.ReadByte() == -1 ? buffer : null;
     }
 
+    /// <summary>讀取壓縮檔成員為去除 UTF-8 BOM 的位元組；超過 <paramref name="maxBytes"/> 回傳 null</summary>
+    public static ReadOnlyMemory<byte>? ReadEntryUtf8Bounded(ZipArchiveEntry entry, int maxBytes)
+    {
+        if (ReadEntryBytesBounded(entry, maxBytes) is not { } bytes)
+        {
+            return null;
+        }
+
+        ReadOnlyMemory<byte> memory = bytes;
+        return memory.Span.StartsWith(Utf8Bom) ? memory[Utf8Bom.Length..] : memory;
+    }
+
+    private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
+
     /// <summary>讀取壓縮檔成員為 UTF-8 文字；超過 <paramref name="maxBytes"/> 回傳 null</summary>
     public static string? ReadEntryTextBounded(ZipArchiveEntry entry, int maxBytes) =>
         ReadEntryBytesBounded(entry, maxBytes) is { } bytes ? SafeFileSystem.DecodeUtf8WithoutBom(bytes) : null;

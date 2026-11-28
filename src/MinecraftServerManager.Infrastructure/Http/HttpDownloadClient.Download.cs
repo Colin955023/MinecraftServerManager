@@ -191,11 +191,7 @@ public sealed partial class HttpDownloadClient
                 }),
                 cancellationToken).ConfigureAwait(false);
 
-            if (result.Success)
-            {
-                SafeFileSystem.TryDeleteFile(temporary);
-            }
-
+            // 成功時暫存檔已由 ReplaceFile 移為目標檔；失敗時由 finally 依 keepPartial 決定是否保留
             return result;
         }
         finally

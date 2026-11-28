@@ -5,6 +5,18 @@ namespace MinecraftServerManager.UnitTests.Servers;
 
 public sealed class ServerRuntimeTests : IAsyncLifetime
 {
+    [Theory]
+    [InlineData("[Server thread/INFO]: Done (3.2s)! For help, type \"help\"", true)]
+    [InlineData("[INFO] done in 1.5s", true)]
+    [InlineData("DONE (1s)", true)]
+    [InlineData("Done loading mods; Done (2s)", true)]
+    [InlineData("Done preparing level", false)]
+    [InlineData("Undone", false)]
+    [InlineData("Done", false)]
+    [InlineData("", false)]
+    public void ContainsReadyMarker_MatchesDoneParenOrDoneIn(string line, bool expected) =>
+        Assert.Equal(expected, ServerRuntime.ContainsReadyMarker(line));
+
     private readonly TempDirectory _temp = new("msm-runtime-tests-");
     private readonly string _testDir;
 

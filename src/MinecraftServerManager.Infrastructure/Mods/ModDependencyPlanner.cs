@@ -426,6 +426,8 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         }
 
         string normMc = ModHelpers.NormalizeIdentifier(serverMinecraftVersion);
+        // 迴圈外只解析一次；無法解析或未指定時不限制 Minecraft 版本
+        string? parsedMc = !string.IsNullOrEmpty(normMc) && MinecraftVersion.TryParse(normMc, out var validMc) ? validMc.Value : null;
 
         OnlineModVersion? anyCompatible = null;
 
@@ -437,7 +439,7 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
                 continue;
             }
 
-            if (IsVersionMatchingEnvironment(v, normMc, serverLoader))
+            if (IsVersionMatchingEnvironment(v, normMc, parsedMc, serverLoader))
             {
                 if (string.Equals(v.VersionType, "release", StringComparison.OrdinalIgnoreCase))
                 {
@@ -452,16 +454,15 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         return anyCompatible;
     }
 
-    private static bool IsVersionMatchingEnvironment(OnlineModVersion v, string normMc, LoaderKind serverLoader)
+    private static bool IsVersionMatchingEnvironment(OnlineModVersion v, string normMc, string? parsedMc, LoaderKind serverLoader)
     {
         bool loaderOk = serverLoader == LoaderKind.Vanilla ||
                         v.Loaders.Count == 0 ||
                         IsLoaderCompatible(serverLoader, v.Loaders, normMc);
 
-        bool mcOk = string.IsNullOrEmpty(normMc) ||
-                    !MinecraftVersion.TryParse(normMc, out var validMc) ||
+        bool mcOk = parsedMc is null ||
                     v.GameVersions.Count == 0 ||
-                    IsMinecraftVersionCompatible(validMc.Value, v.GameVersions);
+                    IsMinecraftVersionCompatible(parsedMc, v.GameVersions);
 
         return loaderOk && mcOk;
     }

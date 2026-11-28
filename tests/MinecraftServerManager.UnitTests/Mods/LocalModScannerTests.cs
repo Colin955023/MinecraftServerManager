@@ -51,6 +51,40 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("1.20.1", mod.MinecraftVersion);
     }
 
+    [Theory]
+    [InlineData("fabric.mod.json", true)]
+    [InlineData("fabric.mod.json", false)]
+    [InlineData("quilt.mod.json", true)]
+    [InlineData("quilt.mod.json", false)]
+    public async Task ScanMods_JsonDescriptor_WithOrWithoutBom_ExtractsMetadata(string descriptor, bool withBom)
+    {
+        string json = descriptor == "fabric.mod.json"
+            ? """{"schemaVersion":1,"id":"bom_mod","version":"2.0.0","name":"Bom Mod"}"""
+            : """{"schema_version":1,"quilt_loader":{"id":"bom_mod","version":"2.0.0","metadata":{"name":"Bom Mod"}}}""";
+        TestZip.Create(Path.Combine(_modsDir, "bom-mod.jar"), (descriptor, (withBom ? "\uFEFF" : "") + json));
+
+        var mods = await new LocalModScanner().ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+
+        var mod = Assert.Single(mods);
+        Assert.Equal("bom_mod", mod.Id);
+        Assert.Equal("Bom Mod", mod.Name);
+        Assert.Equal("2.0.0", mod.Version);
+    }
+
+    [Fact]
+    public async Task ScanMods_RepeatedScan_ReusesIndexInstance()
+    {
+        TestZip.Create(Path.Combine(_modsDir, "reuse-mod.jar"), ("fabric.mod.json", """{"schemaVersion":1,"id":"reuse","version":"1.0","name":"Reuse"}"""));
+        var scanner = new LocalModScanner();
+
+        var first = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+        File.Delete(Path.Combine(_modsDir, "reuse-mod.jar"));
+        var second = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+
+        Assert.Single(first);
+        Assert.Empty(second);
+    }
+
     [Fact]
     public async Task ScanMods_ForgeModsToml_ExtractsMetadata()
     {

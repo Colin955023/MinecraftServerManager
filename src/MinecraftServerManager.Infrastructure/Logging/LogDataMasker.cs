@@ -13,10 +13,23 @@ public static partial class LogDataMasker
     private static readonly string CachedUserProfileSlash = CachedUserProfile.Replace('\\', '/');
     private static readonly string CachedUserProfileEscaped = CachedUserProfile.Replace(@"\", @"\\", StringComparison.Ordinal);
 
+    // 三種路徑寫法都含使用者資料夾名稱；不含時略過三次取代
+    private static readonly string CachedUserProfileLeaf = Path.GetFileName(CachedUserProfile.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
     private static readonly SearchValues<string> SensitiveKeywords =
         SearchValues.Create(
             ["pass", "pwd", "secret", "token", "key", "bearer", "basic", "auth", "cookie", "://", "rcon.password", "rcon_password", "rcon-password", "rconpass"],
             StringComparison.OrdinalIgnoreCase);
+
+    // 各 Regex 前的便宜關鍵字檢查，未命中即略過該 Regex
+    private static readonly SearchValues<string> HeaderKeywords =
+        SearchValues.Create(["cookie", "authorization"], StringComparison.OrdinalIgnoreCase);
+
+    private static readonly SearchValues<string> KeyValueKeywords =
+        SearchValues.Create(["pass", "pwd", "secret", "key", "token"], StringComparison.OrdinalIgnoreCase);
+
+    private static readonly SearchValues<string> AuthSchemeKeywords =
+        SearchValues.Create(["bearer", "basic"], StringComparison.OrdinalIgnoreCase);
 
     // Cookie／Authorization 標頭整行遮罩
     [GeneratedRegex(@"(?i)\b((?:set-)?cookie|authorization)(\s*[=:]\s*)[^\r\n]+")]
@@ -43,7 +56,8 @@ public static partial class LogDataMasker
         }
 
         string masked = message;
-        if (!string.IsNullOrEmpty(CachedUserProfile))
+        if (!string.IsNullOrEmpty(CachedUserProfile)
+            && (CachedUserProfileLeaf.Length == 0 || masked.Contains(CachedUserProfileLeaf, StringComparison.OrdinalIgnoreCase)))
         {
             masked = masked
                 .Replace(CachedUserProfileEscaped, "~", StringComparison.OrdinalIgnoreCase)
@@ -56,9 +70,23 @@ public static partial class LogDataMasker
             return masked;
         }
 
-        masked = SensitiveHeaderRegex().Replace(masked, "$1$2" + MaskReplacement);
-        masked = SensitiveKeyValueRegex().Replace(masked, "$1$2$3" + MaskReplacement);
-        masked = AuthSchemeRegex().Replace(masked, "$1 " + MaskReplacement);
-        return UrlCredentialRegex().Replace(masked, "$1" + MaskReplacement + ":" + MaskReplacement + "@");
+        if (masked.AsSpan().ContainsAny(HeaderKeywords))
+        {
+            masked = SensitiveHeaderRegex().Replace(masked, "$1$2" + MaskReplacement);
+        }
+
+        if (masked.AsSpan().ContainsAny(KeyValueKeywords))
+        {
+            masked = SensitiveKeyValueRegex().Replace(masked, "$1$2$3" + MaskReplacement);
+        }
+
+        if (masked.AsSpan().ContainsAny(AuthSchemeKeywords))
+        {
+            masked = AuthSchemeRegex().Replace(masked, "$1 " + MaskReplacement);
+        }
+
+        return masked.Contains("://", StringComparison.Ordinal) && masked.Contains('@')
+            ? UrlCredentialRegex().Replace(masked, "$1" + MaskReplacement + ":" + MaskReplacement + "@")
+            : masked;
     }
 }

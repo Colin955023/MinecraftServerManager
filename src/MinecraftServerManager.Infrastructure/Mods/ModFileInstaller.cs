@@ -225,7 +225,7 @@ public sealed class ModFileInstaller
         }
 
         string stableModsDir = SafeFileSystem.ResolveStableDirectory(modsDirectory, create: true);
-        string stagingRoot = Path.Combine(stableModsDir, ".download_staging");
+        string stagingRoot = ResolveStagingRoot(stableModsDir);
         SafeFileSystem.ResolveStableDirectory(stagingRoot, create: true);
         string stagingDir = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
         SafeFileSystem.ResolveStableDirectory(stagingDir, create: true);
@@ -309,7 +309,7 @@ public sealed class ModFileInstaller
         try
         {
             string stableModsDir = SafeFileSystem.ResolveStableDirectory(modsDirectory);
-            string stagingRoot = Path.Combine(stableModsDir, ".download_staging");
+            string stagingRoot = ResolveStagingRoot(stableModsDir);
             if (!SafeFileSystem.DirectoryExists(stagingRoot))
             {
                 return;
@@ -321,7 +321,7 @@ public sealed class ModFileInstaller
                 if (entry.IsDirectory)
                 {
                     if (SafeFileSystem.IsDirectoryEmpty(entry.FullPath) ||
-                        (now - entry.LastWriteTimeUtc) > TimeSpan.FromMinutes(30))
+                        (now - entry.LastWriteTimeUtc) > StaleStagingAge)
                     {
                         SafeFileSystem.DeleteWithin(stagingRoot, entry.FullPath);
                     }
@@ -342,6 +342,13 @@ public sealed class ModFileInstaller
             Logger.Warning(ex, "清理模組暫存目錄失敗");
         }
     }
+
+    private const string StagingDirName = ".download_staging";
+
+    /// <summary>超過此時間未更新的暫存子項視為中斷殘留</summary>
+    private static readonly TimeSpan StaleStagingAge = TimeSpan.FromMinutes(30);
+
+    private static string ResolveStagingRoot(string stableModsDir) => Path.Combine(stableModsDir, StagingDirName);
 
     private static void TryCleanupStagingDir(string stableModsDir, string stagingDir)
     {
@@ -461,13 +468,14 @@ public sealed class ModFileInstaller
     /// <summary>逐塊比對內容（呼叫端已確認長度相同）；讀取失敗視為不同</summary>
     private static async Task<bool> HasSameContentAsync(string firstFile, string secondFile, CancellationToken cancellationToken)
     {
-        const int ChunkSize = 81920;
+        const int ChunkSize = 1024 * 1024;
         byte[] firstBuffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
         byte[] secondBuffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
         try
         {
-            using var first = SafeFileSystem.OpenRead(firstFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous);
-            using var second = SafeFileSystem.OpenRead(secondFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous);
+            // 以 1 MB 區塊直接讀取，停用 FileStream 內部緩衝
+            using var first = SafeFileSystem.OpenRead(firstFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous, bufferSize: 0);
+            using var second = SafeFileSystem.OpenRead(secondFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous, bufferSize: 0);
             while (true)
             {
                 int firstRead = await first.ReadAtLeastAsync(firstBuffer.AsMemory(0, ChunkSize), ChunkSize, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);

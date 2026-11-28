@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
@@ -20,6 +21,9 @@ public sealed partial class LocalModScanner : ILocalModScanner
     // 同目錄掃描共用 .modcache 索引檔，須序列化避免互相覆寫
     private readonly KeyedAsyncLock _directoryGates = new();
 
+    // 每個穩定目錄共用一份索引實例，於 _directoryGates 範圍內使用，免去每次掃描重讀索引檔
+    private readonly ConcurrentDictionary<string, ModIndexPersistence> _indexes = new(StringComparer.OrdinalIgnoreCase);
+
     public async Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modsDirectory);
@@ -31,7 +35,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
             .Where(static e => !e.IsDirectory && ModHelpers.IsModFileName(e.FullPath))
             .ToList();
 
-        var persistence = new ModIndexPersistence(stableModsDir);
+        var persistence = _indexes.GetOrAdd(stableModsDir, static dir => new ModIndexPersistence(dir));
         persistence.CleanupStaleEntries(entries.Select(static e => Path.GetFileName(e.FullPath)));
 
         // 平行掃描上限設為 4，避免磁碟 I/O 與 CPU 爭搶；各項結果依索引寫入陣列，免去並行集合
@@ -85,7 +89,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
         }
 
         // 計算或取得雜湊
-        string? cachedHash = persistence.GetCachedHash(fileName, ModHelpers.PreferredHashAlgorithm);
+        string? cachedHash = persistence.GetCachedHash(fileName, ModHelpers.PreferredHashAlgorithm, fileLength, lastWriteTicks);
         if (string.IsNullOrEmpty(cachedHash))
         {
             try
@@ -93,7 +97,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
                 cachedHash = await HashCalculator.ComputeFileHashAsync(filePath, ModHelpers.PreferredHashAlgorithm, cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(cachedHash))
                 {
-                    persistence.CacheHash(fileName, ModHelpers.PreferredHashAlgorithm, cachedHash);
+                    persistence.CacheHash(fileName, ModHelpers.PreferredHashAlgorithm, cachedHash, fileLength, lastWriteTicks);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -213,14 +217,15 @@ public sealed partial class LocalModScanner : ILocalModScanner
     /// <summary>依序解析 fabric.mod.json、quilt.mod.json、neoforge.mods.toml、mods.toml、paper-plugin.yml、plugin.yml；成功解析任一者回傳 true</summary>
     private static bool TryParseModDescriptor(ZipArchive archive, LocalModMetadataBuilder meta)
     {
-        if (archive.GetEntry("fabric.mod.json") is { } fabricEntry && SafeZipArchive.ReadEntryTextBounded(fabricEntry, MaxMetadataEntryBytes) is { } fabricJson)
+        // JSON 描述檔直接以 UTF-8 位元組解析，省去字串轉換
+        if (archive.GetEntry("fabric.mod.json") is { } fabricEntry && SafeZipArchive.ReadEntryUtf8Bounded(fabricEntry, MaxMetadataEntryBytes) is { } fabricJson)
         {
             using var doc = JsonCodec.ParseDocument(fabricJson);
             ParseFabricJson(doc.RootElement, meta, archive);
             return true;
         }
 
-        if (archive.GetEntry("quilt.mod.json") is { } quiltEntry && SafeZipArchive.ReadEntryTextBounded(quiltEntry, MaxMetadataEntryBytes) is { } quiltJson)
+        if (archive.GetEntry("quilt.mod.json") is { } quiltEntry && SafeZipArchive.ReadEntryUtf8Bounded(quiltEntry, MaxMetadataEntryBytes) is { } quiltJson)
         {
             using var doc = JsonCodec.ParseDocument(quiltJson);
             ParseQuiltJson(doc.RootElement, meta, archive);

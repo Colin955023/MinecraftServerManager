@@ -40,14 +40,16 @@ public sealed class ModIndexPersistenceTests : IDisposable
     public void CacheHash_Retrieve_ReturnsHash()
     {
         var persistence = new ModIndexPersistence(_testDir);
-        persistence.CacheHash("test-mod.jar", "sha256", "abcdef123456");
+        persistence.CacheHash("test-mod.jar", "sha256", "abcdef123456", 10, 20);
         persistence.Flush();
 
         var persistence2 = new ModIndexPersistence(_testDir);
-        string? hash = persistence2.GetCachedHash("test-mod.jar", "sha256");
+        string? hash = persistence2.GetCachedHash("test-mod.jar", "sha256", 10, 20);
 
         Assert.Equal("abcdef123456", hash);
-        Assert.Null(persistence2.GetCachedHash("test-mod.jar", "sha512"));
+        Assert.Null(persistence2.GetCachedHash("test-mod.jar", "sha512", 10, 20));
+        Assert.Null(persistence2.GetCachedHash("test-mod.jar", "sha256", 11, 20));
+        Assert.Null(persistence2.GetCachedHash("test-mod.jar", "sha256", 10, 21));
     }
 
     [Fact]

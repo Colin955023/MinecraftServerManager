@@ -253,11 +253,32 @@ public sealed class ServerRuntime : IServerRuntime
 
         string text = output.Text;
         if (!IsReady
-            && (text.Contains("Done (", StringComparison.OrdinalIgnoreCase) || text.Contains("Done in ", StringComparison.OrdinalIgnoreCase))
+            && ContainsReadyMarker(text)
             && Interlocked.CompareExchange(ref _isReady, 1, 0) == 0)
         {
             Logger.Information("伺服器已進入就緒 (Ready) 狀態");
             ServerReady?.Invoke();
+        }
+    }
+
+    /// <summary>不分大小寫判斷是否含 <c>"Done ("</c> 或 <c>"Done in "</c>；每個 "Done" 只比對一次後綴</summary>
+    internal static bool ContainsReadyMarker(ReadOnlySpan<char> text)
+    {
+        while (true)
+        {
+            int index = text.IndexOf("Done", StringComparison.OrdinalIgnoreCase);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            var rest = text[(index + 4)..];
+            if (rest.StartsWith(" (", StringComparison.Ordinal) || rest.StartsWith(" in ", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            text = rest;
         }
     }
 

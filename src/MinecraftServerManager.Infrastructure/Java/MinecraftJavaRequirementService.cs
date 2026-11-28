@@ -276,21 +276,19 @@ public sealed class MinecraftJavaRequirementService : IMinecraftJavaRequirementS
         });
     }
 
+    /// <summary>檔案 I/O 不持有 <c>_lock</c>；<see cref="MojangVersionCatalog.UpdateCachedVersions"/> 已依路徑序列化</summary>
     private void PersistCache()
     {
-        lock (_lock)
+        var memoryCache = _memoryCache;
+        try
         {
-            var memoryCache = _memoryCache;
-            try
-            {
-                string cacheDirectory = EnsureCacheDirectory();
-                SyncJavaMajorToCacheFile(MojangVersionCatalog.GetVersionsCachePath(cacheDirectory), memoryCache, addNewEntries: true);
-                SyncJavaMajorToCacheFile(MojangVersionCatalog.GetPaperVersionsCachePath(cacheDirectory), memoryCache, addNewEntries: false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Logger.Warning(ex, "持久化 Java requirements 快取失敗");
-            }
+            string cacheDirectory = EnsureCacheDirectory();
+            SyncJavaMajorToCacheFile(MojangVersionCatalog.GetVersionsCachePath(cacheDirectory), memoryCache, addNewEntries: true);
+            SyncJavaMajorToCacheFile(MojangVersionCatalog.GetPaperVersionsCachePath(cacheDirectory), memoryCache, addNewEntries: false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "持久化 Java requirements 快取失敗");
         }
     }
 

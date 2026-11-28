@@ -9,12 +9,18 @@ namespace MinecraftServerManager.Infrastructure.Logging;
 /// <summary>依設定的單檔上限輪替、保留有限份數的檔案記錄器提供者</summary>
 /// <remarks>
 /// 檔案操作直接使用 BCL（A1 白名單），不經 <c>SafeFileSystem</c>，避免記錄器在輪替中再度記錄而遞迴。
-/// Warning 以上立即排清，其餘每秒批次排清。
+/// Warning 以上立即排清，其餘於寫入後 1 秒以一次性計時器排清；保留檔數與 30 天上限並行。
 /// </remarks>
 public sealed class RotatingFileLoggerProvider : ILoggerProvider
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaxLogAge = TimeSpan.FromDays(30);
+    private const int MaxReusableBuilderCapacity = 8 * 1024;
+
+    // 每執行緒重用的組字緩衝；過大時捨棄避免長期占用
+    [ThreadStatic]
+    private static StringBuilder? t_lineBuilder;
     private static readonly int NewLineByteCount = Utf8NoBom.GetByteCount(Environment.NewLine);
     private static readonly EnumerationOptions LogEnumeration = new()
     {
@@ -36,6 +42,8 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     private long _nextRolloverThresholdBytes;
     private const long RolloverRetryBackoffBytes = 512L * 1024;
     private bool _pendingFlush;
+    private bool _flushScheduled;
+    private TimestampText? _timestampCache;
     private bool _isWriting;
     private volatile bool _isDisposed;
 
@@ -54,7 +62,7 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         _processId = options.ProcessId;
 
         InitializeWriter();
-        _flushTimer = new Timer(static state => ((RotatingFileLoggerProvider)state!).FlushPending(), this, FlushInterval, FlushInterval);
+        _flushTimer = new Timer(static state => ((RotatingFileLoggerProvider)state!).FlushPending(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>目前寫入中的記錄檔完整路徑；初始化失敗時為空字串</summary>
@@ -101,9 +109,10 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         }
 
         string component = string.IsNullOrWhiteSpace(categoryName) ? "Global" : categoryName;
-        string timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        string timestamp = GetTimestampText();
 
-        var sb = new StringBuilder(128);
+        var sb = t_lineBuilder ??= new StringBuilder(256);
+        sb.Clear();
         sb.Append(timestamp)
           .Append(" | ")
           .Append(FormatLogLevel(logLevel))
@@ -119,6 +128,10 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         }
 
         string logLine = sb.ToString();
+        if (sb.Capacity > MaxReusableBuilderCapacity)
+        {
+            t_lineBuilder = null;
+        }
 
         lock (_syncRoot)
         {
@@ -148,6 +161,11 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
                 else
                 {
                     _pendingFlush = true;
+                    if (!_flushScheduled)
+                    {
+                        _flushScheduled = true;
+                        _flushTimer.Change(FlushInterval, Timeout.InfiniteTimeSpan);
+                    }
                 }
 
                 if (_currentFileBytes >= _nextRolloverThresholdBytes)
@@ -166,7 +184,24 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         }
     }
 
-    /// <summary>刪除最舊的記錄檔，只保留最新 <paramref name="keep"/> 份</summary>
+    /// <summary>時間戳每秒只格式化一次；以不可變物件整體替換，免鎖</summary>
+    private string GetTimestampText()
+    {
+        var now = DateTimeOffset.Now;
+        long second = now.Ticks / TimeSpan.TicksPerSecond;
+        var cached = Volatile.Read(ref _timestampCache);
+        if (cached is null || cached.Second != second)
+        {
+            cached = new TimestampText(second, now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            Volatile.Write(ref _timestampCache, cached);
+        }
+
+        return cached.Text;
+    }
+
+    private sealed record TimestampText(long Second, string Text);
+
+    /// <summary>刪除最舊的記錄檔，只保留最新 <paramref name="keep"/> 份，並刪除超過 30 天的檔案</summary>
     internal static void PruneLogs(string logDir, int keep)
     {
         try
@@ -183,9 +218,13 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
                 .ToList();
 
             int removeCount = files.Count - Math.Max(0, keep);
-            for (int i = 0; i < removeCount; i++)
+            DateTime expiredBefore = DateTime.UtcNow - MaxLogAge;
+            for (int i = 0; i < files.Count; i++)
             {
-                TryDelete(files[i].FullName);
+                if (i < removeCount || files[i].LastWriteTimeUtc < expiredBefore)
+                {
+                    TryDelete(files[i].FullName);
+                }
             }
         }
         catch (Exception)
@@ -290,6 +329,7 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     {
         lock (_syncRoot)
         {
+            _flushScheduled = false;
             if (_isDisposed || !_pendingFlush || _writer is null)
             {
                 return;
@@ -352,14 +392,11 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     {
         try
         {
-            if (File.Exists(source))
-            {
-                File.Move(source, target, overwrite: true);
-            }
+            File.Move(source, target, overwrite: true);
         }
         catch (Exception)
         {
-            // 單一檔案搬移失敗不影響其餘輪替
+            // 來源不存在或單一檔案搬移失敗不影響其餘輪替
         }
     }
 

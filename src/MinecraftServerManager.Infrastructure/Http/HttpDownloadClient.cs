@@ -386,6 +386,11 @@ public sealed partial class HttpDownloadClient : IHttpPort
         await Task.Delay(delay, _timeProvider, cancellationToken).ConfigureAwait(false);
     }
 
-    private static TimeSpan ScaleDelay(TimeSpan delay, int attempt) =>
-        TimeSpan.FromMilliseconds(Math.Min(MaxRetryDelay.TotalMilliseconds, delay.TotalMilliseconds * Math.Max(1, attempt)));
+    /// <summary>線性退避並加上 ±20% 抖動，避免多個請求同時重試；結果不超過 <see cref="MaxRetryDelay"/></summary>
+    internal static TimeSpan ScaleDelay(TimeSpan delay, int attempt)
+    {
+        double jitter = 0.8 + (Random.Shared.NextDouble() * 0.4);
+        double scaled = delay.TotalMilliseconds * Math.Max(1, attempt) * jitter;
+        return TimeSpan.FromMilliseconds(Math.Min(MaxRetryDelay.TotalMilliseconds, scaled));
+    }
 }

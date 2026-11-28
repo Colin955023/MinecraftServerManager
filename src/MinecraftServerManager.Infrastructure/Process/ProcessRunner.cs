@@ -63,6 +63,7 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
         }
     }
 
+    /// <summary>於執行緒集區解析執行檔並啟動行程，避免 <c>Process.Start</c> 阻塞呼叫端執行緒</summary>
     public Task<IManagedProcess> StartAsync(
         ProcessStartSpec specification,
         Action<ProcessOutput>? outputLineObserved = null,
@@ -70,6 +71,11 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
     {
         ArgumentNullException.ThrowIfNull(specification);
         cancellationToken.ThrowIfCancellationRequested();
+        return Task.Run<IManagedProcess>(() => StartCore(specification, outputLineObserved), cancellationToken);
+    }
+
+    private static ManagedProcess StartCore(ProcessStartSpec specification, Action<ProcessOutput>? outputLineObserved)
+    {
         string resolvedFileName = ResolveAndValidateExecutable(specification);
 
         Logger.Information("準備啟動子行程: {FileName} (工作目錄: {WorkingDirectory})", resolvedFileName, specification.WorkingDirectory);
@@ -110,7 +116,7 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
             }
 
             Logger.Information("子行程啟動成功，PID: {Pid} ({FileName})", process.Id, resolvedFileName);
-            return Task.FromResult<IManagedProcess>(new ManagedProcess(process, outputLineObserved));
+            return new ManagedProcess(process, outputLineObserved);
         }
         catch (Exception ex)
         {
