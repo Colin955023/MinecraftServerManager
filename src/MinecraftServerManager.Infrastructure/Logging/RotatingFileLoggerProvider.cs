@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
 
@@ -9,12 +10,14 @@ namespace MinecraftServerManager.Infrastructure.Logging;
 /// <summary>依設定的單檔上限輪替、保留有限份數的檔案記錄器提供者</summary>
 /// <remarks>
 /// 檔案操作直接使用 BCL（A1 白名單），不經 <c>SafeFileSystem</c>，避免記錄器在輪替中再度記錄而遞迴。
-/// Warning 以上立即排清，其餘於寫入後 1 秒以一次性計時器排清；保留檔數與 30 天上限並行。
+/// Information 以下送入有界 Channel 由單一背景工作批次寫入並排清；Warning 以上與 Channel 滿載時
+/// 於呼叫端先清空佇列再同步寫入並排清，維持順序與即時落地。保留檔數與 30 天上限並行。
 /// </remarks>
 public sealed class RotatingFileLoggerProvider : ILoggerProvider
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan DisposeDrainTimeout = TimeSpan.FromSeconds(2);
+    private const int QueueCapacity = 4096;
     private static readonly TimeSpan MaxLogAge = TimeSpan.FromDays(30);
     private const int MaxReusableBuilderCapacity = 8 * 1024;
 
@@ -35,14 +38,17 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     private readonly int _processId;
     private readonly Lock _syncRoot = new();
     private readonly ConcurrentDictionary<string, RotatingFileLogger> _loggers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Timer _flushTimer;
+    private readonly Channel<string> _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(QueueCapacity)
+    {
+        SingleReader = true,
+        FullMode = BoundedChannelFullMode.Wait,
+    });
+    private readonly Task _drainTask;
     private StreamWriter? _writer;
     private string _currentFilePath = string.Empty;
     private long _currentFileBytes;
     private long _nextRolloverThresholdBytes;
     private const long RolloverRetryBackoffBytes = 512L * 1024;
-    private bool _pendingFlush;
-    private bool _flushScheduled;
     private TimestampText? _timestampCache;
     private bool _isWriting;
     private volatile bool _isDisposed;
@@ -62,7 +68,7 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         _processId = options.ProcessId;
 
         InitializeWriter();
-        _flushTimer = new Timer(static state => ((RotatingFileLoggerProvider)state!).FlushPending(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _drainTask = Task.Run(DrainLoopAsync);
     }
 
     /// <summary>目前寫入中的記錄檔完整路徑；初始化失敗時為空字串</summary>
@@ -93,10 +99,24 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
             }
 
             _isDisposed = true;
-            CloseWriter();
         }
 
-        _flushTimer.Dispose();
+        // 先讓背景工作寫完佇列，逾時則於此清空剩餘項目再關閉
+        _queue.Writer.TryComplete();
+        try
+        {
+            _drainTask.Wait(DisposeDrainTimeout);
+        }
+        catch (AggregateException)
+        {
+            // 背景工作已自行吞下寫入失敗；此處僅防護非預期中止
+        }
+
+        lock (_syncRoot)
+        {
+            DrainQueueLocked();
+            CloseWriter();
+        }
     }
 
     internal bool IsEnabled(LogLevel logLevel) => !_isDisposed && logLevel != LogLevel.None && logLevel >= _minimumLevel;
@@ -133,6 +153,11 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
             t_lineBuilder = null;
         }
 
+        if (logLevel < LogLevel.Warning && _queue.Writer.TryWrite(logLine))
+        {
+            return;
+        }
+
         lock (_syncRoot)
         {
             // 重入防護：輪替或寫入過程中的同執行緒記錄直接捨棄，避免遞迴
@@ -141,46 +166,73 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
                 return;
             }
 
-            _isWriting = true;
-            try
-            {
-                EnsureWriter();
-                if (_writer is null)
-                {
-                    return;
-                }
+            // 先寫入已排隊的較早記錄，維持時間順序
+            DrainQueueLocked();
+            WriteLineLocked(logLine);
+            FlushLocked();
+        }
+    }
 
-                _writer.WriteLine(logLine);
-                _currentFileBytes += Utf8NoBom.GetByteCount(logLine) + NewLineByteCount;
-
-                if (logLevel >= LogLevel.Warning)
-                {
-                    _writer.Flush();
-                    _pendingFlush = false;
-                }
-                else
-                {
-                    _pendingFlush = true;
-                    if (!_flushScheduled)
-                    {
-                        _flushScheduled = true;
-                        _flushTimer.Change(FlushInterval, Timeout.InfiniteTimeSpan);
-                    }
-                }
-
-                if (_currentFileBytes >= _nextRolloverThresholdBytes)
-                {
-                    DoRollover();
-                }
-            }
-            catch (Exception)
+    /// <summary>背景工作：等待佇列有資料後整批寫入，批次結束排清一次</summary>
+    private async Task DrainLoopAsync()
+    {
+        var reader = _queue.Reader;
+        while (await reader.WaitToReadAsync().ConfigureAwait(false))
+        {
+            lock (_syncRoot)
             {
-                // 日誌器無法記錄自身的寫入失敗
+                DrainQueueLocked();
+                FlushLocked();
             }
-            finally
+        }
+    }
+
+    /// <summary>於 <see cref="_syncRoot"/> 內取出佇列所有項目寫入（不排清）</summary>
+    private void DrainQueueLocked()
+    {
+        while (_queue.Reader.TryRead(out string? queued))
+        {
+            WriteLineLocked(queued);
+        }
+    }
+
+    private void WriteLineLocked(string logLine)
+    {
+        _isWriting = true;
+        try
+        {
+            EnsureWriter();
+            if (_writer is null)
             {
-                _isWriting = false;
+                return;
             }
+
+            _writer.WriteLine(logLine);
+            _currentFileBytes += Utf8NoBom.GetByteCount(logLine) + NewLineByteCount;
+            if (_currentFileBytes >= _nextRolloverThresholdBytes)
+            {
+                DoRollover();
+            }
+        }
+        catch (Exception)
+        {
+            // 日誌器無法記錄自身的寫入失敗
+        }
+        finally
+        {
+            _isWriting = false;
+        }
+    }
+
+    private void FlushLocked()
+    {
+        try
+        {
+            _writer?.Flush();
+        }
+        catch (Exception)
+        {
+            // 日誌器無法記錄自身的排清失敗
         }
     }
 
@@ -313,7 +365,6 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         finally
         {
             _writer = null;
-            _pendingFlush = false;
         }
     }
 
@@ -322,29 +373,6 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         if (_writer is null && !string.IsNullOrEmpty(_currentFilePath))
         {
             OpenWriter(truncate: false);
-        }
-    }
-
-    private void FlushPending()
-    {
-        lock (_syncRoot)
-        {
-            _flushScheduled = false;
-            if (_isDisposed || !_pendingFlush || _writer is null)
-            {
-                return;
-            }
-
-            try
-            {
-                _writer.Flush();
-            }
-            catch (Exception)
-            {
-                // 日誌器無法記錄自身的排清失敗
-            }
-
-            _pendingFlush = false;
         }
     }
 

@@ -7,7 +7,7 @@
 | 平台 | .NET 10、C# 14，僅 Windows 11（`Directory.Build.props`） |
 | 介面 | 原生 WinUI 3、CommunityToolkit.Mvvm、`{x:Bind}`、深淺色主題 |
 | JSON | `System.Text.Json` 來源產生器（A5） |
-| 網路 | `IHttpPort`；僅 HTTPS 公開位址（A4），停用 Proxy，逐一檢查解析位址 |
+| 網路 | `IHttpPort`；僅 HTTPS 公開位址（A4），停用 Proxy，解析位址全數須公開；IPv6／IPv4 交錯每 250 ms 錯開連線（RFC 8305）；同主機連續 3 次傳輸失敗熔斷 30 秒 |
 | 行程 | `IProcessRunner`、`IExternalLauncher`（A3） |
 | 正規表示式 | `[GeneratedRegex]` |
 | 測試 | xUnit v3、架構規則 A1～A45；不連網 |
@@ -73,17 +73,19 @@ tests/
 - **`StartScriptWriter`**：唯一寫入 `start_server.bat`、`user_jvm_args.txt`；Java 用絕對路徑，路徑含批次特殊字元即拒絕。
 - **JVM 參數**：`JvmOptionPolicy.IsRejectedCustomArgument` 為唯一判斷，拒絕可執行外部命令或改寫載入行為的選項（`@argfile`、`-XX:VMOptionsFile=`、`-javaagent:`、`-XX:ErrorFile=`、`-Djava.system.class.loader=` 等）與批次特殊字元；ViewModel、`ServerManager`、`StartScriptWriter`、`ServerLaunchPlanner` 皆經此檢查。啟動時移除 `JAVA_TOOL_OPTIONS`、`JDK_JAVA_OPTIONS`、`_JAVA_OPTIONS`。
 - **Java 版本**：只依 Mojang 官方 JSON（`javaVersion.majorVersion`／`java_version.major`），未標註者為 Java 8。
+- **主控台編碼**：`JvmOptionPolicy.AddUtf8EncodingArgs` 供伺服器與安裝器共用，補 `stdout`／`stderr` 與 `sun.*` 編碼屬性（使用者已設者略過）。
+- **程式記錄檔**：`RotatingFileLoggerProvider` 將 Information 以下送入有界 Channel，由背景工作批次寫入；Warning 以上或佇列滿時於呼叫端先清空佇列再同步寫入並排清。保留份數與 30 天上限並行。
 
 ### 5. 模組與外掛管理
 
 - **目錄**：依載入器切換 `mods/` 或 `plugins/`（Paper），UI 用語隨之切換「模組／外掛」；同時處理 `.jar`／`.jar.disabled`，匯入先寫暫存再原子替換。
 - **掃描**：平行讀取並計算雜湊，世代編號捨棄過期結果，單檔失敗只略過；描述檔依序 `fabric.mod.json`、`quilt.mod.json`、`neoforge.mods.toml`、`mods.toml`、`mcmod.info`，Paper 為 `paper-plugin.yml`、`plugin.yml`。
-- **`ModDependencyPlanner`**：只計啟用中模組，不降級，無相容版本即不列入；Quilt 改查 Fabric，NeoForge 1.20.1 改查 Forge。
+- **`ModDependencyPlanner`**：逐層 BFS，同層最多 4 個並行查詢並依佇列順序套用；只計啟用中模組，不降級，無相容版本即不列入；Quilt 改查 Fabric，NeoForge 1.20.1 改查 Forge。
 - **`ModrinthClient`**：JSON 經 `JsonElementReader` 讀取，單筆異常只略過；載入器識別字用 `ModHelpers.ToModrinthLoaderId`（含 Paper），演算法名稱用 `HashAlgorithmNames`；雜湊批次查詢回報是否完整。
 - **`FlexVersion`**：移植自 Prism Launcher（GPL-3.0-only，見 `COPYING.md`）。
 - **下載**：須為官方 Modrinth CDN 且有雜湊；官方來源統一經 `TrustedHostPolicy`。`HttpDownloadClient` 逾時為閒置逾時，無雜湊與 ETag 時不續傳。
 - **`ModListExporter`**：TXT／HTML／JSON／XLSX；JSON 不寫 BOM，XLSX 經 `SanitizeSpreadsheetFormula`。
-- **版本清單**：抓取失敗或為空時用過期快取，且不回寫快取檔。
+- **版本清單**：Manifest 快取旁存 ETag，304 時延長快取期限；抓取失敗或為空時用過期快取，且不回寫快取檔。
 - **`LoaderInstallerService`**：Fabric／Quilt 查官方 Meta（快取 1 小時）並驗證網域與雜湊，取不到即拒絕；失敗時用本機已驗證快取。舊安裝器保留 Fabric／Quilt 1 份、Forge／NeoForge 5 份。進度節流用 `ProgressThrottle` 與 `ProgressMapping`。
 
 ### 6. 視窗與主題
@@ -188,7 +190,7 @@ tests/
 | A41 | 外部開啟 | `App/ViewModels` 禁止直呼 `IExternalLauncher.OpenUrl／OpenFolder／OpenFile／ShowInFolder`；統一使用 `UiServiceExtensions` 的 `*OrWarn` 方法 | 無 |
 | A42 | 測試衛生 | tests 禁止 `Thread.Sleep(`、無 handler 的 `new HttpClient()`、`Process.Start(` | `TempDirectory`（清除時等待檔案釋放）、`TestJunction`（建立 junction 需啟動 cmd.exe） |
 | A43 | 空 catch | 禁止空 `catch` 區塊（含僅註解者）；至少須記錄或重拋 | `RotatingFileLoggerProvider`、`CrashDiagnostics`（日誌器自身失敗無回報管道） |
-| A44 | OperationCanceledException | `catch (OperationCanceledException)` 區塊內須 `throw`、記錄（`Logger`／`ComponentLogger`／`AppLogging`）或經 UI 通知（`_ui.`／`Notify`／`Show*`），禁止無聲結束；非呼叫端取消之逾時須重試或回傳失敗並記錄（`when` 排除呼叫端取消） | `HttpUrlPolicy`（單一位址逾時改試下一位址，迴圈末端以 `lastException` 重拋）、`WinUiService`（取消經 `TrySetCanceled` 傳回等待端） |
+| A44 | OperationCanceledException | `catch (OperationCanceledException)` 區塊內須 `throw`、記錄（`Logger`／`ComponentLogger`／`AppLogging`）或經 UI 通知（`_ui.`／`Notify`／`Show*`），禁止無聲結束；非呼叫端取消之逾時須重試或回傳失敗並記錄（`when` 排除呼叫端取消） | `WinUiService`（取消經 `TrySetCanceled` 傳回等待端） |
 | A45 | XAML 繫結 | App 專案之 XAML 禁止 `{Binding}`，使用 `{x:Bind}` | 無 |
 
 共用入口登記（新增時同步更新）：

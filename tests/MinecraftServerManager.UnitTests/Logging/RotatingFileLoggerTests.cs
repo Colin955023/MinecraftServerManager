@@ -37,6 +37,31 @@ public sealed class RotatingFileLoggerTests
     }
 
     [Fact]
+    public void Log_Warning_FlushesQueuedLinesInOrderWithoutDispose()
+    {
+        using var tempDirTemp = new TempDirectory("msm-log-test-");
+        var options = new RotatingFileLoggerOptions
+        {
+            LogDirectory = tempDirTemp.FullName,
+            MinimumLevel = LogLevel.Information,
+            ProcessId = 4321,
+        };
+
+        using var provider = new RotatingFileLoggerProvider(options);
+        var logger = provider.CreateLogger("Ordering");
+        logger.LogInformation("先排隊的一般記錄");
+        logger.LogWarning("同步落地的警告");
+
+        using var stream = new FileStream(provider.CurrentFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+        string content = reader.ReadToEnd();
+        int info = content.IndexOf("先排隊的一般記錄", StringComparison.Ordinal);
+        int warning = content.IndexOf("同步落地的警告", StringComparison.Ordinal);
+        Assert.True(info >= 0, content);
+        Assert.True(warning > info, content);
+    }
+
+    [Fact]
     public void Log_WithException_WritesStackTrace()
     {
         using var tempDirTemp = new TempDirectory("msm-log-test-");

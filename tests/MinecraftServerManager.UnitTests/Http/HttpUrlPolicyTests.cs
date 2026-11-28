@@ -36,6 +36,78 @@ public sealed class HttpUrlPolicyTests
         Assert.False(HttpUrlPolicy.IsPublicAddress(IPAddress.Parse(text)));
 
     [Fact]
+    public void InterleaveAddressFamilies_AlternatesStartingWithFirstFamily()
+    {
+        IPAddress[] input = [IPAddress.Parse("2606:4700::1"), IPAddress.Parse("2606:4700::2"), IPAddress.Parse("8.8.8.8"), IPAddress.Parse("8.8.4.4"), IPAddress.Parse("2606:4700::3")];
+
+        var ordered = HttpUrlPolicy.InterleaveAddressFamilies(input);
+
+        Assert.Equal(["2606:4700::1", "8.8.8.8", "2606:4700::2", "8.8.4.4", "2606:4700::3"], ordered.Select(static a => a.ToString()));
+    }
+
+    [Fact]
+    public async Task ConnectAsync_FirstAddressHangs_StaggeredSecondAttemptWinsAndLoserIsDisposed()
+    {
+        var hanging = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lateStream = new TrackingStream();
+        var winner = new TrackingStream();
+        var attempted = new List<string>();
+
+        var stream = await HttpUrlPolicy.ConnectAsync(
+            new DnsEndPoint("dual.example", 443),
+            static (_, _) => Task.FromResult(new[] { IPAddress.Parse("2606:4700::1"), IPAddress.Parse("8.8.8.8") }),
+            (target, ct) =>
+            {
+                lock (attempted)
+                {
+                    attempted.Add(target.Address.ToString());
+                }
+
+                return target.AddressFamily == AddressFamily.InterNetworkV6
+                    ? new ValueTask<Stream>(hanging.Task)
+                    : new ValueTask<Stream>(winner);
+            },
+            TimeSpan.FromMilliseconds(20),
+            TestContext.Current.CancellationToken);
+
+        Assert.Same(winner, stream);
+        Assert.Equal(["2606:4700::1", "8.8.8.8"], attempted);
+
+        // 落敗嘗試稍後才連上，仍須被釋放
+        hanging.SetResult(lateStream);
+        await lateStream.Disposed.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_AllAttemptsFail_AggregatesEveryFailure()
+    {
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(async () =>
+            await HttpUrlPolicy.ConnectAsync(
+                new DnsEndPoint("down.example", 443),
+                static (_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8"), IPAddress.Parse("1.1.1.1") }),
+                static (_, _) => ValueTask.FromException<Stream>(new SocketException((int)SocketError.ConnectionRefused)),
+                TimeSpan.FromSeconds(10),
+                TestContext.Current.CancellationToken));
+
+        var aggregate = Assert.IsType<AggregateException>(exception.InnerException);
+        Assert.Equal(2, aggregate.InnerExceptions.Count);
+        Assert.All(aggregate.InnerExceptions, static e => Assert.IsType<SocketException>(e));
+    }
+
+    private sealed class TrackingStream : MemoryStream
+    {
+        private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Disposed => _disposed.Task;
+
+        protected override void Dispose(bool disposing)
+        {
+            _disposed.TrySetResult();
+            base.Dispose(disposing);
+        }
+    }
+
+    [Fact]
     public async Task ConnectAsync_MixedPublicAndPrivateAddresses_RejectsEntireBatch()
     {
         var exception = await Assert.ThrowsAsync<HttpSecurityException>(async () =>

@@ -247,8 +247,6 @@ public sealed partial class SharedEntryArchitectureTests
 
         new("A44", Src, A44Regex(), "攔截 OperationCanceledException 的區塊內須重拋、記錄（Logger／ComponentLogger／AppLogging）或經 UI 通知（_ui.／ui.／Notify／Show*），不得無聲結束",
             [
-                // 單一位址逾時改試下一位址；全部位址失敗時迴圈結束後以 lastException 包裝重拋
-                Infra + "Http/HttpUrlPolicy.cs",
                 // RunOnUiAsync 將取消經 TrySetCanceled 傳回等待端，由等待端決定處理與記錄
                 App + "Services/WinUiService.cs",
             ],
