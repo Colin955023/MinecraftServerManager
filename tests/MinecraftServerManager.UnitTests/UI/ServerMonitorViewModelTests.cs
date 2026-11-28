@@ -508,6 +508,12 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         Assert.True(vm.IsWindowActive);
         Assert.True(activeTimer.IsRunning);
         Assert.False(inactiveTimer.IsRunning);
+        // 尚無待排出日誌時，日誌計時器保持停止（閒置零喚醒）
+        Assert.False(activeFlush.IsRunning);
+        Assert.False(inactiveFlush.IsRunning);
+
+        // 有新日誌進入時自動啟動對應前景／背景排出計時器
+        runtime.RaiseOutputLine("[12:00:00] [Server thread/INFO]: Hello");
         Assert.True(activeFlush.IsRunning);
         Assert.False(inactiveFlush.IsRunning);
 
@@ -523,8 +529,17 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         Assert.True(vm.IsWindowActive);
         Assert.True(activeTimer.IsRunning);
         Assert.False(inactiveTimer.IsRunning);
-        Assert.True(activeFlush.IsRunning);
+        Assert.Single(vm.Logs);
+        // 下一次空 tick 後自動停表，不再空轉
+        activeFlush.Tick();
+        Assert.False(activeFlush.IsRunning);
         Assert.False(inactiveFlush.IsRunning);
+
+        // 新日誌再次進來時自動重啟並成功排出
+        runtime.RaiseOutputLine("[12:00:01] [Server thread/INFO]: Wake again");
+        Assert.True(activeFlush.IsRunning);
+        activeFlush.Tick();
+        Assert.Equal(2, vm.Logs.Count);
 
         // 工作集於背景取得後回 UI 更新
         var deadline = DateTime.UtcNow.AddSeconds(5);
@@ -570,11 +585,12 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         public bool IsReady { get; set; }
         public long? WorkingSet64 { get; set; }
 
-        public event Action<string>? OutputLineReceived { add { } remove { } }
+        public event Action<string>? OutputLineReceived;
         public event Action<int>? ServerExited;
         public event Action? ServerReady { add { } remove { } }
         public event Action<int>? ServerStarted;
 
+        public void RaiseOutputLine(string line) => OutputLineReceived?.Invoke(line);
         public void RaiseStarted(int pid) => ServerStarted?.Invoke(pid);
         public void RaiseExited(int exitCode) => ServerExited?.Invoke(exitCode);
 

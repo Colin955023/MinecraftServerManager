@@ -76,6 +76,23 @@ public sealed class AppCompositionRootTests : IDisposable
         await disposeTask;
     }
 
+    [Fact]
+    public async Task DisposeAsync_CalledTwice_IsIdempotent()
+    {
+        string userDataDir = Path.Combine(_testRoot, "dispose-userdata");
+        using var scoped = new ScopedEnvironmentVariable("MSM_USER_DATA_DIR", userDataDir);
+        var ui = NoOpUiService.Instance;
+        var root = new AppCompositionRoot(_testRoot, ui, ui, ui, ui, ui, new SettingsManager(_testRoot), new Infrastructure.Process.ProcessRunner(), new Infrastructure.Process.ShellLauncher(static _ => { }), NoOp.Create<IAccentColorService>());
+        root.StartBackgroundWarmup(static _ => Task.CompletedTask);
+
+        // 主視窗關閉與結束流程可能各釋放一次，第二次須直接返回
+        await root.DisposeAsync();
+        ValueTask second = root.DisposeAsync();
+
+        Assert.True(second.IsCompletedSuccessfully);
+        await second;
+    }
+
     private static Task WaitUntilIdleAsync(ServerListViewModel list) =>
         TestWait.UntilAsync(() => !list.IsBusy, "伺服器清單刷新完成");
 }

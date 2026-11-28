@@ -30,20 +30,8 @@ public sealed class ManageJavaViewModelTests : IDisposable
         ]);
         var installer = new FakeJavaInstaller();
 
-        using var vm = new ManageJavaViewModel(
-            javaDetector: detector,
-            javaRequirementService: NoOp.Create<IMinecraftJavaRequirementService>(),
-            javaInstaller: installer,
-            currentJavaPath: string.Empty,
-            minecraftVersion: "1.20.1",
-            fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            dialogs: NoOpUiService.Instance,
-            notifications: NoOpUiService.Instance,
-            pickers: NoOpUiService.Instance,
-            runtimeHost: new FakeServerRuntimeHost())
-        {
-            SelectedInstallMajorOption = new JavaMajorOption(17, "Java 17")
-        };
+        using var vm = CreateViewModel(detector, installer, "1.20.1");
+        vm.SelectedInstallMajorOption = new JavaMajorOption(17, "Java 17");
 
         await vm.InstallWithWingetAsync();
 
@@ -72,20 +60,8 @@ public sealed class ManageJavaViewModelTests : IDisposable
             }
         };
 
-        using var vm = new ManageJavaViewModel(
-            javaDetector: detector,
-            javaRequirementService: NoOp.Create<IMinecraftJavaRequirementService>(),
-            javaInstaller: installer,
-            currentJavaPath: string.Empty,
-            minecraftVersion: "1.20.5",
-            fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            dialogs: NoOpUiService.Instance,
-            notifications: NoOpUiService.Instance,
-            pickers: NoOpUiService.Instance,
-            runtimeHost: new FakeServerRuntimeHost())
-        {
-            SelectedInstallMajorOption = new JavaMajorOption(21, "Java 21")
-        };
+        using var vm = CreateViewModel(detector, installer, "1.20.5");
+        vm.SelectedInstallMajorOption = new JavaMajorOption(21, "Java 21");
 
         await vm.InstallWithWingetAsync();
 
@@ -113,20 +89,8 @@ public sealed class ManageJavaViewModelTests : IDisposable
             OnInstall = _ => busyDuringInstall = vm?.IsBusy
         };
 
-        vm = new ManageJavaViewModel(
-            javaDetector: detector,
-            javaRequirementService: NoOp.Create<IMinecraftJavaRequirementService>(),
-            javaInstaller: installer,
-            currentJavaPath: string.Empty,
-            minecraftVersion: "1.20.5",
-            fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            dialogs: NoOpUiService.Instance,
-            notifications: NoOpUiService.Instance,
-            pickers: NoOpUiService.Instance,
-            runtimeHost: new FakeServerRuntimeHost())
-        {
-            SelectedInstallMajorOption = new JavaMajorOption(21, "Java 21")
-        };
+        vm = CreateViewModel(detector, installer, "1.20.5");
+        vm.SelectedInstallMajorOption = new JavaMajorOption(21, "Java 21");
 
         await vm.InstallWithWingetAsync();
 
@@ -138,17 +102,11 @@ public sealed class ManageJavaViewModelTests : IDisposable
     [Fact]
     public void Constructor_RequiredMajor_SelectsItAndShowsSingleVersion()
     {
-        using var vm = new ManageJavaViewModel(
-            javaDetector: new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_dummyJava17, 17)]),
-            javaRequirementService: new FixedJavaRequirementService(17),
-            javaInstaller: new FakeJavaInstaller(),
-            currentJavaPath: string.Empty,
-            minecraftVersion: "1.20.1",
-            fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            dialogs: NoOpUiService.Instance,
-            notifications: NoOpUiService.Instance,
-            pickers: NoOpUiService.Instance,
-            runtimeHost: new FakeServerRuntimeHost());
+        using var vm = CreateViewModel(
+            new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_dummyJava17, 17)]),
+            new FakeJavaInstaller(),
+            "1.20.1",
+            requirementService: new FixedJavaRequirementService(17));
 
         Assert.Equal(17, vm.SelectedInstallMajorOption?.Major);
         Assert.Equal(17, vm.SelectedInstallMajor);
@@ -164,17 +122,7 @@ public sealed class ManageJavaViewModelTests : IDisposable
     public async Task InstallWithWinget_WithoutTargetMajor_DoesNotInstall()
     {
         var installer = new FakeJavaInstaller();
-        using var vm = new ManageJavaViewModel(
-            javaDetector: new FixedJavaRuntimeDetector([]),
-            javaRequirementService: NoOp.Create<IMinecraftJavaRequirementService>(),
-            javaInstaller: installer,
-            currentJavaPath: string.Empty,
-            minecraftVersion: string.Empty,
-            fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            dialogs: NoOpUiService.Instance,
-            notifications: NoOpUiService.Instance,
-            pickers: NoOpUiService.Instance,
-            runtimeHost: new FakeServerRuntimeHost());
+        using var vm = CreateViewModel(new FixedJavaRuntimeDetector([]), installer, string.Empty);
 
         await vm.InstallWithWingetAsync();
 
@@ -202,17 +150,7 @@ public sealed class ManageJavaViewModelTests : IDisposable
         };
         var ui = new ManualUiService();
 
-        using var vm = new ManageJavaViewModel(
-            detector,
-            NoOp.Create<IMinecraftJavaRequirementService>(),
-            installer,
-            string.Empty,
-            string.Empty,
-            new Infrastructure.FileSystem.LocalFileSystem(),
-            ui,
-            ui,
-            ui,
-            new FakeServerRuntimeHost());
+        using var vm = CreateViewModel(detector, installer, string.Empty, ui);
 
         await vm.CheckUpdatesAsync();
 
@@ -244,17 +182,7 @@ public sealed class ManageJavaViewModelTests : IDisposable
         host.GetFake("Survival").IsRunning = true;
         var ui = new RecordingLevelUiService { ConfirmResult = true };
 
-        using var vm = new ManageJavaViewModel(
-            detector,
-            NoOp.Create<IMinecraftJavaRequirementService>(),
-            installer,
-            string.Empty,
-            "1.21.4",
-            new Infrastructure.FileSystem.LocalFileSystem(),
-            ui,
-            ui,
-            ui,
-            host);
+        using var vm = CreateViewModel(detector, installer, "1.21.4", ui, host: host);
 
         await vm.CheckUpdatesAsync();
 
@@ -284,17 +212,7 @@ public sealed class ManageJavaViewModelTests : IDisposable
         };
         var ui = new ManualUiService { ConfirmResult = false };
 
-        using var vm = new ManageJavaViewModel(
-            detector,
-            NoOp.Create<IMinecraftJavaRequirementService>(),
-            installer,
-            string.Empty,
-            string.Empty,
-            new Infrastructure.FileSystem.LocalFileSystem(),
-            ui,
-            ui,
-            ui,
-            new FakeServerRuntimeHost());
+        using var vm = CreateViewModel(detector, installer, string.Empty, ui);
 
         // 第一次檢查取消全部升級，保留可更新狀態
         await vm.CheckUpdatesAsync();
@@ -305,6 +223,28 @@ public sealed class ManageJavaViewModelTests : IDisposable
         await vm.UpgradeSelectedJavaAsync();
 
         Assert.Equal(["Microsoft.OpenJDK.21"], installer.UpgradedPackageIds);
+    }
+
+    private static ManageJavaViewModel CreateViewModel(
+        IJavaRuntimeDetector detector,
+        IJavaInstaller installer,
+        string minecraftVersion,
+        NoOpUiService? ui = null,
+        IMinecraftJavaRequirementService? requirementService = null,
+        FakeServerRuntimeHost? host = null)
+    {
+        ui ??= NoOpUiService.Instance;
+        return new ManageJavaViewModel(
+            detector,
+            requirementService ?? NoOp.Create<IMinecraftJavaRequirementService>(),
+            installer,
+            string.Empty,
+            minecraftVersion,
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            ui,
+            ui,
+            host ?? new FakeServerRuntimeHost());
     }
 
     private sealed class RecordingLevelUiService : ManualUiService

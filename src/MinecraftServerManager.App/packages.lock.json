@@ -20,15 +20,6 @@
         "resolved": "2.3.1",
         "contentHash": "ojoYrj8m8mAx6LVxofQXgfvsReDTv2LQFeDgXt5Lw99r5fv7dCR19ybd1JN0OueaWvL+BNqv0E7zZCgqptP9zA=="
       },
-      "Microsoft.WindowsAppSDK.Runtime": {
-        "type": "Direct",
-        "requested": "[2.7.0, )",
-        "resolved": "2.7.0",
-        "contentHash": "YAC/DDVctNWUbV50GGdu2tll72J+TzsEXykzjjLndaNk+ylPgT4VmZBBWhxzkIGIfxzUlzyVcBeQImcKttoGCQ==",
-        "dependencies": {
-          "Microsoft.WindowsAppSDK.Base": "2.7.0"
-        }
-      },
       "Microsoft.WindowsAppSDK.WinUI": {
         "type": "Direct",
         "requested": "[2.7.0, )",

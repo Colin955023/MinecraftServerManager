@@ -93,6 +93,17 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         return (TestDependencies.CreateManagePage(deps), (ServerManager)deps.ServerManager);
     }
 
+    private static async Task<ServerCreationResult> CreateVanillaServerAsync(ServerManager manager, string name)
+    {
+        var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+            name: ServerName.Parse(name),
+            minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+        return created;
+    }
+
     [Theory]
     [InlineData(ServerBackupSummaryStatus.NotConfigured, "未設定外部備份")]
     [InlineData(ServerBackupSummaryStatus.DirectoryMissing, "備份資料夾不存在")]
@@ -259,12 +270,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("Busy"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "Busy");
             await vm.List.RefreshAndSelectServerAsync("Busy");
             _host.GetFake("Busy").IsRunning = true;
 
@@ -290,12 +296,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("Old"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "Old");
             await vm.List.RefreshAndSelectServerAsync("Old");
             vm.List.SelectedServer!.BackupPath = backupTemp.FullName;
 
@@ -318,12 +319,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("Locked"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "Locked");
             await vm.List.RefreshAndSelectServerAsync("Locked");
             vm.List.SelectedServer!.BackupPath = backupTemp.FullName;
 
@@ -369,12 +365,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var deps = TestDependencies.Create(_root, _ui, settings: settings, runtimeHost: _host, javaDetector: new FixedJavaRuntimeDetector(21, "java.exe"), javaRequirementService: new FixedJavaRequirementService(21));
         using var vm = TestDependencies.CreateManagePage(deps);
         var manager = (ServerManager)deps.ServerManager;
-        var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-            name: ServerName.Parse("Target"),
-            minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-            loaderType: LoaderKind.Vanilla,
-            memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(created.Completed);
+        await CreateVanillaServerAsync(manager, "Target");
 
         // 另一台伺服器執行中，且使用不同連接埠
         Directory.CreateDirectory(Path.Combine(_root, "Other"));
@@ -415,12 +406,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("NoJar"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "NoJar");
             foreach (string jar in Directory.EnumerateFiles(created.Config!.Path, "*.jar"))
             {
                 File.Delete(jar);
@@ -441,12 +427,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("Backed"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "Backed");
             using var externalDirTemp = new TempDirectory("msm-manage-child-ext-");
             string externalDir = Path.Combine(externalDirTemp.FullName, "root");
             var config = created.Config!;
@@ -469,12 +450,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel(clock);
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("Timed"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "Timed");
             using var externalDirTemp = new TempDirectory("msm-manage-child-time-");
             var config = created.Config!;
             await manager.UpdateServerAsync(
@@ -501,12 +477,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
     /// <summary>建立已設定外部備份資料夾的伺服器並選取</summary>
     private static async Task<string> CreateBackupReadyServerAsync(ManageServerViewModel vm, ServerManager manager, string name, string backupDir)
     {
-        var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-            name: ServerName.Parse(name),
-            minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-            loaderType: LoaderKind.Vanilla,
-            memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(created.Completed);
+        var created = await CreateVanillaServerAsync(manager, name);
         var config = created.Config!;
         await manager.UpdateServerAsync(
             new ServerConfig(config.Name, config.MinecraftVersion, config.LoaderType, config.LoaderVersion, config.MemoryMaxMb, config.MemoryMinMb, config.Path, config.JvmArgs, backupDir),
@@ -588,12 +559,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("Recheck"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "Recheck");
             File.WriteAllText(Path.Combine(created.Config!.Path, ServerDefaults.ServerPropertiesFileName), "motd=x");
             await vm.List.RefreshAndSelectServerAsync("Recheck");
 
@@ -628,12 +594,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("PathCheck"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "PathCheck");
             await vm.List.RefreshAndSelectServerAsync("PathCheck");
 
             using var externalDirTemp = new TempDirectory("msm-manage-child-valid-");
@@ -667,12 +628,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("NoPath"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            await CreateVanillaServerAsync(manager, "NoPath");
             await vm.List.RefreshAndSelectServerAsync("NoPath");
 
             using var externalDirTemp = new TempDirectory("msm-manage-child-nopath-");
@@ -699,12 +655,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("OpenNoPath"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            await CreateVanillaServerAsync(manager, "OpenNoPath");
             await vm.List.RefreshAndSelectServerAsync("OpenNoPath");
             int dialogCount = 0;
             _ui.OnShowBackupSettings = _ =>
@@ -727,12 +678,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         var (vm, manager) = CreateViewModel();
         using (vm)
         {
-            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
-                name: ServerName.Parse("Restorable"),
-                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-                loaderType: LoaderKind.Vanilla,
-                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(created.Completed);
+            var created = await CreateVanillaServerAsync(manager, "Restorable");
 
             using var externalDirTemp = new TempDirectory("msm-manage-child-restore-");
             var config = created.Config!;

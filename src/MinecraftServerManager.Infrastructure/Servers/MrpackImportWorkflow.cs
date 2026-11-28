@@ -300,37 +300,23 @@ internal sealed class MrpackImportWorkflow
         string? lastError = null;
         foreach (string rawUrl in file.DownloadUrls)
         {
-            if (!TrustedHostPolicy.TryCreate(rawUrl, AllowedInitialHosts, out Uri? uri))
-            {
-                lastError = $"不允許的下載來源主機：{rawUrl}";
-                continue;
-            }
-
-            HttpResult download = await _httpPort.DownloadAsync(
-                uri,
-                resolvedTarget,
+            var result = await VerifiedDownloadHelper.DownloadAsync(
+                _httpPort,
+                rawUrl,
+                AllowedInitialHosts,
                 DownloadRedirectPolicy,
-                progress: null,
+                resolvedTarget,
                 expectedHash: file.Sha512,
                 expectedHashAlgorithm: HashAlgorithmNames.Sha512,
+                expectedFileSize: file.FileSize >= 0 ? file.FileSize : null,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            if (!download.Success)
+            if (result.Success)
             {
-                lastError = download.Error ?? "下載失敗";
-                SafeFileSystem.TryDeleteFile(resolvedTarget);
-                continue;
+                return;
             }
 
-            long actualSize = SafeFileSystem.GetFileLength(resolvedTarget);
-            if (file.FileSize >= 0 && actualSize != file.FileSize)
-            {
-                SafeFileSystem.TryDeleteFile(resolvedTarget);
-                lastError = $"檔案大小不符（預期 {file.FileSize} 位元組，實際 {actualSize} 位元組）";
-                continue;
-            }
-
-            return;
+            lastError = result.Error;
         }
 
         throw new InvalidOperationException($"下載模組包檔案「{file.RelativePath}」失敗：{lastError ?? "無可用的下載來源"}");

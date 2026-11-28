@@ -22,6 +22,11 @@ public sealed class AppUpdateServiceTests : IDisposable
     public void Dispose() => _testDirTemp.Dispose();
 
     /// <summary>建立模擬發布檔下載的 HTTP 替身</summary>
+    private static UpdateCheckResult CreateTrustedUpdate() => TestUpdateResults.Create(
+        latestVersion: NewerVersion,
+        downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
+        sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+
     private static StubHttpPort CreateHttpPort(string? checksumResponse, byte[]? fileBytes, Exception? checksumException = null) =>
         new()
         {
@@ -101,10 +106,7 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
 
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         string resultPath = (await service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken)).FilePath;
 
@@ -138,10 +140,7 @@ public sealed class AppUpdateServiceTests : IDisposable
     {
         var fakeHttp = CreateHttpPort(null, CreateValidPeBytes(), new IOException("checksum unavailable"));
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         await Assert.ThrowsAsync<IOException>(() => service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken));
 
@@ -158,10 +157,7 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
 
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken));
@@ -186,10 +182,7 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
 
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken));
@@ -211,10 +204,7 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
 
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         string resultPath = (await service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken)).FilePath;
 
@@ -262,10 +252,7 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         var fakeHttp = CreateHttpPort(expectedSha256, validPe);
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         string resultPath = (await service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken)).FilePath;
 
@@ -295,10 +282,7 @@ public sealed class AppUpdateServiceTests : IDisposable
         };
 
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken));
@@ -320,10 +304,7 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         var fakeHttp = CreateHttpPort(expectedSha256, rejectedPe);
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>());
-        var update = TestUpdateResults.Create(
-            latestVersion: NewerVersion,
-            downloadUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe",
-            sha256ChecksumUrl: TrustedAssetBase + "MinecraftServerManager-99.0.0.exe.sha256");
+        var update = CreateTrustedUpdate();
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             service.DownloadAndVerifyUpdateAsync(update, cancellationToken: TestContext.Current.CancellationToken));

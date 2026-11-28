@@ -9,19 +9,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task LoadPropertiesAsync_FileExists_LoadsProperties()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "TestServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string>
-            {
-                ["server-port"] = "25565",
-                ["difficulty"] = "easy",
-                ["online-mode"] = "true"
-            }));
-
-        var vm = new ServerPropertiesViewModel(store, "TestServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, _) = await LoadAsync("TestServer", ("server-port", "25565"), ("difficulty", "easy"), ("online-mode", "true"));
 
         Assert.Contains(vm.DisplayItems, item => item.Key == "server-port" && item.Value == "25565");
         Assert.Contains(vm.DisplayItems, item => item.Key == "difficulty" && item.Value == "easy");
@@ -31,19 +19,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task SearchText_Changed_FiltersDisplayItems()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "TestServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string>
-            {
-                ["server-port"] = "25565",
-                ["difficulty"] = "easy",
-                ["online-mode"] = "true"
-            }));
-
-        var vm = new ServerPropertiesViewModel(store, "TestServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, _) = await LoadAsync("TestServer", ("server-port", "25565"), ("difficulty", "easy"), ("online-mode", "true"));
 
         vm.SearchText = "online-mode";
         var item = Assert.Single(vm.DisplayItems);
@@ -53,13 +29,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task HasUnsavedChanges_FalseAfterLoad_AndSaveWritesOnlyEditedKeys()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "TestServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string> { ["server-port"] = "25565" }));
-        var vm = new ServerPropertiesViewModel(store, "TestServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, store) = await LoadAsync("TestServer", ("server-port", "25565"));
 
         Assert.True(vm.IsLoaded);
         Assert.False(vm.HasUnsavedChanges);
@@ -87,13 +57,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task SelectedCategory_Null_ResetsToAllWithoutClearingList()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "TestServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string> { ["server-port"] = "25565" }));
-        var vm = new ServerPropertiesViewModel(store, "TestServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, _) = await LoadAsync("TestServer", ("server-port", "25565"));
         int count = vm.DisplayItems.Count;
 
         vm.SelectedCategory = null!;
@@ -140,19 +104,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task SecurityWarningMessage_SafeSettings_IsEmpty()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "SafeServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string>
-            {
-                ["enable-rcon"] = "false",
-                ["rcon.password"] = "",
-                ["online-mode"] = "true"
-            }));
-
-        var vm = new ServerPropertiesViewModel(store, "SafeServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, _) = await LoadAsync("SafeServer", ("enable-rcon", "false"), ("rcon.password", ""), ("online-mode", "true"));
 
         Assert.Equal(string.Empty, vm.SecurityWarningMessage);
     }
@@ -160,19 +112,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task SecurityWarningMessage_RconEnabledWithShortOrEmptyPassword_UpdatesImmediately()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "RconServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string>
-            {
-                ["enable-rcon"] = "true",
-                ["rcon.password"] = "",
-                ["online-mode"] = "true"
-            }));
-
-        var vm = new ServerPropertiesViewModel(store, "RconServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, _) = await LoadAsync("RconServer", ("enable-rcon", "true"), ("rcon.password", ""), ("online-mode", "true"));
 
         Assert.Equal("已啟用 RCON 但密碼過短或未設定，可能造成遠端未授權存取風險", vm.SecurityWarningMessage);
 
@@ -195,18 +135,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task SecurityWarningMessage_OfflineMode_UpdatesImmediately()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "OfflineServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string>
-            {
-                ["enable-rcon"] = "false",
-                ["online-mode"] = "false"
-            }));
-
-        var vm = new ServerPropertiesViewModel(store, "OfflineServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, _) = await LoadAsync("OfflineServer", ("enable-rcon", "false"), ("online-mode", "false"));
 
         Assert.Equal("已關閉正版驗證（online-mode=false），請務必搭配白名單或防火牆防護", vm.SecurityWarningMessage);
 
@@ -221,19 +150,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task SecurityWarningMessage_MultipleRisks_JoinsWithSemicolonAndReactsToReset()
     {
-        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
-            "MultiRiskServer",
-            ServerPropertiesReadStatus.Ok,
-            "rev-1",
-            new Dictionary<string, string>
-            {
-                ["enable-rcon"] = "true",
-                ["rcon.password"] = "abc",
-                ["online-mode"] = "false"
-            }));
-
-        var vm = new ServerPropertiesViewModel(store, "MultiRiskServer", NoOpUiService.Instance);
-        await vm.LoadPropertiesAsync();
+        var (vm, _) = await LoadAsync("MultiRiskServer", ("enable-rcon", "true"), ("rcon.password", "abc"), ("online-mode", "false"));
 
         Assert.Equal(
             "已啟用 RCON 但密碼過短或未設定，可能造成遠端未授權存取風險；已關閉正版驗證（online-mode=false），請務必搭配白名單或防火牆防護",
@@ -242,6 +159,18 @@ public sealed class ServerPropertiesViewModelTests
         var onlineModeItem = vm.DisplayItems.First(static i => i.Key == "online-mode");
         onlineModeItem.ResetToDefault();
         Assert.Equal("已啟用 RCON 但密碼過短或未設定，可能造成遠端未授權存取風險", vm.SecurityWarningMessage);
+    }
+
+    private static async Task<(ServerPropertiesViewModel Vm, FakeServerPropertiesStore Store)> LoadAsync(string serverName, params (string Key, string Value)[] properties)
+    {
+        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
+            serverName,
+            ServerPropertiesReadStatus.Ok,
+            "rev-1",
+            properties.ToDictionary(static p => p.Key, static p => p.Value)));
+        var vm = new ServerPropertiesViewModel(store, serverName, NoOpUiService.Instance);
+        await vm.LoadPropertiesAsync();
+        return (vm, store);
     }
 
     private sealed class FakeServerPropertiesStore(ServerPropertiesSnapshot snapshot) : IServerPropertiesStore

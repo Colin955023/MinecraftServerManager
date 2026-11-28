@@ -128,17 +128,17 @@ public sealed class MrpackImportWorkflowTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_rootTemp.FullName, ".msm-mrpack.*.tmp"));
     }
 
-    private static string SingleFileIndex(string path, string body, long fileSize) => $$"""
+    private static string SingleFileIndex(string path, string body, long fileSize, string name = "Pack", string downloadUrl = "https://cdn.modrinth.com/data/a/a.jar") => $$"""
         {
           "formatVersion": 1,
           "game": "minecraft",
-          "name": "Pack",
+          "name": "{{name}}",
           "dependencies": { "minecraft": "1.21.4", "fabric-loader": "0.16.10" },
           "files": [
             {
               "path": "{{path}}",
               "hashes": { "sha512": "{{Sha512Hex(body)}}" },
-              "downloads": [ "https://cdn.modrinth.com/data/a/a.jar" ],
+              "downloads": [ "{{downloadUrl}}" ],
               "fileSize": {{fileSize}}
             }
           ]
@@ -228,22 +228,7 @@ public sealed class MrpackImportWorkflowTests : IDisposable
     [Fact]
     public async Task ImportMrpack_PathTraversal_Rejects()
     {
-        string indexJson = $$"""
-        {
-          "formatVersion": 1,
-          "game": "minecraft",
-          "name": "EvilPath",
-          "dependencies": { "minecraft": "1.21.4", "fabric-loader": "0.16.10" },
-          "files": [
-            {
-              "path": "../escape.jar",
-              "hashes": { "sha512": "{{Sha512Hex("x")}}" },
-              "downloads": [ "https://cdn.modrinth.com/data/x/x.jar" ],
-              "fileSize": 1
-            }
-          ]
-        }
-        """;
+        string indexJson = SingleFileIndex("../escape.jar", "x", 1, "EvilPath", "https://cdn.modrinth.com/data/x/x.jar");
         string mrpackPath = BuildMrpack("traversal.mrpack", indexJson);
         var manager = TestServerManagers.Create(_rootTemp.FullName);
 
@@ -257,22 +242,7 @@ public sealed class MrpackImportWorkflowTests : IDisposable
     [Fact]
     public async Task ImportMrpack_DisallowedHostOrUnsupportedLoader_Rejects()
     {
-        string badHostJson = $$"""
-        {
-          "formatVersion": 1,
-          "game": "minecraft",
-          "name": "BadHost",
-          "dependencies": { "minecraft": "1.21.4", "fabric-loader": "0.16.10" },
-          "files": [
-            {
-              "path": "mods/x.jar",
-              "hashes": { "sha512": "{{Sha512Hex("x")}}" },
-              "downloads": [ "https://untrusted.example.com/x.jar" ],
-              "fileSize": 1
-            }
-          ]
-        }
-        """;
+        string badHostJson = SingleFileIndex("mods/x.jar", "x", 1, "BadHost", "https://untrusted.example.com/x.jar");
         string badLoaderJson = """
         {
           "formatVersion": 1,
@@ -297,22 +267,7 @@ public sealed class MrpackImportWorkflowTests : IDisposable
     public async Task ImportMrpack_RedirectToDisallowedHostOrHashMismatch_FailsAndCleansStaging()
     {
         string expectedBody = "expected-bytes";
-        string indexJson = $$"""
-        {
-          "formatVersion": 1,
-          "game": "minecraft",
-          "name": "SecPack",
-          "dependencies": { "minecraft": "1.21.4", "fabric-loader": "0.16.10" },
-          "files": [
-            {
-              "path": "mods/a.jar",
-              "hashes": { "sha512": "{{Sha512Hex(expectedBody)}}" },
-              "downloads": [ "https://github.com/org/repo/releases/download/v1/a.jar" ],
-              "fileSize": {{Encoding.UTF8.GetByteCount(expectedBody)}}
-            }
-          ]
-        }
-        """;
+        string indexJson = SingleFileIndex("mods/a.jar", expectedBody, Encoding.UTF8.GetByteCount(expectedBody), "SecPack", "https://github.com/org/repo/releases/download/v1/a.jar");
         string mrpackPath = BuildMrpack("sec.mrpack", indexJson);
 
         // 1. 重新導向到非白名單主機

@@ -84,8 +84,18 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         UpdateCurrentPage(_viewModel.CurrentPage);
         PushWindowMetrics();
 
-        _ = ViewModelBase.RunSafeAsync(() => _viewModel.CheckOrphanedServersOnStartupAsync(_closingCts.Token), "檢查遺留伺服器行程", Logger);
-        _ = ViewModelBase.RunSafeAsync(() => _viewModel.CheckForUpdateOnStartupAsync(_closingCts.Token), "啟動檢查更新", Logger);
+        // 組合根可能於開窗前初始化，啟動檢查須待載入取得 XamlRoot 後才能顯示對話框
+        MainViewModel viewModel = _viewModel;
+        _ = ViewModelBase.RunSafeAsync(async () =>
+        {
+            await _loadedTcs.Task;
+            await viewModel.CheckOrphanedServersOnStartupAsync(_closingCts.Token);
+        }, "檢查遺留伺服器行程", Logger);
+        _ = ViewModelBase.RunSafeAsync(async () =>
+        {
+            await _loadedTcs.Task;
+            await viewModel.CheckForUpdateOnStartupAsync(_closingCts.Token);
+        }, "啟動檢查更新", Logger);
     }
 
     private void OnMainWindowLoaded(object sender, RoutedEventArgs e)

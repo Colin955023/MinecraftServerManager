@@ -8,7 +8,7 @@ public sealed class RestoreBackupViewModelTests
     [Fact]
     public async Task RefreshBackupsAsync_BackupsExist_PopulatesList()
     {
-        var backupService = new FakeBackupService([
+        var backupService = new StubBackupService([
             new ServerBackupInfo("backup_2026.zip", "/backups/backup_2026.zip", 1024 * 1024, DateTimeOffset.UtcNow)
         ]);
 
@@ -24,7 +24,7 @@ public sealed class RestoreBackupViewModelTests
     [InlineData(false, true)]
     public async Task RestoreAsync_ServerRunning_Blocks(bool isRunning, bool expectedRestored)
     {
-        var backupService = new FakeBackupService([
+        var backupService = new StubBackupService([
             new ServerBackupInfo("backup_2026.zip", "/backups/backup_2026.zip", 1024 * 1024, DateTimeOffset.UtcNow)
         ]);
 
@@ -52,7 +52,7 @@ public sealed class RestoreBackupViewModelTests
     [Fact]
     public async Task RefreshBackupsAsync_EmptyList_ClearsSelectionAndDisablesCommands()
     {
-        var vm = new RestoreBackupViewModel(new FakeBackupService([]), "TestServer", NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, "/backups", static () => false);
+        var vm = new RestoreBackupViewModel(new StubBackupService([]), "TestServer", NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, "/backups", static () => false);
         await vm.RefreshBackupsAsync();
 
         Assert.Null(vm.SelectedBackup);
@@ -63,7 +63,7 @@ public sealed class RestoreBackupViewModelTests
     [Fact]
     public async Task RestoreAsync_SelectionChangedDuringConfirm_UsesSnapshot()
     {
-        var backupService = new FakeBackupService([
+        var backupService = new StubBackupService([
             new ServerBackupInfo("first.zip", "/backups/first.zip", 1, DateTimeOffset.UtcNow),
             new ServerBackupInfo("second.zip", "/backups/second.zip", 1, DateTimeOffset.UtcNow)
         ]);
@@ -76,55 +76,5 @@ public sealed class RestoreBackupViewModelTests
 
         Assert.Equal("first.zip", backupService.RestoredFileName);
         Assert.False(vm.IsOperating);
-    }
-
-    private sealed class FakeBackupService(IReadOnlyList<ServerBackupInfo> backups) : IServerBackupService
-    {
-        public bool RestoreCalled { get; private set; }
-
-        public string? RestoredFileName { get; private set; }
-
-        public Task<IReadOnlyList<ServerBackupInfo>> ListBackupsAsync(
-            string serverName,
-            string? backupDirectory = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(backups);
-
-        public Task<ServerBackupResult> CreateBackupAsync(
-            string serverName,
-            BackupMode mode,
-            string? destinationPath = null,
-            string? comment = null,
-            IProgress<ServerBackupProgressReport>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            throw new NotImplementedException();
-
-        public Task<bool> RestoreBackupAsync(
-            string serverName,
-            string backupFileName,
-            string? backupDirectory = null,
-            IProgress<ServerBackupProgressReport>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            RestoreCalled = true;
-            RestoredFileName = backupFileName;
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> DeleteBackupAsync(
-            string serverName,
-            string backupFileName,
-            string? backupDirectory = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
-
-        public Task<ServerBackupSummary> GetBackupSummaryAsync(string serverName, string? backupDirectory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ServerBackupSummary(ServerBackupSummaryStatus.HasBackups, backups.Count));
-
-        public Task<string?> ValidateBackupDestinationAsync(string destinationPath, CancellationToken cancellationToken = default) =>
-            Task.FromResult<string?>(null);
-
-        public Task<string> PrepareBackupFilePathAsync(string serverName, string destinationDirectory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Path.Combine(destinationDirectory, $"backup-{serverName}.zip"));
     }
 }

@@ -507,31 +507,10 @@
     </Grid>
 
     <!-- 底部列：狀態訊息與操作按鈕 -->
-    <Grid Grid.Row="2">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
-
-      <TextBlock Grid.Column="0"
-        Style="{StaticResource SecondaryCaptionTextStyle}"
-        VerticalAlignment="Center"
-        Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-        TextTrimming="CharacterEllipsis"
-        AutomationProperties.LiveSetting="Polite" />
-
-      <StackPanel Grid.Column="1"
-        HorizontalAlignment="Right"
-        Orientation="Horizontal"
-        Spacing="10">
-        <Button Style="{StaticResource PrimaryButtonStyle}"
-          MinWidth="100"
-          Content="儲存變更"
-          Command="{x:Bind ViewModel.SaveCommand}" />
-        <Button MinWidth="80"
-          Content="取消"
-          Command="{x:Bind ViewModel.CancelCommand}" />
-      </StackPanel>
-    </Grid>
+    <controls:DialogFooterBar Grid.Row="2"
+      StatusText="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+      PrimaryText="儲存變更"
+      PrimaryCommand="{x:Bind ViewModel.SaveCommand}"
+      CancelCommand="{x:Bind ViewModel.CancelCommand}" />
   </Grid>
 </Window>

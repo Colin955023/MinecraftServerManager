@@ -166,51 +166,32 @@ public sealed class ServerManagerTests : IDisposable
         Assert.DoesNotContain(argument, fetched.JvmArgs);
     }
 
-    [Fact]
-    public void UpdateMemory_ExistingScript_UpdatesMemory()
+    [Theory]
+    [InlineData("ScriptTest", "-Xms1024M -Xmx2048M", 16384, 8192, new[] { "-Xms8192M", "-Xmx16384M" })]
+    [InlineData("ScriptTestNoXms", "-Xmx2G", 8192, 4096, new[] { "-Xms4096M -Xmx8192M" })]
+    public void UpdateMemory_ExistingScript_RewritesMemoryFlags(string name, string memoryFlags, int memoryMaxMb, int memoryMinMb, string[] expectedFragments)
     {
-        string dir = Path.Combine(_testRoot, "ScriptTest");
+        string dir = Path.Combine(_testRoot, name);
         Directory.CreateDirectory(dir);
         string batPath = Path.Combine(dir, "start_server.bat");
-        File.WriteAllText(batPath, "@echo off\r\n\"java.exe\" -Xms1024M -Xmx2048M -jar server.jar nogui %*");
+        File.WriteAllText(batPath, $"@echo off\r\n\"java.exe\" {memoryFlags} -jar server.jar nogui %*");
 
         var config = new ServerConfig(
-            name: ServerName.Parse("ScriptTest"),
+            name: ServerName.Parse(name),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
             loaderType: LoaderKind.Vanilla,
             loaderVersion: "",
-            memoryMaxMb: 16384,
-            memoryMinMb: 8192,
+            memoryMaxMb: memoryMaxMb,
+            memoryMinMb: memoryMinMb,
             path: dir);
 
         StartScriptWriter.UpdateMemory(dir, config);
 
         string updated = File.ReadAllText(batPath);
-        Assert.Contains("-Xms8192M", updated);
-        Assert.Contains("-Xmx16384M", updated);
-    }
-
-    [Fact]
-    public void UpdateStartScriptMemory_WhenNoXms_InsertsXmsBeforeXmx()
-    {
-        string dir = Path.Combine(_testRoot, "ScriptTestNoXms");
-        Directory.CreateDirectory(dir);
-        string batPath = Path.Combine(dir, "start_server.bat");
-        File.WriteAllText(batPath, "@echo off\r\n\"java.exe\" -Xmx2G -jar server.jar nogui %*");
-
-        var config = new ServerConfig(
-            name: ServerName.Parse("ScriptTestNoXms"),
-            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
-            loaderVersion: "",
-            memoryMaxMb: 8192,
-            memoryMinMb: 4096,
-            path: dir);
-
-        StartScriptWriter.UpdateMemory(dir, config);
-
-        string updated = File.ReadAllText(batPath);
-        Assert.Contains("-Xms4096M -Xmx8192M", updated);
+        foreach (string fragment in expectedFragments)
+        {
+            Assert.Contains(fragment, updated);
+        }
     }
 
     [Fact]
@@ -239,11 +220,7 @@ public sealed class ServerManagerTests : IDisposable
     public async Task ImportServerAsync_ExistingDirectory_Imports()
     {
         using var externalDirTemp = new TempDirectory("msm-external-server-");
-        string externalDir = externalDirTemp.CreateSubdirectory("root");
-        File.WriteAllText(Path.Combine(externalDir, "server.jar"), "dummy jar");
-        File.WriteAllText(Path.Combine(externalDir, "eula.txt"), "eula=true\n");
-        File.WriteAllText(Path.Combine(externalDir, "server.properties"), "server-port=25565\n");
-        File.WriteAllText(Path.Combine(externalDir, "version.json"), "{\"id\":\"1.20.4\"}");
+        string externalDir = SeedExternalServer(externalDirTemp);
 
         var importResult = await _manager.ImportServerAsync(
             externalDir,
@@ -265,11 +242,7 @@ public sealed class ServerManagerTests : IDisposable
     public async Task ImportServerAsync_MoveMode_RemovesSource()
     {
         using var externalDirTemp = new TempDirectory("msm-external-move-");
-        string externalDir = externalDirTemp.CreateSubdirectory("root");
-        File.WriteAllText(Path.Combine(externalDir, "server.jar"), "dummy jar");
-        File.WriteAllText(Path.Combine(externalDir, "eula.txt"), "eula=true\n");
-        File.WriteAllText(Path.Combine(externalDir, "server.properties"), "server-port=25565\n");
-        File.WriteAllText(Path.Combine(externalDir, "version.json"), "{\"id\":\"1.20.4\"}");
+        string externalDir = SeedExternalServer(externalDirTemp);
 
         var importResult = await _manager.ImportServerAsync(
             externalDir,
@@ -557,5 +530,16 @@ public sealed class ServerManagerTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(javaPath)!);
         File.WriteAllText(javaPath, "dummy java");
         return Path.GetFullPath(javaPath);
+    }
+
+    /// <summary>於外部暫存目錄建立可匯入的原版伺服器檔案</summary>
+    private static string SeedExternalServer(TempDirectory temp)
+    {
+        string externalDir = temp.CreateSubdirectory("root");
+        File.WriteAllText(Path.Combine(externalDir, "server.jar"), "dummy jar");
+        File.WriteAllText(Path.Combine(externalDir, "eula.txt"), "eula=true\n");
+        File.WriteAllText(Path.Combine(externalDir, "server.properties"), "server-port=25565\n");
+        File.WriteAllText(Path.Combine(externalDir, "version.json"), "{\"id\":\"1.20.4\"}");
+        return externalDir;
     }
 }

@@ -40,7 +40,9 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         var javaReq = new FixedJavaRequirementService(21);
         var manager = new ServerManager(_rootTemp.FullName, new ServerInspector(), installer, javaDetector, javaReq, new StubHttpPort());
         var backups = new ServerBackupService(_rootTemp.FullName, static () => 10, TimeProvider.System);
-        IServerBackupService effectiveBackup = backupOverride ?? (failBackup ? new FailingBackupService() : backups);
+        IServerBackupService effectiveBackup = backupOverride ?? (failBackup
+            ? new StubBackupService { CreateBackupException = new IOException("模擬備份磁碟空間不足"), RestoreResult = false }
+            : backups);
         var workflow = new ServerUpgradeWorkflow(wrapManager?.Invoke(manager) ?? manager, effectiveBackup, installer, javaDetector, javaReq, _host);
         return (workflow, manager, backups, installer);
     }
@@ -253,7 +255,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         var ui = new ManualUiService { ConfirmResult = true };
         using var vm = new UpgradeServerViewModel(
             config, workflow, backups,
-            new FakeCatalog(["1.21.5", "1.21.4"], ["0.16.12", "0.16.10"]),
+            new StubLoaderCatalog(["1.21.5", "1.21.4"], ["0.16.12", "0.16.10"]),
             new FixedJavaRequirementService(21),
             new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_javaPath, 21)]),
             ui, ui, ui, ui);
@@ -286,7 +288,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         installer.FailNext = true;
 
         var ui = new ManualUiService { ConfirmResult = true };
-        var catalog = new FakeCatalog(["1.21.5", "1.21.4", "1.20.1"], ["0.16.12", "0.16.10"]);
+        var catalog = new StubLoaderCatalog(["1.21.5", "1.21.4", "1.20.1"], ["0.16.12", "0.16.10"]);
         using var vm = new UpgradeServerViewModel(
             config,
             workflow,
@@ -318,7 +320,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         var config = await CreateFabricServerAsync(manager, "VmOk", "1.21.4", "0.16.10", _backupTemp.FullName);
 
         var ui = new ManualUiService { ConfirmResult = true };
-        var catalog = new FakeCatalog(["1.21.5", "1.21.4"], ["0.16.12", "0.16.10"]);
+        var catalog = new StubLoaderCatalog(["1.21.5", "1.21.4"], ["0.16.12", "0.16.10"]);
         bool? closedResult = null;
         using (var vm = new UpgradeServerViewModel(
             config,
@@ -442,33 +444,5 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         public Task<MrpackInspectResult> InspectMrpackAsync(string mrpackPath, CancellationToken cancellationToken = default) => inner.InspectMrpackAsync(mrpackPath, cancellationToken);
         public Task<ServerImportResult> ImportMrpackAsync(string mrpackPath, string targetName, IReadOnlySet<string>? selectedOptionalPaths = null, IProgress<ServerImportProgressReport>? progress = null, CancellationToken cancellationToken = default) => inner.ImportMrpackAsync(mrpackPath, targetName, selectedOptionalPaths, progress, cancellationToken);
         public Task<ServerScanReport> ScanAndRegisterAsync(CancellationToken cancellationToken = default) => inner.ScanAndRegisterAsync(cancellationToken);
-    }
-
-    private sealed class FailingBackupService : IServerBackupService
-    {
-        public Task<ServerBackupResult> CreateBackupAsync(string serverName, BackupMode mode, string? destinationPath = null, string? comment = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
-            throw new IOException("模擬備份磁碟空間不足");
-
-        public Task<IReadOnlyList<ServerBackupInfo>> ListBackupsAsync(string serverName, string? backupDirectory = null, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ServerBackupInfo>>([]);
-        public Task<bool> RestoreBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
-        public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
-        public Task<ServerBackupSummary> GetBackupSummaryAsync(string serverName, string? backupDirectory, CancellationToken cancellationToken = default) => Task.FromResult(new ServerBackupSummary(ServerBackupSummaryStatus.NoBackups));
-        public Task<string?> ValidateBackupDestinationAsync(string destinationPath, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-        public Task<string> PrepareBackupFilePathAsync(string serverName, string destinationDirectory, CancellationToken cancellationToken = default) => Task.FromResult(Path.Combine(destinationDirectory, "fail.zip"));
-    }
-
-    private sealed class FakeCatalog(string[] mcVersions, string[] loaderVersions) : ILoaderCatalogService
-    {
-        public Task<IReadOnlyList<LoaderVersion>> GetMinecraftVersionsForLoaderAsync(LoaderKind loader, bool includeSnapshots = false, bool forceReload = false, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<LoaderVersion>>([.. mcVersions.Select(static v => new LoaderVersion(v))]);
-
-        public Task<IReadOnlyList<LoaderVersion>> GetPaperMinecraftVersionsAsync(bool forceReload = false, CancellationToken cancellationToken = default) =>
-            GetMinecraftVersionsForLoaderAsync(LoaderKind.Paper, false, forceReload, cancellationToken);
-
-        public Task<IReadOnlyList<LoaderVersion>> GetLoaderVersionsAsync(LoaderKind loader, string minecraftVersion, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<LoaderVersion>>([.. loaderVersions.Select(static v => new LoaderVersion(v))]);
-
-        public Task ForceReloadAllLoadersAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task WarmupLoadersAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

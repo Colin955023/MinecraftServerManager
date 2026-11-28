@@ -35,7 +35,7 @@ public static class CrashDiagnostics
     [ThreadStatic]
     private static bool t_inHandler;
 
-    /// <summary>啟用當機診斷；必須於記錄管線初始化後、在 UI 執行緒上呼叫一次</summary>
+    /// <summary>啟用當機診斷；須於記錄管線初始化後呼叫一次，可在背景執行緒執行</summary>
     /// <param name="uiThreadId">要追蹤例外的 UI 執行緒受控識別碼</param>
     public static void Install(int uiThreadId)
     {

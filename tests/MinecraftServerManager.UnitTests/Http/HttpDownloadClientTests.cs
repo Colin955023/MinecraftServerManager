@@ -113,12 +113,7 @@ public sealed class HttpDownloadClientTests
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("完成"u8.ToArray()) });
         var (handler, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(
-            new Uri("https://example.com/file"),
-            target,
-            RedirectHostPolicy.PublicOnly,
-            new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var result = await DownloadFileAsync(downloader, target, new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero });
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.RequestCount);
@@ -291,12 +286,7 @@ public sealed class HttpDownloadClientTests
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("FreshData"u8.ToArray()) });
         var (handler, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(
-            new Uri("https://example.com/file"),
-            target,
-            RedirectHostPolicy.PublicOnly,
-            new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var result = await DownloadFileAsync(downloader, target, new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero });
 
         Assert.True(result.Success);
         Assert.Equal("FreshData", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
@@ -350,13 +340,7 @@ public sealed class HttpDownloadClientTests
         using var fixture = new DownloadFixture(rateLimited, initialResponse, fallbackResponse);
         var (_, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(
-            new Uri("https://example.com/file"),
-            target,
-            RedirectHostPolicy.PublicOnly,
-            new HttpDownloadOptions { MaxAttempts = 3, RetryDelay = TimeSpan.Zero },
-            expectedHash: Convert.ToHexStringLower(SHA256.HashData("BrandNewVersionContent"u8)),
-            cancellationToken: TestContext.Current.CancellationToken);
+        var result = await DownloadFileAsync(downloader, target, new HttpDownloadOptions { MaxAttempts = 3, RetryDelay = TimeSpan.Zero }, Convert.ToHexStringLower(SHA256.HashData("BrandNewVersionContent"u8)));
 
         Assert.True(result.Success);
         Assert.Equal("BrandNewVersionContent", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
@@ -381,13 +365,7 @@ public sealed class HttpDownloadClientTests
         using var fixture = new DownloadFixture(rateLimited, partial);
         var (handler, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(
-            new Uri("https://example.com/file"),
-            target,
-            RedirectHostPolicy.PublicOnly,
-            new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero },
-            expectedHash: Convert.ToHexStringLower(SHA256.HashData("HelloWorld"u8)),
-            cancellationToken: TestContext.Current.CancellationToken);
+        var result = await DownloadFileAsync(downloader, target, new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero }, Convert.ToHexStringLower(SHA256.HashData("HelloWorld"u8)));
 
         Assert.True(result.Success);
         Assert.Equal("HelloWorld", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
@@ -408,12 +386,7 @@ public sealed class HttpDownloadClientTests
         });
         var (_, downloader) = fixture;
 
-        var download = downloader.DownloadAsync(
-            new Uri("https://example.com/file"),
-            target,
-            RedirectHostPolicy.PublicOnly,
-            new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var download = DownloadFileAsync(downloader, target, new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 });
         await TestWait.UntilAsync(() => stream.IsStalled, "回應本文停滯");
         time.Advance(TimeSpan.FromSeconds(30));
         var result = await download;
@@ -437,12 +410,7 @@ public sealed class HttpDownloadClientTests
         });
         var (_, downloader) = fixture;
 
-        var download = downloader.DownloadAsync(
-            new Uri("https://example.com/file"),
-            target,
-            RedirectHostPolicy.PublicOnly,
-            new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var download = DownloadFileAsync(downloader, target, new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 });
         for (int delays = 1; delays <= 7; delays++)
         {
             int expected = delays;
@@ -540,12 +508,7 @@ public sealed class HttpDownloadClientTests
         using var fixture = new DownloadFixture(response);
         var (_, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(
-            new Uri("https://example.com/file"),
-            target,
-            RedirectHostPolicy.PublicOnly,
-            new HttpDownloadOptions { MaxBytes = 4, MaxAttempts = 1 },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var result = await DownloadFileAsync(downloader, target, new HttpDownloadOptions { MaxBytes = 4, MaxAttempts = 1 });
 
         Assert.False(result.Success);
         Assert.Contains("大小上限", result.Error);
@@ -575,6 +538,9 @@ public sealed class HttpDownloadClientTests
         Assert.Equal("two", r2);
         Assert.Equal(2, handler.RequestCount);
     }
+
+    private static Task<HttpResult> DownloadFileAsync(HttpDownloadClient downloader, string target, HttpDownloadOptions options, string? expectedHash = null) =>
+        downloader.DownloadAsync(new Uri("https://example.com/file"), target, RedirectHostPolicy.PublicOnly, options, expectedHash: expectedHash, cancellationToken: TestContext.Current.CancellationToken);
 
     private sealed class UnknownLengthContent(byte[] data) : HttpContent
     {

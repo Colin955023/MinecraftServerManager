@@ -63,4 +63,4 @@ each distributed under its own license:
 | CommunityToolkit.Mvvm | MIT (<https://github.com/CommunityToolkit/dotnet/blob/main/License.md>) |
 | Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.DependencyInjection.Abstractions | MIT (<https://github.com/dotnet/runtime/blob/main/LICENSE.TXT>) |
 | Microsoft.Windows.CsWinRT | MIT (<https://github.com/microsoft/CsWinRT/blob/master/LICENSE>) |
-| Microsoft.WindowsAppSDK.WinUI, Microsoft.WindowsAppSDK.Runtime | Microsoft Software License Terms (<https://www.nuget.org/packages/Microsoft.WindowsAppSDK/License>) |
+| Microsoft.WindowsAppSDK.WinUI（含遞移相依的 Windows App SDK 套件） | Microsoft Software License Terms (<https://www.nuget.org/packages/Microsoft.WindowsAppSDK/License>) |

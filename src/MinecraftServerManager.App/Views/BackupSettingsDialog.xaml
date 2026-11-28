@@ -62,10 +62,6 @@
       </StackPanel>
     </Border>
 
-    <InfoBar Severity="Error"
-      controls:InfoBarThemeRefresh.IsEnabled="True"
-      IsClosable="False"
-      IsOpen="{x:Bind controls:UiBindHelpers.HasText(ViewModel.ErrorMessage), Mode=OneWay}"
-      Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" />
+    <controls:StatusInfoBar MessageText="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" />
   </StackPanel>
 </ContentDialog>

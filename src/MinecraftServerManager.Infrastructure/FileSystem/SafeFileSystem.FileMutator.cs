@@ -187,8 +187,8 @@ public static partial class SafeFileSystem
         }
     }
 
-    /// <summary>同步重試暫時性 I/O 動作（<paramref name="target"/> 為日誌用路徑）；僅在 attempt &lt; <paramref name="maxAttempts"/> 且 <paramref name="shouldRetry"/> 為真時，等待 <paramref name="baseDelay"/> × attempt 後重試，其餘原樣擲出</summary>
-    public static void RetryOnTransientIo(Action action, string target, int maxAttempts, TimeSpan baseDelay, Func<Exception, int, bool> shouldRetry)
+    /// <summary>同步重試暫時性 I/O 動作（<paramref name="target"/> 為日誌用路徑）；僅在 attempt &lt; <paramref name="maxAttempts"/> 且 <paramref name="shouldRetry"/> 為真時，依線性或指數退避等待後重試，其餘原樣擲出</summary>
+    public static void RetryOnTransientIo(Action action, string target, int maxAttempts, TimeSpan baseDelay, Func<Exception, int, bool> shouldRetry, bool exponentialBackoff = false)
     {
         ArgumentNullException.ThrowIfNull(action);
         RetryOnTransientIo(
@@ -200,11 +200,12 @@ public static partial class SafeFileSystem
             target,
             maxAttempts,
             baseDelay,
-            shouldRetry);
+            shouldRetry,
+            exponentialBackoff);
     }
 
-    /// <summary>同步重試暫時性 I/O 函式，規則同 <see cref="RetryOnTransientIo{T}"/></summary>
-    public static T RetryOnTransientIo<T>(Func<T> action, string target, int maxAttempts, TimeSpan baseDelay, Func<Exception, int, bool> shouldRetry)
+    /// <summary>同步重試暫時性 I/O 函式，規則同 <see cref="RetryOnTransientIo"/></summary>
+    public static T RetryOnTransientIo<T>(Func<T> action, string target, int maxAttempts, TimeSpan baseDelay, Func<Exception, int, bool> shouldRetry, bool exponentialBackoff = false)
     {
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(shouldRetry);
@@ -217,7 +218,8 @@ public static partial class SafeFileSystem
             catch (Exception ex) when (attempt < maxAttempts && shouldRetry(ex, attempt))
             {
                 Logger.Warning(ex, "暫時性 I/O 失敗（第 {Attempt} 次），稍後重試: {Target}", attempt, target);
-                Thread.Sleep(baseDelay * attempt);
+                int multiplier = exponentialBackoff ? 1 << Math.Min(attempt - 1, 10) : attempt;
+                Thread.Sleep(baseDelay * multiplier);
             }
         }
     }
@@ -426,12 +428,20 @@ public static partial class SafeFileSystem
         CancellationToken cancellationToken)
     {
         using FileStream input = OpenReadUnder(sourceRoot, relativePath, bufferSize: 0);
-        using FileStream output = OpenWriteUnderHandle(canonicalDestRoot, stableTarget);
+        long expectedLength = input.Length;
+        using FileStream output = OpenWriteUnderHandle(canonicalDestRoot, stableTarget, expectedLength);
+        long copied = 0;
         int read;
         while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
             output.Write(buffer, 0, read);
+            copied += read;
+        }
+
+        if (copied != expectedLength)
+        {
+            output.SetLength(copied);
         }
     }
 

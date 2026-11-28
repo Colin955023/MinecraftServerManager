@@ -57,6 +57,8 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     private int _maxPlayers = DefaultMaxPlayers;
     private volatile bool _disposed;
     private int _memoryProbePending;
+    private int _flushTimerActive;
+    private int _flushWakePending;
 
     // 篩選用的搜尋字串，每次重建篩選時 Trim 一次
     private string _logQuery = string.Empty;
@@ -253,7 +255,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         RebuildFilteredLogs();
     }
 
-    /// <summary>啟動畫面更新計時器；已處置後不再啟動</summary>
+    /// <summary>啟動畫面更新計時器；日誌計時器採隨需啟動（有待排出資料時才開啟），已處置後不再啟動</summary>
     private void StartTimers()
     {
         if (_disposed)
@@ -263,24 +265,72 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 
         if (IsWindowActive)
         {
-            _inactiveFlushTimer.StopTimer();
-            _flushTimer.StartTimer();
             _inactiveStatsTimer.StopTimer();
             _activeStatsTimer.StartTimer();
         }
         else
         {
-            _flushTimer.StopTimer();
-            _inactiveFlushTimer.StartTimer();
             _activeStatsTimer.StopTimer();
             _inactiveStatsTimer.StartTimer();
+        }
+
+        if (_logBuffer.Count > 0 || Volatile.Read(ref _flushTimerActive) != 0)
+        {
+            StartActiveFlushTimer();
+        }
+    }
+
+    private void StartActiveFlushTimer()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _flushTimerActive, 1);
+        if (IsWindowActive)
+        {
+            _inactiveFlushTimer.StopTimer();
+            _flushTimer.StartTimer();
+        }
+        else
+        {
+            _flushTimer.StopTimer();
+            _inactiveFlushTimer.StartTimer();
         }
     }
 
     private void StopFlushTimers()
     {
+        Volatile.Write(ref _flushTimerActive, 0);
         _flushTimer.StopTimer();
         _inactiveFlushTimer.StopTimer();
+    }
+
+    private void EnsureFlushTimerRunning()
+    {
+        if (_disposed || Volatile.Read(ref _flushTimerActive) != 0)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _flushWakePending, 1) != 0)
+        {
+            return;
+        }
+
+        RunOnUiIfAlive(() =>
+        {
+            Volatile.Write(ref _flushWakePending, 0);
+            if (IsServerRunning && _logBuffer.Count > 0)
+            {
+                StartActiveFlushTimer();
+            }
+            else if (!IsServerRunning && _logBuffer.Count > 0)
+            {
+                OnFlushTimerTick();
+            }
+        });
     }
 
     private void StopStatsTimers()

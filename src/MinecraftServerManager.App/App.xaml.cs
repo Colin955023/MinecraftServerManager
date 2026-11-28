@@ -82,19 +82,23 @@ public partial class App : Application
             return;
         }
 
-        // 3. 初始化記錄系統管線
-        AppLogging.Initialize();
-        Logger.Information("Minecraft Server Manager 啟動中（版本 {Version}）", AppInfo.Version);
-
-        // 原生閃退不經受控例外處理，改以工作階段標記與 UI 例外追蹤留線索
-        CrashDiagnostics.Install(Environment.CurrentManagedThreadId);
+        // 3. 於背景初始化記錄管線與當機診斷（原生閃退改以工作階段標記與 UI 例外追蹤留線索），避免 UI 執行緒同步檔案 I/O
+        int uiThreadId = Environment.CurrentManagedThreadId;
+        await Task.Run(() =>
+        {
+            AppLogging.Initialize();
+            Logger.Information("Minecraft Server Manager 啟動中（版本 {Version}）", AppInfo.Version);
+            CrashDiagnostics.Install(uiThreadId);
+        });
 
         // 最後註冊：其他結束處理常式寫完記錄後再排清並釋放記錄檔
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => AppLogging.Shutdown();
 
+        MainWindow? mainWindow = null;
         try
         {
-            var settingsManager = new SettingsManager(RuntimePaths.GetUserDataDir());
+            // 於背景執行緒讀取設定檔，避免啟動階段在 UI 執行緒執行同步檔案 I/O
+            var settingsManager = await Task.Run(() => new SettingsManager(RuntimePaths.GetUserDataDir()));
 
             // 4. 先套用強調色再建立視窗，使控制項一開始就解析到可就地更新的筆刷
             var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
@@ -102,7 +106,7 @@ public partial class App : Application
             accentColorService.ApplyAccentColor(settingsManager.GetCustomAccentColor());
 
             var audioFeedback = new AudioFeedback(settingsManager);
-            var mainWindow = new MainWindow(audioFeedback);
+            mainWindow = new MainWindow(audioFeedback);
             var processRunner = new ProcessRunner();
             var uiService = new WinUiService(dispatcherQueue, processRunner, accentColorService, audioFeedback);
             uiService.RegisterMainWindow(mainWindow);
@@ -118,27 +122,34 @@ public partial class App : Application
                 accentColorService.Dispose();
             };
 
-            // 5. 先還原位置並啟用主視窗，待內容載入取得 XamlRoot 後才能顯示目錄引導對話框
+            // 5. 先還原位置；若已有有效伺服器目錄則與開窗並行初始化組合根與背景預熱，僅首次啟動才等待 Loaded 彈引導對話框
             mainWindow.PrepareForActivation(settingsManager, uiService);
-            mainWindow.Activate();
-            await mainWindow.WaitForLoadedAsync();
-
-            string? serversRoot = await EnsureServersRootConfiguredAsync(settingsManager, uiService);
+            string? serversRoot = await TryResolveExistingServersRootAsync(settingsManager);
             if (string.IsNullOrWhiteSpace(serversRoot))
             {
-                Logger.Information("使用者未選取伺服器目錄或選擇結束，正常關閉應用程式");
-                uiService.ShutdownApplication(0);
-                return;
+                mainWindow.Activate();
+                await mainWindow.WaitForLoadedAsync();
+                serversRoot = await PromptServersRootAsync(settingsManager, uiService);
+                if (string.IsNullOrWhiteSpace(serversRoot))
+                {
+                    Logger.Information("使用者未選取伺服器目錄或選擇結束，正常關閉應用程式");
+                    await mainWindow.DisposeAsync();
+                    uiService.ShutdownApplication(0);
+                    return;
+                }
             }
 
-            // 6. 建構組合根並載入主畫面
+            // 6. 建構組合根並載入主畫面，既有目錄情境於 Activate 前即完成初始化與啟動預熱
             var compositionRoot = new AppCompositionRoot(serversRoot, uiService, uiService, uiService, uiService, uiService, settingsManager, processRunner, new ShellLauncher(ShellLauncher.StartShellProcess), accentColorService);
             mainWindow.InitializeViewModel(compositionRoot);
+            mainWindow.Activate();
 
             if (IsSmokeTest)
             {
+                await mainWindow.WaitForLoadedAsync();
                 Logger.Information("偵測到 --smoke-test 參數，走訪各頁後安全結束以供發布測試驗證");
                 await mainWindow.RunSmokeChecksAsync();
+                await mainWindow.DisposeAsync();
                 Logger.Information("煙霧測試完成，正常結束");
                 Environment.Exit(0);
                 return;
@@ -149,16 +160,25 @@ public partial class App : Application
         catch (OperationCanceledException)
         {
             Logger.Information("應用程式啟動初始化流程已取消");
+            if (mainWindow is not null)
+            {
+                await mainWindow.DisposeAsync();
+            }
         }
         catch (Exception ex)
         {
             Logger.Error(ex, "應用程式啟動初始化流程發生例外");
+            if (mainWindow is not null)
+            {
+                await mainWindow.DisposeAsync();
+            }
+
             ShowNativeErrorMessageBox("應用程式啟動失敗", ex);
             Environment.Exit(1);
         }
     }
 
-    private static async Task<string?> EnsureServersRootConfiguredAsync(SettingsManager settings, WinUiService ui)
+    private static async Task<string?> TryResolveExistingServersRootAsync(SettingsManager settings)
     {
         string current = settings.GetServersRoot();
         if (IsSmokeTest && string.IsNullOrWhiteSpace(current))
@@ -168,20 +188,26 @@ public partial class App : Application
             return await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
         }
 
-        if (!string.IsNullOrWhiteSpace(current))
+        if (string.IsNullOrWhiteSpace(current))
         {
-            try
-            {
-                string validated = await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
-                Logger.Information("已驗證既有伺服器存放目錄：{Path}", validated);
-                return validated;
-            }
-            catch (Exception ex)
-            {
-                Logger.Warning(ex, "既有伺服器目錄設定無效，重新提示選取");
-            }
+            return null;
         }
 
+        try
+        {
+            string validated = await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
+            Logger.Information("已驗證既有伺服器存放目錄：{Path}", validated);
+            return validated;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "既有伺服器目錄設定無效，重新提示選取");
+            return null;
+        }
+    }
+
+    private static async Task<string?> PromptServersRootAsync(SettingsManager settings, WinUiService ui)
+    {
         while (true)
         {
             string? selectedFolder = await ui.PickFolderAsync("請選擇存放所有 Minecraft 伺服器的主資料夾");

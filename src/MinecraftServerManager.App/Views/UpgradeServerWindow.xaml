@@ -78,11 +78,7 @@
         Message="正在讀取版本清單..."
         BusyName="載入版本清單" />
 
-      <InfoBar Severity="Error"
-        controls:InfoBarThemeRefresh.IsEnabled="True"
-        IsClosable="False"
-        IsOpen="{x:Bind controls:UiBindHelpers.HasText(ViewModel.ErrorMessage), Mode=OneWay}"
-        Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" />
+      <controls:StatusInfoBar MessageText="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" />
     </StackPanel>
 
     <StackPanel Grid.Row="4"

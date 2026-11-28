@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Collections.Frozen;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
-using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
@@ -16,6 +15,7 @@ public sealed class ModFileInstaller
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModFileInstaller));
     private static readonly FrozenSet<string> ModrinthHosts = TrustedHostPolicy.Hosts("cdn.modrinth.com", "modrinth.com");
+    private static readonly RedirectHostPolicy ModrinthRedirectPolicy = RedirectHostPolicy.AllowHosts("cdn.modrinth.com", "modrinth.com");
 
     private readonly IHttpPort _httpPort;
 
@@ -237,20 +237,16 @@ public sealed class ModFileInstaller
 
         try
         {
-            // 下載並於串流管線中即時增量驗證雜湊（消除下載後二次全檔磁碟讀取 I/O）
-            var downloadResult = await _httpPort.DownloadAsync(
-                new Uri(downloadUrl),
+            // 透過共用驗證管線串流下載並增量驗證雜湊與重新導向主機白名單
+            var downloadResult = await VerifiedDownloadHelper.DownloadAsync(
+                _httpPort,
+                downloadUrl,
+                ModrinthHosts,
+                ModrinthRedirectPolicy,
                 tempFilePath,
-                RedirectHostPolicy.PublicOnly,
-                progress: progress is not null ? new SynchronousProgress<HttpProgress>(p =>
-                {
-                    if (p.TotalBytes > 0)
-                    {
-                        progress.Report(ProgressMapping.Map(p.BytesDownloaded, p.TotalBytes, 0, 100));
-                    }
-                }) : null,
                 expectedHash: expectedHash,
                 expectedHashAlgorithm: algo,
+                percentProgress: progress,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (!downloadResult.Success)

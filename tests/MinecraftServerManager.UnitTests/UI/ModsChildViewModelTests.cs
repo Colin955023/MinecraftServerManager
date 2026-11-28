@@ -574,7 +574,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     {
         ServerConfig paperServer = TestServerConfigs.Create("PaperSrv", loader: LoaderKind.Paper, loaderVersion: "1.21.4-100", path: _serversRoot.Combine("PaperSrv"));
         ServerConfig vanillaServer = TestServerConfigs.Create("VanillaSrv", loader: LoaderKind.Vanilla, loaderVersion: "1.21.4", path: _serversRoot.Combine("VanillaSrv"));
-        var serverManager = new StubServerManagerForMods([vanillaServer, paperServer]);
+        var serverManager = new StubServerManager([vanillaServer, paperServer]);
         var context = new ModsContext();
         var ui = NoOpUiService.Instance;
         var launcher = new RecordingLauncher();
@@ -602,74 +602,5 @@ public sealed class ModsChildViewModelTests : IDisposable
         Assert.Equal("本地外掛", vm.LocalTabHeader);
         Assert.Equal("開啟外掛資料夾", vm.OpenFolderButtonText);
         Assert.Equal("外掛名稱", vm.NameColumnHeader);
-    }
-
-    private sealed class StubServerManagerForMods(IReadOnlyList<ServerConfig> servers) : IServerManager
-    {
-        public Task<IReadOnlyList<ServerConfig>> GetAllServersAsync(CancellationToken cancellationToken = default) => Task.FromResult(servers);
-        public Task<ServerConfig?> GetServerAsync(string name, CancellationToken cancellationToken = default) =>
-            Task.FromResult(servers.FirstOrDefault(s => string.Equals(s.Name.Value, name, StringComparison.OrdinalIgnoreCase)));
-        public Task<ServerCreationResult> CreateServerAsync(ServerCreationPlan plan, IProgress<ServerCreationProgressReport>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ServerOperationResult> DeleteServerAsync(string name, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ServerOperationResult> UpdateServerAsync(ServerConfig config, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ServerOperationResult> UpdateServerJavaPathAsync(string serverName, string? javaPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ServerImportResult> ImportServerAsync(string sourceDirectory, string targetName, ImportTransferMode mode = ImportTransferMode.Copy, IProgress<ServerImportProgressReport>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<MrpackInspectResult> InspectMrpackAsync(string mrpackPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ServerImportResult> ImportMrpackAsync(string mrpackPath, string targetName, IReadOnlySet<string>? selectedOptionalPaths = null, IProgress<ServerImportProgressReport>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ServerScanReport> ScanAndRegisterAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    /// <summary>回傳固定模組清單並記錄異動呼叫；<see cref="FailingIds"/> 內的檔名／路徑回傳失敗</summary>
-    private sealed class FakeModManager(IReadOnlyList<LocalModInfo> mods) : IModManager
-    {
-        private static readonly LocalModMutationResult Done = new(ModOperationStatus.Completed);
-        private static readonly LocalModMutationResult Rejected = new(ModOperationStatus.Failed, Message: "測試失敗");
-
-        public HashSet<string> FailingIds { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public List<(string ModId, bool Enable)> StateChanges { get; } = [];
-        public List<string> Imported { get; } = [];
-        public List<string> Deleted { get; } = [];
-        public LoaderKind LastLoader { get; private set; }
-
-        public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(string serverDirectory, bool includeDisabled = true, LoaderKind loader = LoaderKind.Unknown, bool computeMissingHashes = true, CancellationToken cancellationToken = default)
-        {
-            LastLoader = loader;
-            return Task.FromResult(mods);
-        }
-
-        public Task<LocalModMutationResult> SetModStateAsync(string serverDirectory, string modId, bool enable, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
-        {
-            LastLoader = loader;
-            StateChanges.Add((modId, enable));
-            return Task.FromResult(FailingIds.Contains(modId) ? Rejected : Done);
-        }
-
-        public Task<LocalModMutationResult> DeleteModsAsync(string serverDirectory, IReadOnlyList<string> modIds, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
-        {
-            LastLoader = loader;
-            Deleted.AddRange(modIds);
-            return Task.FromResult(modIds.Any(FailingIds.Contains) ? Rejected : Done);
-        }
-
-        public Task<LocalModMutationResult> ImportModAsync(string serverDirectory, string sourceFilePath, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
-        {
-            LastLoader = loader;
-            Imported.Add(sourceFilePath);
-            return Task.FromResult(FailingIds.Contains(sourceFilePath) ? Rejected : Done);
-        }
-
-        public Task<ModFileOperationResult> InstallOnlineModAsync(
-            string serverDirectory,
-            string downloadUrl,
-            string fileName,
-            string? expectedHash = null,
-            string? hashAlgorithm = null,
-            IProgress<int>? progress = null,
-            LoaderKind loader = LoaderKind.Unknown,
-            CancellationToken cancellationToken = default)
-        {
-            LastLoader = loader;
-            return Task.FromResult(new ModFileOperationResult(ModOperationStatus.Completed));
-        }
     }
 }

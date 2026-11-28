@@ -24,6 +24,8 @@
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <PublishTrimmed>true</PublishTrimmed>
     <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
+    <PublishReadyToRunCrossgen2ExtraArgs>--optimize-space</PublishReadyToRunCrossgen2ExtraArgs>
     <DebugType>none</DebugType>
     <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
     <MetricsSupport>false</MetricsSupport>
@@ -35,21 +37,41 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Release'">
-    <!-- 冷門／非啟動熱路徑組件不納入 ReadyToRun 預編譯，改由 JIT 隨需編譯以縮小 r2r 映像 -->
+    <!-- 非首幀組件不納入 ReadyToRun，改由 JIT 隨需編譯以縮小體積；
+         首幀前組合根會用到的自有組件與 CommunityToolkit.Mvvm 保留 R2R -->
+    <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
+    <PublishReadyToRunExclude Include="Microsoft.InteractiveExperiences.Projection.dll" />
+    <PublishReadyToRunExclude Include="Microsoft.Windows.AppLifecycle.Projection.dll" />
+    <PublishReadyToRunExclude Include="Microsoft.Windows.Storage.Pickers.Projection.dll" />
     <PublishReadyToRunExclude Include="System.IO.Compression.dll" />
     <PublishReadyToRunExclude Include="System.IO.Compression.Brotli.dll" />
     <PublishReadyToRunExclude Include="System.IO.Compression.ZipFile.dll" />
+    <PublishReadyToRunExclude Include="System.IO.MemoryMappedFiles.dll" />
     <PublishReadyToRunExclude Include="System.Reflection.Metadata.dll" />
     <PublishReadyToRunExclude Include="System.Security.Cryptography.dll" />
+    <PublishReadyToRunExclude Include="System.Security.Principal.Windows.dll" />
+    <PublishReadyToRunExclude Include="System.Security.Claims.dll" />
+    <PublishReadyToRunExclude Include="System.Formats.Asn1.dll" />
     <PublishReadyToRunExclude Include="System.Diagnostics.Process.dll" />
     <PublishReadyToRunExclude Include="System.Diagnostics.DiagnosticSource.dll" />
     <PublishReadyToRunExclude Include="System.Net.Security.dll" />
     <PublishReadyToRunExclude Include="System.Net.Sockets.dll" />
     <PublishReadyToRunExclude Include="System.Net.Http.dll" />
+    <PublishReadyToRunExclude Include="System.Net.Primitives.dll" />
+    <PublishReadyToRunExclude Include="System.Net.NameResolution.dll" />
+    <PublishReadyToRunExclude Include="System.Net.NetworkInformation.dll" />
+    <PublishReadyToRunExclude Include="System.Text.RegularExpressions.dll" />
+    <PublishReadyToRunExclude Include="System.Text.Encodings.Web.dll" />
+    <PublishReadyToRunExclude Include="System.Private.Uri.dll" />
+    <PublishReadyToRunExclude Include="System.Linq.dll" />
+    <PublishReadyToRunExclude Include="System.Linq.Expressions.dll" />
+    <PublishReadyToRunExclude Include="System.Collections.Immutable.dll" />
+    <PublishReadyToRunExclude Include="System.Collections.Concurrent.dll" />
+    <PublishReadyToRunExclude Include="System.Threading.Channels.dll" />
+    <PublishReadyToRunExclude Include="System.Threading.Tasks.Parallel.dll" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" />
     <PackageReference Include="Microsoft.Windows.CsWinRT" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
   </ItemGroup>
@@ -81,6 +103,44 @@
       <_UniqueXamlGeneratedCompile Remove="@(_UniqueXamlGeneratedCompile)" />
     </ItemGroup>
   </Target>
+  <!-- Release 裁剪 PRI 內未使用的多語系資源，僅保留 XBF、en-US 與 zh-TW -->
+  <Target Name="PrunePriUnusedLanguages"
+    AfterTargets="_GenerateProjectPriFileCore"
+    Condition="'$(Configuration)' == 'Release' and '$(MakePriExeFullPath)' != '' and Exists('$(ProjectPriFullPath)')">
+    <PropertyGroup>
+      <_PriPruneDir>$(IntermediateOutputPath)pri_prune\</_PriPruneDir>
+      <_PriSplitResfiles>$(_PriPruneDir)split.resfiles</_PriSplitResfiles>
+      <_PriSplitCfg>$(_PriPruneDir)split.xml</_PriSplitCfg>
+      <_PriSplitOut>$(_PriPruneDir)split.pri</_PriSplitOut>
+      <_PriSplitZhHant>$(_PriPruneDir)split.language-zh-hant.pri</_PriSplitZhHant>
+      <_PriMergeResfiles>$(_PriPruneDir)merge.resfiles</_PriMergeResfiles>
+      <_PriMergeCfg>$(_PriPruneDir)merge.xml</_PriMergeCfg>
+      <_PriProjectRoot>$([System.String]::Copy('$(ProjectDir)').TrimEnd('\'))</_PriProjectRoot>
+      <_PriSourceFull>$([System.IO.Path]::GetFullPath('$(ProjectPriFullPath)'))</_PriSourceFull>
+      <_PriSplitFull>$([System.IO.Path]::GetFullPath('$(_PriSplitOut)'))</_PriSplitFull>
+      <_PriSplitZhHantFull>$([System.IO.Path]::GetFullPath('$(_PriSplitZhHant)'))</_PriSplitZhHantFull>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_PriPruneDir)" />
+    <MakeDir Directories="$(_PriPruneDir)" />
+    <WriteLinesToFile File="$(_PriSplitResfiles)" Lines="$(_PriSourceFull)" Overwrite="true"
+      Encoding="UTF-8" />
+    <WriteLinesToFile File="$(_PriSplitCfg)" Overwrite="true" Encoding="UTF-8"
+      Lines='&lt;?xml version="1.0" encoding="utf-8"?&gt;;&lt;resources targetOsVersion="10.0.0" majorVersion="1"&gt;;  &lt;packaging&gt;&lt;autoResourcePackage qualifier="Language" /&gt;&lt;/packaging&gt;;  &lt;index root="\" startIndexAt="$(_PriSplitResfiles)"&gt;;    &lt;default&gt;&lt;qualifier name="Language" value="en-US" /&gt;&lt;qualifier name="Contrast" value="standard" /&gt;&lt;qualifier name="Scale" value="200" /&gt;&lt;qualifier name="HomeRegion" value="001" /&gt;&lt;qualifier name="TargetSize" value="256" /&gt;&lt;qualifier name="LayoutDirection" value="LTR" /&gt;&lt;qualifier name="DXFeatureLevel" value="DX9" /&gt;&lt;qualifier name="Configuration" value="" /&gt;&lt;qualifier name="AlternateForm" value="" /&gt;&lt;qualifier name="Platform" value="UAP" /&gt;&lt;/default&gt;;    &lt;indexer-config type="PRI" /&gt;;    &lt;indexer-config type="RESFILES" qualifierDelimiter="." /&gt;;  &lt;/index&gt;;&lt;/resources&gt;' />
+    <Exec
+      Command='"$(MakePriExeFullPath)" new /pr "$(_PriProjectRoot)" /cf "$(_PriSplitCfg)" /in "$(ProjectPriIndexName)" /of "$(_PriSplitOut)" /o'
+      StandardOutputImportance="Low" />
+    <ItemGroup>
+      <_PriKept Include="$(_PriSplitFull)" Condition="Exists('$(_PriSplitOut)')" />
+      <_PriKept Include="$(_PriSplitZhHantFull)" Condition="Exists('$(_PriSplitZhHant)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_PriMergeResfiles)" Lines="@(_PriKept)" Overwrite="true"
+      Encoding="UTF-8" />
+    <WriteLinesToFile File="$(_PriMergeCfg)" Overwrite="true" Encoding="UTF-8"
+      Lines='&lt;?xml version="1.0" encoding="utf-8"?&gt;;&lt;resources targetOsVersion="10.0.0" majorVersion="1"&gt;;  &lt;index root="\" startIndexAt="$(_PriMergeResfiles)"&gt;;    &lt;default&gt;&lt;qualifier name="Language" value="zh-TW" /&gt;&lt;qualifier name="Contrast" value="standard" /&gt;&lt;qualifier name="Scale" value="200" /&gt;&lt;qualifier name="HomeRegion" value="001" /&gt;&lt;qualifier name="TargetSize" value="256" /&gt;&lt;qualifier name="LayoutDirection" value="LTR" /&gt;&lt;qualifier name="DXFeatureLevel" value="DX9" /&gt;&lt;qualifier name="Configuration" value="" /&gt;&lt;qualifier name="AlternateForm" value="" /&gt;&lt;qualifier name="Platform" value="UAP" /&gt;&lt;/default&gt;;    &lt;indexer-config type="PRI" /&gt;;    &lt;indexer-config type="RESFILES" qualifierDelimiter="." /&gt;;  &lt;/index&gt;;&lt;/resources&gt;' />
+    <Exec
+      Command='"$(MakePriExeFullPath)" new /pr "$(_PriProjectRoot)" /cf "$(_PriMergeCfg)" /in "$(ProjectPriIndexName)" /of "$(ProjectPriFullPath)" /o'
+      StandardOutputImportance="Low" Condition="Exists('$(_PriSplitOut)')" />
+  </Target>
   <!-- 單檔打包前移除實測從未載入的檔案 -->
   <Target Name="PruneUnusedSingleFilePayload" BeforeTargets="_ComputeFilesToBundle">
     <PropertyGroup>
@@ -93,6 +153,8 @@
         ;RestartAgent.exe
         ;map.html
         ;Microsoft.UI.Xaml.Controls.pri
+        ;Microsoft.UI.pri
+        ;Microsoft.WindowsAppRuntime.pri
         ;packages.lock.json
         ;app.manifest
         ;Microsoft.UI.Xaml.Phone.dll.mui

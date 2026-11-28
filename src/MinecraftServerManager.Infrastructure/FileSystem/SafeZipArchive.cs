@@ -302,7 +302,7 @@ public static partial class SafeZipArchive
                 try
                 {
                     using var source = member.Entry.Open();
-                    using var output = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, resolvedTarget);
+                    using var output = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, resolvedTarget, declaredBytes);
 
                     int read;
                     while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
@@ -321,6 +321,11 @@ public static partial class SafeZipArchive
                         {
                             progress.Invoke(extractedBytes, totalBytes);
                         }
+                    }
+
+                    if (memberBytes != declaredBytes)
+                    {
+                        output.SetLength(memberBytes);
                     }
                 }
                 catch (IOException exception) when (exception is not SafeArchiveException)
@@ -421,7 +426,7 @@ public static partial class SafeZipArchive
                 try
                 {
                     using var source = entry.Open();
-                    using var output = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, resolvedTarget);
+                    using var output = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, resolvedTarget, declaredBytes);
 
                     int read;
                     while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
@@ -435,6 +440,11 @@ public static partial class SafeZipArchive
                         }
 
                         output.Write(buffer, 0, read);
+                    }
+
+                    if (memberBytes != declaredBytes)
+                    {
+                        output.SetLength(memberBytes);
                     }
                 }
                 catch (IOException exception) when (exception is not SafeArchiveException)

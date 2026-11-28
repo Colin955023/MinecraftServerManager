@@ -107,7 +107,7 @@ tests/
 - **鍵盤與無障礙**：F5 重新整理、Delete 刪除（`ScopeOwner` 限定）；清單互動用 `ListViewBehaviors`，文字框用 `TextBoxShortcuts`（`FocusOnCtrlF`、`EnterCommand`），不在 Code-behind 處理按鍵。清單、無標籤輸入框、進度列設 `AutomationProperties.Name`，狀態文字設 `LiveSetting`，裝飾圖示設 `AccessibilityView="Raw"`。
 - **共用元件**：`IconLabel`、`IconMessageContent`、`LabeledValue`、`BusyStatusIndicator`；`PrimaryButtonStyle`／`DangerButtonStyle` 共用 `SolidButtonTemplate`。紅色用於刪除、封鎖、停止、重設；按鈕順序為主要、次要、取消。
 - **外觀**：Mica、系統標題列、主題資源與字階 token（A16、A32、A34、A35）。`AccentColorService`（純色彩運算與系統色後備位於 `Presentation/Services/AccentColorMath`、`AccentPaletteResolver`）更新 App 強調色鍵與常用控制項輕量樣式鍵，文字以 `EnsureTextContrast` 確保 4.5:1。最小尺寸用 `WindowLayoutHelper.SetMinimumSizeDip`（對話視窗為預設尺寸 2/3，純換算位於 `Presentation/Services/WindowLayoutMath`），邊界用 `GetBounds`（A30）；主控台固定深色。
-- **通知與診斷**：ViewModel 僅注入所需細粒度 UI 介面（`IDialogService`、`INotificationService`、`IPickerService`、`IProgressService`、`IUiDispatcher`），通知一律呼叫 `UiServiceExtensions.Notify`（擴充 `INotificationService`；InfoBar：資訊／成功／警告；對話框：錯誤）；外部開啟用 `UiServiceExtensions.*OrWarn`，停止前檢查用 `EnsureServerStopped`，進度用 `CreateProgress`。`CrashDiagnostics` 以 `session.marker` 偵測異常結束。
+- **通知與診斷**：ViewModel 僅注入所需細粒度 UI 介面（`IDialogService`、`INotificationService`、`IPickerService`、`IProgressService`、`IUiDispatcher`），通知一律呼叫 `UiServiceExtensions.Notify`（擴充 `INotificationService`；InfoBar：資訊／成功／警告；對話框：錯誤）；外部開啟用 `UiServiceExtensions.*OrWarn`，停止前檢查用 `EnsureServerStopped`，進度用 `CreateProgress`。`CrashDiagnostics` 以 `session.marker` 偵測異常結束；記錄管線與當機診斷於啟動時在背景執行緒初始化，不佔 UI 執行緒。
 - **ViewModel 組裝**：頁面 ViewModel 由 `PageViewModelFactory` 建立；短命對話視窗 ViewModel 由擁有者建立，持有取消權杖者須 `using`。
 - **執行緒與取消**：UI 執行緒不做檔案 I/O；設定於 UI 執行緒擷取快照後以 `Task.Run` 寫檔（防抖，關閉前先寫入）。被 await 者以 `when (ex is not OperationCanceledException)` 讓取消上傳，最上層另記錄取消。命令以 `CanExecute` 防重入，確認對話框後重新檢查狀態。
 
@@ -124,12 +124,12 @@ tests/
 
 ### 9. 單檔自包含發布
 
-`scripts/dotnet_publish.ps1` 產出 `MinecraftServerManager.exe`；發布屬性與排除清單在 `App.csproj`（`PruneUnusedSingleFilePayload`、裁剪開關），不用第三方加殼。
+`scripts/dotnet_publish.ps1` 產出 `MinecraftServerManager.exe`；發布屬性與排除清單在 `App.csproj`（`PrunePriUnusedLanguages`、`PruneUnusedSingleFilePayload`、裁剪開關），不用第三方加殼。
 
-- **ReadyToRun**：Release 預先編譯以縮短啟動。
-- **`_UnusedPayload`**：只列實測未載入的檔案，升級 Windows App SDK 後須重新驗證。不可移除：`Microsoft.UI.Xaml.Phone.dll`（`NavigationView` 動態載入）、`Microsoft.ui.xaml.resources.19h1.dll`（以資料檔載入，缺檔即 0xC000027B）、`WinUIEdit.dll`（文字輸入）。
+- **ReadyToRun**：Release 以非複合模式（`PublishReadyToRunComposite=false`）搭配 `--optimize-space` 預先編譯核心首幀與常用切換熱路徑（`System.Private.CoreLib`、主程式、`Presentation`、`Infrastructure`、`Core`、`Domain`、`CommunityToolkit.Mvvm`、`Microsoft.WinUI`、`WinRT.Runtime`、`System.Text.Json`），其餘背景與次要組件透過 `PublishReadyToRunExclude` 改由 JIT 隨需編譯。不啟用 `UseSystemResourceKeys`：錯誤對話框會顯示內建例外訊息，啟用後只剩資源鍵。
+- **`_UnusedPayload`**：只列實測未載入或已合併進主 `.pri` 的檔案（含冗餘獨立 `Microsoft.UI.pri`、`Microsoft.WindowsAppRuntime.pri`），升級 Windows App SDK 後須重新驗證。不可移除：`Microsoft.UI.Xaml.Phone.dll`（`NavigationView` 動態載入）、`Microsoft.ui.xaml.resources.19h1.dll`（以資料檔載入，缺檔即 0xC000027B）、`WinUIEdit.dll`（文字輸入）、`Microsoft.DirectManipulation.dll`（捲動引擎）與 `Microsoft.UI.Xaml.Internal.dll`（由 `Microsoft.ui.xaml.dll` 動態參照）。
 - **單檔內容**：Windows App SDK 要求 `IncludeAllContentForSelfExtract=true`；啟動時清除 `%TEMP%\.net\MinecraftServerManager\` 下的舊解壓資料夾。
-- **語系**：只保留 zh-TW `.mui`，其他語系 Windows 的系統控制項文字退回英文（未於英文版 Windows 實測）。
+- **語系**：只保留 `zh-TW` `.mui`，並於 Release 透過 `PrunePriUnusedLanguages` 將 `MinecraftServerManager.pri` 內 86 種語系裁剪為僅保留 XBF、`en-US` 與 `zh-TW`；其他語系 Windows 的系統控制項文字退回英文。
 - **平台限制**：`ModalWindowHost` 關閉的視窗由 WinUI 保留，每次約 2 MB 與 25 個 GDI 物件，空 `Window` 亦同；維持現狀。
 
 ### 10. 建置工具鏈
@@ -206,6 +206,6 @@ tests/
 
 - Domain：`LoaderLayout`（載入器檔案配置）、`ServerDefaults`（標準檔名）、`LoaderKinds`（解析與 Modrinth 識別字對映）、`NumericSegmentComparer`（版本比較）、`ServerUpgradePolicy`（同載入器升級規則）。
 - Core：`LoaderCompatibility`（載入器相容性）、`RedirectHostPolicy`（重新導向主機白名單）。
-- Infrastructure：`SafeFileSystem.RetryOnTransientIo`（I/O 重試）、`SafeFileSystem.OpenWriteUnderHandle`／`OpenReadUnder`（控制代碼安全讀寫）、`SingleFlight<TKey, TValue>`（同鍵共用結果）、`ServerLaunchPlanner.BuildJvmAndTargetArgs`（啟動參數）、`EphemeralStagingScope`（暫存提交與回滾）、`HostRateLimitPacer`（回應標頭限流協調）。
+- Infrastructure：`SafeFileSystem.RetryOnTransientIo`（I/O 重試，支援線性與指數退避）、`SafeFileSystem.OpenWriteUnderHandle`／`OpenReadUnder`（控制代碼安全讀寫，採 `ArrayPool` 緩衝池化與預先配置）、`VerifiedDownloadHelper`（受信任來源與重導向白名單驗證下載共用管線）、`PaperPluginYamlReader`（Paper 外掛 YAML 解析）、`SingleFlight<TKey, TValue>`（同鍵共用結果）、`ServerLaunchPlanner.BuildJvmAndTargetArgs`（啟動參數）、`EphemeralStagingScope`（暫存提交與回滾）、`HostRateLimitPacer`（回應標頭限流協調）。
 - Presentation：`DialogViewModelBase`、`IDialogCloseRequester`、`IUnsavedChangesPrompt`、`INestableContentDialog`、`PageKeys`（頁面鍵）、`ProcessControlExceptions.IsExpected`（行程控制預期例外）、`UiServiceExtensions.*OrWarn`（外部開啟失敗警告）、`CollectionSortController`、`AccentColorMath`、`WindowLayoutMath`、`TablePresentationMath`。
-- App 對話框與控制項：`ModalWindowHost.AttachDialog`／`BindRequestClose`、`ListViewBehaviors`、`VisualTreeHelperExtensions`、`BusyStatusIndicator`；`ThemeBrush`（載入與主題變更時重套筆刷）；`InfoBarThemeRefresh`（InfoBar 背景隨主題更新，所有 InfoBar 須設定）；`WheelPassthroughComboBox`（收合時滾輪捲動頁面而非切換選項，所有下拉選單須使用）。
+- App 對話框與控制項：`ModalWindowHost.AttachDialog`／`BindRequestClose`、`ListViewBehaviors`、`VisualTreeHelperExtensions`、`BusyStatusIndicator`、`StatusInfoBar`、`DialogFooterBar`；`ThemeBrush`（載入與主題變更時重套筆刷）；`InfoBarThemeRefresh`（InfoBar 背景隨主題更新，所有 InfoBar 須設定）；`WheelPassthroughComboBox`（收合時滾輪捲動頁面而非切換選項，所有下拉選單須使用）。

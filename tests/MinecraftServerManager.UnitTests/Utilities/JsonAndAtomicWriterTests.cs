@@ -61,4 +61,36 @@ public sealed class JsonAndAtomicWriterTests
         Assert.Contains(File.ReadAllText(sharedPath), candidates);
         Assert.Equal(results.Length + 1, Directory.GetFiles(directory.FullName).Length);
     }
+
+    [Fact]
+    public void WriteBytes_LargeSkipIfUnchanged_DetectsEqualMiddleAndTailChanges()
+    {
+        using var directory = new TempDirectory("msm-atomic-chunk-");
+        string file = Path.Combine(directory.FullName, "large.bin");
+        byte[] data = new byte[40_000];
+        for (int i = 0; i < data.Length; i++)
+        {
+            data[i] = (byte)(i % 251);
+        }
+
+        Assert.True(AtomicFileWriter.WriteBytes(file, data, durable: false));
+        DateTime fixedTime = new(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(file, fixedTime);
+
+        // 內容完全相同：應略過寫入，修改時間不變
+        Assert.True(AtomicFileWriter.WriteBytes(file, data, durable: false, skipIfUnchanged: true));
+        Assert.Equal(fixedTime, File.GetLastWriteTimeUtc(file));
+
+        // 中間位元組變更（跨越多個 8 KB 區塊）：應重寫
+        byte[] modifiedMid = [.. data];
+        modifiedMid[20_000] ^= 0xFF;
+        Assert.True(AtomicFileWriter.WriteBytes(file, modifiedMid, durable: false, skipIfUnchanged: true));
+        Assert.Equal(modifiedMid, File.ReadAllBytes(file));
+
+        // 尾端位元組變更：應重寫
+        byte[] modifiedTail = [.. modifiedMid];
+        modifiedTail[^1] ^= 0xFF;
+        Assert.True(AtomicFileWriter.WriteBytes(file, modifiedTail, durable: false, skipIfUnchanged: true));
+        Assert.Equal(modifiedTail, File.ReadAllBytes(file));
+    }
 }

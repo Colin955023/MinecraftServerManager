@@ -188,7 +188,11 @@ public sealed partial class ServerMonitorViewModel
         string cleaned = ModHelpers.StripColorAndFormattingCodes(rawLine).TrimEnd('\r', '\n');
         ProcessPlayerEvents(cleaned);
         _logBuffer.Post(ConsoleLogEntry.Parse(cleaned));
-        if (!_serverRuntime.IsRunning)
+        if (_serverRuntime.IsRunning)
+        {
+            EnsureFlushTimerRunning();
+        }
+        else
         {
             RunOnUiIfAlive(OnFlushTimerTick);
         }
@@ -204,6 +208,13 @@ public sealed partial class ServerMonitorViewModel
         _flushBatch.Clear();
         if (_logBuffer.DrainLatest(_flushBatch, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark) == 0)
         {
+            StopFlushTimers();
+            // 停表瞬間若有新日誌進入，立即重啟避免遺漏
+            if (IsServerRunning && _logBuffer.Count > 0)
+            {
+                StartActiveFlushTimer();
+            }
+
             return;
         }
 
@@ -268,7 +279,11 @@ public sealed partial class ServerMonitorViewModel
     private void AddLogLine(string line)
     {
         _logBuffer.Post(ConsoleLogEntry.Parse(line));
-        if (!IsServerRunning)
+        if (IsServerRunning)
+        {
+            StartActiveFlushTimer();
+        }
+        else
         {
             OnFlushTimerTick();
         }

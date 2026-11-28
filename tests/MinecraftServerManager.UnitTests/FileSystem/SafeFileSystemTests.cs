@@ -387,4 +387,33 @@ public sealed class SafeFileSystemTests
         Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, Path.Combine(root, "escape", "should-not-exist.txt")));
         Assert.False(File.Exists(externalNew));
     }
+
+    [Fact]
+    public void OpenWriteUnderHandle_WithExpectedLength_PreallocatesAndTruncatesAccurately()
+    {
+        using var temp = new TempDirectory("msm-prealloc-");
+        string root = temp.Combine("root");
+        Directory.CreateDirectory(root);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(root);
+        string target = Path.Combine(root, "sized.bin");
+
+        using (var stream = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, target, expectedLength: 4096))
+        {
+            Assert.Equal(4096, stream.Length);
+            Assert.Equal(0, stream.Position);
+            stream.Write("hello"u8);
+            stream.SetLength(5);
+        }
+
+        Assert.Equal("hello", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void ThrowWin32IoException_MapsStandardErrorsToTypedExceptions()
+    {
+        Assert.Throws<FileNotFoundException>(() => SafeFileSystem.ThrowWin32IoException(2, @"C:\missing.txt"));
+        Assert.Throws<DirectoryNotFoundException>(() => SafeFileSystem.ThrowWin32IoException(3, @"C:\missing\dir"));
+        Assert.Throws<UnauthorizedAccessException>(() => SafeFileSystem.ThrowWin32IoException(5, @"C:\denied.txt"));
+        Assert.Throws<IOException>(() => SafeFileSystem.ThrowWin32IoException(32, @"C:\locked.txt"));
+    }
 }

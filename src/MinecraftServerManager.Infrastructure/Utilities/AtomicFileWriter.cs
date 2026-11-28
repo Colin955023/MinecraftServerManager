@@ -1,3 +1,4 @@
+using System.Buffers;
 using Microsoft.Win32.SafeHandles;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -14,7 +15,9 @@ public static class AtomicFileWriter
         $"{targetPath}.{Guid.NewGuid():N}{TempFileExtension}";
 
     private const int StripeCount = 128;
-    private const int CommitMaxAttempts = 3;
+    // 5 次嘗試（4 次指數退避重試：50 / 100 / 200 / 400 ms，共 750 ms），耐受防毒軟體即時掃描短暫鎖檔
+    private const int CommitMaxAttempts = 5;
+    private const int CompareChunkSize = 8192;
     private static readonly TimeSpan CommitRetryDelay = TimeSpan.FromMilliseconds(50);
     private static readonly SemaphoreSlim[] StripeGates = [.. Enumerable.Range(0, StripeCount).Select(static _ => new SemaphoreSlim(1, 1))];
 
@@ -145,27 +148,70 @@ public static class AtomicFileWriter
         }
     }
 
-    /// <summary>先比長度再比內容；長度不同即免讀取整份檔案</summary>
+    /// <summary>先比長度再以 8 KB 緩衝分塊串流比對；長度或首塊不符即提早結束，免配置整份檔案記憶體</summary>
     private static bool IsUnchanged(string target, ReadOnlySpan<byte> content)
     {
-        var info = new FileInfo(target);
-        return info.Exists &&
-            info.Length == content.Length &&
-            SafeFileSystem.ReadRegularFile(target) is { } existing &&
-            existing.AsSpan().SequenceEqual(content);
+        if (!File.Exists(target))
+        {
+            return false;
+        }
+
+        try
+        {
+            using FileStream stream = SafeFileSystem.OpenRead(target, FileShare.Read, FileOptions.SequentialScan, bufferSize: 0);
+            if (stream.Length != content.Length)
+            {
+                return false;
+            }
+
+            if (content.IsEmpty)
+            {
+                return true;
+            }
+
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(CompareChunkSize);
+            try
+            {
+                int offset = 0;
+                while (offset < content.Length)
+                {
+                    int toRead = Math.Min(CompareChunkSize, content.Length - offset);
+                    int read = stream.ReadAtLeast(buffer.AsSpan(0, toRead), toRead, throwOnEndOfStream: false);
+                    if (read != toRead || !buffer.AsSpan(0, read).SequenceEqual(content.Slice(offset, read)))
+                    {
+                        return false;
+                    }
+
+                    offset += read;
+                }
+
+                // 確認檔案於比對期間未增長
+                return stream.Read(buffer.AsSpan(0, 1)) == 0;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SafeFileSystemException)
+        {
+            Logger.Warning(ex, "比對既有檔案內容失敗，改為直接重寫: {Path}", target);
+            return false;
+        }
     }
 
-    /// <summary>以單一覆寫搬移提交；目標唯讀時先清除，短暫鎖檔時輕量重試</summary>
+    /// <summary>以單一覆寫搬移提交；目標唯讀時先清除，短暫鎖檔時以指數退避重試</summary>
     private static void CommitReplace(string source, string target)
     {
         SafeFileSystem.ClearReadOnlyAttribute(target);
 
-        // ERROR_SHARING_VIOLATION (32)、ERROR_LOCK_VIOLATION (33)：防毒或索引短暫開啟目標
+        // ERROR_SHARING_VIOLATION (32)、ERROR_LOCK_VIOLATION (33) 或防毒短暫拒絕存取
         SafeFileSystem.RetryOnTransientIo(
             () => File.Move(source, target, overwrite: true),
             target,
             CommitMaxAttempts,
             CommitRetryDelay,
-            static (ex, _) => ex is IOException io && SafeFileSystem.IsTransientFileLock(io));
+            static (ex, _) => (ex is IOException io && SafeFileSystem.IsTransientFileLock(io)) || ex is UnauthorizedAccessException,
+            exponentialBackoff: true);
     }
 }

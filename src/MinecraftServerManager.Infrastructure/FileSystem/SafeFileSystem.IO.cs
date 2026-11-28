@@ -57,8 +57,6 @@ public static partial class SafeFileSystem
 
     public static long GetFileLength(string path) => new FileInfo(ResolveStablePath(path)).Length;
 
-    public static DateTime GetFileLastWriteTimeUtc(string path) => File.GetLastWriteTimeUtc(ResolveStablePath(path));
-
     public static void SetFileLastWriteTimeUtc(string path, DateTime lastWriteTimeUtc) => File.SetLastWriteTimeUtc(ResolveStablePath(path), lastWriteTimeUtc);
 
     public static FileSystemMetadata GetFileMetadata(string path) =>
@@ -102,45 +100,14 @@ public static partial class SafeFileSystem
         int bufferSize = 4096) =>
         OpenResolvedRead(ResolveStablePath(filePath), share, options, bufferSize);
 
-    /// <summary>於已驗證的根目錄下以相對路徑開啟唯讀串流（僅驗證邊界與最終節點非 reparse point，免去逐層查表）</summary>
+    /// <summary>於已驗證的根目錄下以相對路徑透過控制代碼安全開啟唯讀串流（驗證邊界與 reparse point，消除 TOCTOU）</summary>
     public static FileStream OpenReadUnder(
         string validatedRoot,
         string relativePath,
         FileShare share = FileShare.Read,
         FileOptions options = FileOptions.SequentialScan,
-        int bufferSize = 4096)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(validatedRoot);
-        ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
-        if (Path.IsPathFullyQualified(relativePath))
-        {
-            throw new SafeFileSystemException($"相對路徑不可為完整路徑： {relativePath}");
-        }
-
-        string root = Path.TrimEndingDirectorySeparator(GetFullPath(validatedRoot));
-        string candidate = GetFullPath(Path.Combine(root, relativePath));
-        if (!IsSameOrDescendant(root, candidate) || string.Equals(root, candidate, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new SafeFileSystemException($"目標路徑超出已驗證根目錄： {relativePath}");
-        }
-
-        // 僅檢查已驗證根目錄以下各相對子目錄與目標檔本身，免重複走訪根目錄以上祖先
-        int searchStart = root.EndsWith(Path.DirectorySeparatorChar) ? root.Length : root.Length + 1;
-        while (searchStart < candidate.Length)
-        {
-            int sep = candidate.IndexOf(Path.DirectorySeparatorChar, searchStart);
-            if (sep < 0)
-            {
-                break;
-            }
-
-            EnsureNotReparsePoint(candidate[..sep]);
-            searchStart = sep + 1;
-        }
-
-        EnsureNotReparsePoint(candidate);
-        return OpenResolvedRead(candidate, share, options, bufferSize);
-    }
+        int bufferSize = 4096) =>
+        OpenReadUnderHandle(validatedRoot, relativePath, share, options, bufferSize);
 
     private static FileStream OpenResolvedRead(string stablePath, FileShare share, FileOptions options, int bufferSize)
     {

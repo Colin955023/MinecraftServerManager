@@ -22,7 +22,7 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
     private ServerConfig CreateServer(string name = "FabricSrv", LoaderKind loader = LoaderKind.Fabric) =>
         TestServerConfigs.Create(name, loader: loader, loaderVersion: "0.16.0", path: _temp.Combine(name));
 
-    private (ModInstallQueueViewModel Vm, ModsContext Context, ManualUiService Ui, StubModrinthClient Modrinth, FakeQueueModManager ModManager, FakeQueueFileService FileService) CreateVm(
+    private (ModInstallQueueViewModel Vm, ModsContext Context, ManualUiService Ui, StubModrinthClient Modrinth, FakeModManager ModManager, StubModFileService FileService) CreateVm(
         ServerConfig? server = null,
         IModDependencyPlanner? planner = null)
     {
@@ -34,8 +34,8 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
 
         var ui = new ManualUiService();
         var modrinth = new StubModrinthClient();
-        var modManager = new FakeQueueModManager();
-        var fileService = new FakeQueueFileService();
+        var modManager = new FakeModManager();
+        var fileService = new StubModFileService(static url => url is not null && url.StartsWith(OfficialBase, StringComparison.OrdinalIgnoreCase));
         var depPlanner = planner ?? new ModDependencyPlanner(modrinth);
         var vm = new ModInstallQueueViewModel(context, depPlanner, fileService, ui, ui, ui, modManager, modrinth, _host);
         return (vm, context, ui, modrinth, modManager, fileService);
@@ -187,7 +187,7 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
         int modsChangedCount = 0;
         context.RegisterModsChangedHandler(() => { modsChangedCount++; return Task.CompletedTask; });
         fileService.ThrowOnCleanup = true;
-        modManager.FailFiles.Add("fail.jar");
+        modManager.FailingIds.Add("fail.jar");
         modManager.ThrowFiles.Add("boom.jar");
 
         using (vm)
@@ -218,7 +218,7 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
             await vm.InstallQueuedModsAsync(TestContext.Current.CancellationToken);
 
             Assert.Equal(1, modsChangedCount);
-            Assert.Contains(("new.jar", false), modManager.DisabledCalls);
+            Assert.Contains(("new.jar", false), modManager.StateChanges);
             Assert.Contains("old.jar.disabled", fileService.DeletedOldFiles);
             Assert.Equal(2, vm.InstallQueue.Count); // 失敗與例外保留於佇列
             Assert.Equal(NotificationType.Warning, ui.LastNotification!.Value.Type);
@@ -288,88 +288,5 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
             bool upgradeInstalled = true,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(plans);
-    }
-
-    private sealed class FakeQueueFileService : IModFileService
-    {
-        public bool ThrowOnCleanup { get; set; }
-        public List<string> DeletedOldFiles { get; } = [];
-
-        public bool IsOfficialModrinthSource(string? url) =>
-            url is not null && url.StartsWith(OfficialBase, StringComparison.OrdinalIgnoreCase);
-
-        public Task CleanupStagingDirectoryAsync(string serverPath, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) =>
-            ThrowOnCleanup ? Task.FromException(new IOException("清理失敗")) : Task.CompletedTask;
-
-        public Task<string> EnsureModsDirectoryAsync(string serverPath, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) =>
-            Task.FromResult(serverPath);
-
-        public Task<string> ResolveModFilePathAsync(string serverPath, string fileName, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Path.Combine(serverPath, fileName));
-
-        public Task DeleteModFileVariantsAsync(string serverPath, string fileName, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
-        {
-            lock (DeletedOldFiles)
-            {
-                DeletedOldFiles.Add(fileName);
-            }
-
-            return Task.CompletedTask;
-        }
-    }
-
-    private sealed class FakeQueueModManager : IModManager
-    {
-        public HashSet<string> FailFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public HashSet<string> ThrowFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public List<string> InstalledFiles { get; } = [];
-        public List<(string FileName, bool Enabled)> DisabledCalls { get; } = [];
-
-        public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(string serverDirectory, bool includeDisabled = true, LoaderKind loader = LoaderKind.Unknown, bool computeMissingHashes = true, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<LocalModInfo>>([]);
-
-        public Task<LocalModMutationResult> SetModStateAsync(string serverDirectory, string modId, bool enable, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default)
-        {
-            lock (DisabledCalls)
-            {
-                DisabledCalls.Add((modId, enable));
-            }
-
-            return Task.FromResult(new LocalModMutationResult(ModOperationStatus.Completed));
-        }
-
-        public Task<LocalModMutationResult> DeleteModsAsync(string serverDirectory, IReadOnlyList<string> modIds, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new LocalModMutationResult(ModOperationStatus.Completed));
-
-        public Task<LocalModMutationResult> ImportModAsync(string serverDirectory, string sourceFilePath, LoaderKind loader = LoaderKind.Unknown, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new LocalModMutationResult(ModOperationStatus.Completed));
-
-        public Task<ModFileOperationResult> InstallOnlineModAsync(
-            string serverDirectory,
-            string downloadUrl,
-            string fileName,
-            string? expectedHash = null,
-            string? hashAlgorithm = null,
-            IProgress<int>? progress = null,
-            LoaderKind loader = LoaderKind.Unknown,
-            CancellationToken cancellationToken = default)
-        {
-            if (ThrowFiles.Contains(fileName))
-            {
-                return Task.FromException<ModFileOperationResult>(new IOException("模擬下載例外"));
-            }
-
-            if (FailFiles.Contains(fileName))
-            {
-                return Task.FromResult(new ModFileOperationResult(ModOperationStatus.Failed, Message: "雜湊不符"));
-            }
-
-            lock (InstalledFiles)
-            {
-                InstalledFiles.Add(fileName);
-            }
-
-            return Task.FromResult(new ModFileOperationResult(ModOperationStatus.Completed));
-        }
     }
 }

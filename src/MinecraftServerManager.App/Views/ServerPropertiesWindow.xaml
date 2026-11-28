@@ -150,25 +150,14 @@
     </Border>
 
     <!-- 狀態訊息 -->
-    <InfoBar Grid.Row="4"
-      controls:InfoBarThemeRefresh.IsEnabled="True"
-      IsClosable="False"
+    <controls:StatusInfoBar Grid.Row="4"
       Severity="{x:Bind controls:UiBindHelpers.ErrorSeverity(ViewModel.IsStatusError), Mode=OneWay}"
-      IsOpen="{x:Bind controls:UiBindHelpers.HasText(ViewModel.StatusMessage), Mode=OneWay}"
-      Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
+      MessageText="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
 
     <!-- 底部動作按鈕 -->
-    <StackPanel Grid.Row="5"
-      HorizontalAlignment="Right"
-      Orientation="Horizontal"
-      Spacing="10">
-      <Button Style="{StaticResource PrimaryButtonStyle}"
-        MinWidth="100"
-        Content="儲存變更"
-        Command="{x:Bind ViewModel.SaveCommand}" />
-      <Button MinWidth="80"
-        Content="取消"
-        Command="{x:Bind ViewModel.CancelCommand}" />
-    </StackPanel>
+    <controls:DialogFooterBar Grid.Row="5"
+      PrimaryText="儲存變更"
+      PrimaryCommand="{x:Bind ViewModel.SaveCommand}"
+      CancelCommand="{x:Bind ViewModel.CancelCommand}" />
   </Grid>
 </Window>
