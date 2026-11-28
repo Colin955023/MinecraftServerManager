@@ -118,8 +118,8 @@ csharp_style_prefer_utf8_string_literals = true:warning
 dotnet_analyzer_diagnostic.category-Security.severity = error
 
 # 專案類型例外（UI 專案與測試專案）
-# WinUI 3 UI 需要 SynchronizationContext，不強制 ConfigureAwait
-[src/MinecraftServerManager.App/**.cs]
+# WinUI 3 UI 與 Presentation（ViewModel 須回到 UI SynchronizationContext）不強制 ConfigureAwait
+[src/MinecraftServerManager.{App,Presentation}/**.cs]
 dotnet_diagnostic.CA2007.severity = none
 
 # XAML 標記事件處理常式無法由 C# 語法樹探知，code-behind 排除 IDE0051/IDE0052/IDE0060 避免誤刪

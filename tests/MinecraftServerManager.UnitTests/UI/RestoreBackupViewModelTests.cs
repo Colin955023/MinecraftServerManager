@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -12,7 +12,7 @@ public sealed class RestoreBackupViewModelTests
             new ServerBackupInfo("backup_2026.zip", "/backups/backup_2026.zip", 1024 * 1024, DateTimeOffset.UtcNow)
         ]);
 
-        var vm = new RestoreBackupViewModel(backupService, "TestServer", NoOpUiService.Instance, "/backups", static () => false);
+        var vm = new RestoreBackupViewModel(backupService, "TestServer", NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, "/backups", static () => false);
         await vm.RefreshBackupsAsync();
 
         var item = Assert.Single(vm.Backups);
@@ -32,6 +32,8 @@ public sealed class RestoreBackupViewModelTests
             backupService,
             "TestServer",
             NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
             "/backups",
             isServerRunningCheck: () => isRunning);
 
@@ -50,7 +52,7 @@ public sealed class RestoreBackupViewModelTests
     [Fact]
     public async Task RefreshBackupsAsync_EmptyList_ClearsSelectionAndDisablesCommands()
     {
-        var vm = new RestoreBackupViewModel(new FakeBackupService([]), "TestServer", NoOpUiService.Instance, "/backups", static () => false);
+        var vm = new RestoreBackupViewModel(new FakeBackupService([]), "TestServer", NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, "/backups", static () => false);
         await vm.RefreshBackupsAsync();
 
         Assert.Null(vm.SelectedBackup);
@@ -67,7 +69,7 @@ public sealed class RestoreBackupViewModelTests
         ]);
         RestoreBackupViewModel? vm = null;
         var ui = new ManualUiService { OnConfirm = () => vm!.SelectedBackup = vm.Backups[1] };
-        vm = new RestoreBackupViewModel(backupService, "TestServer", ui, "/backups", static () => false);
+        vm = new RestoreBackupViewModel(backupService, "TestServer", ui, ui, ui, "/backups", static () => false);
         await vm.RefreshBackupsAsync();
 
         await vm.RestoreAsync();

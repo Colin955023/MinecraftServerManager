@@ -1,9 +1,9 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.Servers;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -39,6 +39,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         public List<FakeMonitorWindow> Windows { get; } = [];
         public Queue<string?> FolderPickQueue { get; } = new();
         public Func<RestoreBackupViewModel, Task<bool?>>? OnShowRestoreBackup { get; set; }
+        public Func<BackupSettingsViewModel, Task<bool?>>? OnShowBackupSettings { get; set; }
         public ServerDeleteDecision DeleteDecision { get; set; } = ServerDeleteDecision.DeleteServerOnly;
         public int OperationProgressCount { get; private set; }
 
@@ -60,6 +61,11 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             OnShowRestoreBackup is not null
                 ? OnShowRestoreBackup(viewModel)
                 : base.ShowRestoreBackupAsync(viewModel);
+
+        public override Task<bool?> ShowBackupSettingsAsync(BackupSettingsViewModel viewModel) =>
+            OnShowBackupSettings is not null
+                ? OnShowBackupSettings(viewModel)
+                : base.ShowBackupSettingsAsync(viewModel);
 
         public override IMonitorWindow OpenServerMonitor(ServerMonitorViewModel viewModel)
         {
@@ -125,7 +131,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             vm.List.SelectedServer = new ServerRowItem { Name = "A", Path = _root };
 
             Assert.Equal(3, canExecuteChanges);
-            Assert.True(vm.Backup.EditBackupPathCommand.CanExecute(null));
+            Assert.True(vm.Backup.ConfigureBackupSettingsCommand.CanExecute(null));
             Assert.True(vm.RecheckServerCommand.CanExecute(null));
         }
     }
@@ -298,6 +304,38 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             Assert.Equal(expectedProgressDialogs, _ui.OperationProgressCount);
             Assert.Empty(Directory.GetFiles(backupTemp.FullName, "*.zip"));
             Assert.False(Directory.Exists(created.Config!.Path));
+        }
+    }
+
+    [Fact]
+    public async Task DeleteServer_ServerDeletionFails_KeepsBackups()
+    {
+        using var backupTemp = new TempDirectory("msm-delete-backups-");
+        string backupFile = Path.Combine(backupTemp.FullName, "backup-Locked-20260101-000000.zip");
+        await File.WriteAllBytesAsync(backupFile, [], TestContext.Current.CancellationToken);
+
+        _ui.DeleteDecision = ServerDeleteDecision.DeleteServerAndBackups;
+        var (vm, manager) = CreateViewModel();
+        using (vm)
+        {
+            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+                name: ServerName.Parse("Locked"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Completed);
+            await vm.List.RefreshAndSelectServerAsync("Locked");
+            vm.List.SelectedServer!.BackupPath = backupTemp.FullName;
+
+            // 鎖定伺服器內檔案使資料夾無法移動，模擬刪除失敗
+            using (new FileStream(Path.Combine(created.Config!.Path, "locked.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            {
+                await vm.DeleteServerCommand.ExecuteAsync(null);
+            }
+
+            Assert.True(Directory.Exists(created.Config.Path));
+            Assert.True(File.Exists(backupFile));
+            Assert.Contains(Notifications, static n => n.Type == NotificationType.Error);
         }
     }
 
@@ -585,7 +623,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task EditBackupPathCommand_SubdirectoryThenValidFolder_RejectsSubdirectoryAndUpdatesValid()
+    public async Task ConfigureBackupSettingsCommand_SubdirectoryThenValidFolder_RejectsSubdirectoryAndSavesValid()
     {
         var (vm, manager) = CreateViewModel();
         using (vm)
@@ -602,12 +640,84 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             string serverSubdir = Path.Combine(created.Config!.Path, "backups");
             _ui.FolderPickQueue.Enqueue(serverSubdir);
             _ui.FolderPickQueue.Enqueue(externalDirTemp.FullName);
+            string? rejectedMessage = null;
+            _ui.OnShowBackupSettings = async settingsVm =>
+            {
+                await settingsVm.BrowseBackupPathCommand.ExecuteAsync(null);
+                rejectedMessage = settingsVm.ErrorMessage;
+                Assert.Equal(string.Empty, settingsVm.BackupPath);
+                await settingsVm.BrowseBackupPathCommand.ExecuteAsync(null);
+                settingsVm.SelectedInterval = settingsVm.IntervalOptions.Single(static o => o.Hours == 6);
+                return await settingsVm.SaveAsync();
+            };
 
-            await vm.Backup.EditBackupPathCommand.ExecuteAsync(null);
+            await vm.Backup.ConfigureBackupSettingsCommand.ExecuteAsync(null);
 
-            Assert.Contains(Notifications, static n => n.Type == NotificationType.Warning && n.Message.Contains("不得位於", StringComparison.Ordinal));
-            Assert.Contains(Notifications, static n => n.Type == NotificationType.Success && n.Message.Contains("備份資料夾路徑", StringComparison.Ordinal));
+            Assert.Contains("不得位於", rejectedMessage, StringComparison.Ordinal);
+            Assert.Contains(Notifications, static n => n.Type == NotificationType.Success && n.Message.Contains("備份設定", StringComparison.Ordinal));
             Assert.Equal(externalDirTemp.FullName, vm.List.SelectedServer!.BackupPath);
+            var saved = await manager.GetServerAsync("PathCheck", TestContext.Current.CancellationToken);
+            Assert.Equal(6, saved!.BackupIntervalHours);
+        }
+    }
+
+    [Fact]
+    public async Task BackupServerCommand_NoBackupPath_OpensBackupSettingsThenCreatesBackup()
+    {
+        var (vm, manager) = CreateViewModel();
+        using (vm)
+        {
+            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+                name: ServerName.Parse("NoPath"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Completed);
+            await vm.List.RefreshAndSelectServerAsync("NoPath");
+
+            using var externalDirTemp = new TempDirectory("msm-manage-child-nopath-");
+            _ui.FolderPickQueue.Enqueue(externalDirTemp.FullName);
+            int dialogCount = 0;
+            _ui.OnShowBackupSettings = async settingsVm =>
+            {
+                dialogCount++;
+                await settingsVm.BrowseBackupPathCommand.ExecuteAsync(null);
+                return await settingsVm.SaveAsync();
+            };
+
+            await vm.Backup.BackupServerCommand.ExecuteAsync(null);
+
+            Assert.Equal(1, dialogCount);
+            Assert.Equal(externalDirTemp.FullName, vm.List.SelectedServer!.BackupPath);
+            Assert.Single(Directory.EnumerateFiles(externalDirTemp.FullName, "backup-NoPath-*.zip"));
+        }
+    }
+
+    [Fact]
+    public async Task OpenBackupFolderCommand_NoBackupPathConfirmed_OpensBackupSettings()
+    {
+        var (vm, manager) = CreateViewModel();
+        using (vm)
+        {
+            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+                name: ServerName.Parse("OpenNoPath"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Completed);
+            await vm.List.RefreshAndSelectServerAsync("OpenNoPath");
+            int dialogCount = 0;
+            _ui.OnShowBackupSettings = _ =>
+            {
+                dialogCount++;
+                return Task.FromResult<bool?>(false);
+            };
+
+            await vm.Backup.OpenBackupFolderCommand.ExecuteAsync(null);
+
+            Assert.Contains(_ui.ConfirmMessages, static m => m.Contains("尚未設定自訂備份路徑", StringComparison.Ordinal));
+            Assert.Equal(1, dialogCount);
+            Assert.Equal(string.Empty, vm.List.SelectedServer!.BackupPath);
         }
     }
 

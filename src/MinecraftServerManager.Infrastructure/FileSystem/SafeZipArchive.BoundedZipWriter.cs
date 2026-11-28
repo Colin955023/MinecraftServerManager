@@ -74,6 +74,15 @@ public static partial class SafeZipArchive
             return WriteMember(memberName, input, live: false)!.Value;
         }
 
+        /// <summary>於已驗證的根目錄下寫入來源檔（免去每個檔案重複驗證上層目錄）</summary>
+        public long WriteFileUnder(string validatedRoot, string relativePath)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfCompleted();
+            using var input = SafeFileSystem.OpenReadUnder(validatedRoot, relativePath, FileShare.Read, bufferSize: 0);
+            return WriteMember(relativePath, input, live: false)!.Value;
+        }
+
         /// <summary>執行中伺服器的來源檔：允許同時寫入、只複製開檔當下的長度；被其他行程鎖定時略過並回傳 null</summary>
         public long? TryWriteLiveFile(string memberName, string sourcePath)
         {
@@ -83,11 +92,32 @@ public static partial class SafeZipArchive
             return input is null ? null : WriteMember(memberName, input, live: true);
         }
 
+        /// <summary>於已驗證的根目錄下寫入執行中伺服器來源檔；被其他行程鎖定時略過並回傳 null</summary>
+        public long? TryWriteLiveFileUnder(string validatedRoot, string relativePath)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfCompleted();
+            using var input = TryOpenSharedUnder(validatedRoot, relativePath);
+            return input is null ? null : WriteMember(relativePath, input, live: true);
+        }
+
         private static FileStream? TryOpenShared(string sourcePath)
         {
             try
             {
                 return SafeFileSystem.OpenRead(sourcePath, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+            }
+            catch (IOException ex) when (IsLockConflict(ex))
+            {
+                return null;
+            }
+        }
+
+        private static FileStream? TryOpenSharedUnder(string validatedRoot, string relativePath)
+        {
+            try
+            {
+                return SafeFileSystem.OpenReadUnder(validatedRoot, relativePath, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
             }
             catch (IOException ex) when (IsLockConflict(ex))
             {

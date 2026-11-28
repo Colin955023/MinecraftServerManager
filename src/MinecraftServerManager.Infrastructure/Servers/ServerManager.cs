@@ -3,7 +3,6 @@ using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
-using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -17,6 +16,8 @@ public sealed class ServerManager : IServerManager
     private readonly string _serversRoot;
     private readonly ServerRegistryStore _registry;
     private readonly ServerImportWorkflow _importWorkflow;
+    private readonly MrpackImportWorkflow _mrpackImportWorkflow;
+    private readonly ServerScanWorkflow _scanWorkflow;
     private readonly Lock _recoveryLock = new();
     private Task? _recovery;
     private readonly KeyedAsyncLock _nameGates = new();
@@ -30,13 +31,15 @@ public sealed class ServerManager : IServerManager
         IServerInspector inspector,
         ILoaderInstallerService loaderInstaller,
         IJavaRuntimeDetector javaDetector,
-        IMinecraftJavaRequirementService javaRequirementService)
+        IMinecraftJavaRequirementService javaRequirementService,
+        IHttpPort httpPort)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serversRoot);
         ArgumentNullException.ThrowIfNull(inspector);
         ArgumentNullException.ThrowIfNull(loaderInstaller);
         ArgumentNullException.ThrowIfNull(javaDetector);
         ArgumentNullException.ThrowIfNull(javaRequirementService);
+        ArgumentNullException.ThrowIfNull(httpPort);
         _serversRoot = SafeFileSystem.ResolveStableDirectory(serversRoot, create: true);
         _registry = new ServerRegistryStore(_serversRoot);
         _inspector = inspector;
@@ -45,7 +48,8 @@ public sealed class ServerManager : IServerManager
         _javaRequirementService = javaRequirementService;
 
         _importWorkflow = new ServerImportWorkflow(_serversRoot, _registry, _inspector, ResolveJavaExecutableAsync);
-
+        _mrpackImportWorkflow = new MrpackImportWorkflow(_serversRoot, _registry, _loaderInstaller, httpPort, ResolveJavaExecutableAsync);
+        _scanWorkflow = new ServerScanWorkflow(_serversRoot, _registry, _inspector);
     }
 
     /// <summary>墓碑復原延後至首次存取時於背景執行，避免阻塞建構（UI 執行緒）；失敗時下次存取重試</summary>
@@ -490,103 +494,30 @@ public sealed class ServerManager : IServerManager
         return RunWithServerGateAsync(targetName, ct => _importWorkflow.ImportAsync(sourceDirectory, targetName, mode, progress, ct), cancellationToken);
     }
 
+    public Task<MrpackInspectResult> InspectMrpackAsync(
+        string mrpackPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mrpackPath);
+        return MrpackImportWorkflow.InspectAsync(mrpackPath, cancellationToken);
+    }
+
+    public Task<ServerImportResult> ImportMrpackAsync(
+        string mrpackPath,
+        string targetName,
+        IReadOnlySet<string>? selectedOptionalPaths = null,
+        IProgress<ServerImportProgressReport>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mrpackPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetName);
+        return RunWithServerGateAsync(targetName, ct => _mrpackImportWorkflow.ImportAsync(mrpackPath, targetName, selectedOptionalPaths, progress, ct), cancellationToken);
+    }
+
     public async Task<ServerScanReport> ScanAndRegisterAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
-        int alreadyManaged = 0;
-        int newlyAdded = 0;
-        int skipped = 0;
-        var newConfigs = new List<(string Name, ServerConfig Config)>();
-
         await EnsureRecoveredAsync().ConfigureAwait(false);
-        var snapshot = await Task.Run(_registry.Snapshot, cancellationToken).ConfigureAwait(false);
-
-        var registeredPaths = snapshot.Values
-            .Select(static p => p.Path)
-            .Where(static p => !string.IsNullOrWhiteSpace(p))
-            .Select(static p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p)))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (string directory in SafeFileSystem.EnumerateDirectories(_serversRoot))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            string folderName = Path.GetFileName(directory);
-
-            // 略過暫存、墓碑與隱藏目錄
-            if (folderName.StartsWith('.'))
-            {
-                continue;
-            }
-
-            string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-            if (registeredPaths.Contains(fullPath) || snapshot.ContainsKey(folderName))
-            {
-                alreadyManaged++;
-                continue;
-            }
-
-            ServerInspection inspection;
-            try
-            {
-                inspection = await _inspector.InspectAsync(directory, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                Logger.Warning(exception, "偵測目錄「{Path}」失敗，已跳過", directory);
-                skipped++;
-                continue;
-            }
-
-            if (!inspection.IsCandidate)
-            {
-                skipped++;
-                continue;
-            }
-
-            if (!ServerName.TryParse(folderName, out var serverName))
-            {
-                Logger.Warning("目錄名稱「{Name}」不符伺服器命名規則，已跳過", folderName);
-                skipped++;
-                continue;
-            }
-
-            if (inspection.MinecraftVersion is null)
-            {
-                Logger.Warning("目錄「{Name}」無法辨識 Minecraft 版本，已跳過", folderName);
-                skipped++;
-                continue;
-            }
-
-            var loaderKind = inspection.LoaderType is LoaderKind.Unknown ? LoaderKind.Vanilla : inspection.LoaderType;
-            var config = ServerSetupHelpers.CreateConfigFromInspection(serverName, loaderKind, inspection, directory);
-
-            newConfigs.Add((folderName, config));
-            Logger.Information("偵測並預備註冊新伺服器「{Name}」：MC {MC} / {Loader}", folderName, config.MinecraftVersion.Value, loaderKind);
-        }
-
-        if (newConfigs.Count > 0)
-        {
-            // 掃描期間可能有同名伺服器被建立或匯入，不覆寫既有條目
-            newlyAdded = _registry.Update(registry =>
-            {
-                int added = 0;
-                foreach (var (folderName, config) in newConfigs)
-                {
-                    if (registry.TryAdd(folderName, ServerConfigPayload.FromDomain(config)))
-                    {
-                        added++;
-                    }
-                }
-
-                return added;
-            });
-            alreadyManaged += newConfigs.Count - newlyAdded;
-        }
-
-        Logger.Information("伺服器偵測完成：已管理 {Managed}，新增 {Added}，跳過 {Skipped}", alreadyManaged, newlyAdded, skipped);
-        return new ServerScanReport(alreadyManaged, newlyAdded, skipped);
+        return await _scanWorkflow.ScanAndRegisterAsync(cancellationToken).ConfigureAwait(false);
     }
-
 }

@@ -58,7 +58,7 @@ public sealed class ModrinthClientTests
 
             return null;
         });
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
 
         var results = await client.SearchModsAsync("fabric-api", loader: LoaderKind.Fabric, minecraftVersion: "1.20.1", cancellationToken: TestContext.Current.CancellationToken);
 
@@ -100,7 +100,7 @@ public sealed class ModrinthClientTests
         """;
 
         var fakeHttp = CreateHttpPort(uri => uri.AbsoluteUri.Contains("/search") ? jsonResponse : null);
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
 
         var results = await client.SearchModsAsync("sodium", loader: LoaderKind.Fabric, minecraftVersion: "1.20.1", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(results);
@@ -119,7 +119,7 @@ public sealed class ModrinthClientTests
         """;
 
         var fakeHttp = CreateHttpPort(uri => uri.AbsoluteUri.Contains("/search") ? jsonResponse : null);
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
 
         var results = await client.SearchModsAsync("good", loader: LoaderKind.Fabric, minecraftVersion: "1.20.1", cancellationToken: TestContext.Current.CancellationToken);
 
@@ -137,7 +137,7 @@ public sealed class ModrinthClientTests
         ]
         """;
 
-        var client = new ModrinthClient(CreateHttpPort(uri => uri.AbsoluteUri.Contains("/version") ? jsonResponse : null));
+        var client = new ModrinthClient(CreateHttpPort(uri => uri.AbsoluteUri.Contains("/version") ? jsonResponse : null), TimeProvider.System);
 
         var versions = await client.GetProjectVersionsAsync("sodium", cancellationToken: TestContext.Current.CancellationToken);
 
@@ -183,7 +183,7 @@ public sealed class ModrinthClientTests
         """;
 
         var fakeHttp = CreateHttpPort(uri => uri.AbsoluteUri.Contains("/version") ? jsonResponse : null);
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
 
         var versions = await client.GetProjectVersionsAsync("sodium", cancellationToken: TestContext.Current.CancellationToken);
 
@@ -225,7 +225,7 @@ public sealed class ModrinthClientTests
         """;
 
         var fakeHttp = CreateHttpPort(uri => uri.AbsoluteUri.Contains("/version_files") ? jsonResponse : null);
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
 
         var result = await client.LookupVersionsByHashesAsync(["testsha1"], "sha1", TestContext.Current.CancellationToken);
 
@@ -242,7 +242,7 @@ public sealed class ModrinthClientTests
     {
         string malformedJson = "{ invalid json content: true,,, ";
         var fakeHttp = CreateHttpPort(_ => malformedJson);
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
 
         // 1. 搜尋在遭遇畸形 JSON 時，安全記錄並回傳空清單，不擲出未攔截例外
         var searchResults = await client.SearchModsAsync("test", cancellationToken: TestContext.Current.CancellationToken);
@@ -261,7 +261,7 @@ public sealed class ModrinthClientTests
             uri.AbsoluteUri.Contains("/projects?ids=", StringComparison.Ordinal)
                 ? """[{"id":"7tEfOcA7","slug":"geckolib","title":"GeckoLib"}]"""
                 : null);
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
 
         var first = await client.GetProjectTitlesAsync(["7tEfOcA7", "unknown-project"], TestContext.Current.CancellationToken);
         var second = await client.GetProjectTitlesAsync(["geckolib"], TestContext.Current.CancellationToken);
@@ -287,7 +287,7 @@ public sealed class ModrinthClientTests
             return null;
         });
 
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
         var results = await client.SearchModsAsync(
             "luckperms",
             loader: LoaderKind.Paper,
@@ -318,7 +318,7 @@ public sealed class ModrinthClientTests
             return null;
         });
 
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
         await client.SearchModsAsync("sodium", loader: LoaderKind.Fabric, minecraftVersion: "1.21.4", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotNull(requestedUrl);
@@ -342,13 +342,57 @@ public sealed class ModrinthClientTests
             return null;
         });
 
-        var client = new ModrinthClient(fakeHttp);
+        var client = new ModrinthClient(fakeHttp, TimeProvider.System);
         await client.GetProjectVersionsAsync("vault", loader: LoaderKind.Paper, minecraftVersion: "1.21.4", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotNull(requestedUrl);
         string decoded = Uri.UnescapeDataString(requestedUrl);
         Assert.Contains("""loaders=["paper","spigot","bukkit"]""", decoded, StringComparison.Ordinal);
         Assert.Contains("""game_versions=["1.21.4"]""", decoded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetProjectVersionsAsync_CachesWithinTtlAndRefetchesAfterExpiry()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        string jsonResponse = """[{"id":"v1","version_number":"1.0","files":[{"url":"https://cdn.modrinth.com/data/a.jar","filename":"a.jar"}]}]""";
+        var fakeHttp = CreateHttpPort(uri => uri.AbsoluteUri.Contains("/version", StringComparison.Ordinal) ? jsonResponse : null);
+        var client = new ModrinthClient(fakeHttp, clock);
+
+        var first = await client.GetProjectVersionsAsync("sodium", LoaderKind.Fabric, "1.21.4", TestContext.Current.CancellationToken);
+        var second = await client.GetProjectVersionsAsync("sodium", LoaderKind.Fabric, "1.21.4", TestContext.Current.CancellationToken);
+
+        Assert.Single(first);
+        Assert.Same(first, second);
+        Assert.Equal(1, fakeHttp.RequestCount);
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+        _ = await client.GetProjectVersionsAsync("sodium", LoaderKind.Fabric, "1.21.4", TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, fakeHttp.RequestCount);
+    }
+
+    [Fact]
+    public async Task GetProjectVersionsAsync_ExceedsMaxCacheEntries_EvictsOldest()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        string jsonResponse = """[{"id":"v1","version_number":"1.0","files":[{"url":"https://cdn.modrinth.com/data/a.jar","filename":"a.jar"}]}]""";
+        var fakeHttp = CreateHttpPort(uri => uri.AbsoluteUri.Contains("/version", StringComparison.Ordinal) ? jsonResponse : null);
+        var client = new ModrinthClient(fakeHttp, clock);
+
+        for (int i = 0; i <= ModrinthResponseCache.MaxVersionListEntries; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(10));
+            _ = await client.GetProjectVersionsAsync($"proj-{i}", cancellationToken: TestContext.Current.CancellationToken);
+        }
+
+        int countBeforeRecheck = fakeHttp.RequestCount;
+        // 最早的 proj-0 已被驅逐，重查會再發一次請求；最新的項目仍在快取中
+        _ = await client.GetProjectVersionsAsync("proj-0", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(countBeforeRecheck + 1, fakeHttp.RequestCount);
+
+        _ = await client.GetProjectVersionsAsync($"proj-{ModrinthResponseCache.MaxVersionListEntries}", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(countBeforeRecheck + 1, fakeHttp.RequestCount);
     }
 
     private static StubHttpPort CreateHttpPort(Func<Uri, string?> handler) => StubHttpPort.WithText(handler, respondToPost: true);

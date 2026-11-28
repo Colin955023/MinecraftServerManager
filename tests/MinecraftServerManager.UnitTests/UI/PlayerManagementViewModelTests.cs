@@ -1,7 +1,7 @@
-using MinecraftServerManager.App.Controls;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Presentation.Sorting;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 

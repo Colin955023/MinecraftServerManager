@@ -1,6 +1,6 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -11,7 +11,7 @@ public sealed class ExportModListViewModelTests
     {
         var fakeUi = new ManualUiService { SaveFileResult = null };
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Json);
 
@@ -29,7 +29,7 @@ public sealed class ExportModListViewModelTests
         };
         var fakeExporter = new FakeExporter();
         var fakeLauncher = new RecordingLauncher();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, fakeLauncher, fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, fakeLauncher, fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Json);
 
@@ -47,7 +47,7 @@ public sealed class ExportModListViewModelTests
             SaveFileResult = @"C:\Exports\mods.json"
         };
         var fakeExporter = new FakeExporter { ShouldThrow = true };
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Json);
 
@@ -61,7 +61,7 @@ public sealed class ExportModListViewModelTests
     {
         var fakeUi = new ManualUiService();
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         await vm.RunAsync();
 
@@ -78,7 +78,7 @@ public sealed class ExportModListViewModelTests
         fakeUi.ExportModListFormats.Enqueue(ModListExportFormat.Json);
         fakeUi.ExportModListFormats.Enqueue(ModListExportFormat.Html);
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         await vm.RunAsync();
 
@@ -96,7 +96,7 @@ public sealed class ExportModListViewModelTests
             ConfirmThrows = true
         };
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, new RecordingLauncher(), fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, new RecordingLauncher(), fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Html);
 
@@ -129,7 +129,7 @@ public sealed class ExportModListViewModelTests
     {
         private readonly Queue<string?> _saveResults = new(saveResults);
 
-        public override Task<string?> PickSaveFileAsync(string title, string defaultFileName, App.Services.FileTypeChoice fileType) =>
+        public override Task<string?> PickSaveFileAsync(string title, string defaultFileName, Presentation.Services.FileTypeChoice fileType) =>
             Task.FromResult(_saveResults.Count > 0 ? _saveResults.Dequeue() : null);
     }
 }

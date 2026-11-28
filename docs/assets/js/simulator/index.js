@@ -887,7 +887,7 @@ export function initWinUiSimulator() {
           { label: "修改記憶體設定", onClick: () => openServerMemoryDialog(srv) },
           { label: "重新偵測伺服器", onClick: () => showInfoBar("重新偵測完成", `已重新檢查「${srv.name}」核心檔案與版本資訊。`, "success") },
           { label: "開啟備份資料夾", onClick: () => handleOpenBackupFolder(srv) },
-          { label: "修改備份路徑", onClick: () => handleEditBackupPath(srv) }
+          { label: "備份設定...", onClick: () => handleBackupSettings(srv) }
         ]);
       });
 
@@ -1024,21 +1024,28 @@ export function initWinUiSimulator() {
         message: `伺服器「${srv.name}」尚未設定自訂外部備份路徑。\n\n是否要立即指定備份資料夾？`,
         primaryText: "設定路徑"
       });
-      if (ok) await handleEditBackupPath(srv);
+      if (ok) await handleBackupSettings(srv);
       return;
     }
     showInfoBar("開啟備份資料夾", `目標路徑：${srv.backupPath}`, "info");
   }
 
-  async function handleEditBackupPath(srv) {
+  async function handleBackupSettings(srv) {
     openModal({
-      title: `選擇伺服器「${srv.name}」的外部備份資料夾`,
+      title: "備份設定",
       render({ body, footer }) {
         const cur = srv.backupPath || `D:\\MC-Backups\\${srv.name}`;
-        body.innerHTML = `<p class="winui-sub-label">備份必須存放於伺服器目錄之外的獨立外部資料夾，避免遞迴壓縮風險。</p>
+        const hours = srv.backupIntervalHours || 0;
+        const options = [0, 1, 3, 6, 12, 24]
+          .map((h) => `<option value="${h}"${h === hours ? " selected" : ""}>${h === 0 ? "關閉" : `每 ${h} 小時`}</option>`)
+          .join("");
+        body.innerHTML = `<p class="winui-sub-label">伺服器：${escHtml(srv.name)}。備份必須存放於伺服器目錄之外的獨立外部資料夾，避免遞迴壓縮風險。</p>
           <label class="winui-label" for="dlg-backup-path">備份資料夾路徑：</label>
-          <input id="dlg-backup-path" class="winui-input" type="text" value="${escHtml(cur)}">`;
+          <input id="dlg-backup-path" class="winui-input" type="text" value="${escHtml(cur)}">
+          <label class="winui-label" for="dlg-backup-interval">排程定時備份：</label>
+          <select id="dlg-backup-interval" class="winui-input">${options}</select>`;
         const pathEl = body.querySelector("#dlg-backup-path");
+        const intervalEl = body.querySelector("#dlg-backup-interval");
         const cancelBtn = document.createElement("button");
         cancelBtn.type = "button";
         cancelBtn.className = "winui-btn";
@@ -1047,7 +1054,7 @@ export function initWinUiSimulator() {
         const saveBtn = document.createElement("button");
         saveBtn.type = "button";
         saveBtn.className = "winui-btn winui-btn-accent";
-        saveBtn.textContent = "套用備份路徑";
+        saveBtn.textContent = "儲存";
         saveBtn.addEventListener("click", () => {
           const val = pathEl.value.trim();
           if (!val) {
@@ -1061,10 +1068,11 @@ export function initWinUiSimulator() {
             return;
           }
           srv.backupPath = val;
+          srv.backupIntervalHours = Number(intervalEl.value);
           closeModal();
           renderServerTable();
           renderServerDetails();
-          showInfoBar("已更新備份資料夾", `${srv.name} → ${val}`, "success");
+          showInfoBar("已更新備份設定", `已更新伺服器「${srv.name}」備份設定`, "success");
         });
         footer.append(document.createElement("span"), Object.assign(document.createElement("div"), { className: "winui-input-row" }));
         footer.lastChild.append(saveBtn, cancelBtn);
@@ -1080,7 +1088,7 @@ export function initWinUiSimulator() {
     }
     if (!srv.backupPath) {
       showInfoBar("請設定備份路徑", "伺服器尚未設定外部備份資料夾，請先設定儲存位置。", "warn");
-      await handleEditBackupPath(srv);
+      await handleBackupSettings(srv);
       return;
     }
     const created = createBackupEntry(srv);
@@ -1092,7 +1100,7 @@ export function initWinUiSimulator() {
   function openRestoreBackupDialog(srv) {
     if (!srv) return;
     if (!srv.backupPath) {
-      showInfoBar("尚未設定備份資料夾", "請先透過右鍵選單「修改備份路徑」指定外部備份目錄。", "warn");
+      showInfoBar("尚未設定備份資料夾", "請先透過右鍵選單「備份設定...」指定外部備份目錄。", "warn");
       return;
     }
     let selectedIdx = srv.backups.length > 0 ? 0 : -1;

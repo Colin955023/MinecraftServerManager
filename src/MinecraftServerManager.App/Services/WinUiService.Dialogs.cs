@@ -1,8 +1,9 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.App.Views;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Services;
 
@@ -28,6 +29,12 @@ public sealed partial class WinUiService
 
     public Task<bool?> ShowRestoreBackupAsync(RestoreBackupViewModel viewModel) =>
         ShowModalAsync(() => new RestoreBackupWindow(viewModel));
+
+    public Task<bool?> ShowBackupSettingsAsync(BackupSettingsViewModel viewModel) =>
+        ShowContentBoolDialogAsync(() => new BackupSettingsDialog(viewModel));
+
+    public Task<bool?> ShowUpgradeServerAsync(UpgradeServerViewModel viewModel) =>
+        ShowModalAsync(() => new UpgradeServerWindow(viewModel));
 
     public Task<bool?> ShowServerMemoryAsync(ServerMemoryViewModel viewModel) =>
         ShowContentBoolDialogAsync(() => new ServerMemoryDialog(viewModel));

@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -17,10 +17,10 @@ public sealed class ModsViewModelTests
         var context = new ModsContext();
         return new ModsViewModel(
             context,
-            new LocalModsViewModel(context, fileService, new Infrastructure.Mods.ModListExporter(), ui, modManager, launcher),
+            new LocalModsViewModel(context, fileService, new Infrastructure.Mods.ModListExporter(), ui, ui, ui, ui, modManager, launcher),
             new OnlineModSearchViewModel(context, ui, modrinthClient, launcher),
-            new ModInstallQueueViewModel(context, planner, fileService, ui, modManager, modrinthClient, runtimeHost),
-            new ModUpdateViewModel(context, planner, fileService, ui, modManager, modrinthClient, runtimeHost),
+            new ModInstallQueueViewModel(context, planner, fileService, ui, ui, ui, modManager, modrinthClient, runtimeHost),
+            new ModUpdateViewModel(context, planner, fileService, ui, ui, ui, modManager, modrinthClient, runtimeHost),
             NoOp.Create<IServerManager>(),
             ui);
     }

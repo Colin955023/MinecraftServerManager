@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.Infrastructure.FileSystem;
+using MinecraftServerManager.Presentation.Formatting;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -15,7 +15,7 @@ public sealed class TableCellTests : IDisposable
     [InlineData("   ", false)]
     [InlineData("SuccessTextBrush", true)]
     public void ShouldShowDot_BrushKey_ReturnsExpected(string? brushKey, bool expected) =>
-        Assert.Equal(expected, TableCell.ShouldShowDot(brushKey));
+        Assert.Equal(expected, TablePresentationMath.ShouldShowDot(brushKey));
 
     [Theory]
     [InlineData("自訂提示", "顯示文字", "自訂提示")]
@@ -23,19 +23,13 @@ public sealed class TableCellTests : IDisposable
     [InlineData("", "   ", null)]
     [InlineData(null, null, null)]
     public void PickToolTip_Values_ReturnsExpected(string? toolTip, string? text, string? expected) =>
-        Assert.Equal(expected, TableCell.PickToolTip(toolTip, text));
+        Assert.Equal(expected, TablePresentationMath.PickToolTip(toolTip, text));
 
     [Theory]
     [InlineData(true, 1)]
     [InlineData(false, 0)]
-    public void ToBorderThickness_ShowRightBorder_SetsRightEdgeOnly(bool showRightBorder, double expectedRight)
-    {
-        var thickness = TableCell.ToBorderThickness(showRightBorder);
-        Assert.Equal(0, thickness.Left);
-        Assert.Equal(0, thickness.Top);
-        Assert.Equal(expectedRight, thickness.Right);
-        Assert.Equal(0, thickness.Bottom);
-    }
+    public void RightBorderWidth_ShowRightBorder_SetsRightEdgeOnly(bool showRightBorder, double expectedRight) =>
+        Assert.Equal(expectedRight, TablePresentationMath.RightBorderWidth(showRightBorder));
 
     [Fact]
     public async Task LocalFileSystem_GetLatestFilePathAsync_ReturnsNewestFileOrNull()

@@ -106,7 +106,8 @@ internal sealed class ServerRegistryStore
                 path: payload.Path ?? Path.Combine(serversRoot, payload.Name),
                 jvmArgs: payload.JvmArgs,
                 backupPath: payload.BackupPath ?? string.Empty,
-                javaPath: payload.JavaPath ?? string.Empty);
+                javaPath: payload.JavaPath ?? string.Empty,
+                backupIntervalHours: payload.BackupIntervalHours is { } hours && ServerConfig.AllowedBackupIntervals.Contains(hours) ? hours : 0);
             return true;
         }
 
@@ -279,7 +280,8 @@ internal sealed record ServerConfigPayload(
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("jvmArgs")] IReadOnlyList<string> JvmArgs,
     [property: JsonPropertyName("backupPath")] string BackupPath,
-    [property: JsonPropertyName("javaPath")][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? JavaPath = null)
+    [property: JsonPropertyName("javaPath")][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? JavaPath = null,
+    [property: JsonPropertyName("backupIntervalHours")][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BackupIntervalHours = null)
 {
     public static ServerConfigPayload FromDomain(ServerConfig config) => new(
         Name: config.Name.Value,
@@ -291,5 +293,6 @@ internal sealed record ServerConfigPayload(
         Path: config.Path,
         JvmArgs: config.JvmArgs,
         BackupPath: config.BackupPath,
-        JavaPath: string.IsNullOrWhiteSpace(config.JavaPath) ? null : config.JavaPath);
+        JavaPath: string.IsNullOrWhiteSpace(config.JavaPath) ? null : config.JavaPath,
+        BackupIntervalHours: config.BackupIntervalHours == 0 ? null : config.BackupIntervalHours);
 }

@@ -1,5 +1,5 @@
 using System.Collections.Specialized;
-using MinecraftServerManager.App.Collections;
+using MinecraftServerManager.Presentation.Collections;
 
 namespace MinecraftServerManager.UnitTests.UI;
 

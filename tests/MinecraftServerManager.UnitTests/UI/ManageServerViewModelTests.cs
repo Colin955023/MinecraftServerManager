@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -24,7 +24,7 @@ public sealed class ManageServerViewModelTests : IDisposable
 
     private ManageServerViewModel CreateTestViewModel(
         Core.Ports.IExternalLauncher? launcher = null,
-        IUiService? uiService = null,
+        NoOpUiService? uiService = null,
         string? customRoot = null)
     {
         string root = customRoot ?? CreateTemp("msm-manage-test-").FullName;

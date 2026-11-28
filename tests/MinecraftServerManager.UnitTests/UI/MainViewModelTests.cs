@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -15,7 +15,7 @@ public sealed class MainViewModelTests : IDisposable
 
     public void Dispose() => _testDirTemp.Dispose();
 
-    private MainViewModel CreateIsolatedViewModel(string themeMode = "dark", IUiService? uiService = null, Core.Ports.IRunningServerRegistry? registry = null)
+    private MainViewModel CreateIsolatedViewModel(string themeMode = "dark", NoOpUiService? uiService = null, Core.Ports.IRunningServerRegistry? registry = null)
     {
         var settings = new Infrastructure.Settings.SettingsManager(_testDir);
         settings.UpdatePreferences(p => p with { ThemeMode = themeMode });

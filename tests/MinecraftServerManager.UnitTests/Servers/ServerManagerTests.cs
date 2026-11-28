@@ -478,7 +478,8 @@ public sealed class ServerManagerTests : IDisposable
             new ServerInspector(),
             NoOp.Create<ILoaderInstallerService>(),
             new FixedJavaRuntimeDetector(21, autoJava),
-            new FixedJavaRequirementService(21));
+            new FixedJavaRequirementService(21),
+            new StubHttpPort());
 
         var setResult = await managerWithAutoJava.UpdateServerJavaPathAsync("RestoreJavaTarget", customJava, TestContext.Current.CancellationToken);
         Assert.True(setResult.Success);

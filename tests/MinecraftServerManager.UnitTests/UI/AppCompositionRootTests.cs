@@ -1,8 +1,8 @@
-using MinecraftServerManager.App;
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Infrastructure.Settings;
 using MinecraftServerManager.Infrastructure.Utilities;
+using MinecraftServerManager.Presentation;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -28,7 +28,8 @@ public sealed class AppCompositionRootTests : IDisposable
         using var scoped = new ScopedEnvironmentVariable("MSM_USER_DATA_DIR", userDataDir);
         Assert.Equal(Path.GetFullPath(userDataDir), RuntimePaths.GetUserDataDir());
 
-        await using var root = new AppCompositionRoot(_testRoot, NoOpUiService.Instance, new SettingsManager(_testRoot), new Infrastructure.Process.ProcessRunner(), new Infrastructure.Process.ShellLauncher(static _ => { }), NoOp.Create<IAccentColorService>());
+        var ui = NoOpUiService.Instance;
+        await using var root = new AppCompositionRoot(_testRoot, ui, ui, ui, ui, ui, new SettingsManager(_testRoot), new Infrastructure.Process.ProcessRunner(), new Infrastructure.Process.ShellLauncher(static _ => { }), NoOp.Create<IAccentColorService>());
 
         Assert.NotNull(root.MainViewModel);
         Assert.False(root.IsServerRunning);
@@ -46,9 +47,14 @@ public sealed class AppCompositionRootTests : IDisposable
     {
         string userDataDir = Path.Combine(_testRoot, "warmup-userdata");
         using var scoped = new ScopedEnvironmentVariable("MSM_USER_DATA_DIR", userDataDir);
+        var ui = NoOpUiService.Instance;
         var root = new AppCompositionRoot(
             _testRoot,
-            NoOpUiService.Instance,
+            ui,
+            ui,
+            ui,
+            ui,
+            ui,
             new SettingsManager(_testRoot),
             new Infrastructure.Process.ProcessRunner(),
             new Infrastructure.Process.ShellLauncher(static _ => { }),

@@ -366,7 +366,7 @@ jobs:
 
           $exe = Join-Path 'output' 'MinecraftServerManager.exe'
           Invoke-WithRetry -Description "驗證執行檔的 SBOM Attestation" -Action {
-              gh attestation verify $exe --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml" --predicate-type 'https://spdx.dev/Document/v2.3'
+              gh attestation verify $exe --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml" --predicate-type 'https://spdx.dev/Document/v2.2'
           }
           Write-Host "=== 草稿 Release 資產驗證全數通過 ==="
 

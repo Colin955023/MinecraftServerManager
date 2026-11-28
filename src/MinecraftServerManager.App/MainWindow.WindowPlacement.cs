@@ -1,8 +1,9 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Infrastructure.Settings;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 using Windows.Graphics;
 
 namespace MinecraftServerManager.App;
@@ -38,8 +39,8 @@ public sealed partial class MainWindow
             var primary = DisplayArea.Primary;
             double scale = WindowLayoutHelper.GetScale(primary);
             WindowLayoutHelper.SetMinimumSizeDip(this, 900, 580, scale);
-            int width = WindowLayoutHelper.ToPixels(widthDip, scale);
-            int height = WindowLayoutHelper.ToPixels(heightDip, scale);
+            int width = WindowLayoutMath.ToPixels(widthDip, scale);
+            int height = WindowLayoutMath.ToPixels(heightDip, scale);
             AppWindow.MoveAndResize(new RectInt32(0, 0, width, height));
             CenterWindow(primary.WorkArea, width, height);
         }

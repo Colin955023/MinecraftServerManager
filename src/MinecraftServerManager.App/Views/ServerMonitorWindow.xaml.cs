@@ -6,8 +6,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 using Windows.System;
 
 namespace MinecraftServerManager.App.Views;
@@ -18,16 +19,16 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerMonitorWindow));
 
     private readonly ServerMonitorViewModel _viewModel;
-    private readonly IUiService _ui;
+    private readonly IUiDispatcher _dispatcher;
     private readonly LogListAutoScroller<ConsoleLogEntry> _autoScroller;
     private bool _disposed;
 
-    public ServerMonitorWindow(ServerMonitorViewModel viewModel, IUiService ui, ElementTheme theme)
+    public ServerMonitorWindow(ServerMonitorViewModel viewModel, IUiDispatcher dispatcher, ElementTheme theme)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
-        ArgumentNullException.ThrowIfNull(ui);
+        ArgumentNullException.ThrowIfNull(dispatcher);
         _viewModel = viewModel;
-        _ui = ui;
+        _dispatcher = dispatcher;
 
         InitializeComponent();
 
@@ -48,7 +49,7 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
         RootGrid.RequestedTheme = theme;
         WindowChromeService.ApplyTheme(AppWindow, theme);
 
-        _autoScroller = new LogListAutoScroller<ConsoleLogEntry>(LogListView, _viewModel.Logs, _ui, () => _viewModel.IsAutoScrollEnabled);
+        _autoScroller = new LogListAutoScroller<ConsoleLogEntry>(LogListView, _viewModel.Logs, _dispatcher, () => _viewModel.IsAutoScrollEnabled);
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         Activated += OnServerMonitorWindowActivated;
         AppWindow.Changed += OnAppWindowChanged;

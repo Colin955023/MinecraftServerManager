@@ -6,6 +6,8 @@ using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Process;
 using MinecraftServerManager.Infrastructure.Settings;
 using MinecraftServerManager.Infrastructure.Utilities;
+using MinecraftServerManager.Presentation;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App;
 
@@ -130,7 +132,7 @@ public partial class App : Application
             }
 
             // 6. 建構組合根並載入主畫面
-            var compositionRoot = new AppCompositionRoot(serversRoot, uiService, settingsManager, processRunner, new ShellLauncher(ShellLauncher.StartShellProcess), accentColorService);
+            var compositionRoot = new AppCompositionRoot(serversRoot, uiService, uiService, uiService, uiService, uiService, settingsManager, processRunner, new ShellLauncher(ShellLauncher.StartShellProcess), accentColorService);
             mainWindow.InitializeViewModel(compositionRoot);
 
             if (IsSmokeTest)

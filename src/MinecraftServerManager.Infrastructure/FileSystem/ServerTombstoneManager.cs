@@ -24,6 +24,7 @@ public static class ServerTombstoneManager
     [
         ServerDefaults.InternalPrefix + "create-staging-",
         ServerDefaults.InternalPrefix + "import-staging-",
+        ServerDefaults.InternalPrefix + "mrpack-staging-",
         ServerDefaults.InternalPrefix + "restore-staging-",
     ];
 

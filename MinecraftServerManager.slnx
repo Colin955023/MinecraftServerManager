@@ -18,6 +18,8 @@
     <Project Path="src/MinecraftServerManager.Core/MinecraftServerManager.Core.csproj" />
     <Project
       Path="src/MinecraftServerManager.Infrastructure/MinecraftServerManager.Infrastructure.csproj" />
+    <Project
+      Path="src/MinecraftServerManager.Presentation/MinecraftServerManager.Presentation.csproj" />
     <Project Path="src/MinecraftServerManager.App/MinecraftServerManager.App.csproj" />
   </Folder>
   <Folder Name="/tests/">

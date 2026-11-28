@@ -60,6 +60,8 @@
     <ProjectReference Include="..\MinecraftServerManager.Core\MinecraftServerManager.Core.csproj" />
     <ProjectReference
       Include="..\MinecraftServerManager.Infrastructure\MinecraftServerManager.Infrastructure.csproj" />
+    <ProjectReference
+      Include="..\MinecraftServerManager.Presentation\MinecraftServerManager.Presentation.csproj" />
   </ItemGroup>
   <!-- XAML 編譯器重複加入 .g.cs，僅對其去重以免 MSBuildWorkspace 警告並保留其他項目中繼資料 -->
   <Target Name="DeduplicateXamlGeneratedCompileItems"

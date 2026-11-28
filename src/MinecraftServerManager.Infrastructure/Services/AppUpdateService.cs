@@ -102,6 +102,7 @@ public sealed partial class AppUpdateService : IAppUpdateService
         var downloadResult = await _httpPort.DownloadAsync(
             downloadUri,
             targetFilePath,
+            RedirectHostPolicy.PublicOnly,
             httpProgress,
             expectedHash: expectedSha256,
             expectedHashAlgorithm: HashAlgorithmNames.Sha256,

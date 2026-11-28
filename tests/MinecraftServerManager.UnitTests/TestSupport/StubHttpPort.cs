@@ -133,11 +133,13 @@ internal sealed class StubHttpPort : IHttpPort
     public Task<HttpResult> DownloadAsync(
         Uri uri,
         string targetPath,
+        RedirectHostPolicy redirectHostPolicy,
         IProgress<HttpProgress>? progress = null,
         string? expectedHash = null,
         string expectedHashAlgorithm = "sha256",
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(redirectHostPolicy);
         Interlocked.Increment(ref _downloadCount);
         LastDownloadExpectedHash = expectedHash;
         LastDownloadExpectedAlgorithm = expectedHashAlgorithm;

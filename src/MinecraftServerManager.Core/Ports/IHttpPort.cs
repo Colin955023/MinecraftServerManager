@@ -1,7 +1,53 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using MinecraftServerManager.Core.Utilities;
 
 namespace MinecraftServerManager.Core.Ports;
+
+/// <summary>HTTP 重新導向目標主機的允許原則</summary>
+public sealed class RedirectHostPolicy
+{
+    private readonly FrozenSet<string>? _allowedHosts;
+
+    private RedirectHostPolicy(FrozenSet<string>? allowedHosts)
+    {
+        _allowedHosts = allowedHosts;
+    }
+
+    /// <summary>僅要求每一跳均為公開 HTTPS 位址，不額外限定主機名稱</summary>
+    public static RedirectHostPolicy PublicOnly { get; } = new(null);
+
+    /// <summary>要求初始網址與每一跳重新導向均位於指定主機白名單內（且須為 HTTPS 預設埠無使用者資訊）</summary>
+    public static RedirectHostPolicy AllowHosts(params IEnumerable<string> hosts)
+    {
+        ArgumentNullException.ThrowIfNull(hosts);
+        var set = hosts
+            .Where(static h => !string.IsNullOrWhiteSpace(h))
+            .Select(static h => h.Trim())
+            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        if (set.Count == 0)
+        {
+            throw new ArgumentException("主機白名單不可為空", nameof(hosts));
+        }
+
+        return new RedirectHostPolicy(set);
+    }
+
+    /// <summary>檢查指定網址是否符合此主機原則</summary>
+    public bool IsAllowed(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (_allowedHosts is null)
+        {
+            return true;
+        }
+
+        return uri.Scheme == Uri.UriSchemeHttps
+            && uri.IsDefaultPort
+            && string.IsNullOrEmpty(uri.UserInfo)
+            && _allowedHosts.Contains(uri.Host);
+    }
+}
 
 /// <summary>HTTP 傳輸進度通知</summary>
 public sealed record HttpProgress(long BytesDownloaded, long TotalBytes);
@@ -30,10 +76,11 @@ public sealed record HttpJsonResponse<T>(
 /// <summary>HTTP 傳輸與下載服務連接埠契約</summary>
 public interface IHttpPort
 {
-    /// <summary>安全下載檔案至指定路徑並執行雜湊與邊界驗證</summary>
+    /// <summary>安全下載檔案至指定路徑並執行雜湊、邊界與重新導向主機驗證</summary>
     public Task<HttpResult> DownloadAsync(
         Uri uri,
         string targetPath,
+        RedirectHostPolicy redirectHostPolicy,
         IProgress<HttpProgress>? progress = null,
         string? expectedHash = null,
         string expectedHashAlgorithm = HashAlgorithmNames.Sha256,

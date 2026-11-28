@@ -17,20 +17,22 @@
 
 ```text
 src/
-├─ MinecraftServerManager.App/             視窗、View、ViewModel、組合根
+├─ MinecraftServerManager.App/             WinUI 視窗、View、控制項、平台實作（WinUiService、主題、音效）
+├─ MinecraftServerManager.Presentation/    ViewModel、UI 介面、集合、排序與純呈現邏輯、組合根（無 WinUI 相依）
 ├─ MinecraftServerManager.Core/            工作流程、介面
 ├─ MinecraftServerManager.Domain/          領域實體、值物件、純邏輯
 └─ MinecraftServerManager.Infrastructure/  檔案系統、網路、行程、Java 偵測
 tests/
-└─ MinecraftServerManager.UnitTests/
+└─ MinecraftServerManager.UnitTests/       單元與架構測試（參考 Presentation，不參考 App）
 ```
 
-相依方向：`App → Core → Domain`、`App → Infrastructure`、`Infrastructure → Core／Domain`。
+相依方向：`App → Presentation → Core → Domain`、`Presentation → Infrastructure`、`Infrastructure → Core／Domain`。
 
 - **Domain**：不用 WinUI、檔案 I/O、網路或系統 API。
 - **Core**：連接埠介面與工作流程（Java 分 `IJavaRuntimeDetector`／`IJavaInstaller`；行程分 `IProcessRunner`／`IProcessInspector`／`IExternalLauncher`）。
 - **Infrastructure**：實作 Core 介面。
-- **App**：`AppCompositionRoot` 裝配服務（A33）；UI 與檔案 I/O 經 Core 介面（A7、A29）。
+- **Presentation**：`AppCompositionRoot` 裝配服務（A33）；集中 ViewModel、集合、排序與無 WinUI 相依之呈現服務；UI 互動經五個細粒度介面（`IDialogService`、`INotificationService`、`IPickerService`、`IProgressService`、`IUiDispatcher`），檔案 I/O 經 Core 介面（A7、A29）。
+- **App**：僅保留 WinUI 3 XAML 視窗／控制項與平台實作（`WinUiService`、`WindowChromeService`、`AccentColorService`、`WindowLayoutHelper`、`ModalWindowHost`、`AudioFeedback`）。
 - **大型頁面**：每區塊一個子 ViewModel，由父 ViewModel 組合與釋放（管理頁 `List`／`Lifecycle`／`Backup`／`ServersRoot`；模組頁 `Local`／`Online`／`Queue`／`Updates` 共用 `ModsContext`），由 `PageViewModelFactory` 建立（A31）。
 - **連續請求**：會競態的載入用 `SerialCancellation`，只套用最新結果。
 
@@ -38,7 +40,9 @@ tests/
 
 ### 1. 安全檔案系統（SafeFileSystem）
 
-- 路徑須在預期目錄內；走訪時攔截符號連結與 Junction（`IsReparsePoint` 讀取失敗即拒絕，信任判斷用 `IsConfirmedReparsePoint`）。
+- 依職責拆為 `PathResolver`、`TreeEnumerator`、`FileMutator`、`IO`、`HandleWrite`；路徑須在預期目錄內，走訪時攔截符號連結與 Junction（`IsReparsePoint` 讀取失敗即拒絕，信任判斷用 `IsConfirmedReparsePoint`）。
+- `OpenReadUnder`、`SafeZipArchive.OpenReadForMetadataUnder` 與 `BoundedZipWriter.WriteFileUnder`／`TryWriteLiveFileUnder` 在受控根目錄下略過重複驗證上層目錄，降低走訪開銷。
+- 解壓縮（`SafeZipArchive.Extract`／`ExtractSubtree`）與目錄複製（`CopyEnumeratedTree`）改採 `ResolveRealDirectoryPath` 與 `OpenWriteUnderHandle`：透過 Win32 `CreateFileW`（`OPEN_ALWAYS | FILE_FLAG_OPEN_REPARSE_POINT`）、`GetFileInformationByHandle` 與 `GetFinalPathNameByHandleW` 驗證非 reparse point 且核心最終路徑嚴格落於根目錄內後才 `SetLength(0)` 寫入。
 - `EnumerateBoundedTree` 限制項目數與總大小。
 - `AtomicFileWriter` 先寫暫存檔再替換；不可失敗者用 `WriteTextOrThrow`／`WriteJsonOrThrow`。
 - `MovePath`／`MoveWithin`／`MoveWithinStrict` 共用 `MoveCore`，檔案暫時鎖定時重試。
@@ -52,6 +56,7 @@ tests/
 - 保留份數可設定，超過刪最舊；`auto_backup_before_start` 控制啟動前備份（離線）。
 - **執行中備份**：`LiveBackupCoordinator` 需伺服器已就緒；先在 `running_servers.json` 標記 `LiveBackupActive`，送 `save-off`、`save-all flush`，等 `Saved the game`／`Saved the world`（60 秒逾時中止；不支援 `flush` 時改送 `save-all`），以 `BackupMode.Live` 備份，`finally` 一定送 `save-on` 並清除標記。
 - `BackupMode.Live`：以 `FileShare.ReadWrite | Delete` 開檔，只複製開檔時的長度；共用衝突或位元組範圍鎖定的檔案在建立成員前略過並回報（`ServerBackupResult.SkippedFiles`）；讀取中縮短仍中止備份。`.lock`（含 `session.lock`）一律不備份。
+- **排程定時備份**：`IScheduledBackupService`／`ScheduledBackupService` 依伺服器就緒狀態啟動或取消 `PeriodicTimer`（間隔 1、3、6、12 或 24 小時，設定存於 `ServerConfig.BackupIntervalHours`，0 為關閉且不寫入 `servers.json`），到期時委派 `LiveBackupCoordinator` 執行並於伺服器清單顯示下次備份倒數。
 
 ### 3. 伺服器管理
 
@@ -59,10 +64,11 @@ tests/
 - **`ServerDirectorySizeService`**：背景計算，僅排除根層 `backups/`，同路徑並發共用結果；大小顯示用 `UnitFormatter.FormatBytes`。
 - **`ServersRootRelocator`**：根目錄為「所選資料夾\servers」，目標須為空，失敗自動回復；原位置刪不掉的項目回報殘留路徑。
 - **設定檔**：無法解析時以 `SafeFileSystem.TryPreserveCorruptFile` 另存 `.bad`；`ISettingsManager.Set*Async` 於背景執行緒依序寫入，呼叫端不自行 `Task.Run`。`server.properties` 用 `PropertiesDocumentCodec`、`ServerPropertiesMetadata`、`ServerPropertiesValidator`；RCON 弱密碼與 `online-mode=false` 顯示非阻斷警示。
-- **`ServerManager`**：建立、刪除、更新、掃描；清單檔由 `ServerRegistryStore`、匯入由 `ServerImportWorkflow` 負責。首次存取清理未完成暫存目錄；鍵控互斥用 `KeyedAsyncLock`；目錄經 `ServerSetupHelpers.ResolveServerDirectory` 解析。
+- **`ServerManager`**：建立、刪除、更新、委派掃描；清單檔由 `ServerRegistryStore`、掃描由 `ServerScanWorkflow`（平行度上限 4）、匯入由 `ServerImportWorkflow` 與 `MrpackImportWorkflow`、核心升級由 `ServerUpgradeWorkflow` 負責。首次存取清理未完成暫存目錄；鍵控互斥用 `KeyedAsyncLock`；目錄經 `ServerSetupHelpers.ResolveServerDirectory` 解析。
+- **核心一鍵升級**：`IServerUpgradeService`／`ServerUpgradeWorkflow` 與 `ServerUpgradePolicy` 僅允許相同載入器升級至較新 Minecraft 或載入器版本；升級前先驗證已停止並自動建立備份，於暫存區安裝新核心再替換目標核心（不覆蓋世界與模組）；舊核心與受管腳本先移至 `.upgrade-old`（已存在則拒絕），失敗或取消時依實際暫存項目還原核心、腳本與設定，完整還原後才刪除 `.upgrade-old`，失敗時另提供備份還原；自訂 Java 不符需求時清除 `JavaPath` 改自動偵測；版本無法比較時拒絕。
 - **單服 Java**：`ServerConfig.JavaPath` 選填，經 `UpdateServerJavaPathAsync` 更新並重寫 `start_server.bat`；留空即自動偵測。
 - **版本辨識**：`ServerInspector` 依 `version.json`、`MANIFEST.MF` 與載入器函式庫目錄判斷，語意統一用 `MinecraftVersionSemantics`；辨識不出即匯入失敗、掃描略過。
-- **匯入**：同名非空資料夾、磁碟根目錄、存放根目錄或其上層皆拒絕；遷移模式全部成功後才移除來源。
+- **匯入**：資料夾／ZIP 拒絕同名非空資料夾、磁碟根目錄、存放根目錄或其上層，遷移模式全部成功後才移除來源；`.mrpack` 由 `MrpackImportWorkflow` 解析 `modrinth.index.json`、安裝對應載入器核心、依主機白名單下載並驗證 SHA-512／SHA-1 檔案（支援勾選可選項目），再以 `SafeZipArchive.ExtractSubtree` 套用 `overrides`／`server-overrides`；來源先複製為私有暫存檔再解析與解壓，`files[]` 與覆寫內容不得寫入受管頂層項目（啟動腳本、`server.jar`、`libraries/`），啟動腳本於最後產生，取消時清除暫存並重新擲出。
 
 ### 4. 執行階段與監控
 
@@ -83,9 +89,9 @@ tests/
 - **目錄**：依載入器切換 `mods/` 或 `plugins/`（Paper），UI 用語隨之切換「模組／外掛」；同時處理 `.jar`／`.jar.disabled`，匯入先寫暫存再原子替換。
 - **掃描**：平行讀取；雜湊依大小與修改時間存於 `.modcache` 索引，清單顯示（`computeMissingHashes: false`）不計算未命中者，檢查更新、相依規劃與安裝前的完整掃描才補算並寫回；世代編號捨棄過期結果，單檔失敗只略過；描述檔依序 `fabric.mod.json`、`quilt.mod.json`、`neoforge.mods.toml`、`mods.toml`、`mcmod.info`，Paper 為 `paper-plugin.yml`、`plugin.yml`。
 - **`ModDependencyPlanner`**：逐層 BFS，同層最多 4 個並行查詢並依佇列順序套用；只計啟用中模組，不降級，無相容版本即不列入；Quilt 改查 Fabric，NeoForge 1.20.1 改查 Forge。
-- **`ModrinthClient`**：JSON 經 `JsonElementReader` 讀取，單筆異常只略過；載入器識別字用 `ModHelpers.ToModrinthLoaderId`（含 Paper），演算法名稱用 `HashAlgorithmNames`；雜湊批次查詢回報是否完整。
+- **`ModrinthClient`**：拆分 `ModrinthBatchExecutor`（批次查詢）與 `ModrinthResponseCache`（專案版本清單 TTL 5 分鐘、上限 256 筆）；JSON 經 `JsonElementReader` 讀取，單筆異常只略過；載入器識別字用 `ModHelpers.ToModrinthLoaderId`（含 Paper），演算法名稱用 `HashAlgorithmNames`；雜湊批次查詢回報是否完整。
 - **`FlexVersion`**：移植自 Prism Launcher（GPL-3.0-only，見 `COPYING.md`）。
-- **下載**：須為官方 Modrinth CDN 且有雜湊；官方來源統一經 `TrustedHostPolicy`。`HttpDownloadClient` 逾時為閒置逾時，無雜湊與 ETag 時不續傳。
+- **下載與限流**：須為官方 Modrinth CDN 且有雜湊；官方來源統一經 `TrustedHostPolicy`，`IHttpPort.DownloadAsync` 須傳入 `RedirectHostPolicy` 逐跳驗證重新導向主機。`HttpDownloadClient` 逾時為閒置逾時，無雜湊與 ETag 時不續傳，並接上 `HostRateLimitPacer`（`X-Ratelimit-Remaining < 5` 時依 `X-Ratelimit-Reset` 延後下筆同主機請求，上限 5 秒）。
 - **`ModListExporter`**：TXT／HTML／JSON／XLSX；JSON 不寫 BOM，XLSX 經 `SanitizeSpreadsheetFormula`。
 - **版本清單**：Manifest 快取旁存 ETag，304 時延長快取期限；抓取失敗或為空時用過期快取，且不回寫快取檔。
 - **`LoaderInstallerService`**：Fabric／Quilt 查官方 Meta（快取 1 小時）並驗證網域與雜湊，取不到即拒絕；失敗時用本機已驗證快取。舊安裝器保留 Fabric／Quilt 1 份、Forge／NeoForge 5 份。進度節流用 `ProgressThrottle` 與 `ProgressMapping`。
@@ -100,8 +106,8 @@ tests/
   - `TableFrame` 以 `ConditionalWeakTable` 追蹤已同步列，欄寬相同時不寫入；最後一欄設 `ShowSplitter="False"` 與 `TableCell.ShowRightBorder="False"`；空狀態用 `IsEmpty`／`EmptyText`（`UiBindHelpers.IsIdleEmpty`／`IsLoadedEmpty`）；與雙向 `SelectedItem` 同用的 `ItemsSource` 須為執行個體路徑。
 - **鍵盤與無障礙**：F5 重新整理、Delete 刪除（`ScopeOwner` 限定）；清單互動用 `ListViewBehaviors`，文字框用 `TextBoxShortcuts`（`FocusOnCtrlF`、`EnterCommand`），不在 Code-behind 處理按鍵。清單、無標籤輸入框、進度列設 `AutomationProperties.Name`，狀態文字設 `LiveSetting`，裝飾圖示設 `AccessibilityView="Raw"`。
 - **共用元件**：`IconLabel`、`IconMessageContent`、`LabeledValue`、`BusyStatusIndicator`；`PrimaryButtonStyle`／`DangerButtonStyle` 共用 `SolidButtonTemplate`。紅色用於刪除、封鎖、停止、重設；按鈕順序為主要、次要、取消。
-- **外觀**：Mica、系統標題列、主題資源與字階 token（A16、A32、A34、A35）。`AccentColorService` 更新 App 強調色鍵與常用控制項輕量樣式鍵，文字以 `EnsureTextContrast` 確保 4.5:1。最小尺寸用 `WindowLayoutHelper.SetMinimumSizeDip`（對話視窗為預設尺寸 2/3），邊界用 `GetBounds`（A30）；主控台固定深色。
-- **通知與診斷**：ViewModel 一律呼叫 `UiServiceExtensions.Notify`（預設或指定標題，轉 `IUiService.ShowNotification`；InfoBar：資訊／成功／警告；對話框：錯誤）；外部開啟用 `UiServiceExtensions.*OrWarn`，停止前檢查用 `EnsureServerStopped`，進度用 `CreateProgress`。`CrashDiagnostics` 以 `session.marker` 偵測異常結束。
+- **外觀**：Mica、系統標題列、主題資源與字階 token（A16、A32、A34、A35）。`AccentColorService`（純色彩運算與系統色後備位於 `Presentation/Services/AccentColorMath`、`AccentPaletteResolver`）更新 App 強調色鍵與常用控制項輕量樣式鍵，文字以 `EnsureTextContrast` 確保 4.5:1。最小尺寸用 `WindowLayoutHelper.SetMinimumSizeDip`（對話視窗為預設尺寸 2/3，純換算位於 `Presentation/Services/WindowLayoutMath`），邊界用 `GetBounds`（A30）；主控台固定深色。
+- **通知與診斷**：ViewModel 僅注入所需細粒度 UI 介面（`IDialogService`、`INotificationService`、`IPickerService`、`IProgressService`、`IUiDispatcher`），通知一律呼叫 `UiServiceExtensions.Notify`（擴充 `INotificationService`；InfoBar：資訊／成功／警告；對話框：錯誤）；外部開啟用 `UiServiceExtensions.*OrWarn`，停止前檢查用 `EnsureServerStopped`，進度用 `CreateProgress`。`CrashDiagnostics` 以 `session.marker` 偵測異常結束。
 - **ViewModel 組裝**：頁面 ViewModel 由 `PageViewModelFactory` 建立；短命對話視窗 ViewModel 由擁有者建立，持有取消權杖者須 `using`。
 - **執行緒與取消**：UI 執行緒不做檔案 I/O；設定於 UI 執行緒擷取快照後以 `Task.Run` 寫檔（防抖，關閉前先寫入）。被 await 者以 `when (ex is not OperationCanceledException)` 讓取消上傳，最上層另記錄取消。命令以 `CanExecute` 防重入，確認對話框後重新檢查狀態。
 
@@ -150,19 +156,19 @@ tests/
 
 | 編號 | 規則 | 統一入口／要求 | 允許例外（白名單） |
 | --- | --- | --- | --- |
-| A1 | 檔案與目錄 I/O | `SafeFileSystem`（含 `GetAvailableFreeSpace`、受限走訪、唯讀屬性清除、`TryDeleteFile`、`ReadTailText`、`IsDirectoryEmpty`）、`AtomicFileWriter`；禁止 `File`、`Directory`、`FileInfo`、`DirectoryInfo`、`FileStream`、`DriveInfo`（含 `IO.`、`System.IO.` 前綴）、`new StreamReader`／`StreamWriter`／`FileSystemWatcher`、`using static System.IO.` | `SafeFileSystem`、`SafeZipArchive`、`AtomicFileWriter`、`RotatingFileLoggerProvider`、`HttpDownloadClient`（續傳寫入）、`OpenXmlSpreadsheetBuilder`（記憶體 ZIP）、`ServerInspector.Memory`、`ServerInspector.VersionDetection`（包覆 SafeFileSystem 串流） |
-| A2 | ZIP／JAR | `SafeZipArchive`（逐筆讀取 `ReadEntryBytesBounded`／`ReadEntryTextBounded`）；禁止 `ZipFile`、`new ZipArchive`、`ZipArchiveEntry.Open()`、`ExtractToDirectory`／`ExtractToFile`／`CreateEntryFromFile` | `SafeZipArchive`、`OpenXmlSpreadsheetBuilder`（記憶體建立 XLSX） |
+| A1 | 檔案與目錄 I/O | `SafeFileSystem`（含 `GetAvailableFreeSpace`、受限走訪、唯讀屬性清除、`TryDeleteFile`、`ReadTailText`、`IsDirectoryEmpty`、`OpenReadUnder`、`OpenWriteUnderHandle`）、`AtomicFileWriter`；禁止 `File`、`Directory`、`FileInfo`、`DirectoryInfo`、`FileStream`、`DriveInfo`（含 `IO.`、`System.IO.` 前綴）、`new StreamReader`／`StreamWriter`／`FileSystemWatcher`、`using static System.IO.` | `SafeFileSystem`（`.cs`、`.TreeEnumerator`、`.IO`、`.FileMutator`、`.PathResolver`、`.HandleWrite`）、`SafeZipArchive.BoundedZipWriter`、`AtomicFileWriter`、`RotatingFileLoggerProvider`、`HttpDownloadClient.Download`（續傳寫入）、`OpenXmlSpreadsheetBuilder`（記憶體 ZIP）、`ServerInspector.Memory`、`ServerInspector.VersionDetection`（包覆 SafeFileSystem 串流） |
+| A2 | ZIP／JAR | `SafeZipArchive`（逐筆讀取 `ReadEntryBytesBounded`／`ReadEntryTextBounded`）；禁止 `ZipFile`、`new ZipArchive`、`ZipArchiveEntry.Open()`、`ExtractToDirectory`／`ExtractToFile`／`CreateEntryFromFile` | `SafeZipArchive`、`SafeZipArchive.BoundedZipWriter`、`OpenXmlSpreadsheetBuilder`（記憶體建立 XLSX） |
 | A3 | 外部行程 | `IProcessRunner`、`IExternalLauncher`；禁止 `Process.Start`、`Process.GetProcessById` 等查詢、`new Process`、目標型別 `Process p = new()`、`ProcessStartInfo` | `ProcessRunner`（另實作 `IProcessInspector`；`CrashDiagnostics` 經 `ProcessRunner.QueryStartTimeUtc`）、`ShellLauncher`（`IExternalLauncher`） |
-| A4 | HTTP 用戶端 | `IHttpPort`；禁止 `new HttpClient`、目標型別 `HttpClient c = new()`、`SocketsHttpHandler`、`HttpClientHandler` | `AppCompositionRoot` |
+| A4 | HTTP 用戶端 | `IHttpPort`；禁止 `new HttpClient`、目標型別 `HttpClient c = new()`、`SocketsHttpHandler`、`HttpClientHandler` | `Presentation/AppCompositionRoot` |
 | A5 | JSON | `JsonCodec` + `AppJsonSerializerContext`、`JsonElementReader`；禁止 `JsonSerializer.`、`JsonDocument.`、`JsonNode.Parse`、`new JsonSerializerOptions`、`.Deserialize<`（`JsonCodec` 除外）、`ReadFromJsonAsync`／`GetFromJsonAsync`，與直接呼叫 `.GetString()`／`.GetInt32()`／`.GetInt64()`／`.GetBoolean()` | `JsonCodec`、`JsonElementReader` |
 | A6 | 正規表示式 | `[GeneratedRegex]`；禁止 `new Regex(`、目標型別 `Regex r = new(…)` 與 `Regex` 靜態方法（含跨行寫法） | 無 |
-| A7 | UI、對話框、選取器、計時器 | `IUiService`；選取器以 `FileTypeChoice` 預設集合（Zip／Jar／JavaExecutable／Json／Html／Xlsx／Text，私有建構）限定副檔名；禁止 `MessageBoxW`、`FileOpenPicker`、`FileSavePicker`、`FolderPicker`、`DispatcherTimer`、`DispatcherQueueTimer`、`new ContentDialog`、直接引用 `DispatcherQueue` 型別 | `WinUiService`、`MainWindow`（`.xaml.cs`、`.Notifications.cs`）、`TableSortExtensions`（控制項經 `element.DispatcherQueue` 存取不在此限） |
+| A7 | UI、對話框、選取器、計時器 | `IDialogService`、`INotificationService`、`IPickerService`、`IProgressService`、`IUiDispatcher`（實作為 `WinUiService`）；選取器以 `FileTypeChoice` 預設集合（Zip／Mrpack／Jar／JavaExecutable／Json／Html／Xlsx／Text，私有建構）限定副檔名；禁止 `MessageBoxW`、`FileOpenPicker`、`FileSavePicker`、`FolderPicker`、`DispatcherTimer`、`DispatcherQueueTimer`、`new ContentDialog`、直接引用 `DispatcherQueue` 型別 | `WinUiService`（`.cs`、`.Pickers`、`.CoalescingProgress`、`.WinUiTimer`）、`MainWindow`（`.xaml.cs`、`.Notifications.cs`）、`TableSortExtensions`（控制項經 `element.DispatcherQueue` 存取不在此限） |
 | A8 | unsafe | `src/`、`tests/` 禁止 `unsafe` | 無（自動排除 `obj/`、`bin/`、`.g.cs`） |
-| A9 | 分層相依 | Domain 不參照任何專案、不使用 `System.IO`／`System.Net`／`System.Diagnostics`；Core 僅參照 Domain、不使用 `System.IO`／`System.Net.Http`／`System.Diagnostics`（含 `global using` 與完整限定名稱，`System.Diagnostics.CodeAnalysis` 除外）；Domain、Core 不得有 `PackageReference`（白名單為空），且目標框架為 `net10.0`（不含 Windows API）；Infrastructure 不參照 App | 無 |
-| A10 | ViewModel 邊界 | `App/ViewModels` 嚴禁持有原生 `Process` 實體（含 `Process?`、`Process[]`、泛型引數） | 無 |
-| A11 | 雜湊 | `HashCalculator`（`TryResolveAlgorithm`、`IsHexDigest`）+ `HashAlgorithmNames`（標準演算法名稱常數）；禁止 `SHA256`、`SHA1`、`MD5`、`SHA512`、`IncrementalHash`、`HashAlgorithmName.`、`CryptographicOperations.HashData` | `HashCalculator`、`HttpDownloadClient`（串流同步計算） |
+| A9 | 分層相依 | Domain 不參照任何專案、不使用 `System.IO`／`System.Net`／`System.Diagnostics`；Core 僅參照 Domain、不使用 `System.IO`／`System.Net.Http`／`System.Diagnostics`（含 `global using` 與完整限定名稱，`System.Diagnostics.CodeAnalysis` 除外）；Domain、Core 不得有 `PackageReference`（白名單為空），且目標框架為 `net10.0`（不含 Windows API）；Infrastructure 不參照 Presentation／App；Presentation 不參照 App 與 WindowsAppSDK；UnitTests 不參照 App | 無 |
+| A10 | ViewModel 邊界 | `Presentation/ViewModels` 嚴禁持有原生 `Process` 實體（含 `Process?`、`Process[]`、泛型引數） | 無 |
+| A11 | 雜湊 | `HashCalculator`（`TryResolveAlgorithm`、`IsHexDigest`）+ `HashAlgorithmNames`（標準演算法名稱常數）；禁止 `SHA256`、`SHA1`、`MD5`、`SHA512`、`IncrementalHash`、`HashAlgorithmName.`、`CryptographicOperations.HashData` | `HashCalculator`、`HttpDownloadClient.Download`（串流同步計算） |
 | A12 | 記錄輸出 | `ComponentLogger`／`AppLogging`；禁止 `Console`（含 `Error`／`Out`）、`Trace`、`Debug`、`Debugger.Log` 直接輸出 | 無 |
-| A13 | ViewModel 非同步 | 禁止裸 `_ = XxxAsync(`（含泛型）與 `_ = Task.Run(`，統一使用 `ViewModelBase.RunSafeAsync` | 無 |
+| A13 | ViewModel 非同步 | `Presentation/ViewModels` 禁止裸 `_ = XxxAsync(`（含泛型）與 `_ = Task.Run(`，統一使用 `ViewModelBase.RunSafeAsync` | 無 |
 | A14 | 系統提示音效 | `AudioFeedback`（組合根建立單一執行個體注入 `MainWindow`／`WinUiService`，依 `IsSoundEffectsEnabled` 決定播放）；禁止 `SystemSounds`、`SoundPlayer`、`MessageBeep` | `AudioFeedback` |
 | A15 | 日誌等級 | 禁止 `Debug`／`Trace` 等級（`Logger.Debug(`、`_logger.LogDebug(`、`Log(LogLevel.Trace` 等） | 無 |
 | A16 | 視窗外觀與強調色 | `WindowChromeService`、`AccentColorService`、`ModalWindowHost`、`WindowIconHelper`；禁止 `AppWindowTitleBar`、`.TitleBar`、`UISettings`、`SetWindowLongPtrW`、`LoadIconW` | `WindowChromeService`、`AccentColorService` |
@@ -170,27 +176,27 @@ tests/
 | A18 | 例外攔截 | 禁止無型別 `catch` 與不綁變數且不重拋之吞沒型 `catch (Exception)`（跨行掃描）；一律 `catch (Exception ex)` 或更具體型別 | `RotatingFileLoggerProvider`、`CrashDiagnostics` |
 | A19 | 模組副檔名判斷（字串） | `ModHelpers`（`IsJarFileName`、`IsModFileName`、`ToDisabledModFileName` 等） | `ModHelpers`、`Domain/Mods/OnlineModVersion.cs`（相依方向） |
 | A20 | Minecraft／PaperMC 版本中繼資料（字串） | `MojangVersionCatalog` 唯一持有版本快取檔名、Mojang Manifest（V2 優先）與 PaperMC 端點 | `MojangVersionCatalog` |
-| A21 | P/Invoke | `LibraryImport`／`DllImport`／`static extern` 僅限指定輔助類別 | `App.Diagnostics.cs`、`AudioFeedback`、`ModalWindowHost`、`WindowIconHelper`、`WindowLayoutHelper` |
+| A21 | P/Invoke | `LibraryImport`／`DllImport`／`static extern` 僅限指定輔助類別 | `App.Diagnostics.cs`、`AudioFeedback`、`ModalWindowHost`、`WindowIconHelper`、`WindowLayoutHelper`、`SafeFileSystem.HandleWrite` |
 | A22 | 系統資料夾路徑 | `RuntimePaths`；禁止 `Environment.GetFolderPath`、`Path.GetTempPath` | `RuntimePaths` |
-| A23 | 路徑 API | `Path.IsPathFullyQualified`、`Path.TrimEndingDirectorySeparator`、`Path.GetFullPath(path, basePath)`；禁止 `IsPathRooted` 與 `TrimEnd` 分隔字元 | `SafeZipArchive`（拒絕具根路徑項目） |
+| A23 | 路徑 API | `Path.IsPathFullyQualified`、`Path.TrimEndingDirectorySeparator`、`Path.GetFullPath(path, basePath)`；禁止 `IsPathRooted` 與 `TrimEnd` 分隔字元 | `SafeZipArchive.MemberValidation`（拒絕具根路徑項目） |
 | A24 | 進度轉接 | 全專案進度轉接、區間換算與節流使用 `SynchronousProgress<T>`、`ProgressMapping`、`ProgressThrottle`；禁止 `new Progress<T>` 與目標型別 `Progress<T> p = new(…)` | 無 |
-| A25 | 表格排序 | `TableSortExtensions.SortBy` + `TableSortKeys`（對應 `Func<T, object?>`，容量／下載量採原始數值、不用反射）；欄寬自動調整用 `SortableTableHeader.AutoFit` + `SortKeyMap.WithDisplay`；禁止呼叫端直呼 `SortKeyComparer` | `TableSortExtensions` |
+| A25 | 表格排序 | `TableSortExtensions.SortBy` + `TableSortKeys`（對應 `Func<T, object?>`，容量／下載量採原始數值、不用反射）；欄寬自動調整用 `SortableTableHeader.AutoFit` + `SortKeyMap.WithDisplay`；禁止呼叫端直呼 `SortKeyComparer` | `Presentation/Sorting/SortKeyMap` |
 | A26 | 暫存檔命名（字串） | `AtomicFileWriter.CreateTempSiblingPath`／`TempFileExtension` | `AtomicFileWriter` |
 | A27 | ANSI 清洗與記憶體參數解析（字串） | `ModHelpers.StripColorAndFormattingCodes`、`MemoryHelpers`（`ApplyMemoryFlags`、`ResolveEffectiveMinMemoryMb`、`CheckServerMemory`、`TryReplaceScriptJvmArgs` 統一記憶體與腳本區段參數處理）；禁止他處以 `[GeneratedRegex]`（含跨行寫法）比對 `\x1B`／`\e`／`-Xmx`（組出啟動參數不在此限） | `Core/Mods/ModHelpers.cs`、`Core/Utilities/MemoryHelpers.cs` |
 | A28 | 載入器種類解析 | `LoaderKinds.TryParse`／`ParseOrDefault`；禁止 `Enum.TryParse<LoaderKind>`、`Enum.TryParse(…, out LoaderKind …)` 與 `typeof(LoaderKind)` 解析 | 無 |
-| A29 | 呈現層檔案 I/O | `App/ViewModels`、`App/Views`、`App/Controls` 須經由 `ILocalFileSystem`、`IServerLogReader`、`IModFileService`、`IServersRootService`、`IServerBackupService`（備份摘要、目的地驗證、檔名產生），磁碟 I/O 方法皆為非同步；禁止 `SafeFileSystem.`、`SafeZipArchive.`、`AtomicFileWriter.`、`RuntimePaths.`、`ModFileInstaller.`、`ServersRootRelocator.`、`PropertiesDocumentCodec.`、`StartScriptWriter.`、`ServerTombstoneManager.` | 無 |
+| A29 | 呈現層檔案 I/O | `Presentation/ViewModels`、`App/Views`、`App/Controls` 須經由 `ILocalFileSystem`、`IServerLogReader`、`IModFileService`、`IServersRootService`、`IServerBackupService`（備份摘要、目的地驗證、檔名產生），磁碟 I/O 方法皆為非同步；禁止 `SafeFileSystem.`、`SafeZipArchive.`、`AtomicFileWriter.`、`RuntimePaths.`、`ModFileInstaller.`、`ServersRootRelocator.`、`PropertiesDocumentCodec.`、`StartScriptWriter.`、`ServerTombstoneManager.` | 無 |
 | A30 | 視窗尺寸 | `WindowLayoutHelper.ResizeToDip`（邏輯像素依視窗 DPI 換算實體像素）與 `WindowLayoutHelper.GetBounds`；禁止直接呼叫 `AppWindow.Resize`／`ResizeClient` | `WindowLayoutHelper` |
-| A31 | 頁面相依集合 | `PageServices` 僅供組合根與頁面工廠；ViewModel 宣告所需的個別相依 | `AppCompositionRoot`、`ViewModels/PageServices.cs`、`ViewModels/PageViewModelFactory.cs` |
+| A31 | 頁面相依集合 | `PageServices` 僅供組合根與頁面工廠；ViewModel 宣告所需的個別相依 | `Presentation/AppCompositionRoot`、`Presentation/ViewModels/PageServices.cs`、`Presentation/ViewModels/PageViewModelFactory.cs` |
 | A32 | 視窗材質與標題列 | `WindowChromeService`；禁止直接設定 `SystemBackdrop`、`MicaBackdrop`、`ExtendsContentIntoTitleBar`、`SetTitleBar` | `WindowChromeService` |
-| A33 | 有狀態物件建立 | `ServerRegistryStore`、`ServerImportWorkflow`、`ModIndexPersistence`、`ServerRuntime`、`ServerInitializationWorkflow`、`SettingsManager`、`ProcessRunner` 只由組合根或專屬擁有者建立（含命名空間前綴與目標型別 `X x = new()` 寫法） | `App.xaml.cs`、`PageViewModelFactory`、`ServerManager`、`ServerRuntimeHost`、`LocalModScanner` |
+| A33 | 有狀態物件建立 | `ServerRegistryStore`、`ServerImportWorkflow`、`ModIndexPersistence`、`ServerRuntime`、`ServerInitializationWorkflow`、`SettingsManager`、`ProcessRunner` 只由組合根或專屬擁有者建立（含命名空間前綴與目標型別 `X x = new()` 寫法） | `App.xaml.cs`、`Presentation/ViewModels/PageViewModelFactory`、`ServerManager`、`ServerRuntimeHost`、`LocalModScanner` |
 | A34 | XAML 色彩與字級 | 使用主題資源與字階 token；禁止色碼（含 3／4 位短碼）與數值 `FontSize`（含 `Setter`） | `App.xaml` |
-| A35 | 圖示 | 使用 `Resources/Glyphs.xaml` 與 `SymbolThemeFontFamily`；全專案原始碼（Domain／Core／Infrastructure／App）與 XAML 禁止 emoji（文字箭頭 `➔` 除外），App 禁止寫死 Segoe 字型（且 `<FontIcon>` 須顯式指定 `SymbolThemeFontFamily`） | 無 |
+| A35 | 圖示 | 使用 `Resources/Glyphs.xaml` 與 `SymbolThemeFontFamily`；全專案原始碼（Domain／Core／Infrastructure／Presentation／App）與 XAML 禁止 emoji（文字箭頭 `➔` 除外），App 禁止寫死 Segoe 字型（且 `<FontIcon>` 須顯式指定 `SymbolThemeFontFamily`） | 無 |
 | A36 | 載入器檔案配置字串（字串） | 標準檔名由 `ServerDefaults` 常數（`ServerJarFileName`、`RunBatFileName`、`WinArgsFileName`、`LatestLogFileName`、`CrashReportsDirectoryName` 等）提供；禁止他處寫入字面值 `"server.jar"`、`"win_args.txt"`、`"run.bat"`、`"latest.log"`、`"crash-reports"` | `ServerDefaults` |
 | A37 | 載入器名稱比較（字串） | Core／Infrastructure 禁以 `Equals`、`StartsWith`、`==`、`case` 比對 `"fabric"`、`"forge"`、`"neoforge"`、`"quilt"`、`"paper"`；改用 `LoaderKind`、`LoaderKinds.TryParseModrinthId`、`LoaderLayout` | `ServerInspector`（啟動 JAR 檔名前綴偵測，非載入器判斷） |
-| A38 | 暫時性 I/O 重試 | 禁止手寫 `Thread.Sleep` 重試迴圈；統一使用 `SafeFileSystem.RetryOnTransientIo` | `SafeFileSystem.Operations`（`RetryOnTransientIo` 本體） |
+| A38 | 暫時性 I/O 重試 | 禁止手寫 `Thread.Sleep` 重試迴圈；統一使用 `SafeFileSystem.RetryOnTransientIo` | `SafeFileSystem.FileMutator`（`RetryOnTransientIo` 本體） |
 | A39 | 單飛快取 | 禁止 `Lazy<Task<…>>`；統一使用 `SingleFlight<TKey, TValue>` | `SingleFlight` |
 | A40 | 對話框關閉繫結 | `App/Views` 禁止直接 `.RequestClose +=`／`-=`；統一使用 `ModalWindowHost.BindRequestClose` | 無 |
-| A41 | 外部開啟 | `App/ViewModels` 禁止直呼 `IExternalLauncher.OpenUrl／OpenFolder／OpenFile／ShowInFolder`；統一使用 `UiServiceExtensions` 的 `*OrWarn` 方法 | 無 |
+| A41 | 外部開啟 | `Presentation/ViewModels` 禁止直呼 `IExternalLauncher.OpenUrl／OpenFolder／OpenFile／ShowInFolder`；統一使用 `UiServiceExtensions` 的 `*OrWarn` 方法 | 無 |
 | A42 | 測試衛生 | tests 禁止 `Thread.Sleep(`、無 handler 的 `new HttpClient()`、`Process.Start(` | `TempDirectory`（清除時等待檔案釋放）、`TestJunction`（建立 junction 需啟動 cmd.exe） |
 | A43 | 空 catch | 禁止空 `catch` 區塊（含僅註解者）；至少須記錄或重拋 | `RotatingFileLoggerProvider`、`CrashDiagnostics`（日誌器自身失敗無回報管道） |
 | A44 | OperationCanceledException | `catch (OperationCanceledException)` 區塊內須 `throw`、記錄（`Logger`／`ComponentLogger`／`AppLogging`）或經 UI 通知（`_ui.`／`Notify`／`Show*`），禁止無聲結束；非呼叫端取消之逾時須重試或回傳失敗並記錄（`when` 排除呼叫端取消） | `WinUiService`（取消經 `TrySetCanceled` 傳回等待端） |
@@ -198,9 +204,8 @@ tests/
 
 共用入口登記（新增時同步更新）：
 
-- Domain：`LoaderLayout`（載入器檔案配置）、`ServerDefaults`（標準檔名）、`LoaderKinds`（解析與 Modrinth 識別字對映）、`NumericSegmentComparer`（版本比較）。
-- Core：`LoaderCompatibility`（載入器相容性）。
-- Infrastructure：`SafeFileSystem.RetryOnTransientIo`（I/O 重試）、`SingleFlight<TKey, TValue>`（同鍵共用結果）、`ServerLaunchPlanner.BuildJvmAndTargetArgs`（啟動參數）、`EphemeralStagingScope`（暫存提交與回滾）。
-- App 對話框：`DialogViewModelBase`、`IDialogCloseRequester`、`IUnsavedChangesPrompt`、`INestableContentDialog`、`ModalWindowHost.AttachDialog`／`BindRequestClose`。
-- App 控制項：`ListViewBehaviors`、`VisualTreeHelperExtensions`、`BusyStatusIndicator`；`ThemeBrush`（載入與主題變更時重套筆刷）；`InfoBarThemeRefresh`（InfoBar 背景隨主題更新，所有 InfoBar 須設定）；`WheelPassthroughComboBox`（收合時滾輪捲動頁面而非切換選項，所有下拉選單須使用）。
-- App 其他：`PageKeys`（頁面鍵）、`ProcessControlExceptions.IsExpected`（行程控制預期例外）、`UiServiceExtensions.*OrWarn`（外部開啟失敗警告）。
+- Domain：`LoaderLayout`（載入器檔案配置）、`ServerDefaults`（標準檔名）、`LoaderKinds`（解析與 Modrinth 識別字對映）、`NumericSegmentComparer`（版本比較）、`ServerUpgradePolicy`（同載入器升級規則）。
+- Core：`LoaderCompatibility`（載入器相容性）、`RedirectHostPolicy`（重新導向主機白名單）。
+- Infrastructure：`SafeFileSystem.RetryOnTransientIo`（I/O 重試）、`SafeFileSystem.OpenWriteUnderHandle`／`OpenReadUnder`（控制代碼安全讀寫）、`SingleFlight<TKey, TValue>`（同鍵共用結果）、`ServerLaunchPlanner.BuildJvmAndTargetArgs`（啟動參數）、`EphemeralStagingScope`（暫存提交與回滾）、`HostRateLimitPacer`（回應標頭限流協調）。
+- Presentation：`DialogViewModelBase`、`IDialogCloseRequester`、`IUnsavedChangesPrompt`、`INestableContentDialog`、`PageKeys`（頁面鍵）、`ProcessControlExceptions.IsExpected`（行程控制預期例外）、`UiServiceExtensions.*OrWarn`（外部開啟失敗警告）、`CollectionSortController`、`AccentColorMath`、`WindowLayoutMath`、`TablePresentationMath`。
+- App 對話框與控制項：`ModalWindowHost.AttachDialog`／`BindRequestClose`、`ListViewBehaviors`、`VisualTreeHelperExtensions`、`BusyStatusIndicator`；`ThemeBrush`（載入與主題變更時重套筆刷）；`InfoBarThemeRefresh`（InfoBar 背景隨主題更新，所有 InfoBar 須設定）；`WheelPassthroughComboBox`（收合時滾輪捲動頁面而非切換選項，所有下拉選單須使用）。

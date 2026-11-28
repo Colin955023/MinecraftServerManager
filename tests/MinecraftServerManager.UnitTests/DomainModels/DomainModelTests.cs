@@ -243,6 +243,32 @@ public sealed class DomainModelTests
     }
 
     [Fact]
+    public void ServerConfig_BackupInterval_PreservedByWithMethodsAndAffectsEquality()
+    {
+        var original = TestServerConfigs.Create("排程測試").WithBackupInterval(6);
+
+        Assert.Equal(6, original.BackupIntervalHours);
+        Assert.All(
+            new[]
+            {
+                original.WithPath(@"C:\Servers\Other"),
+                original.WithMemory(4096, null),
+                original.WithBackupPath(@"C:\Backups\Other"),
+                original.WithLoader(MinecraftVersion.Parse("1.21.1"), LoaderKind.Fabric, "0.16.10"),
+                original.WithMinecraftVersion(MinecraftVersion.Parse("1.21.1")),
+                original.WithLoaderVersion("1.0"),
+                original.WithJavaPath(@"C:\Java\java.exe"),
+            },
+            static copy => Assert.Equal(6, copy.BackupIntervalHours));
+
+        var other = original.WithBackupInterval(12);
+        Assert.False(original.Equals(other));
+        Assert.True(original.Equals(other.WithBackupInterval(6)));
+        Assert.Equal(original.GetHashCode(), other.WithBackupInterval(6).GetHashCode());
+        Assert.Throws<ArgumentOutOfRangeException>(() => original.WithBackupInterval(5));
+    }
+
+    [Fact]
     public void ServerCreationPlanCreate_WithJavaPath_SetsConfigJavaPath()
     {
         var plan = ServerCreationPlan.Create(

@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.Services;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App;
 
@@ -21,7 +22,7 @@ public sealed partial class MainWindow
         {
             Title = title,
             Message = message,
-            Severity = NotificationPresentation.ToSeverity(type),
+            Severity = type.ToSeverity(),
             IsClosable = true,
             IsOpen = true,
         };

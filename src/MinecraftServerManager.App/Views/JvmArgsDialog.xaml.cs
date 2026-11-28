@@ -1,5 +1,5 @@
 using Microsoft.UI.Xaml.Controls;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 

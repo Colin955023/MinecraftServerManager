@@ -34,6 +34,7 @@ public sealed class HttpDownloadClientTests
         var result = await fixture.Client.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxBytes = 1024 },
             new SynchronousProgress<HttpProgress>(progress.Add),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -67,6 +68,7 @@ public sealed class HttpDownloadClientTests
         var result = await fixture.Client.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             options,
             expectedHash: expectedHash,
             cancellationToken: TestContext.Current.CancellationToken);
@@ -93,6 +95,7 @@ public sealed class HttpDownloadClientTests
         var result = await fixture.Client.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxBytes = 1024 },
             cancellationToken: TestContext.Current.CancellationToken);
 
@@ -113,6 +116,7 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero },
             cancellationToken: TestContext.Current.CancellationToken);
 
@@ -133,6 +137,7 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
@@ -154,6 +159,7 @@ public sealed class HttpDownloadClientTests
         var result = await http.DownloadAsync(
             new Uri("https://example.com/port-file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new SynchronousProgress<HttpProgress>(progressReports.Add),
             cancellationToken: TestContext.Current.CancellationToken);
 
@@ -172,7 +178,7 @@ public sealed class HttpDownloadClientTests
         var (handler, http) = fixture;
 
         var exception = await Assert.ThrowsAsync<HttpSecurityException>(() =>
-            http.DownloadAsync(new Uri("https://[::1]/download"), target, cancellationToken: TestContext.Current.CancellationToken));
+            http.DownloadAsync(new Uri("https://[::1]/download"), target, RedirectHostPolicy.PublicOnly, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Contains("非公開", exception.Message);
         Assert.Equal(0, handler.RequestCount);
@@ -192,6 +198,7 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             temp.Combine("download.bin"),
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxAttempts = 3, RetryDelay = TimeSpan.Zero },
             cancellationToken: TestContext.Current.CancellationToken);
 
@@ -213,7 +220,7 @@ public sealed class HttpDownloadClientTests
         });
         var (_, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(new Uri("https://example.com/file"), target, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await downloader.DownloadAsync(new Uri("https://example.com/file"), target, RedirectHostPolicy.PublicOnly, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(status == HttpStatusCode.OK, result.Success);
         Assert.Equal(status == HttpStatusCode.OK, File.Exists(target));
@@ -241,6 +248,7 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             expectedHash: Convert.ToHexStringLower(SHA256.HashData("Part1Part2"u8)),
             cancellationToken: TestContext.Current.CancellationToken);
 
@@ -264,7 +272,7 @@ public sealed class HttpDownloadClientTests
         });
         var (_, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(new Uri("https://example.com/file"), target, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await downloader.DownloadAsync(new Uri("https://example.com/file"), target, RedirectHostPolicy.PublicOnly, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success);
         Assert.Equal("FreshFullContent", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
@@ -286,6 +294,7 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero },
             cancellationToken: TestContext.Current.CancellationToken);
 
@@ -307,7 +316,7 @@ public sealed class HttpDownloadClientTests
         });
         var (handler, downloader) = fixture;
 
-        var result = await downloader.DownloadAsync(new Uri("https://example.com/file"), target, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await downloader.DownloadAsync(new Uri("https://example.com/file"), target, RedirectHostPolicy.PublicOnly, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success);
         Assert.Equal("FreshContent", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
@@ -344,6 +353,7 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxAttempts = 3, RetryDelay = TimeSpan.Zero },
             expectedHash: Convert.ToHexStringLower(SHA256.HashData("BrandNewVersionContent"u8)),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -374,6 +384,7 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxAttempts = 2, RetryDelay = TimeSpan.Zero },
             expectedHash: Convert.ToHexStringLower(SHA256.HashData("HelloWorld"u8)),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -400,6 +411,7 @@ public sealed class HttpDownloadClientTests
         var download = downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 },
             cancellationToken: TestContext.Current.CancellationToken);
         await TestWait.UntilAsync(() => stream.IsStalled, "回應本文停滯");
@@ -428,6 +440,7 @@ public sealed class HttpDownloadClientTests
         var download = downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { Timeout = TimeSpan.FromSeconds(30), MaxAttempts = 1 },
             cancellationToken: TestContext.Current.CancellationToken);
         for (int delays = 1; delays <= 7; delays++)
@@ -459,6 +472,7 @@ public sealed class HttpDownloadClientTests
             downloader.DownloadAsync(
                 new Uri("https://example.com/file"),
                 target,
+                RedirectHostPolicy.PublicOnly,
                 new HttpDownloadOptions { MaxAttempts = 3 },
                 cancellationToken: cts.Token));
         Assert.False(File.Exists(target));
@@ -479,11 +493,37 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.RequestCount);
         Assert.Equal("重導向成功", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task DownloadAsync_RedirectToDisallowedHost_RejectsWithoutFollowing()
+    {
+        using var temp = new TempDirectory("msm-http-");
+        string target = temp.Combine("download.bin");
+        var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+        redirect.Headers.Location = new Uri("https://evil.example.net/payload.jar");
+        using var fixture = new DownloadFixture(
+            redirect,
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("evil"u8.ToArray()) });
+        var (handler, downloader) = fixture;
+        var policy = RedirectHostPolicy.AllowHosts("github.com", "objects.githubusercontent.com");
+
+        var result = await downloader.DownloadAsync(
+            new Uri("https://github.com/org/repo/releases/download/v1/mod.jar"),
+            target,
+            policy,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Contains("白名單", result.Error);
+        Assert.Equal(1, handler.RequestCount);
+        Assert.False(File.Exists(target));
     }
 
     [Fact]
@@ -503,12 +543,37 @@ public sealed class HttpDownloadClientTests
         var result = await downloader.DownloadAsync(
             new Uri("https://example.com/file"),
             target,
+            RedirectHostPolicy.PublicOnly,
             new HttpDownloadOptions { MaxBytes = 4, MaxAttempts = 1 },
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("大小上限", result.Error);
         Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task GetStringAsync_LowRateLimitRemaining_DelaysNextRequestToSameHost()
+    {
+        var time = new ManualTimerProvider();
+        var first = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("one") };
+        first.Headers.TryAddWithoutValidation("X-Ratelimit-Remaining", "2");
+        first.Headers.TryAddWithoutValidation("X-Ratelimit-Reset", "3");
+        var second = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("two") };
+        using var fixture = new DownloadFixture(time, first, second);
+        var (handler, client) = fixture;
+
+        string? r1 = await client.GetTextAsync(new Uri("https://api.modrinth.com/v2/one"), TestContext.Current.CancellationToken);
+        Assert.Equal("one", r1);
+        Assert.Equal(1, handler.RequestCount);
+
+        var secondTask = client.GetTextAsync(new Uri("https://api.modrinth.com/v2/two"), TestContext.Current.CancellationToken);
+        await TestWait.UntilAsync(() => !secondTask.IsCompleted && handler.RequestCount == 1, "等待速率限制延後");
+        time.Advance(TimeSpan.FromSeconds(3));
+
+        string? r2 = await secondTask;
+        Assert.Equal("two", r2);
+        Assert.Equal(2, handler.RequestCount);
     }
 
     private sealed class UnknownLengthContent(byte[] data) : HttpContent

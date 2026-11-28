@@ -44,6 +44,31 @@ public static partial class SafeZipArchive
     public static ZipArchive OpenReadForMetadata(string archivePath) =>
         OpenReadCore(archivePath, DefaultMaxMembers, DefaultMaxArchiveBytes, validateNames: false, out _);
 
+    /// <summary>於已驗證目錄下開啟壓縮檔僅供讀取中繼資料（免去重複驗證上層目錄）</summary>
+    public static ZipArchive OpenReadForMetadataUnder(string validatedRoot, string relativePath)
+    {
+        var stream = SafeFileSystem.OpenReadUnder(validatedRoot, relativePath);
+        try
+        {
+            if (stream.Length > DefaultMaxArchiveBytes)
+            {
+                throw new SafeArchiveException("壓縮檔大小超過安全上限");
+            }
+
+            return ValidateOrDispose(new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false), DefaultMaxMembers, validateNames: false, out _);
+        }
+        catch (InvalidDataException exception)
+        {
+            stream.Dispose();
+            throw new SafeArchiveException("ZIP 檔案格式無效", exception);
+        }
+        catch (Exception)
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
     /// <inheritdoc cref="OpenReadForMetadata(string)"/>
     public static ZipArchive OpenReadForMetadata(Stream stream, bool leaveOpen, long maxArchiveBytes) =>
         OpenStreamCore(stream, leaveOpen, DefaultMaxMembers, maxArchiveBytes, validateNames: false);
@@ -229,6 +254,7 @@ public static partial class SafeZipArchive
         cancellationToken.ThrowIfCancellationRequested();
 
         string destination = SafeFileSystem.ResolveStableDirectory(destinationDirectory, create: true);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(destination);
 
         // 驗證階段已清理成員路徑並加總大小，直接沿用
         using var archive = OpenReadCore(archivePath, DefaultMaxMembers, DefaultMaxArchiveBytes, validateNames: true, out ArchiveManifest manifest);
@@ -271,22 +297,12 @@ public static partial class SafeZipArchive
                 }
 
                 SafeFileSystem.EnsureNotReparsePoint(resolvedTarget);
-                string safeTarget = resolvedTarget;
                 long declaredBytes = member.Entry.Length;
                 long memberBytes = 0L;
                 try
                 {
                     using var source = member.Entry.Open();
-                    // 依宣告大小預先配置，減少大型檔案的磁碟碎片
-                    using var output = new FileStream(safeTarget, new FileStreamOptions
-                    {
-                        Mode = FileMode.Create,
-                        Access = FileAccess.Write,
-                        Share = FileShare.None,
-                        BufferSize = 0,
-                        Options = FileOptions.SequentialScan,
-                        PreallocationSize = declaredBytes,
-                    });
+                    using var output = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, resolvedTarget);
 
                     int read;
                     while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
@@ -319,6 +335,118 @@ public static partial class SafeZipArchive
         }
 
         progress?.Invoke(totalBytes > 0 ? totalBytes : extractedBytes, totalBytes);
+    }
+
+    /// <summary>僅解壓縮指定根前綴目錄（如 overrides/ 或 server-overrides/）下的項目至目標目錄，並套用成員數、路徑穿越與大小上限</summary>
+    public static void ExtractSubtree(
+        string archivePath,
+        string directoryPrefix,
+        string destinationDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPrefix);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string normalizedPrefix = directoryPrefix.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar).Trim(Path.DirectorySeparatorChar);
+        if (normalizedPrefix.Length == 0)
+        {
+            throw new ArgumentException("目錄前綴不可為空", nameof(directoryPrefix));
+        }
+
+        string prefixWithSep = normalizedPrefix + Path.DirectorySeparatorChar;
+        string destination = SafeFileSystem.ResolveStableDirectory(destinationDirectory, create: true);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(destination);
+        using var archive = OpenReadCore(archivePath, DefaultMaxMembers, DefaultMaxArchiveBytes, validateNames: true, out ArchiveManifest manifest);
+
+        var matched = new List<(ZipArchiveEntry Entry, string RelativePath)>();
+        long totalBytes = 0;
+        foreach (var member in manifest.Members)
+        {
+            if (!member.RelativePath.StartsWith(prefixWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string subRelative = member.RelativePath[prefixWithSep.Length..];
+            if (subRelative.Length == 0)
+            {
+                continue;
+            }
+
+            matched.Add((member.Entry, subRelative));
+            totalBytes = AddChecked(totalBytes, member.Entry.Length);
+        }
+
+        if (matched.Count == 0)
+        {
+            return;
+        }
+
+        EnsureSufficientDiskSpace(destination, totalBytes);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
+        string destinationRoot = Path.GetFullPath(destination + Path.DirectorySeparatorChar);
+        var validatedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { destination };
+        long extractedBytes = 0;
+        try
+        {
+            foreach (var (entry, subRelative) in matched)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string resolvedTarget = Path.GetFullPath(Path.Combine(destination, subRelative));
+                if (!resolvedTarget.StartsWith(destinationRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new SafeArchiveException($"壓縮檔嘗試路徑穿越： {entry.FullName}");
+                }
+
+                if (IsDirectoryEntry(entry))
+                {
+                    if (validatedDirectories.Add(resolvedTarget))
+                    {
+                        SafeFileSystem.ResolveStableDirectory(resolvedTarget, create: true);
+                    }
+
+                    continue;
+                }
+
+                string parentDir = Path.GetDirectoryName(resolvedTarget)!;
+                if (validatedDirectories.Add(parentDir))
+                {
+                    SafeFileSystem.ResolveStableDirectory(parentDir, create: true);
+                }
+
+                SafeFileSystem.EnsureNotReparsePoint(resolvedTarget);
+                long declaredBytes = entry.Length;
+                long memberBytes = 0L;
+                try
+                {
+                    using var source = entry.Open();
+                    using var output = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, resolvedTarget);
+
+                    int read;
+                    while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        memberBytes += read;
+                        extractedBytes += read;
+                        if (memberBytes > declaredBytes || memberBytes > DefaultMaxMemberBytes || extractedBytes > DefaultMaxTotalBytes)
+                        {
+                            throw new SafeArchiveException($"壓縮檔實際解壓縮大小超過宣告值或安全上限： {entry.FullName}");
+                        }
+
+                        output.Write(buffer, 0, read);
+                    }
+                }
+                catch (IOException exception) when (exception is not SafeArchiveException)
+                {
+                    throw new SafeArchiveException($"無法解壓縮檔案： {entry.FullName}", exception);
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static bool ShouldReportExtractProgress(ProgressThrottle progressThrottle, long extractedBytes, long totalBytes)

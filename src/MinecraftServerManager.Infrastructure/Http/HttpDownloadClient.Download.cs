@@ -13,15 +13,21 @@ public sealed partial class HttpDownloadClient
     public async Task<HttpResult> DownloadAsync(
         Uri uri,
         string targetPath,
+        RedirectHostPolicy redirectHostPolicy,
         HttpDownloadOptions? options = null,
         IProgress<HttpProgress>? progress = null,
         string? expectedHash = null,
         string expectedHashAlgorithm = HashAlgorithmNames.Sha256,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(redirectHostPolicy);
         options ??= HttpDownloadOptions.Default;
         ValidateOptions(options);
         HttpUrlPolicy.ValidateStatic(uri);
+        if (!redirectHostPolicy.IsAllowed(uri))
+        {
+            throw new HttpSecurityException($"下載目標主機不在允許的白名單內：{uri.Host}");
+        }
         string target = SafeFileSystem.ResolveStablePath(targetPath, createParent: true);
         string? normalizedHash = NormalizeExpectedHash(expectedHash, expectedHashAlgorithm);
         if (normalizedHash is not null && SafeFileSystem.FileExists(target))
@@ -85,6 +91,7 @@ public sealed partial class HttpDownloadClient
                     var response = await SendWithRedirectsAsync(
                         uri,
                         options.MaxRedirects,
+                        redirectHostPolicy,
                         attemptToken,
                         fromByte: existingBytes > 0 ? existingBytes : null,
                         ifRangeTag: existingBytes > 0 ? knownETag : null).ConfigureAwait(false);

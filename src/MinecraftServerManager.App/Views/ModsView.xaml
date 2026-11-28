@@ -6,7 +6,7 @@
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
   xmlns:views="using:MinecraftServerManager.App.Views"
-  xmlns:vm="using:MinecraftServerManager.App.ViewModels"
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   mc:Ignorable="d">
 
   <Grid Background="Transparent">

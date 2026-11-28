@@ -4,10 +4,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.App.Views;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Settings;
+using MinecraftServerManager.Presentation;
+using MinecraftServerManager.Presentation.ViewModels;
 using Windows.Graphics;
 
 namespace MinecraftServerManager.App;

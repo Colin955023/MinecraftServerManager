@@ -1,7 +1,8 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Servers;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -32,12 +33,14 @@ public sealed class ServerListConcurrencyTests : IDisposable
             settings,
             serverManager,
             backupService,
+            NoOp.Create<IScheduledBackupService>(),
             runtimeHost,
             TestStopCoordinators.Create(ui, runtimeHost),
             new ServerIntegrityService(),
             new ServerDirectorySizeService(TimeSpan.FromSeconds(60), TimeProvider.System),
             new LocalFileSystem(),
             TimeProvider.System,
+            ui,
             ui,
             static _ => { });
 

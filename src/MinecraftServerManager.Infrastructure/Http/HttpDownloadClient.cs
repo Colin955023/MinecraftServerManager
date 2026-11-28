@@ -53,6 +53,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
     private readonly HttpClient _client;
     private readonly TimeProvider _timeProvider;
     private readonly HostCircuitBreaker _breaker;
+    private readonly HostRateLimitPacer _rateLimitPacer;
     private const int DefaultRequestMaxAttempts = 3;
     private const int DefaultRequestMaxRedirects = 10;
     private static readonly TimeSpan ProgressReportInterval = TimeSpan.FromMilliseconds(100);
@@ -80,17 +81,19 @@ public sealed partial class HttpDownloadClient : IHttpPort
         _client = client;
         _timeProvider = timeProvider;
         _breaker = new HostCircuitBreaker(timeProvider);
+        _rateLimitPacer = new HostRateLimitPacer(timeProvider);
     }
 
     /// <summary>安全下載檔案（使用預設下載選項）</summary>
     Task<HttpResult> IHttpPort.DownloadAsync(
         Uri uri,
         string targetPath,
+        RedirectHostPolicy redirectHostPolicy,
         IProgress<HttpProgress>? progress,
         string? expectedHash,
         string expectedHashAlgorithm,
         CancellationToken cancellationToken) =>
-        DownloadAsync(uri, targetPath, options: null, progress, expectedHash, expectedHashAlgorithm, cancellationToken);
+        DownloadAsync(uri, targetPath, redirectHostPolicy, options: null, progress, expectedHash, expectedHashAlgorithm, cancellationToken);
 
     /// <summary>執行通用重試與逾時迴圈，集中處理傳輸與安全例外</summary>
     private async Task<TResult> ExecuteAttemptLoopAsync<TResult>(
@@ -188,7 +191,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
             {
                 var response = requestSender is not null
                     ? await requestSender(token).ConfigureAwait(false)
-                    : await SendWithRedirectsAsync(uri, DefaultRequestMaxRedirects, token).ConfigureAwait(false);
+                    : await SendWithRedirectsAsync(uri, DefaultRequestMaxRedirects, RedirectHostPolicy.PublicOnly, token).ConfigureAwait(false);
                 using (response)
                 {
                     if (RetryableStatuses.Contains(response.StatusCode) && attempt < DefaultRequestMaxAttempts)
@@ -303,7 +306,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
             uri,
             ParseJsonDocumentAsync,
             cancellationToken,
-            requestSender: token => SendWithRedirectsAsync(uri, DefaultRequestMaxRedirects, token, ifNoneMatch: etag));
+            requestSender: token => SendWithRedirectsAsync(uri, DefaultRequestMaxRedirects, RedirectHostPolicy.PublicOnly, token, ifNoneMatch: etag));
 
     public Task<string?> GetTextAsync(
         Uri uri,

@@ -241,6 +241,7 @@ public sealed class ModFileInstaller
             var downloadResult = await _httpPort.DownloadAsync(
                 new Uri(downloadUrl),
                 tempFilePath,
+                RedirectHostPolicy.PublicOnly,
                 progress: progress is not null ? new SynchronousProgress<HttpProgress>(p =>
                 {
                     if (p.TotalBytes > 0)

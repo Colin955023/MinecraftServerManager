@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MinecraftServerManager.Core.Mods;
@@ -14,8 +13,6 @@ namespace MinecraftServerManager.Infrastructure.Mods;
 public sealed class ModrinthClient : IModrinthClient
 {
     private const string BaseUrl = "https://api.modrinth.com/v2";
-    /// <summary>Modrinth 批次查詢單次上限</summary>
-    private const int MaxBatchSize = 50;
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModrinthClient));
     private static readonly string[] ProjectTypeFacet = ["project_type:mod"];
@@ -24,12 +21,14 @@ public sealed class ModrinthClient : IModrinthClient
     private static readonly string[] PaperQueryLoaders = [LoaderKinds.ToModrinthId(LoaderKind.Paper), "spigot", "bukkit"];
 
     private readonly IHttpPort _httpPort;
-    private readonly ConcurrentDictionary<string, string> _projectTitleCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ModrinthResponseCache _cache;
 
-    public ModrinthClient(IHttpPort httpPort)
+    public ModrinthClient(IHttpPort httpPort, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(httpPort);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _httpPort = httpPort;
+        _cache = new ModrinthResponseCache(timeProvider);
     }
 
     public async Task<IReadOnlyList<OnlineModInfo>> SearchModsAsync(
@@ -94,40 +93,12 @@ public sealed class ModrinthClient : IModrinthClient
         return results;
     }
 
-    /// <summary>依 <see cref="MaxBatchSize"/> 分批執行批次非同步查詢並處理例外；回傳失敗的批次數</summary>
-    private static async Task<int> ExecuteBatchedAsync<TItem>(
-        IEnumerable<TItem> items,
-        Func<TItem[], CancellationToken, Task<bool>> processBatchAsync,
-        string warningMessage,
-        CancellationToken cancellationToken)
-    {
-        int failedBatches = 0;
-        foreach (TItem[] chunk in items.Chunk(MaxBatchSize))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                if (!await processBatchAsync(chunk, cancellationToken).ConfigureAwait(false))
-                {
-                    failedBatches++;
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Logger.Warning(ex, warningMessage);
-                failedBatches++;
-            }
-        }
-
-        return failedBatches;
-    }
-
     private async Task<Dictionary<string, string>> FetchVersionNumbersBatchAsync(
         IReadOnlyList<string> versionIds,
         CancellationToken cancellationToken)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        await ExecuteBatchedAsync(
+        await ModrinthBatchExecutor.ExecuteAsync(
             versionIds,
             async (chunk, ct) =>
             {
@@ -151,6 +122,7 @@ public sealed class ModrinthClient : IModrinthClient
 
                 return true;
             },
+            Logger,
             "批次取得專案最新版本失敗",
             cancellationToken).ConfigureAwait(false);
 
@@ -182,8 +154,20 @@ public sealed class ModrinthClient : IModrinthClient
         string queryString = queryParams.Count > 0 ? $"?{string.Join("&", queryParams)}" : string.Empty;
         string url = $"{BaseUrl}/project/{Uri.EscapeDataString(projectIdOrSlug.Trim())}/version{queryString}";
 
+        if (_cache.TryGetProjectVersions(url, out var cached))
+        {
+            return cached;
+        }
+
         using var doc = await GetDocumentAsync(url, cancellationToken).ConfigureAwait(false);
-        return doc is null ? [] : ParseVersionList(doc.RootElement);
+        if (doc is null)
+        {
+            return [];
+        }
+
+        var parsed = ParseVersionList(doc.RootElement);
+        _cache.SetProjectVersions(url, parsed);
+        return parsed;
     }
 
     public async Task<OnlineModVersion?> GetVersionAsync(string versionId, CancellationToken cancellationToken = default)
@@ -216,7 +200,7 @@ public sealed class ModrinthClient : IModrinthClient
         var pending = new List<string>();
         foreach (string key in projectIdsOrSlugs.Where(static k => !string.IsNullOrWhiteSpace(k)).Select(static k => k.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (_projectTitleCache.TryGetValue(key, out string? cached))
+            if (_cache.TryGetTitle(key, out string? cached))
             {
                 result[key] = cached;
             }
@@ -226,7 +210,7 @@ public sealed class ModrinthClient : IModrinthClient
             }
         }
 
-        await ExecuteBatchedAsync(
+        await ModrinthBatchExecutor.ExecuteAsync(
             pending,
             async (chunk, ct) =>
             {
@@ -252,6 +236,7 @@ public sealed class ModrinthClient : IModrinthClient
 
                 return true;
             },
+            Logger,
             "批次取得專案名稱失敗，改以代碼顯示",
             cancellationToken).ConfigureAwait(false);
 
@@ -262,7 +247,7 @@ public sealed class ModrinthClient : IModrinthClient
     {
         if (!string.IsNullOrEmpty(key))
         {
-            _projectTitleCache[key] = title;
+            _cache.SetTitle(key, title);
             result[key] = title;
         }
     }
@@ -281,7 +266,7 @@ public sealed class ModrinthClient : IModrinthClient
         var cleanHashes = hashes.Select(static h => h.Trim().ToLowerInvariant()).Where(static h => !string.IsNullOrEmpty(h)).Distinct().ToList();
         var result = new Dictionary<string, ModrinthVersionLookupResult>(StringComparer.OrdinalIgnoreCase);
 
-        int failedBatches = await ExecuteBatchedAsync(
+        int failedBatches = await ModrinthBatchExecutor.ExecuteAsync(
             cleanHashes,
             async (chunk, ct) =>
             {
@@ -317,6 +302,7 @@ public sealed class ModrinthClient : IModrinthClient
 
                 return true;
             },
+            Logger,
             "批次依雜湊查詢 Modrinth 版本失敗",
             cancellationToken).ConfigureAwait(false);
 

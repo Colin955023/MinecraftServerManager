@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.Services;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App.Views;
 
@@ -11,7 +12,7 @@ public sealed partial class OperationProgressDialog : ContentDialog, INotifyProp
     private static readonly PropertyChangedEventArgs ProgressValueChangedArgs = new(nameof(ProgressValue));
     private static readonly PropertyChangedEventArgs PercentDisplayChangedArgs = new(nameof(PercentDisplay));
 
-    private readonly IUiService _ui;
+    private readonly IUiDispatcher _dispatcher;
     // 進度可能由背景執行緒回報與完成：完成旗標用 volatile，去重狀態以鎖保護
     private readonly Lock _reportLock = new();
     private volatile bool _completed;
@@ -19,11 +20,11 @@ public sealed partial class OperationProgressDialog : ContentDialog, INotifyProp
     private int _lastReportedPercent = -1;
     private string? _lastReportedMessage;
 
-    public OperationProgressDialog(IUiService ui, string heading, string initialMessage)
+    public OperationProgressDialog(IUiDispatcher dispatcher, string heading, string initialMessage)
     {
-        ArgumentNullException.ThrowIfNull(ui);
+        ArgumentNullException.ThrowIfNull(dispatcher);
 
-        _ui = ui;
+        _dispatcher = dispatcher;
         DialogHeading = heading;
         PhaseMessage = initialMessage;
 
@@ -68,7 +69,7 @@ public sealed partial class OperationProgressDialog : ContentDialog, INotifyProp
     public void Close()
     {
         _completed = true;
-        _ui.RunOnUi(Hide);
+        _dispatcher.RunOnUi(Hide);
     }
 
     public void UpdateProgress(int percent, string message)
@@ -87,7 +88,7 @@ public sealed partial class OperationProgressDialog : ContentDialog, INotifyProp
             _lastReportedMessage = message;
         }
 
-        _ui.RunOnUi(() =>
+        _dispatcher.RunOnUi(() =>
         {
             if (_completed)
             {

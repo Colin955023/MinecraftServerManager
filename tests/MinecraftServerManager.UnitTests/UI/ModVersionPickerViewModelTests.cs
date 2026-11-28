@@ -1,6 +1,6 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 

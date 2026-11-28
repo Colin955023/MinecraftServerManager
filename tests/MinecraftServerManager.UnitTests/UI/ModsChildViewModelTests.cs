@@ -1,9 +1,9 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Mods;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -16,8 +16,11 @@ public sealed class ModsChildViewModelTests : IDisposable
     private ServerConfig CreateServer(string name = "FabricServer") =>
         TestServerConfigs.Create(name, loader: LoaderKind.Fabric, loaderVersion: "0.16.0", path: _serversRoot.Combine(name));
 
-    private static LocalModsViewModel CreateLocal(ModsContext context, ManualUiService? ui = null, IModManager? modManager = null) =>
-        new(context, new ModFileService(), new ModListExporter(), ui ?? new ManualUiService(), modManager ?? NoOp.Create<IModManager>(), NoOp.Create<IExternalLauncher>());
+    private static LocalModsViewModel CreateLocal(ModsContext context, ManualUiService? ui = null, IModManager? modManager = null)
+    {
+        var actualUi = ui ?? new ManualUiService();
+        return new(context, new ModFileService(), new ModListExporter(), actualUi, actualUi, actualUi, actualUi, modManager ?? NoOp.Create<IModManager>(), NoOp.Create<IExternalLauncher>());
+    }
 
     /// <summary>以假模組管理員載入指定模組至本地清單</summary>
     private async Task<LocalModsViewModel> CreateLoadedLocalAsync(params LocalModInfo[] mods) =>
@@ -264,7 +267,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     [Fact]
     public void InstallQueueHint_InstallAndUpdateItems_ReflectsCounts()
     {
-        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), NoOpUiService.Instance, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
+        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
         queue.UpdateInstallQueueHint();
         Assert.Equal("安裝清單為空", queue.InstallQueueHint);
 
@@ -282,7 +285,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task InstallQueue_NoServer_Notifies()
     {
         var ui = new ManualUiService();
-        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
+        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, ui, ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
 
         await queue.InstallQueuedModsAsync(TestContext.Current.CancellationToken);
         queue.InstallQueue.Add(new ModInstallQueueItem { FileName = "a.jar" });
@@ -295,7 +298,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task CheckModUpdates_NoTargetsOrServer_Notifies()
     {
         var ui = new ManualUiService();
-        var updates = new ModUpdateViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
+        var updates = new ModUpdateViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, ui, ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
 
         await updates.CheckModUpdatesAsync([], TestContext.Current.CancellationToken);
         await updates.CheckModUpdatesAsync([new LocalModRowItem { Name = "A" }], TestContext.Current.CancellationToken);
@@ -333,7 +336,7 @@ public sealed class ModsChildViewModelTests : IDisposable
             }
         }
 
-        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), ui, new FakeModManager(installed), modrinth, NoOp.Create<IServerRuntimeHost>());
+        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), ui, ui, ui, new FakeModManager(installed), modrinth, NoOp.Create<IServerRuntimeHost>());
 
         await updates.CheckModUpdatesAsync([new LocalModRowItem { Id = "sodium", Name = "Sodium", Version = "1.0.0", CurrentHash = "old", HashAlgorithm = "sha512" }]);
         return (ui, modrinth);
@@ -346,7 +349,8 @@ public sealed class ModsChildViewModelTests : IDisposable
         context.SetServer(CreateServer());
         var modrinth = new StubModrinthClient();
         var installed = new LocalModInfo("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric", currentHash: "abc", hashAlgorithm: "sha512");
-        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), new ManualUiService(), new FakeModManager([installed]), modrinth, NoOp.Create<IServerRuntimeHost>());
+        var ui = new ManualUiService();
+        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), ui, ui, ui, new FakeModManager([installed]), modrinth, NoOp.Create<IServerRuntimeHost>());
         var row = new LocalModRowItem { Id = "sodium", Name = "Sodium", FileName = "sodium-1.0.0.jar", Version = "1.0.0" };
 
         await updates.CheckModUpdatesAsync([row], TestContext.Current.CancellationToken);
@@ -447,7 +451,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     }
 
     private static ModInstallQueueViewModel CreateQueue(ModsContext context, ManualUiService ui, IServerRuntimeHost? host = null) =>
-        new(context, new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, new FakeModManager([]), NoOp.Create<IModrinthClient>(), host ?? NoOp.Create<IServerRuntimeHost>());
+        new(context, new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, ui, ui, new FakeModManager([]), NoOp.Create<IModrinthClient>(), host ?? NoOp.Create<IServerRuntimeHost>());
 
     [Fact]
     public void InstallQueue_ServerChanged_Clears()
@@ -521,7 +525,7 @@ public sealed class ModsChildViewModelTests : IDisposable
         var ui = new ManualUiService();
         var launcher = new RecordingLauncher();
         var manager = new FakeModManager([new LocalModInfo("essentials", "EssentialsX", "EssentialsX.jar", "2.20.1", "1.21.4", "Paper")]);
-        var local = new LocalModsViewModel(context, new ModFileService(), new ModListExporter(), ui, manager, launcher);
+        var local = new LocalModsViewModel(context, new ModFileService(), new ModListExporter(), ui, ui, ui, ui, manager, launcher);
 
         await local.LoadLocalModsAsync();
         Assert.Equal(LoaderKind.Paper, manager.LastLoader);
@@ -582,10 +586,10 @@ public sealed class ModsChildViewModelTests : IDisposable
 
         using var vm = new ModsViewModel(
             context,
-            new LocalModsViewModel(context, fileService, new ModListExporter(), ui, modManager, launcher),
+            new LocalModsViewModel(context, fileService, new ModListExporter(), ui, ui, ui, ui, modManager, launcher),
             new OnlineModSearchViewModel(context, ui, modrinth, launcher),
-            new ModInstallQueueViewModel(context, planner, fileService, ui, modManager, modrinth, host),
-            new ModUpdateViewModel(context, planner, fileService, ui, modManager, modrinth, host),
+            new ModInstallQueueViewModel(context, planner, fileService, ui, ui, ui, modManager, modrinth, host),
+            new ModUpdateViewModel(context, planner, fileService, ui, ui, ui, modManager, modrinth, host),
             serverManager,
             ui);
 
@@ -610,6 +614,8 @@ public sealed class ModsChildViewModelTests : IDisposable
         public Task<ServerOperationResult> UpdateServerAsync(ServerConfig config, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ServerOperationResult> UpdateServerJavaPathAsync(string serverName, string? javaPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ServerImportResult> ImportServerAsync(string sourceDirectory, string targetName, ImportTransferMode mode = ImportTransferMode.Copy, IProgress<ServerImportProgressReport>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<MrpackInspectResult> InspectMrpackAsync(string mrpackPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ServerImportResult> ImportMrpackAsync(string mrpackPath, string targetName, IReadOnlySet<string>? selectedOptionalPaths = null, IProgress<ServerImportProgressReport>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ServerScanReport> ScanAndRegisterAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 

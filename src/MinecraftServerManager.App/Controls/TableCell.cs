@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using MinecraftServerManager.Presentation.Formatting;
 
 namespace MinecraftServerManager.App.Controls;
 
@@ -90,13 +91,12 @@ public sealed partial class TableCell : UserControl
     }
 
     /// <summary>是否應顯示狀態圓點</summary>
-    public static bool ShouldShowDot(string? dotBrushKey) => !string.IsNullOrWhiteSpace(dotBrushKey);
+    public static bool ShouldShowDot(string? dotBrushKey) => TablePresentationMath.ShouldShowDot(dotBrushKey);
 
     /// <summary>取得實際顯示的 ToolTip；空白時回傳 null 以免顯示空白提示</summary>
-    public static string? PickToolTip(string? toolTipText, string? text) =>
-        string.IsNullOrWhiteSpace(toolTipText) ? (string.IsNullOrWhiteSpace(text) ? null : text) : toolTipText;
+    public static string? PickToolTip(string? toolTipText, string? text) => TablePresentationMath.PickToolTip(toolTipText, text);
 
-    public static Thickness ToBorderThickness(bool showRightBorder) => new(0, 0, showRightBorder ? 1 : 0, 0);
+    public static Thickness ToBorderThickness(bool showRightBorder) => new(0, 0, TablePresentationMath.RightBorderWidth(showRightBorder), 0);
 
     private void UpdateToolTip() => ToolTipService.SetToolTip(_textBlock, PickToolTip(ToolTipText, Text));
 

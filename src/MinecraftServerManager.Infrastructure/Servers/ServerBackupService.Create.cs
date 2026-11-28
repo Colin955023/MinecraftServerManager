@@ -142,7 +142,7 @@ public sealed partial class ServerBackupService
                     string relativePath = filePath[(serverRoot.Length + 1)..];
                     if (mode == BackupMode.Live)
                     {
-                        if (writer.TryWriteLiveFile(relativePath, filePath) is { } liveBytes)
+                        if (writer.TryWriteLiveFileUnder(serverRoot, relativePath) is { } liveBytes)
                         {
                             processedBytes += liveBytes;
                         }
@@ -154,7 +154,7 @@ public sealed partial class ServerBackupService
                     }
                     else
                     {
-                        processedBytes += writer.WriteFile(relativePath, filePath);
+                        processedBytes += writer.WriteFileUnder(serverRoot, relativePath);
                     }
 
                     if (progress is null)

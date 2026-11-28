@@ -14,6 +14,6 @@
     <ProjectReference
       Include="..\..\src\MinecraftServerManager.Infrastructure\MinecraftServerManager.Infrastructure.csproj" />
     <ProjectReference
-      Include="..\..\src\MinecraftServerManager.App\MinecraftServerManager.App.csproj" />
+      Include="..\..\src\MinecraftServerManager.Presentation\MinecraftServerManager.Presentation.csproj" />
   </ItemGroup>
 </Project>

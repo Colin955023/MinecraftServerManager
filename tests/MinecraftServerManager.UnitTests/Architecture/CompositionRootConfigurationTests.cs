@@ -6,7 +6,7 @@ public sealed class CompositionRootConfigurationTests
     [Fact]
     public void SharedHttpHandler_CompositionRootSource_DisablesProxyAndUsesUrlPolicyCallback()
     {
-        string path = Path.Combine(SourceScanner.SolutionRoot, "src", "MinecraftServerManager.App", "AppCompositionRoot.cs");
+        string path = Path.Combine(SourceScanner.SolutionRoot, "src", "MinecraftServerManager.Presentation", "AppCompositionRoot.cs");
         string code = SourceScanner.StripCommentsOnly(File.ReadAllText(path));
 
         // ConnectCallback 逐一檢查解析後位址；經代理時檢查的會是代理而非目標，故必須停用系統代理

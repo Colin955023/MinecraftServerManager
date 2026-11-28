@@ -22,6 +22,12 @@ internal sealed class StubModrinthClient : IModrinthClient
 
     public Action? OnSearchCalled { get; set; }
 
+    public IReadOnlyList<OnlineModInfo> SearchResults { get; set; } = [];
+
+    public Exception? SearchException { get; set; }
+
+    public List<string> SearchSortIndices { get; } = [];
+
     public Task<IReadOnlyList<OnlineModVersion>> GetProjectVersionsAsync(
         string projectIdOrSlug,
         LoaderKind? loader = null,
@@ -56,7 +62,13 @@ internal sealed class StubModrinthClient : IModrinthClient
         CancellationToken cancellationToken = default)
     {
         OnSearchCalled?.Invoke();
-        return Task.FromResult<IReadOnlyList<OnlineModInfo>>([]);
+        SearchSortIndices.Add(index);
+        if (SearchException is not null)
+        {
+            return Task.FromException<IReadOnlyList<OnlineModInfo>>(SearchException);
+        }
+
+        return Task.FromResult(SearchResults);
     }
 
     /// <summary>設為 false 時模擬部分批次查詢失敗</summary>

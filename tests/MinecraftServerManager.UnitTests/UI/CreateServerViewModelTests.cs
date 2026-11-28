@@ -1,13 +1,19 @@
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
 public sealed class CreateServerViewModelTests
 {
-    internal static CreateServerViewModel Create(Core.Ports.ILoaderCatalogService? loaderCatalog = null, long systemMemoryMb = 16384, App.Services.IUiService? ui = null) =>
-        new(
+    internal static CreateServerViewModel Create(Core.Ports.ILoaderCatalogService? loaderCatalog = null, long systemMemoryMb = 16384, NoOpUiService? ui = null)
+    {
+        var actualUi = ui ?? NoOpUiService.Instance;
+        return new(
             new Infrastructure.FileSystem.LocalFileSystem(),
-            ui ?? NoOpUiService.Instance,
+            actualUi,
+            actualUi,
+            actualUi,
+            actualUi,
+            actualUi,
             NoOp.Create<Core.Ports.IJavaRuntimeDetector>(),
             NoOp.Create<Core.Ports.IServerManager>(),
             loaderCatalog ?? NoOp.Create<Core.Ports.ILoaderCatalogService>(),
@@ -18,6 +24,7 @@ public sealed class CreateServerViewModelTests
             NoOp.Create<Core.Ports.IJavaInstaller>(),
             NoOp.Create<Core.Ports.IServerRuntimeHost>(),
             static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<Core.Ports.IServerLaunchPlanner>()));
+    }
 
     [Fact]
     public void MemoryValidation_InvalidValues_ReportsErrors()
@@ -169,7 +176,7 @@ public sealed class CreateServerViewModelTests
 
         await vm.ReloadMinecraftVersionsCommand.ExecuteAsync(null);
 
-        Assert.Contains(ui.Notifications, n => n.Type == App.Services.NotificationType.Warning && n.Message.Contains("重新整理 Minecraft 版本清單失敗", StringComparison.Ordinal));
+        Assert.Contains(ui.Notifications, n => n.Type == Presentation.Services.NotificationType.Warning && n.Message.Contains("重新整理 Minecraft 版本清單失敗", StringComparison.Ordinal));
         Assert.False(vm.IsLoadingVersions);
     }
 
@@ -188,6 +195,10 @@ public sealed class CreateServerViewModelTests
 
         using var vm = new CreateServerViewModel(
             new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            ui,
+            ui,
+            ui,
             ui,
             new FixedJavaRuntimeDetector(21, javaExe),
             serverManager,
@@ -215,7 +226,7 @@ public sealed class CreateServerViewModelTests
         Assert.True(Directory.Exists(Path.Combine(rootTemp.FullName, "IntegrationTestServer")));
         var saved = await serverManager.GetServerAsync("IntegrationTestServer", TestContext.Current.CancellationToken);
         Assert.Equal(javaExe, saved?.JavaPath);
-        Assert.Contains(ui.Notifications, n => n.Type == App.Services.NotificationType.Success && n.Message.Contains("IntegrationTestServer", StringComparison.Ordinal));
+        Assert.Contains(ui.Notifications, n => n.Type == Presentation.Services.NotificationType.Success && n.Message.Contains("IntegrationTestServer", StringComparison.Ordinal));
         Assert.Equal("manage", navigatedPage);
         Assert.Equal("IntegrationTestServer", navigatedServer);
     }
@@ -232,6 +243,10 @@ public sealed class CreateServerViewModelTests
 
         using var vm = new CreateServerViewModel(
             new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            ui,
+            ui,
+            ui,
             ui,
             new FixedJavaRuntimeDetector(21, javaExe),
             serverManager,
@@ -275,6 +290,10 @@ public sealed class CreateServerViewModelTests
         using var vmReady = new CreateServerViewModel(
             new Infrastructure.FileSystem.LocalFileSystem(),
             NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
             detector,
             NoOp.Create<Core.Ports.IServerManager>(),
             new FakeLoaderCatalog(),
@@ -294,6 +313,10 @@ public sealed class CreateServerViewModelTests
 
         using var vmMissing = new CreateServerViewModel(
             new Infrastructure.FileSystem.LocalFileSystem(),
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
             NoOpUiService.Instance,
             new FixedJavaRuntimeDetector([]),
             NoOp.Create<Core.Ports.IServerManager>(),

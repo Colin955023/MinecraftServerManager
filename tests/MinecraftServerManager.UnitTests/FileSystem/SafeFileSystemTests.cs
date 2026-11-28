@@ -310,4 +310,81 @@ public sealed class SafeFileSystemTests
         Assert.True(deleteSuccess);
         Assert.False(File.Exists(targetFile));
     }
+
+    [Fact]
+    public void OpenReadUnder_ValidOutsideAndReparse_EnforcesBoundary()
+    {
+        using var temp = new TempDirectory("msm-openreadunder-");
+        string root = temp.Combine("root");
+        string outside = temp.Combine("outside");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+
+        string insideFile = Path.Combine(root, "inside.txt");
+        string outsideFile = Path.Combine(outside, "secret.txt");
+        File.WriteAllText(insideFile, "hello-under");
+        File.WriteAllText(outsideFile, "secret");
+
+        using (var stream = SafeFileSystem.OpenReadUnder(root, "inside.txt"))
+        using (var reader = new StreamReader(stream))
+        {
+            Assert.Equal("hello-under", reader.ReadToEnd());
+        }
+
+        // 完整路徑與上層穿越皆應拒絕
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenReadUnder(root, insideFile));
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenReadUnder(root, Path.Combine("..", "outside", "secret.txt")));
+
+        using var junction = new TestJunction(Path.Combine(root, "linked"), outside);
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenReadUnder(root, Path.Combine("linked", "secret.txt")));
+    }
+
+    [Fact]
+    public void OpenWriteUnderHandle_InsideRoot_WritesAndTruncatesCleanly()
+    {
+        using var temp = new TempDirectory("msm-handlewrite-");
+        string root = temp.Combine("root");
+        Directory.CreateDirectory(root);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(root);
+        string target = Path.Combine(root, "data.txt");
+
+        using (var first = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, target))
+        {
+            first.Write("longer-initial-content"u8);
+        }
+
+        using (var second = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, target))
+        {
+            second.Write("short"u8);
+        }
+
+        Assert.Equal("short", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void OpenWriteUnderHandle_OutsideRootOrBehindJunction_RejectsWithoutModifyingExternalFile()
+    {
+        using var temp = new TempDirectory("msm-handlewrite-race-");
+        string root = temp.Combine("root");
+        string outside = temp.Combine("outside");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(root);
+
+        string externalExisting = Path.Combine(outside, "existing.txt");
+        File.WriteAllText(externalExisting, "keep-me-intact");
+
+        // 直接寫入根目錄外既有檔應被拒絕且不截斷原檔
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, externalExisting));
+        Assert.Equal("keep-me-intact", File.ReadAllText(externalExisting));
+
+        // 經由 junction 指向外部時，不論既有檔或新檔皆應在建立／寫入前被控制代碼驗證阻擋
+        using var junction = new TestJunction(Path.Combine(root, "escape"), outside);
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, Path.Combine(root, "escape", "existing.txt")));
+        Assert.Equal("keep-me-intact", File.ReadAllText(externalExisting));
+
+        string externalNew = Path.Combine(outside, "should-not-exist.txt");
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, Path.Combine(root, "escape", "should-not-exist.txt")));
+        Assert.False(File.Exists(externalNew));
+    }
 }

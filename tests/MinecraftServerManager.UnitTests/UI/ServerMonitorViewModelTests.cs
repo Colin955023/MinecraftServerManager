@@ -1,11 +1,11 @@
 using System.Text;
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Servers;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -118,19 +118,24 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         Assert.Empty(vm.OnlinePlayers);
     }
 
-    private ServerMonitorViewModel CreateMonitor(IUiService? uiService = null, IServerRuntime? runtime = null) =>
-        new(
+    private ServerMonitorViewModel CreateMonitor(NoOpUiService? uiService = null, IServerRuntime? runtime = null)
+    {
+        var ui = uiService ?? NoOpUiService.Instance;
+        return new(
             runtime ?? _runtime,
             _logReader,
             _propertiesStore,
             "TestServer",
-            uiService ?? NoOpUiService.Instance,
+            ui,
+            ui,
+            ui,
             _tempServerDir,
             string.Empty,
             StopCoordinator,
             static () => Task.CompletedTask,
             _fileSystem,
             _launcher);
+    }
 
     [Fact]
     public async Task StopServerCommand_Running_StopsGracefullyViaCoordinator()

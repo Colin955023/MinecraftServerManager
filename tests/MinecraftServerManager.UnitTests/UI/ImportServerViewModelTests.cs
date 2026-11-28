@@ -1,7 +1,7 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -11,7 +11,7 @@ public sealed class ImportServerViewModelTests
     public async Task BrowseFolder_TrailingSeparator_UsesFolderNameAsServerName()
     {
         var ui = new ManualUiService { FolderToPick = @"C:\Servers\MyServer\" };
-        var vm = new ImportServerViewModel(new FakeServerManager(), ui);
+        var vm = new ImportServerViewModel(new FakeServerManager(), ui, ui, ui);
 
         await vm.BrowseFolderAsync();
 
@@ -23,7 +23,7 @@ public sealed class ImportServerViewModelTests
     public async Task ExecuteImportAsync_WhenSourcePathEmpty_SetsStatusMessageAndFails()
     {
         var fakeServerManager = new FakeServerManager();
-        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance);
+        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance);
 
         await vm.ExecuteImportAsync();
 
@@ -35,7 +35,7 @@ public sealed class ImportServerViewModelTests
     public async Task ExecuteImportAsync_WhenServerNameEmpty_SetsStatusMessageAndFails()
     {
         var fakeServerManager = new FakeServerManager();
-        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance)
+        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance)
         {
             SourcePath = "C:\\Servers\\MyServer",
             ServerName = "   "
@@ -51,7 +51,7 @@ public sealed class ImportServerViewModelTests
     public async Task ExecuteImportAsync_WhenValidInput_ExecutesImportSuccessfully()
     {
         var fakeServerManager = new FakeServerManager();
-        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance)
+        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance)
         {
             SourcePath = "C:\\Servers\\MyServer",
             ServerName = "ImportedServer"
@@ -69,7 +69,7 @@ public sealed class ImportServerViewModelTests
     public async Task ExecuteImportAsync_WhenMoveModeSelected_PassesMoveModeToServerManager()
     {
         var fakeServerManager = new FakeServerManager();
-        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance)
+        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance)
         {
             SourcePath = "C:\\Servers\\MyServer",
             ServerName = "MovedServer",
@@ -93,7 +93,7 @@ public sealed class ImportServerViewModelTests
         {
             ResultToReturn = ServerImportResult.Failed("ImportedServer", "目錄格式不正確")
         };
-        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance)
+        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance)
         {
             SourcePath = "C:\\Servers\\MyServer",
             ServerName = "ImportedServer"
@@ -112,7 +112,7 @@ public sealed class ImportServerViewModelTests
         {
             ThrowOnImport = new OperationCanceledException()
         };
-        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance)
+        var vm = new ImportServerViewModel(fakeServerManager, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance)
         {
             SourcePath = "C:\\Servers\\MyServer",
             ServerName = "ImportedServer"
@@ -130,6 +130,17 @@ public sealed class ImportServerViewModelTests
         public ImportTransferMode LastMode { get; private set; }
         public ServerImportResult? ResultToReturn { get; set; }
         public Exception? ThrowOnImport { get; set; }
+
+        public Task<MrpackInspectResult> InspectMrpackAsync(string mrpackPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new MrpackInspectResult(false, "測試未設定"));
+
+        public Task<ServerImportResult> ImportMrpackAsync(
+            string mrpackPath,
+            string targetName,
+            IReadOnlySet<string>? selectedOptionalPaths = null,
+            IProgress<ServerImportProgressReport>? progress = null,
+            CancellationToken cancellationToken = default) =>
+            ImportServerAsync(mrpackPath, targetName, ImportTransferMode.Copy, progress, cancellationToken);
 
         public Task<ServerImportResult> ImportServerAsync(
             string sourceDirectory,

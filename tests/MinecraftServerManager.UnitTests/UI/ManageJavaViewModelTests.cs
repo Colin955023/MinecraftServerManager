@@ -1,6 +1,6 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -37,7 +37,9 @@ public sealed class ManageJavaViewModelTests : IDisposable
             currentJavaPath: string.Empty,
             minecraftVersion: "1.20.1",
             fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            uiService: NoOpUiService.Instance,
+            dialogs: NoOpUiService.Instance,
+            notifications: NoOpUiService.Instance,
+            pickers: NoOpUiService.Instance,
             runtimeHost: new FakeServerRuntimeHost())
         {
             SelectedInstallMajorOption = new JavaMajorOption(17, "Java 17")
@@ -77,7 +79,9 @@ public sealed class ManageJavaViewModelTests : IDisposable
             currentJavaPath: string.Empty,
             minecraftVersion: "1.20.5",
             fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            uiService: NoOpUiService.Instance,
+            dialogs: NoOpUiService.Instance,
+            notifications: NoOpUiService.Instance,
+            pickers: NoOpUiService.Instance,
             runtimeHost: new FakeServerRuntimeHost())
         {
             SelectedInstallMajorOption = new JavaMajorOption(21, "Java 21")
@@ -116,7 +120,9 @@ public sealed class ManageJavaViewModelTests : IDisposable
             currentJavaPath: string.Empty,
             minecraftVersion: "1.20.5",
             fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            uiService: NoOpUiService.Instance,
+            dialogs: NoOpUiService.Instance,
+            notifications: NoOpUiService.Instance,
+            pickers: NoOpUiService.Instance,
             runtimeHost: new FakeServerRuntimeHost())
         {
             SelectedInstallMajorOption = new JavaMajorOption(21, "Java 21")
@@ -139,7 +145,9 @@ public sealed class ManageJavaViewModelTests : IDisposable
             currentJavaPath: string.Empty,
             minecraftVersion: "1.20.1",
             fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            uiService: NoOpUiService.Instance,
+            dialogs: NoOpUiService.Instance,
+            notifications: NoOpUiService.Instance,
+            pickers: NoOpUiService.Instance,
             runtimeHost: new FakeServerRuntimeHost());
 
         Assert.Equal(17, vm.SelectedInstallMajorOption?.Major);
@@ -163,7 +171,9 @@ public sealed class ManageJavaViewModelTests : IDisposable
             currentJavaPath: string.Empty,
             minecraftVersion: string.Empty,
             fileSystem: new Infrastructure.FileSystem.LocalFileSystem(),
-            uiService: NoOpUiService.Instance,
+            dialogs: NoOpUiService.Instance,
+            notifications: NoOpUiService.Instance,
+            pickers: NoOpUiService.Instance,
             runtimeHost: new FakeServerRuntimeHost());
 
         await vm.InstallWithWingetAsync();
@@ -199,6 +209,8 @@ public sealed class ManageJavaViewModelTests : IDisposable
             string.Empty,
             string.Empty,
             new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            ui,
             ui,
             new FakeServerRuntimeHost());
 
@@ -240,6 +252,8 @@ public sealed class ManageJavaViewModelTests : IDisposable
             "1.21.4",
             new Infrastructure.FileSystem.LocalFileSystem(),
             ui,
+            ui,
+            ui,
             host);
 
         await vm.CheckUpdatesAsync();
@@ -277,6 +291,8 @@ public sealed class ManageJavaViewModelTests : IDisposable
             string.Empty,
             string.Empty,
             new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            ui,
             ui,
             new FakeServerRuntimeHost());
 

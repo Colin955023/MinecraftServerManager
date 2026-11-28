@@ -2,15 +2,16 @@ using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.App.Views;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Services;
 
 /// <summary>WinUI 3 介面服務：所有 WinUI 物件一律於 UI 執行緒建立與操作</summary>
-public sealed partial class WinUiService : IUiService, IDisposable
+public sealed partial class WinUiService : IDialogService, INotificationService, IPickerService, IProgressService, IUiDispatcher, IDisposable
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(WinUiService));
 

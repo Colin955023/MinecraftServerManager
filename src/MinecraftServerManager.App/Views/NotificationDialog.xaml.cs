@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App.Views;
 
@@ -21,9 +22,9 @@ public sealed partial class NotificationDialog : ContentDialog, INotifyPropertyC
     private bool _temporarilyHidden;
     private string _buttonText;
 
-    public NotificationDialog(IUiService ui, string title, string message)
+    public NotificationDialog(IUiDispatcher dispatcher, string title, string message)
     {
-        ArgumentNullException.ThrowIfNull(ui);
+        ArgumentNullException.ThrowIfNull(dispatcher);
 
         DialogTitle = title;
         Message = message;
@@ -32,7 +33,7 @@ public sealed partial class NotificationDialog : ContentDialog, INotifyPropertyC
 
         InitializeComponent();
 
-        _autoCloseTimer = ui.CreateUiTimer(TimeSpan.FromMilliseconds(100), OnAutoCloseTimerTick);
+        _autoCloseTimer = dispatcher.CreateUiTimer(TimeSpan.FromMilliseconds(100), OnAutoCloseTimerTick);
         // 倒數僅於實際顯示期間進行：排隊等待或被巢狀對話框暫時隱藏時不計時，重新顯示後續算
         Opened += (_, _) =>
         {

@@ -3,7 +3,7 @@
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-  xmlns:vm="using:MinecraftServerManager.App.ViewModels"
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
   xmlns:views="using:MinecraftServerManager.App.Views"
   mc:Ignorable="d">

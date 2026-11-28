@@ -1,5 +1,5 @@
 using System.Collections.ObjectModel;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 

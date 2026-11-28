@@ -109,5 +109,27 @@ public sealed class ServerRegistryStoreTests : IDisposable
         File.WriteAllText(RegistryPath, legacyJson);
         var legacyStore = new ServerRegistryStore(_temp.FullName);
         Assert.Equal(string.Empty, legacyStore.Find("Legacy")!.JavaPath);
+        Assert.Equal(0, legacyStore.Find("Legacy")!.BackupIntervalHours);
+    }
+
+    [Fact]
+    public void SetAndFind_BackupInterval_RoundTripsOmitsZeroAndRejectsInvalid()
+    {
+        var store = new ServerRegistryStore(_temp.FullName);
+        store.Set("Hourly", Create("Hourly").WithBackupInterval(3));
+        store.Set("Off", Create("Off"));
+
+        string json = File.ReadAllText(RegistryPath);
+        Assert.Equal(1, json.Split("backupIntervalHours").Length - 1);
+        var reloaded = new ServerRegistryStore(_temp.FullName);
+        Assert.Equal(3, reloaded.Find("Hourly")!.BackupIntervalHours);
+        Assert.Equal(0, reloaded.Find("Off")!.BackupIntervalHours);
+
+        // 手動竄改為不支援的間隔時應回復為關閉，而非拋例外導致整份清單失效
+        File.WriteAllText(RegistryPath, json.Replace("\"backupIntervalHours\": 3", "\"backupIntervalHours\": 5", StringComparison.Ordinal));
+        File.SetLastWriteTimeUtc(RegistryPath, DateTime.UtcNow.AddMinutes(1));
+        var tampered = new ServerRegistryStore(_temp.FullName);
+        Assert.Equal(0, tampered.Find("Hourly")!.BackupIntervalHours);
+        Assert.Equal(2, tampered.GetAll().Count);
     }
 }

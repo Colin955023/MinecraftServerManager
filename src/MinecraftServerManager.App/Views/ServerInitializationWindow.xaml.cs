@@ -1,8 +1,9 @@
 using Microsoft.UI.Xaml;
 using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 
@@ -14,13 +15,13 @@ public sealed partial class ServerInitializationWindow : Window, IDisposable
     private readonly LogListAutoScroller<string> _autoScroller;
     private readonly Microsoft.UI.Windowing.AppWindow _appWindow;
 
-    public ServerInitializationWindow(ServerInitializationViewModel viewModel, IUiService ui)
+    public ServerInitializationWindow(ServerInitializationViewModel viewModel, IUiDispatcher dispatcher)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
-        ArgumentNullException.ThrowIfNull(ui);
+        ArgumentNullException.ThrowIfNull(dispatcher);
         ViewModel = viewModel;
         InitializeComponent();
-        _autoScroller = new LogListAutoScroller<string>(ConsoleListView, viewModel.ConsoleLines, ui);
+        _autoScroller = new LogListAutoScroller<string>(ConsoleListView, viewModel.ConsoleLines, dispatcher);
         // 初始化期間不可由 Escape 中斷
         ModalWindowHost.ConfigureDialogWindow(this, viewModel.TitleText, 780, 540, Bindings.StopTracking, closeOnEscape: false);
         ModalWindowHost.BindRequestClose(this, ViewModel);

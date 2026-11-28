@@ -30,6 +30,7 @@ internal static class TrustedArtifactDownloader
         var downloadResult = await httpPort.DownloadAsync(
             downloadUri,
             destinationFilePath,
+            RedirectHostPolicy.PublicOnly,
             new SynchronousProgress<HttpProgress>(p =>
             {
                 int pct = ProgressMapping.Map(p.BytesDownloaded, p.TotalBytes, minProgressPct, maxProgressPct);

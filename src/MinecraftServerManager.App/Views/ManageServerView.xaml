@@ -5,7 +5,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
-  xmlns:vm="using:MinecraftServerManager.App.ViewModels"
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   mc:Ignorable="d">
 
   <Grid Background="Transparent">
@@ -155,6 +155,14 @@
                       AutomationProperties.AccessibilityView="Raw" />
                   </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
+                <MenuFlyoutItem Text="升級核心..."
+                  Command="{x:Bind ViewModel.UpgradeServerCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconUpgrade}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
                 <MenuFlyoutItem Text="變更 Java 環境"
                   Command="{x:Bind ViewModel.ChangeServerJavaCommand}">
                   <MenuFlyoutItem.Icon>
@@ -188,8 +196,8 @@
                       AutomationProperties.AccessibilityView="Raw" />
                   </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
-                <MenuFlyoutItem Text="修改備份路徑"
-                  Command="{x:Bind ViewModel.Backup.EditBackupPathCommand}">
+                <MenuFlyoutItem Text="備份設定..."
+                  Command="{x:Bind ViewModel.Backup.ConfigureBackupSettingsCommand}">
                   <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="{StaticResource IconBackup}"
                       FontFamily="{StaticResource SymbolThemeFontFamily}"

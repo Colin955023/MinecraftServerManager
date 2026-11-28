@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.Controls;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.Sorting;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 

@@ -41,6 +41,7 @@ public sealed partial class SharedEntryArchitectureTests
     private const string Infra = "src/MinecraftServerManager.Infrastructure/";
     private const string Core = "src/MinecraftServerManager.Core/";
     private const string Domain = "src/MinecraftServerManager.Domain/";
+    private const string Presentation = "src/MinecraftServerManager.Presentation/";
     private const string App = "src/MinecraftServerManager.App/";
 
     private static readonly string[] Src = ["src"];
@@ -75,9 +76,9 @@ public sealed partial class SharedEntryArchitectureTests
     private static readonly Dictionary<string, Rule> Rules = new Rule[]
     {
         new("A1", Src, A1Regex(), "檔案系統 I/O 必須統一透過 SafeFileSystem 或 AtomicFileWriter",
-            [Infra + "FileSystem/SafeFileSystem.cs", Infra + "FileSystem/SafeFileSystem.Enumeration.cs", Infra + "FileSystem/SafeFileSystem.IO.cs",
-                Infra + "FileSystem/SafeFileSystem.Operations.cs", Infra + "FileSystem/SafeFileSystem.PathPolicy.cs",
-                Infra + "FileSystem/SafeZipArchive.cs", Infra + "FileSystem/SafeZipArchive.BoundedZipWriter.cs", Infra + "Utilities/AtomicFileWriter.cs",
+            [Infra + "FileSystem/SafeFileSystem.cs", Infra + "FileSystem/SafeFileSystem.TreeEnumerator.cs", Infra + "FileSystem/SafeFileSystem.IO.cs",
+                Infra + "FileSystem/SafeFileSystem.FileMutator.cs", Infra + "FileSystem/SafeFileSystem.PathResolver.cs", Infra + "FileSystem/SafeFileSystem.HandleWrite.cs",
+                Infra + "FileSystem/SafeZipArchive.BoundedZipWriter.cs", Infra + "Utilities/AtomicFileWriter.cs",
                 Infra + "Logging/RotatingFileLoggerProvider.cs", Infra + "Http/HttpDownloadClient.Download.cs",
                 Infra + "Utilities/OpenXmlSpreadsheetBuilder.cs", // 記憶體 ZIP 寫入，不涉及檔案系統
                 Infra + "Servers/ServerInspector.Memory.cs", // SafeFileSystem.OpenRead 串流外包 StreamReader 逐行解析
@@ -93,7 +94,7 @@ public sealed partial class SharedEntryArchitectureTests
             "var all = Process.GetProcessesByName(name);\nprivate readonly Process _p = new();", Multiline: true),
 
         new("A4", Src, A4Regex(), "HttpClient 與處理常式僅得於 AppCompositionRoot 集中建立",
-            [App + "AppCompositionRoot.cs"],
+            [Presentation + "AppCompositionRoot.cs"],
             "var client = new HttpClient();\nHttpClient c = new();", Multiline: true),
 
         new("A5", Src, A5Regex(), "JSON 解析與序列化必須透過 JsonCodec 與 JsonElementReader",
@@ -103,14 +104,14 @@ public sealed partial class SharedEntryArchitectureTests
         new("A6", Src, A6Regex(), "正規表示式一律使用 [GeneratedRegex]，禁止執行期動態建構或靜態方法呼叫", [],
             "var regex = new\n    Regex(pattern);\nRegex r = new(pattern);", Multiline: true),
 
-        new("A7", Src, A7Regex(), "UI 派送、檔案選取器、對話方塊、訊息框與計時器必須由 IUiService (WinUiService) 統一管理；ViewModel 禁用 DispatcherQueue",
+        new("A7", Src, A7Regex(), "UI 派送、檔案選取器、對話方塊、訊息框與計時器必須由 UI 介面（IDialogService／INotificationService／IPickerService／IProgressService／IUiDispatcher，實作為 WinUiService）統一管理；ViewModel 禁用 DispatcherQueue",
             [App + "Services/WinUiService.cs", App + "Services/WinUiService.Pickers.cs", App + "Services/WinUiService.CoalescingProgress.cs", App + "Services/WinUiService.WinUiTimer.cs", App + "MainWindow.xaml.cs", App + "MainWindow.Notifications.cs", App + "Controls/TableSortExtensions.cs"],
             "DispatcherQueue.TryEnqueue(Refresh);"),
 
         new("A8", ["src", "tests"], A8Regex(), "專案全境嚴格禁止 unsafe 程式碼", [],
             "unsafe { }"),
 
-        new("A10", [App + "ViewModels"], A10Regex(), "ViewModel 嚴禁持有原生 Process 實體", [],
+        new("A10", [Presentation + "ViewModels"], A10Regex(), "ViewModel 嚴禁持有原生 Process 實體", [],
             "private readonly List<Process> _processes = [];"),
 
         new("A11", Src, A11Regex(), "檔案與資料雜湊計算必須統一經由 HashCalculator（HttpDownloadClient 僅限續傳下載串流例外）",
@@ -120,7 +121,7 @@ public sealed partial class SharedEntryArchitectureTests
         new("A12", Src, A12Regex(), "記錄輸出必須統一由 AppLogging 與 ComponentLogger 管理，禁止直呼 Console、Trace 或 Debug 輸出", [],
             "Console.Error.WriteLine(message);"),
 
-        new("A13", [App + "ViewModels"], A13Regex(), "ViewModel 內禁止出現裸 _ = XxxAsync(，必須經由 ViewModelBase.RunSafeAsync 統一處理例外與記錄", [],
+        new("A13", [Presentation + "ViewModels"], A13Regex(), "ViewModel 內禁止出現裸 _ = XxxAsync(，必須經由 ViewModelBase.RunSafeAsync 統一處理例外與記錄", [],
             "_ = _service.LoadAsync<Item>(token);", Multiline: true),
 
         new("A14", Src, A14Regex(), "系統提示音效必須統一由 AudioFeedback 提供",
@@ -150,8 +151,8 @@ public sealed partial class SharedEntryArchitectureTests
             [Infra + "Loaders/MojangVersionCatalog.cs"],
             "const string Url = \"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json\";", PreserveStrings: true),
 
-        new("A21", Src, A21Regex(), "原生 Win32 互通宣告必須集中於 App.Diagnostics、AudioFeedback、ModalWindowHost、WindowIconHelper、WindowLayoutHelper",
-            [App + "App.Diagnostics.cs", App + "Services/AudioFeedback.cs", App + "Services/ModalWindowHost.cs", App + "Services/WindowIconHelper.cs", App + "Services/WindowLayoutHelper.cs"],
+        new("A21", Src, A21Regex(), "原生 Win32 互通宣告必須集中於 App.Diagnostics、AudioFeedback、ModalWindowHost、WindowIconHelper、WindowLayoutHelper、SafeFileSystem.HandleWrite",
+            [App + "App.Diagnostics.cs", App + "Services/AudioFeedback.cs", App + "Services/ModalWindowHost.cs", App + "Services/WindowIconHelper.cs", App + "Services/WindowLayoutHelper.cs", Infra + "FileSystem/SafeFileSystem.HandleWrite.cs"],
             "private static extern int GetDpiForWindow(nint hwnd);"),
 
         new("A22", Src, A22Regex(), "系統資料夾路徑查詢必須統一使用 RuntimePaths",
@@ -166,7 +167,7 @@ public sealed partial class SharedEntryArchitectureTests
             "var progress = new Progress<int>(Report);\nProgress<int> p = new(Report);", Multiline: true),
 
         new("A25", Src, A25Regex(), "表格排序必須統一使用 TableSortExtensions.SortBy",
-            [App + "Controls/TableSortExtensions.cs"],
+            [Presentation + "Sorting/SortKeyMap.cs"],
             "var comparer = new SortKeyComparer();", Multiline: true),
 
         new("A26", Src, A26Regex(), "暫存檔命名必須統一使用 AtomicFileWriter.CreateTempSiblingPath",
@@ -181,7 +182,7 @@ public sealed partial class SharedEntryArchitectureTests
             [],
             "Enum.TryParse(text, ignoreCase: true, out LoaderKind kind);", Multiline: true),
 
-        new("A29", [App + "ViewModels", App + "Views", App + "Controls"], A29Regex(), "ViewModel、View 與控制項的檔案 I/O 必須經由 Core 連接埠注入，不得直接呼叫 Infrastructure 靜態工具", [],
+        new("A29", [Presentation + "ViewModels", App + "Views", App + "Controls"], A29Regex(), "ViewModel、View 與控制項的檔案 I/O 必須經由 Core 連接埠注入，不得直接呼叫 Infrastructure 靜態工具", [],
             "string dir = RuntimePaths.GetUserDataDir();"),
 
         new("A30", Src, A30Regex(), "視窗尺寸調整必須統一使用 WindowLayoutHelper.ResizeToDip，避免實體像素與邏輯像素混用",
@@ -189,7 +190,7 @@ public sealed partial class SharedEntryArchitectureTests
             "_appWindow.ResizeClient(size);"),
 
         new("A31", Src, A31Regex(), "PageServices 僅可出現在組合根與 PageViewModelFactory，ViewModel 不得持有整包服務",
-            [App + "AppCompositionRoot.cs", App + "ViewModels/PageServices.cs", App + "ViewModels/PageViewModelFactory.cs"],
+            [Presentation + "AppCompositionRoot.cs", Presentation + "ViewModels/PageServices.cs", Presentation + "ViewModels/PageViewModelFactory.cs"],
             "private readonly PageServices _services;"),
 
         new("A32", Src, A32Regex(), "視窗材質與標題列必須統一由 WindowChromeService 套用",
@@ -197,7 +198,7 @@ public sealed partial class SharedEntryArchitectureTests
             "SystemBackdrop = new MicaBackdrop();"),
 
         new("A33", Src, A33Regex(), "有狀態的基礎設施物件只能由組合根或其專屬擁有者建立",
-            [App + "App.xaml.cs", App + "ViewModels/PageViewModelFactory.cs", Infra + "Servers/ServerManager.cs", Infra + "Servers/ServerRuntimeHost.cs", Infra + "Mods/LocalModScanner.cs"],
+            [App + "App.xaml.cs", Presentation + "ViewModels/PageViewModelFactory.cs", Infra + "Servers/ServerManager.cs", Infra + "Servers/ServerRuntimeHost.cs", Infra + "Mods/LocalModScanner.cs"],
             "var runner = new Infrastructure.Process.ProcessRunner();\nServerRuntime rt = new();", Multiline: true),
 
         new("A34", [App.TrimEnd('/')], A34Regex(), "XAML 禁止寫死色碼與數值字級，必須使用主題資源與字階 token",
@@ -216,7 +217,7 @@ public sealed partial class SharedEntryArchitectureTests
             "if (string.Equals(target, \"fabric\", StringComparison.OrdinalIgnoreCase)) { }\nif (name == \"paper\") { }", PreserveStrings: true),
 
         new("A38", Src, A38Regex(), "禁手寫 Thread.Sleep 重試迴圈，暫時性 I/O 重試必須走 SafeFileSystem.RetryOnTransientIo",
-            [Infra + "FileSystem/SafeFileSystem.Operations.cs"], // RetryOnTransientIo 本體
+            [Infra + "FileSystem/SafeFileSystem.FileMutator.cs"], // RetryOnTransientIo 本體
             "for (int attempt = 1; ; attempt++) { Thread.Sleep(delay * attempt); }"),
 
         new("A39", [Infra], A39Regex(), "禁直接建立 Lazy<Task<…>> 單飛快取，須統一使用 SingleFlight<TKey, TValue>",
@@ -227,7 +228,7 @@ public sealed partial class SharedEntryArchitectureTests
             [],
             "viewModel.RequestClose += OnClose;"),
 
-        new("A41", [App + "ViewModels"], A41Regex(), "ViewModel 禁直接呼叫 IExternalLauncher 的外部開啟方法，須經 UiServiceExtensions 的 *OrWarn 擴充方法",
+        new("A41", [Presentation + "ViewModels"], A41Regex(), "ViewModel 禁直接呼叫 IExternalLauncher 的外部開啟方法，須經 UiServiceExtensions 的 *OrWarn 擴充方法",
             [],
             "_launcher.OpenUrl(url);"),
 
@@ -346,6 +347,8 @@ public sealed partial class SharedEntryArchitectureTests
         string domainCsproj = Path.Combine(SourceScanner.SolutionRoot, "src", "MinecraftServerManager.Domain", "MinecraftServerManager.Domain.csproj");
         string coreCsproj = Path.Combine(SourceScanner.SolutionRoot, "src", "MinecraftServerManager.Core", "MinecraftServerManager.Core.csproj");
         string infraCsproj = Path.Combine(SourceScanner.SolutionRoot, "src", "MinecraftServerManager.Infrastructure", "MinecraftServerManager.Infrastructure.csproj");
+        string presentationCsproj = Path.Combine(SourceScanner.SolutionRoot, "src", "MinecraftServerManager.Presentation", "MinecraftServerManager.Presentation.csproj");
+        string unitTestsCsproj = Path.Combine(SourceScanner.SolutionRoot, "tests", "MinecraftServerManager.UnitTests", "MinecraftServerManager.UnitTests.csproj");
 
         var domainRefs = GetCsprojIncludes(domainCsproj, "ProjectReference");
         Assert.True(domainRefs.Count == 0, $"Domain 專案不得參照任何外部專案，目前參照：{string.Join(", ", domainRefs)}");
@@ -357,8 +360,24 @@ public sealed partial class SharedEntryArchitectureTests
 
         var infraRefs = GetCsprojIncludes(infraCsproj, "ProjectReference");
         Assert.False(
-            infraRefs.Any(r => r.Contains("MinecraftServerManager.App", StringComparison.OrdinalIgnoreCase)),
-            $"Infrastructure 專案不得逆向參照 App 專案，目前參照：{string.Join(", ", infraRefs)}");
+            infraRefs.Any(r => r.Contains("MinecraftServerManager.App", StringComparison.OrdinalIgnoreCase)
+                || r.Contains("MinecraftServerManager.Presentation", StringComparison.OrdinalIgnoreCase)),
+            $"Infrastructure 專案不得逆向參照 Presentation 或 App 專案，目前參照：{string.Join(", ", infraRefs)}");
+
+        var presentationRefs = GetCsprojIncludes(presentationCsproj, "ProjectReference");
+        Assert.False(
+            presentationRefs.Any(r => r.Contains("MinecraftServerManager.App", StringComparison.OrdinalIgnoreCase)),
+            $"Presentation 專案不得逆向參照 App 專案，目前參照：{string.Join(", ", presentationRefs)}");
+
+        var presentationPackages = GetCsprojIncludes(presentationCsproj, "PackageReference");
+        Assert.False(
+            presentationPackages.Any(p => p.StartsWith("Microsoft.WindowsAppSDK", StringComparison.OrdinalIgnoreCase)),
+            $"Presentation 專案不得參照 WinUI / WindowsAppSDK 套件，目前參照：{string.Join(", ", presentationPackages)}");
+
+        var unitTestRefs = GetCsprojIncludes(unitTestsCsproj, "ProjectReference");
+        Assert.False(
+            unitTestRefs.Any(r => r.Contains("MinecraftServerManager.App", StringComparison.OrdinalIgnoreCase)),
+            $"UnitTests 專案不得參照 App 專案（應透過 Presentation 測試），目前參照：{string.Join(", ", unitTestRefs)}");
 
         var domainPackages = GetCsprojIncludes(domainCsproj, "PackageReference");
         Assert.Empty(domainPackages.Except(DomainPackageAllowlist, StringComparer.OrdinalIgnoreCase));
