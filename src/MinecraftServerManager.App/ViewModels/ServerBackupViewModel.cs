@@ -59,7 +59,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
 
         if (string.IsNullOrWhiteSpace(selected.BackupPath))
         {
-            _ui.ShowNotification("伺服器尚未設定外部備份資料夾，請先設定儲存位置", "請設定備份路徑", NotificationType.Warning);
+            _ui.Notify("伺服器尚未設定外部備份資料夾，請先設定儲存位置", "請設定備份路徑", NotificationType.Warning);
             await EditBackupPathAsync();
             selected = _list.SelectedServer ?? selected;
             if (string.IsNullOrWhiteSpace(selected.BackupPath))
@@ -71,7 +71,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         string destinationDir = selected.BackupPath;
         if (await _backupService.ValidateBackupDestinationAsync(destinationDir) is { } boundaryViolation)
         {
-            _ui.ShowNotification(boundaryViolation, "備份路徑無效，請重新設定", NotificationType.Warning);
+            _ui.Notify(boundaryViolation, "備份路徑無效，請重新設定", NotificationType.Warning);
             await EditBackupPathAsync();
             selected = _list.SelectedServer ?? selected;
             if (string.IsNullOrWhiteSpace(selected.BackupPath) || await _backupService.ValidateBackupDestinationAsync(selected.BackupPath) is not null)
@@ -181,7 +181,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
             string chosen = folder.Trim();
             if (await _backupService.ValidateBackupDestinationAsync(chosen) is { } invalidReason)
             {
-                _ui.ShowNotification(invalidReason, "備份路徑無效，請重新選擇", NotificationType.Warning);
+                _ui.Notify(invalidReason, "備份路徑無效，請重新選擇", NotificationType.Warning);
                 continue;
             }
 

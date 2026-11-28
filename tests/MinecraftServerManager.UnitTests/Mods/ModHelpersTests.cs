@@ -1,9 +1,26 @@
 using MinecraftServerManager.Core.Mods;
+using MinecraftServerManager.Domain.Mods;
 
 namespace MinecraftServerManager.UnitTests.Mods;
 
 public sealed class ModHelpersTests
 {
+    [Fact]
+    public void ResolveHash_UpperCaseAlgorithmKeys_ResolvesWithoutLinearScan()
+    {
+        var file = new ModFile("a.jar", Hashes: new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["SHA512"] = "abc512",
+            ["sha512"] = "ignored-duplicate",
+            ["Sha1"] = "abc1",
+        });
+
+        Assert.Equal("abc512", ModHelpers.ResolveHash(file, out string algorithm));
+        Assert.Equal("sha512", algorithm);
+        Assert.True(ModHelpers.HashMatches(file, "ABC1"));
+        Assert.Same(StringComparer.OrdinalIgnoreCase, ((Dictionary<string, string>)file.Hashes!).Comparer);
+    }
+
     [Theory]
     [InlineData("Normal text", "Normal text")]
     [InlineData("\u001b[32mGreen\u001b[0m", "Green")]

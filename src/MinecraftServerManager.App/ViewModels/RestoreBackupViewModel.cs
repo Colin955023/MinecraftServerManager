@@ -195,7 +195,7 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
 
             if (success)
             {
-                _ui.ShowNotification($"伺服器「{_serverName}」已成功還原備份「{target.FileName}」！", "還原完成", NotificationType.Success);
+                _ui.Notify($"伺服器「{_serverName}」已成功還原備份「{target.FileName}」！", "還原完成", NotificationType.Success);
                 Close(true);
             }
             else
@@ -226,7 +226,7 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
             else
             {
                 StatusMessage = "刪除備份失敗";
-                _ui.ShowNotification($"無法刪除備份檔案「{toDelete.FileName}」", "刪除失敗", NotificationType.Warning);
+                _ui.Notify($"無法刪除備份檔案「{toDelete.FileName}」", "刪除失敗", NotificationType.Warning);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

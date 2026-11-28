@@ -18,6 +18,9 @@ public interface ISettingsManager
 
     public int GetBackupRetentionCount();
 
+    /// <summary>是否播放對話框與通知的提示音效</summary>
+    public bool IsSoundEffectsEnabled();
+
     public MainWindowSettings GetMainWindowSettings();
 
     public Task SetMainWindowSettingsAsync(int width, int height, int? x = null, int? y = null, bool maximized = false);

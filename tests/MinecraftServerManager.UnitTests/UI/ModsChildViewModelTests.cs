@@ -73,15 +73,19 @@ public sealed class ModsChildViewModelTests : IDisposable
     [Fact]
     public async Task LocalMods_SearchAndStateFilter_FiltersRows()
     {
-        var local = await CreateLoadedLocalAsync(
+        var (local, ui, _) = await CreateLoadedLocalWithFakesAsync(
             new LocalModInfo("a", "Sodium", "sodium.jar", "1", "1.21.4", "fabric"),
             new LocalModInfo("b", "Lithium", "lithium.jar", "1", "1.21.4", "fabric", status: ModStatus.Disabled),
             new LocalModInfo("c", "Iris", "iris-sodium-addon.jar", "1", "1.21.4", "fabric"));
 
+        // 搜尋防彈跳：計時器觸發前不篩選
         local.LocalSearchText = "sodium";
+        Assert.Equal(3, local.LocalMods.Count);
+        ui.TickRunningTimers();
         Assert.Equal(["Sodium", "Iris"], local.LocalMods.Select(static m => m.Name));
 
         local.LocalSearchText = string.Empty;
+        ui.TickRunningTimers();
         local.SelectedLocalFilter = "已停用";
         Assert.Equal(["Lithium"], local.LocalMods.Select(static m => m.Name));
     }

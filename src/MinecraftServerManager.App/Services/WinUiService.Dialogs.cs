@@ -46,7 +46,7 @@ public sealed partial class WinUiService
 
     public Task<ServerDeleteDecision> ShowServerDeleteConfirmationAsync(string serverName, int backupCount)
     {
-        AudioFeedback.PlayWarning();
+        _audio.PlayWarning();
         string message = backupCount > 0
             ? $"確定要刪除伺服器「{serverName}」嗎？\n\n這將永久刪除伺服器檔案，無法復原！\n\n偵測到此伺服器有 {backupCount} 個外部備份檔案，是否一併刪除？"
             : $"確定要刪除伺服器「{serverName}」嗎？\n\n這將永久刪除伺服器檔案，無法復原！";
@@ -122,7 +122,7 @@ public sealed partial class WinUiService
 
     public Task<bool> ConfirmAsync(string message, string title, UiMessageLevel level = UiMessageLevel.Question)
     {
-        AudioFeedback.Play(level);
+        _audio.Play(level);
         return ShowContentDialogAsync(
             () => new CustomConfirmDialog(message, title, level),
             static (_, result) => result == ContentDialogResult.Primary);
@@ -130,7 +130,7 @@ public sealed partial class WinUiService
 
     public Task<bool> ConfirmChoiceAsync(string message, string title, string primaryText, string closeText, UiMessageLevel level = UiMessageLevel.Question)
     {
-        AudioFeedback.Play(level);
+        _audio.Play(level);
         return ShowContentDialogAsync(
             () => new CustomConfirmDialog(message, title, level, primaryText, null, closeText),
             static (_, result) => result == ContentDialogResult.Primary);
@@ -144,7 +144,7 @@ public sealed partial class WinUiService
         string cancelText = "取消",
         UiMessageLevel level = UiMessageLevel.Question)
     {
-        AudioFeedback.Play(level);
+        _audio.Play(level);
         return ShowContentDialogAsync(
             () => new CustomConfirmDialog(message, title, level, yesText, noText, cancelText),
             static (_, result) => result switch
@@ -190,7 +190,7 @@ public sealed partial class WinUiService
 
     public Task ShowErrorAsync(string message, string title)
     {
-        AudioFeedback.PlayError();
+        _audio.PlayError();
         return ShowContentDialogAsync(() => new NotificationDialog(this, title, message));
     }
 

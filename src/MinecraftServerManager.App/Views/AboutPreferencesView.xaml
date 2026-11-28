@@ -232,6 +232,13 @@
           </StackPanel>
         </Border>
 
+        <TextBlock Text="音效"
+          Style="{StaticResource SectionHeaderTextStyle}"
+          Margin="0,0,0,10" />
+        <ToggleSwitch Header="對話框與通知播放提示音效"
+          IsOn="{x:Bind ViewModel.IsSoundEffectsEnabled, Mode=TwoWay}"
+          Margin="0,0,0,16" />
+
         <TextBlock Text="備份設定"
           Style="{StaticResource SectionHeaderTextStyle}"
           Margin="0,0,0,10" />

@@ -5,6 +5,9 @@ namespace MinecraftServerManager.App.ViewModels;
 /// <summary>伺服器清單的備份狀態、相對時間與記憶體顯示文字</summary>
 internal static class ServerStatusFormatter
 {
+    /// <summary>清單「最後修改」欄的日期時間格式</summary>
+    public const string DisplayDateTimeFormat = "yyyy/MM/dd HH:mm";
+
     /// <summary>將備份摘要格式化為清單顯示文字</summary>
     public static string FormatBackupStatus(ServerBackupSummary summary, DateTimeOffset now)
     {

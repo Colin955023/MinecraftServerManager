@@ -19,6 +19,11 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
 {
     private const int InstallerOutputTailLines = 20;
 
+    // 下載與安裝進度區間；最後 5% 保留給完成回報
+    private const int PaperDownloadProgressStart = 20;
+    private const int VanillaDownloadProgressStart = 30;
+    private const int StepProgressEnd = 95;
+
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(LoaderInstallerService));
     private static readonly SearchValues<char> HashSeparators = SearchValues.Create(" \t\r\n");
     private static readonly TimeSpan MetadataCacheTtl = TimeSpan.FromHours(1);
@@ -150,7 +155,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
 
                 outputTail.Enqueue(output.Text);
                 int estimated = tracker.FeedOutput(output.Text);
-                mapped = ProgressMapping.Map(estimated, 100, 52, 95);
+                mapped = ProgressMapping.Map(estimated, 100, 52, StepProgressEnd);
 
                 // 安裝器輸出量大；百分比未變時節流回報，避免 UI 佇列堆積
                 shouldReport = progressThrottle.ShouldReport(mapped);
@@ -263,8 +268,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             sha256,
             HashAlgorithmNames.Sha256,
             progress,
-            20,
-            95,
+            PaperDownloadProgressStart,
+            StepProgressEnd,
             targetJarName,
             cancellationToken).ConfigureAwait(false);
 
@@ -342,8 +347,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             expectedSha1,
             HashAlgorithmNames.Sha1,
             progress,
-            30,
-            95,
+            VanillaDownloadProgressStart,
+            StepProgressEnd,
             "原版 server.jar",
             cancellationToken).ConfigureAwait(false);
 

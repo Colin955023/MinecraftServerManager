@@ -131,7 +131,7 @@ public sealed partial class ServerListViewModel
                 row.HasMissingFiles = probes[i].HasMissingFiles;
                 if (probes[i].LastModified is { } lastModified)
                 {
-                    row.LastModified = lastModified.ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture);
+                    row.LastModified = lastModified.ToString(ServerStatusFormatter.DisplayDateTimeFormat, CultureInfo.InvariantCulture);
                     row.RawLastModifiedTicks = lastModified.Ticks;
                 }
             }

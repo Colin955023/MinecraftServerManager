@@ -159,6 +159,14 @@ public sealed class SettingsManager : ISettingsManager
         }
     }
 
+    public bool IsSoundEffectsEnabled()
+    {
+        lock (_syncRoot)
+        {
+            return _settings.SoundEffectsEnabled ?? true;
+        }
+    }
+
     private WindowPreferences GetWindowPreferences()
     {
         lock (_syncRoot)
@@ -188,6 +196,7 @@ public sealed class SettingsManager : ISettingsManager
             AutoUpdateEnabled = preferences.AutoUpdateEnabled,
             AutoBackupBeforeStart = preferences.AutoBackupBeforeStart,
             BackupRetentionCount = preferences.BackupRetentionCount,
+            SoundEffectsEnabled = preferences.SoundEffectsEnabled,
             WindowPreferences = NormalizeWindowPreferences(settings.WindowPreferences) with
             {
                 ThemeMode = NormalizeThemeMode(preferences.ThemeMode),
@@ -316,6 +325,8 @@ public sealed class SettingsManager : ISettingsManager
             ServersRoot = NormalizeExactServersRootPath(settings.ServersRoot).Trim(),
             WindowPreferences = NormalizeWindowPreferences(settings.WindowPreferences),
             BackupRetentionCount = NormalizeBackupRetentionCount(settings.BackupRetentionCount),
+            // 舊設定檔沒有此鍵（反序列化為 null）時預設開啟
+            SoundEffectsEnabled = settings.SoundEffectsEnabled ?? true,
         };
     }
 

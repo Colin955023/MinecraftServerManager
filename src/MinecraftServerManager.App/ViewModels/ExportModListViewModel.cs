@@ -87,7 +87,7 @@ public sealed class ExportModListViewModel
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.Warning(ex, "開啟匯出檔案流程失敗");
-            _ui.ShowNotification($"檔案已匯出，但開啟時發生錯誤：{ex.Message}", "開啟失敗", NotificationType.Warning);
+            _ui.Notify($"檔案已匯出，但開啟時發生錯誤：{ex.Message}", "開啟失敗", NotificationType.Warning);
         }
 
         return true;

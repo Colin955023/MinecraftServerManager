@@ -14,6 +14,13 @@ public static class UiServiceExtensions
         ui.ShowNotification(message, NotificationPresentation.GetDefaultTitle(type), type);
     }
 
+    /// <summary>以指定標題顯示通知</summary>
+    public static void Notify(this IUiService ui, string message, string title, NotificationType type)
+    {
+        ArgumentNullException.ThrowIfNull(ui);
+        ui.ShowNotification(message, title, type);
+    }
+
     /// <summary>以預設瀏覽器開啟網址；失敗時顯示警告</summary>
     public static void OpenUrlOrWarn(this IUiService ui, IExternalLauncher launcher, string url)
     {

@@ -212,12 +212,18 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
         }
     }, "刪除伺服器失敗", Logger);
 
-    /// <summary>逐一刪除備份並回傳失敗數量</summary>
+    /// <summary>逐一刪除備份並回傳失敗數量；超過 3 份時顯示進度</summary>
     private async Task<int> DeleteBackupsAsync(string serverName, string backupPath, IReadOnlyList<ServerBackupInfo> backups)
     {
+        const int ProgressThreshold = 3;
         int failures = 0;
-        foreach (var backup in backups)
+        using IOperationProgress? progress = backups.Count > ProgressThreshold
+            ? _ui.ShowOperationProgress("刪除備份", $"正在刪除 {backups.Count} 個備份...")
+            : null;
+        for (int i = 0; i < backups.Count; i++)
         {
+            var backup = backups[i];
+            progress?.UpdateProgress(i, backups.Count, $"正在刪除備份 {i + 1}／{backups.Count}：{backup.FileName}");
             try
             {
                 if (!await _backupService.DeleteBackupAsync(serverName, backup.FileName, backupPath))
@@ -360,6 +366,6 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
             return;
         }
 
-        _ui.ShowNotification($"已重新偵測伺服器：{config.Name.Value}\nMinecraft 版本：{mv.Value}\n載入器類型：{lk}\n載入器版本：{updated.LoaderVersion}", "重新偵測完成", NotificationType.Success);
+        _ui.Notify($"已重新偵測伺服器：{config.Name.Value}\nMinecraft 版本：{mv.Value}\n載入器類型：{lk}\n載入器版本：{updated.LoaderVersion}", "重新偵測完成", NotificationType.Success);
     }, "伺服器重新偵測失敗", Logger);
 }

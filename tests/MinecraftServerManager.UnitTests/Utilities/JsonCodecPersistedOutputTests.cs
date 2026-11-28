@@ -62,7 +62,8 @@ public sealed class JsonCodecPersistedOutputTests
                 "custom_accent_color": null
               },
               "auto_backup_before_start": false,
-              "backup_retention_count": 10
+              "backup_retention_count": 10,
+              "sound_effects_enabled": true
             }
             """),
             JsonCodec.Serialize(new UserSettings(), indented: true).ReplaceLineEndings("\n"));

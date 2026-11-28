@@ -17,6 +17,7 @@ public sealed partial class WinUiService : IUiService, IDisposable
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly IProcessRunner _processRunner;
     private readonly IAccentColorService _accentColorService;
+    private readonly AudioFeedback _audio;
     private readonly Lock _windowLock = new();
     // 模態視窗堆疊：最上層為目前擁有輸入的視窗
     private readonly List<Window> _modalStack = [];
@@ -26,15 +27,17 @@ public sealed partial class WinUiService : IUiService, IDisposable
     private Window? _activeMonitorWindow;
     private bool _disposed;
 
-    public WinUiService(DispatcherQueue dispatcherQueue, IProcessRunner processRunner, IAccentColorService accentColorService)
+    public WinUiService(DispatcherQueue dispatcherQueue, IProcessRunner processRunner, IAccentColorService accentColorService, AudioFeedback audio)
     {
         ArgumentNullException.ThrowIfNull(dispatcherQueue);
         ArgumentNullException.ThrowIfNull(processRunner);
         ArgumentNullException.ThrowIfNull(accentColorService);
+        ArgumentNullException.ThrowIfNull(audio);
 
         _dispatcherQueue = dispatcherQueue;
         _processRunner = processRunner;
         _accentColorService = accentColorService;
+        _audio = audio;
         _accentColorService.AccentColorChanged += OnAccentColorChanged;
     }
 

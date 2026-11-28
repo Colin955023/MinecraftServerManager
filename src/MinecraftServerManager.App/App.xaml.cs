@@ -99,9 +99,10 @@ public partial class App : Application
             var accentColorService = new AccentColorService(action => dispatcherQueue.TryEnqueue(() => action()));
             accentColorService.ApplyAccentColor(settingsManager.GetCustomAccentColor());
 
-            var mainWindow = new MainWindow();
+            var audioFeedback = new AudioFeedback(settingsManager);
+            var mainWindow = new MainWindow(audioFeedback);
             var processRunner = new ProcessRunner();
-            var uiService = new WinUiService(dispatcherQueue, processRunner, accentColorService);
+            var uiService = new WinUiService(dispatcherQueue, processRunner, accentColorService, audioFeedback);
             uiService.RegisterMainWindow(mainWindow);
 
             // 再次啟動時由重新導向的啟用事件喚醒既有主視窗，關閉時解除訂閱避免洩漏

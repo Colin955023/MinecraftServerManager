@@ -51,7 +51,7 @@ public sealed partial class ServerListViewModel
             Status: probe.Status,
             IsRunning: probe.IsRunning,
             IsStopping: probe.IsStopping,
-            LastModified: probe.LastModified?.ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture) ?? "-",
+            LastModified: probe.LastModified?.ToString(ServerStatusFormatter.DisplayDateTimeFormat, CultureInfo.InvariantCulture) ?? "-",
             RawLastModifiedTicks: probe.LastModified?.Ticks ?? -1,
             HasMissingFiles: probe.HasMissingFiles);
     }

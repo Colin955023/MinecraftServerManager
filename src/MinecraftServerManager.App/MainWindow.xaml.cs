@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
     private readonly Dictionary<string, UIElement> _viewCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly TaskCompletionSource _loadedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _closingCts = new();
+    private readonly AudioFeedback _audio;
     private AppCompositionRoot? _compositionRoot;
     private MainViewModel? _viewModel;
     private ISettingsManager? _settings;
@@ -34,8 +35,10 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
     private bool _shutdownCompleted;
     private int _disposed;
 
-    public MainWindow()
+    public MainWindow(AudioFeedback audio)
     {
+        ArgumentNullException.ThrowIfNull(audio);
+        _audio = audio;
         InitializeComponent();
         Title = "Minecraft 伺服器管理器";
 

@@ -22,6 +22,9 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
     private readonly List<LocalModRowItem> _allLocalMods = [];
     private readonly SerialCancellation _loadCancellation = new();
     private readonly HashSet<string> _togglingMods = new(StringComparer.OrdinalIgnoreCase);
+
+    // 搜尋輸入停止 200 ms 後才篩選，免逐鍵重建清單
+    private readonly IUiTimer _searchDebounceTimer;
     private int _loadGeneration;
 
     public LocalModsViewModel(
@@ -45,6 +48,7 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
         _modListExporter = modListExporter;
         _modManager = modManager;
         _launcher = launcher;
+        _searchDebounceTimer = _ui.CreateUiTimer(TimeSpan.FromMilliseconds(200), OnSearchDebounceTick);
         _context.RegisterModsChangedHandler(LoadLocalModsAsync);
     }
 
@@ -76,7 +80,17 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
 
     public IReadOnlyList<string> LocalFilterOptions { get; } = LocalFilterOptionsValues;
 
-    partial void OnLocalSearchTextChanged(string value) => ApplyLocalFilter();
+    partial void OnLocalSearchTextChanged(string value)
+    {
+        _searchDebounceTimer.StopTimer();
+        _searchDebounceTimer.StartTimer();
+    }
+
+    private void OnSearchDebounceTick()
+    {
+        _searchDebounceTimer.StopTimer();
+        ApplyLocalFilter();
+    }
 
     partial void OnSelectedLocalFilterChanged(string value) => ApplyLocalFilter();
 
@@ -204,5 +218,9 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
         CanDeleteMod = selectedCount >= 1 || SelectedLocalMod is not null;
     }
 
-    public void Dispose() => _loadCancellation.Dispose();
+    public void Dispose()
+    {
+        _searchDebounceTimer.Dispose();
+        _loadCancellation.Dispose();
+    }
 }

@@ -73,11 +73,11 @@ public sealed partial class MainWindow
 
         if (type == NotificationType.Warning)
         {
-            AudioFeedback.PlayWarning();
+            _audio.PlayWarning();
         }
         else
         {
-            AudioFeedback.PlayInfo();
+            _audio.PlayInfo();
         }
     }
 }

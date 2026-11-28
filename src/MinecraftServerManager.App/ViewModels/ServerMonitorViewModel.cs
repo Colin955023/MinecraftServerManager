@@ -467,7 +467,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
                 ? $"伺服器 {_serverName} 啟動完成！\n已在 {serverIp}:{serverPort} 開啟服務"
                 : $"伺服器 {_serverName} 啟動完成！\n已在連接埠 {serverPort} 開啟服務";
 
-            _ui.ShowNotification(msg, $"伺服器啟動成功 — {_serverName}", NotificationType.Success);
+            _ui.Notify(msg, $"伺服器啟動成功 — {_serverName}", NotificationType.Success);
         }
         catch (OperationCanceledException)
         {

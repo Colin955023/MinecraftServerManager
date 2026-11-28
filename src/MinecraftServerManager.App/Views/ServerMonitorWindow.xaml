@@ -56,30 +56,38 @@
           LineSpacing="4">
           <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
             CornerRadius="{StaticResource ControlCornerRadius}"
-            Padding="8,4">
+            Padding="8,4"
+            ToolTipService.ToolTip="記憶體使用量">
             <TextBlock Text="{x:Bind ViewModel.MemoryUsageText, Mode=OneWay}"
+              AutomationProperties.HelpText="記憶體使用量"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
           </Border>
           <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
             CornerRadius="{StaticResource ControlCornerRadius}"
-            Padding="8,4">
+            Padding="8,4"
+            ToolTipService.ToolTip="Minecraft 版本">
             <TextBlock Text="{x:Bind ViewModel.MinecraftVersionText}"
+              AutomationProperties.HelpText="Minecraft 版本"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
           </Border>
           <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
             CornerRadius="{StaticResource ControlCornerRadius}"
-            Padding="8,4">
+            Padding="8,4"
+            ToolTipService.ToolTip="線上人數">
             <TextBlock Text="{x:Bind ViewModel.OnlinePlayersText, Mode=OneWay}"
+              AutomationProperties.HelpText="線上人數"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               FontWeight="SemiBold"
               Foreground="{ThemeResource AccentTextBrush}" />
           </Border>
           <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
             CornerRadius="{StaticResource ControlCornerRadius}"
-            Padding="8,4">
+            Padding="8,4"
+            ToolTipService.ToolTip="運作時間">
             <TextBlock Text="{x:Bind ViewModel.UptimeText, Mode=OneWay}"
+              AutomationProperties.HelpText="運作時間"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
           </Border>

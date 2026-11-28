@@ -65,7 +65,7 @@ public sealed partial class ServersRootViewModel : ViewModelBase
 
             case RelocationPathCheckResult.TargetIsFile:
             case RelocationPathCheckResult.EmptyTarget:
-                _ui.ShowNotification("所選路徑不是有效的資料夾。", "路徑無效", NotificationType.Warning);
+                _ui.Notify("所選路徑不是有效的資料夾。", "路徑無效", NotificationType.Warning);
                 return;
         }
 
@@ -101,7 +101,7 @@ public sealed partial class ServersRootViewModel : ViewModelBase
         bool isTargetEmpty = await _rootService.IsTargetDirectoryEmptyAsync(normalizedNew);
         if (!isTargetEmpty)
         {
-            _ui.ShowNotification(
+            _ui.Notify(
                 $"目標資料夾不是空的，無法執行資料遷移：\n{normalizedNew}\n\n為避免檔案覆蓋衝突（或上層目錄包含舊目錄本身），遷移目標必須為空資料夾。\n請選擇一個空資料夾，或重新操作並選擇「否，僅改設定」。",
                 "目標資料夾非空",
                 NotificationType.Warning);

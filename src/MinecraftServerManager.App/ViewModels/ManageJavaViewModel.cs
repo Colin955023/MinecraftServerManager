@@ -256,7 +256,7 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
             {
                 SelectedJava = existing;
                 StatusMessage = $"本機已有可使用的 Java {targetMajor}，已自動選取：{existing.ExecutablePath}";
-                _ui.ShowNotification(
+                _ui.Notify(
                     $"本機已偵測到可使用的 Java {targetMajor}！\n\n路徑：{existing.ExecutablePath}\n廠商：{existing.Vendor}\n\n系統已為您自動選取該版本，無需重複安裝。",
                     "本機已有可用版本",
                     NotificationType.Info);
@@ -519,7 +519,7 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
         if (failures.Count == 0)
         {
             StatusMessage = $"已完成 {succeeded} 個 Java 套件升級並重新整理清單";
-            _ui.ShowNotification($"已完成 {succeeded} 個 Java 套件升級，清單已更新。", "Java 升級完成", NotificationType.Success);
+            _ui.Notify($"已完成 {succeeded} 個 Java 套件升級，清單已更新。", "Java 升級完成", NotificationType.Success);
         }
         else
         {

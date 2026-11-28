@@ -1,4 +1,6 @@
 using System.Buffers;
+
+using System.Collections.Frozen;
 using MinecraftServerManager.Domain.Servers;
 
 namespace MinecraftServerManager.Domain.ValueObjects;
@@ -9,7 +11,9 @@ public readonly record struct ServerName
     private static readonly SearchValues<char> InvalidWindowsChars = SearchValues.Create(
         "\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\t\n\u000B\u000C\r\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\u007F\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008A\u008B\u008C\u008D\u008E\u008F\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009A\u009B\u009C\u009D\u009E\u009F<>:\"/\\|?*");
 
-    private static readonly string[] ReservedDeviceNames = ["CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"];
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> ReservedDeviceNames =
+        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$")
+            .GetAlternateLookup<ReadOnlySpan<char>>();
 
     public const int DefaultMaxLength = 100;
 
@@ -110,12 +114,9 @@ public readonly record struct ServerName
 
     private static bool IsDeviceBaseName(ReadOnlySpan<char> baseName)
     {
-        foreach (string reserved in ReservedDeviceNames)
+        if (ReservedDeviceNames.Contains(baseName))
         {
-            if (baseName.Equals(reserved, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
+            return true;
         }
 
         return baseName.Length == 4

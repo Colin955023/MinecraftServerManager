@@ -12,7 +12,8 @@ internal static class SettingsManagerTestExtensions
             settings.IsAutoBackupBeforeStartEnabled(),
             settings.GetBackupRetentionCount(),
             settings.GetThemeMode(),
-            settings.GetCustomAccentColor());
+            settings.GetCustomAccentColor(),
+            settings.IsSoundEffectsEnabled());
         settings.SetPreferencesAsync(change(current)).GetAwaiter().GetResult();
     }
 }

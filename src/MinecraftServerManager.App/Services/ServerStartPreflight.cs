@@ -73,7 +73,7 @@ public sealed class ServerStartPreflight
             string other = others[i];
             if (string.Equals(ports[i + 1], port, StringComparison.Ordinal))
             {
-                _ui.ShowNotification(
+                _ui.Notify(
                     $"伺服器「{other}」正在使用連接埠 {port}，無法同時啟動「{name}」。\n請先於「屬性設定」修改其中一台的 server-port。",
                     "連接埠衝突",
                     NotificationType.Warning);

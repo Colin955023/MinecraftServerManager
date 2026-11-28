@@ -166,7 +166,7 @@ public sealed partial class CreateServerViewModel
         else
         {
             Logger.Warning("伺服器「{Name}」初次初始化未完成或已被中斷", name);
-            _ui.ShowNotification(
+            _ui.Notify(
                 $"伺服器「{name}」初次啟動初始化已被強制中斷。\n\n伺服器檔案已完整保留，您稍後可於「管理伺服器」頁面手動啟動伺服器繼續完成世界生成與設定。",
                 "伺服器初始化已中斷",
                 NotificationType.Warning);

@@ -218,6 +218,35 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task SoundEffects_ToggledAndReset_PersistsSetting()
+    {
+        var settings = new SettingsManager(_testDir);
+        var vm = Create(new ManualUiService(), settings);
+        Assert.True(vm.IsSoundEffectsEnabled);
+
+        vm.IsSoundEffectsEnabled = false;
+        await vm.FlushPendingSaveAsync();
+        Assert.False(new SettingsManager(_testDir).IsSoundEffectsEnabled());
+
+        await vm.ResetAllSettingsCommand.ExecuteAsync(null);
+        vm.Dispose();
+
+        Assert.True(vm.IsSoundEffectsEnabled);
+        Assert.True(settings.IsSoundEffectsEnabled());
+    }
+
+    [Fact]
+    public void SoundEffects_LegacySettingsFileWithoutKey_DefaultsToEnabled()
+    {
+        File.WriteAllText(Path.Combine(_testDir, "user_settings.json"), "{\"auto_update_enabled\": false}");
+
+        var settings = new SettingsManager(_testDir);
+
+        Assert.False(settings.IsAutoUpdateEnabled());
+        Assert.True(settings.IsSoundEffectsEnabled());
+    }
+
+    [Fact]
     public async Task Constructor_Default_DoesNotWriteSettings()
     {
         var settings = new CountingSettings(new SettingsManager(_testDir));
@@ -297,6 +326,8 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
         public bool IsAutoBackupBeforeStartEnabled() => inner.IsAutoBackupBeforeStartEnabled();
 
         public int GetBackupRetentionCount() => inner.GetBackupRetentionCount();
+
+        public bool IsSoundEffectsEnabled() => inner.IsSoundEffectsEnabled();
 
         public MainWindowSettings GetMainWindowSettings() => inner.GetMainWindowSettings();
 

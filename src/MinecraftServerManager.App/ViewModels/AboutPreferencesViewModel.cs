@@ -68,6 +68,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
         _suppressSave = true;
         IsAutoUpdateEnabled = _settingsManager.IsAutoUpdateEnabled();
         IsAutoBackupBeforeStartEnabled = _settingsManager.IsAutoBackupBeforeStartEnabled();
+        IsSoundEffectsEnabled = _settingsManager.IsSoundEffectsEnabled();
         BackupRetentionCount = _settingsManager.GetBackupRetentionCount();
         SelectedThemeModeIndex = _settingsManager.GetThemeMode() switch
         {
@@ -107,6 +108,10 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
 
     [ObservableProperty]
     public partial bool IsAutoBackupBeforeStartEnabled { get; set; }
+
+    /// <summary>對話框與通知是否播放提示音效</summary>
+    [ObservableProperty]
+    public partial bool IsSoundEffectsEnabled { get; set; } = true;
 
     [ObservableProperty]
     public partial double BackupRetentionCount { get; set; } = ServerDefaults.DefaultBackupRetentionCount;
@@ -154,6 +159,8 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
     partial void OnIsAutoUpdateEnabledChanged(bool value) => ScheduleSave();
 
     partial void OnIsAutoBackupBeforeStartEnabledChanged(bool value) => ScheduleSave();
+
+    partial void OnIsSoundEffectsEnabledChanged(bool value) => ScheduleSave();
 
     partial void OnBackupRetentionCountChanged(double value)
     {
@@ -215,6 +222,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
         {
             IsAutoUpdateEnabled = true;
             IsAutoBackupBeforeStartEnabled = false;
+            IsSoundEffectsEnabled = true;
             BackupRetentionCount = ServerDefaults.DefaultBackupRetentionCount;
             SelectedThemeModeIndex = 0;
             ApplyAccentState(null, _accentColorService.GetSystemAccentColor());
@@ -288,7 +296,8 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
             IsAutoBackupBeforeStartEnabled,
             (int)BackupRetentionCount,
             SelectedThemeMode,
-            CustomAccentColor);
+            CustomAccentColor,
+            IsSoundEffectsEnabled);
         await _saveGate.WaitAsync();
         try
         {

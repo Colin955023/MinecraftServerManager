@@ -39,6 +39,17 @@ public sealed class ManageServerChildViewModelTests : IDisposable
         public List<FakeMonitorWindow> Windows { get; } = [];
         public Queue<string?> FolderPickQueue { get; } = new();
         public Func<RestoreBackupViewModel, Task<bool?>>? OnShowRestoreBackup { get; set; }
+        public ServerDeleteDecision DeleteDecision { get; set; } = ServerDeleteDecision.DeleteServerOnly;
+        public int OperationProgressCount { get; private set; }
+
+        public override Task<ServerDeleteDecision> ShowServerDeleteConfirmationAsync(string serverName, int backupCount) =>
+            Task.FromResult(DeleteDecision);
+
+        public override IOperationProgress ShowOperationProgress(string title, string initialMessage)
+        {
+            OperationProgressCount++;
+            return base.ShowOperationProgress(title, initialMessage);
+        }
 
         public override Task<string?> PickFolderAsync(string title, string? initialDirectory = null) =>
             FolderPickQueue.Count > 0
@@ -255,6 +266,38 @@ public sealed class ManageServerChildViewModelTests : IDisposable
 
             Assert.True(Directory.Exists(created.Config!.Path));
             Assert.Contains(Notifications, static n => n.Type == NotificationType.Warning && n.Message.Contains("正在執行中", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(2, 0)]
+    [InlineData(4, 1)]
+    public async Task DeleteServer_WithBackups_ShowsProgressOnlyAboveThreshold(int backupCount, int expectedProgressDialogs)
+    {
+        using var backupTemp = new TempDirectory("msm-delete-backups-");
+        for (int i = 0; i < backupCount; i++)
+        {
+            await File.WriteAllBytesAsync(Path.Combine(backupTemp.FullName, $"backup-Old-20260101-00000{i}.zip"), [], TestContext.Current.CancellationToken);
+        }
+
+        _ui.DeleteDecision = ServerDeleteDecision.DeleteServerAndBackups;
+        var (vm, manager) = CreateViewModel();
+        using (vm)
+        {
+            var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
+                name: ServerName.Parse("Old"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Vanilla,
+                memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Completed);
+            await vm.List.RefreshAndSelectServerAsync("Old");
+            vm.List.SelectedServer!.BackupPath = backupTemp.FullName;
+
+            await vm.DeleteServerCommand.ExecuteAsync(null);
+
+            Assert.Equal(expectedProgressDialogs, _ui.OperationProgressCount);
+            Assert.Empty(Directory.GetFiles(backupTemp.FullName, "*.zip"));
+            Assert.False(Directory.Exists(created.Config!.Path));
         }
     }
 

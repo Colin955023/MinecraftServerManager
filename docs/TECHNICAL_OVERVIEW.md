@@ -99,7 +99,7 @@ tests/
 - **鍵盤與無障礙**：F5 重新整理、Delete 刪除（`ScopeOwner` 限定）；清單互動用 `ListViewBehaviors`，文字框用 `TextBoxShortcuts`（`FocusOnCtrlF`、`EnterCommand`），不在 Code-behind 處理按鍵。清單、無標籤輸入框、進度列設 `AutomationProperties.Name`，狀態文字設 `LiveSetting`，裝飾圖示設 `AccessibilityView="Raw"`。
 - **共用元件**：`IconLabel`、`IconMessageContent`、`LabeledValue`、`BusyStatusIndicator`；`PrimaryButtonStyle`／`DangerButtonStyle` 共用 `SolidButtonTemplate`。紅色用於刪除、封鎖、停止、重設；按鈕順序為主要、次要、取消。
 - **外觀**：Mica、系統標題列、主題資源與字階 token（A16、A32、A34、A35）。`AccentColorService` 更新 App 強調色鍵與常用控制項輕量樣式鍵，文字以 `EnsureTextContrast` 確保 4.5:1。最小尺寸用 `WindowLayoutHelper.SetMinimumSizeDip`（對話視窗為預設尺寸 2/3），邊界用 `GetBounds`（A30）；主控台固定深色。
-- **通知與診斷**：`IUiService.ShowNotification`（InfoBar：資訊／成功／警告；對話框：錯誤）；外部開啟用 `UiServiceExtensions.*OrWarn`，停止前檢查用 `EnsureServerStopped`，進度用 `CreateProgress`。`CrashDiagnostics` 以 `session.marker` 偵測異常結束。
+- **通知與診斷**：ViewModel 一律呼叫 `UiServiceExtensions.Notify`（預設或指定標題，轉 `IUiService.ShowNotification`；InfoBar：資訊／成功／警告；對話框：錯誤）；外部開啟用 `UiServiceExtensions.*OrWarn`，停止前檢查用 `EnsureServerStopped`，進度用 `CreateProgress`。`CrashDiagnostics` 以 `session.marker` 偵測異常結束。
 - **ViewModel 組裝**：頁面 ViewModel 由 `PageViewModelFactory` 建立；短命對話視窗 ViewModel 由擁有者建立，持有取消權杖者須 `using`。
 - **執行緒與取消**：UI 執行緒不做檔案 I/O；設定於 UI 執行緒擷取快照後以 `Task.Run` 寫檔（防抖，關閉前先寫入）。被 await 者以 `when (ex is not OperationCanceledException)` 讓取消上傳，最上層另記錄取消。命令以 `CanExecute` 防重入，確認對話框後重新檢查狀態。
 
@@ -161,7 +161,7 @@ tests/
 | A11 | 雜湊 | `HashCalculator`（`TryResolveAlgorithm`、`IsHexDigest`）+ `HashAlgorithmNames`（標準演算法名稱常數）；禁止 `SHA256`、`SHA1`、`MD5`、`SHA512`、`IncrementalHash`、`HashAlgorithmName.`、`CryptographicOperations.HashData` | `HashCalculator`、`HttpDownloadClient`（串流同步計算） |
 | A12 | 記錄輸出 | `ComponentLogger`／`AppLogging`；禁止 `Console`（含 `Error`／`Out`）、`Trace`、`Debug`、`Debugger.Log` 直接輸出 | 無 |
 | A13 | ViewModel 非同步 | 禁止裸 `_ = XxxAsync(`（含泛型）與 `_ = Task.Run(`，統一使用 `ViewModelBase.RunSafeAsync` | 無 |
-| A14 | 系統提示音效 | `AudioFeedback`；禁止 `SystemSounds`、`SoundPlayer`、`MessageBeep` | `AudioFeedback` |
+| A14 | 系統提示音效 | `AudioFeedback`（組合根建立單一執行個體注入 `MainWindow`／`WinUiService`，依 `IsSoundEffectsEnabled` 決定播放）；禁止 `SystemSounds`、`SoundPlayer`、`MessageBeep` | `AudioFeedback` |
 | A15 | 日誌等級 | 禁止 `Debug`／`Trace` 等級（`Logger.Debug(`、`_logger.LogDebug(`、`Log(LogLevel.Trace` 等） | 無 |
 | A16 | 視窗外觀與強調色 | `WindowChromeService`、`AccentColorService`、`ModalWindowHost`、`WindowIconHelper`；禁止 `AppWindowTitleBar`、`.TitleBar`、`UISettings`、`SetWindowLongPtrW`、`LoadIconW` | `WindowChromeService`、`AccentColorService` |
 | A17 | 保留裝置名稱、模組檔名剝除（字串） | `ServerName.IsWindowsDeviceName`（`CON`、`PRN`、`NUL`、`AUX`、`COM1`、`LPT1`、`CLOCK$` 等）、`ModHelpers` | `Domain/ValueObjects/ServerName.cs`、`Core/Mods/ModHelpers.cs` |

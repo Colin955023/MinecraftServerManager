@@ -155,28 +155,13 @@ public static partial class ModHelpers
         return sb.Length > 0 ? sb.ToString() : stemSpan.ToString();
     }
 
-    /// <summary>不分大小寫查詢雜湊表，空白值視為不存在</summary>
+    /// <summary>查詢雜湊表（<see cref="ModFile.Hashes"/> 已不分大小寫），空白值視為不存在</summary>
     private static bool TryGetHash(ModFile? file, string algorithm, out string? hash)
     {
         hash = null;
-        if (file?.Hashes is not { } hashes)
-        {
-            return false;
-        }
-
-        if (!hashes.TryGetValue(algorithm, out hash))
-        {
-            foreach (var (key, value) in hashes)
-            {
-                if (string.Equals(key, algorithm, StringComparison.OrdinalIgnoreCase))
-                {
-                    hash = value;
-                    break;
-                }
-            }
-        }
-
-        return !string.IsNullOrWhiteSpace(hash);
+        return file?.Hashes is { } hashes
+            && hashes.TryGetValue(algorithm, out hash)
+            && !string.IsNullOrWhiteSpace(hash);
     }
 
     // 小寫或數字後接大寫的零寬度邊界，例如 "JustEnoughItems" -> "Just Enough Items"

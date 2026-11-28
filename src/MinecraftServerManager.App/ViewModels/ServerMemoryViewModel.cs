@@ -63,7 +63,7 @@ public sealed partial class ServerMemoryViewModel : ViewModelBase
 
         if (adjusted)
         {
-            _ui.ShowNotification(ErrorMessage, "記憶體已自動調整", NotificationType.Warning);
+            _ui.Notify(ErrorMessage, "記憶體已自動調整", NotificationType.Warning);
         }
 
         try
