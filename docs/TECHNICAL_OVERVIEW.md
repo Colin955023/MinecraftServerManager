@@ -94,8 +94,8 @@ tests/
 - **導覽**：`NavigationView` 依寬度收合，執行中台數用 `InfoBadge`，「管理 Java」位於動作區。
 - **表格**：虛擬化 `ListView`（`TableListViewStyle`）＋ `TableFrame`、`TableCell`、`SortableTableHeader`（A25）。
   - 列範本不宣告欄位，由 `TableFrame` 依表頭補齊；晚到的 `Unloaded` 以 `IsLoaded` 略過；`TableFrame.SortTarget` 指定 `TableSortTarget<T>`，重整後重套排序。
-  - `TableCell` 以程式碼建立視覺樹（免逐一解析 XAML），設 `DotBrushKey` 才建立狀態圓點；ToolTip 隨文字變更重設以支援容器回收。
-  - 最後一欄設 `ShowSplitter="False"` 與 `TableCell.ShowRightBorder="False"`；空狀態用 `IsEmpty`／`EmptyText`（`UiBindHelpers.IsIdleEmpty`／`IsLoadedEmpty`）；與雙向 `SelectedItem` 同用的 `ItemsSource` 須為執行個體路徑。
+  - `TableCell`、`IconLabel` 以程式碼建立視覺樹（免逐一解析 XAML），設 `DotBrushKey` 才建立狀態圓點；ToolTip 隨文字變更重設以支援容器回收。
+  - `TableFrame` 以 `ConditionalWeakTable` 追蹤已同步列，欄寬相同時不寫入；最後一欄設 `ShowSplitter="False"` 與 `TableCell.ShowRightBorder="False"`；空狀態用 `IsEmpty`／`EmptyText`（`UiBindHelpers.IsIdleEmpty`／`IsLoadedEmpty`）；與雙向 `SelectedItem` 同用的 `ItemsSource` 須為執行個體路徑。
 - **鍵盤與無障礙**：F5 重新整理、Delete 刪除（`ScopeOwner` 限定）；清單互動用 `ListViewBehaviors`，文字框用 `TextBoxShortcuts`（`FocusOnCtrlF`、`EnterCommand`），不在 Code-behind 處理按鍵。清單、無標籤輸入框、進度列設 `AutomationProperties.Name`，狀態文字設 `LiveSetting`，裝飾圖示設 `AccessibilityView="Raw"`。
 - **共用元件**：`IconLabel`、`IconMessageContent`、`LabeledValue`、`BusyStatusIndicator`；`PrimaryButtonStyle`／`DangerButtonStyle` 共用 `SolidButtonTemplate`。紅色用於刪除、封鎖、停止、重設；按鈕順序為主要、次要、取消。
 - **外觀**：Mica、系統標題列、主題資源與字階 token（A16、A32、A34、A35）。`AccentColorService` 更新 App 強調色鍵與常用控制項輕量樣式鍵，文字以 `EnsureTextContrast` 確保 4.5:1。最小尺寸用 `WindowLayoutHelper.SetMinimumSizeDip`（對話視窗為預設尺寸 2/3），邊界用 `GetBounds`（A30）；主控台固定深色。

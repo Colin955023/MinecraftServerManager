@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -27,7 +29,9 @@ public sealed partial class TableFrame : UserControl
     public static readonly DependencyProperty ShowCardProperty =
         DependencyProperty.Register(nameof(ShowCard), typeof(bool), typeof(TableFrame), new PropertyMetadata(true, OnShowCardChanged));
 
-    private readonly List<WeakReference<Grid>> _rowGrids = [];
+    // 已同步欄寬的列 Grid；容器回收後自動釋放，註冊為 O(1)
+
+    private readonly ConditionalWeakTable<Grid, object?> _rowGrids = [];
     private ListViewBase? _listView;
 
     public TableFrame()
@@ -111,18 +115,16 @@ public sealed partial class TableFrame : UserControl
             headerGrid.ColumnDefinitions[columnIndex].Width = width;
         }
 
-        for (int i = _rowGrids.Count - 1; i >= 0; i--)
+        if (columnIndex < 0)
         {
-            if (_rowGrids[i].TryGetTarget(out var rowGrid))
+            return;
+        }
+
+        foreach (var (rowGrid, _) in _rowGrids)
+        {
+            if (columnIndex < rowGrid.ColumnDefinitions.Count)
             {
-                if (columnIndex >= 0 && columnIndex < rowGrid.ColumnDefinitions.Count)
-                {
-                    rowGrid.ColumnDefinitions[columnIndex].Width = width;
-                }
-            }
-            else
-            {
-                _rowGrids.RemoveAt(i);
+                SetWidthIfChanged(rowGrid.ColumnDefinitions[columnIndex], width);
             }
         }
     }
@@ -133,10 +135,9 @@ public sealed partial class TableFrame : UserControl
 
         if (GetHeaderGrid() is { } headerGrid)
         {
-            var headers = headerGrid.Children.OfType<SortableTableHeader>().OrderBy(Grid.GetColumn).ToList();
-            if (headers.Count > 0)
+            if (headerGrid.Children.OfType<SortableTableHeader>().MaxBy(Grid.GetColumn) is { } lastHeader)
             {
-                headers[^1].ShowSplitter = false;
+                lastHeader.ShowSplitter = false;
             }
         }
 
@@ -202,24 +203,18 @@ public sealed partial class TableFrame : UserControl
 
         for (int i = 0; i < headerCount; i++)
         {
-            rowGrid.ColumnDefinitions[i].Width = headerGrid.ColumnDefinitions[i].Width;
+            SetWidthIfChanged(rowGrid.ColumnDefinitions[i], headerGrid.ColumnDefinitions[i].Width);
         }
     }
 
-    private void RegisterRowGrid(Grid rowGrid)
-    {
-        for (int i = _rowGrids.Count - 1; i >= 0; i--)
-        {
-            if (!_rowGrids[i].TryGetTarget(out var target))
-            {
-                _rowGrids.RemoveAt(i);
-            }
-            else if (ReferenceEquals(target, rowGrid))
-            {
-                return;
-            }
-        }
+    private void RegisterRowGrid(Grid rowGrid) => _rowGrids.TryAdd(rowGrid, null);
 
-        _rowGrids.Add(new WeakReference<Grid>(rowGrid));
+    // 欄寬相同時不寫入，避免回收容器時觸發多餘的版面配置
+    private static void SetWidthIfChanged(ColumnDefinition column, GridLength width)
+    {
+        if (column.Width != width)
+        {
+            column.Width = width;
+        }
     }
 }
