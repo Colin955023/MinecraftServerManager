@@ -138,6 +138,7 @@ tests/
 - **自動更新**：
   - `GitHubReleaseTrustPolicy` 只接受本專案 Release 的 HTTPS 資產；`UpdateCheckerService` 只接受 `immutable: true`。
   - `AppUpdateService` 要求版本嚴格大於目前版本，`.sha256` 逐行比對檔名，驗證 SHA-256 與 x64 執行檔，套用前對暫存副本重算雜湊（`VerifiedUpdate`），以 `.new`／`.old` 交換，失敗即還原。
+  - 啟動檢查由 `MainViewModel` 直接呼叫 `IUpdateCheckerService`，有新版本才建立「關於與設定」頁處理詢問與套用。
   - 執行檔未簽章，需要時以 `gh attestation verify` 手動驗證。
 - **Renovate**：.NET 與 Windows App SDK 不跨 major，新版滿 3 天才建 PR，每週維護鎖定檔。
 

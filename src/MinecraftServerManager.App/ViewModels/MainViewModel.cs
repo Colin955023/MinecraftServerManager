@@ -210,11 +210,31 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    /// <summary>啟動時自動檢查更新（由「關於與設定」頁處理詢問與套用）</summary>
-    public Task CheckForUpdateOnStartupAsync(CancellationToken cancellationToken = default) =>
-        GetOrCreatePage(PageKeys.AboutPreferences) is AboutPreferencesViewModel aboutPreferences
-            ? aboutPreferences.CheckForUpdateOnStartupAsync(cancellationToken)
-            : Task.CompletedTask;
+    /// <summary>啟動時依設定自動檢查更新；有新版本才建立「關於與設定」頁處理詢問與套用</summary>
+    public async Task CheckForUpdateOnStartupAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_settingsManager.IsAutoUpdateEnabled())
+        {
+            return;
+        }
+
+        try
+        {
+            UpdateCheckResult result = await _pageViewModelFactory.UpdateChecker.CheckForUpdateAsync(cancellationToken);
+            if (result.HasUpdate && GetOrCreatePage(PageKeys.AboutPreferences) is AboutPreferencesViewModel aboutPreferences)
+            {
+                await aboutPreferences.HandleUpdateResultAsync(result, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Logger.Information("啟動自動檢查更新已取消");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "啟動自動檢查更新失敗");
+        }
+    }
 
     public void Navigate(string pageKey)
     {

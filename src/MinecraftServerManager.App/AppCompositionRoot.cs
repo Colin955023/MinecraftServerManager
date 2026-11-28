@@ -170,15 +170,19 @@ public sealed class AppCompositionRoot : IAsyncDisposable
     /// <summary>執行預熱作業</summary>
     private async Task WarmupAsync(CancellationToken cancellationToken)
     {
-        RuntimePaths.CleanupStaleSingleFileExtractDirectories();
-        _appUpdateService.CleanupPreviousUpdateBackup();
+        // 暫存清理與偵測並行，不阻擋 Java 偵測與清單載入
+        var cleanupTask = Task.Run(() =>
+        {
+            RuntimePaths.CleanupStaleSingleFileExtractDirectories();
+            _appUpdateService.CleanupPreviousUpdateBackup();
+        }, cancellationToken);
         var detectTask = _javaDetector.DetectAsync(cancellationToken: cancellationToken);
         var loadersTask = _loaderCatalog.WarmupLoadersAsync(cancellationToken);
 
         // 讀取伺服器清單，使墓碑復原於背景提早完成
         var serversTask = _serverManager.GetAllServersAsync(cancellationToken);
 
-        await Task.WhenAll(detectTask, loadersTask, serversTask).ConfigureAwait(false);
+        await Task.WhenAll(cleanupTask, detectTask, loadersTask, serversTask).ConfigureAwait(false);
         Logger.Information("啟動背景預熱完成（Java 候選與各載入器清單）");
     }
 

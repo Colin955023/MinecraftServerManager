@@ -87,6 +87,70 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(7, new Infrastructure.Settings.SettingsManager(_testDir).GetBackupRetentionCount());
     }
 
+    [Theory]
+
+    [InlineData(true, false, 0, 0)]
+
+    [InlineData(true, true, 1, 1)]
+
+    [InlineData(false, true, 0, 0)]
+
+    public async Task CheckForUpdateOnStartup_AsksOnlyWhenEnabledAndUpdateAvailable(bool autoUpdate, bool hasUpdate, int expectedChecks, int expectedPrompts)
+
+    {
+
+        var ui = new ManualUiService { ConfirmResult = false };
+
+        var settings = new Infrastructure.Settings.SettingsManager(_testDir);
+
+        settings.UpdatePreferences(p => p with { AutoUpdateEnabled = autoUpdate });
+
+        var checker = new StubUpdateChecker(new Core.Ports.UpdateCheckResult(hasUpdate, "2.3.0", "9.9.9", "t", "notes", null, null, "https://example.invalid"));
+
+        var deps = TestDependencies.Create(_testDir, ui, settings: settings) with { UpdateChecker = checker };
+
+        var vm = TestDependencies.CreateMainViewModel(deps);
+
+
+
+        await vm.CheckForUpdateOnStartupAsync(TestContext.Current.CancellationToken);
+
+
+
+        Assert.Equal(autoUpdate ? 1 : 0, checker.Calls);
+
+        Assert.Equal(expectedPrompts, ui.ConfirmMessages.Count);
+
+        Assert.Equal(expectedChecks, ui.ConfirmMessages.Count(m => m.Contains("9.9.9", StringComparison.Ordinal)));
+
+        Assert.IsType<CreateServerViewModel>(vm.CurrentPage);
+
+    }
+
+
+
+    private sealed class StubUpdateChecker(Core.Ports.UpdateCheckResult result) : Core.Ports.IUpdateCheckerService
+
+    {
+
+        public int Calls { get; private set; }
+
+
+
+        public Task<Core.Ports.UpdateCheckResult> CheckForUpdateAsync(CancellationToken cancellationToken = default)
+
+        {
+
+            Calls++;
+
+            return Task.FromResult(result);
+
+        }
+
+    }
+
+
+
     private sealed class OrphanRegistry(params Core.Ports.TrackedServerProcess[] orphans) : Core.Ports.IRunningServerRegistry
     {
         public List<Core.Ports.TrackedServerProcess> Terminated { get; } = [];

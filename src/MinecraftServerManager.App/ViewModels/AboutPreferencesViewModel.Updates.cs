@@ -32,32 +32,6 @@ public sealed partial class AboutPreferencesViewModel
         }
     }
 
-    /// <summary>啟動時依設定自動檢查更新，有新版本時詢問使用者</summary>
-    public async Task CheckForUpdateOnStartupAsync(CancellationToken cancellationToken = default)
-    {
-        if (!IsAutoUpdateEnabled)
-        {
-            return;
-        }
-
-        try
-        {
-            UpdateCheckResult result = await _updateChecker.CheckForUpdateAsync(cancellationToken);
-            if (result.HasUpdate)
-            {
-                await HandleUpdateResultAsync(result, cancellationToken);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            Logger.Information("啟動自動檢查更新已取消");
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning(ex, "啟動自動檢查更新失敗");
-        }
-    }
-
     /// <summary>處理檢查更新結果：提示使用者更新，確認後下載驗證、停止伺服器、置換執行檔並重新啟動；同時僅允許一個更新流程</summary>
     public async Task HandleUpdateResultAsync(UpdateCheckResult result, CancellationToken cancellationToken = default)
     {

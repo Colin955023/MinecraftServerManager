@@ -16,6 +16,9 @@ public sealed class PageViewModelFactory
     /// <summary>公開伺服器執行時期主機，供主導覽列監聽執行中台數</summary>
     public IServerRuntimeHost RuntimeHost => services.RuntimeHost;
 
+    /// <summary>公開更新檢查服務，供啟動時檢查更新而不必建立「關於與設定」頁</summary>
+    public IUpdateCheckerService UpdateChecker => services.UpdateChecker;
+
     /// <summary>建立「建立新伺服器」頁面</summary>
     public CreateServerViewModel CreateCreatePage(Action<string, string?> navigate) => new(
         services.FileSystem,
