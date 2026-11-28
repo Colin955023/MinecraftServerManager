@@ -148,9 +148,8 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
             $"-Xmx{maxMemoryMb}M"
         };
 
-        // 主控台以 UTF-8 讀取標準輸出／錯誤，Java 18+ 預設依系統字碼頁輸出，需明確指定；舊版 JVM 會忽略未知系統屬性
-        AddDefaultSystemProperty(args, customArgs, "-Dstdout.encoding=", "UTF-8");
-        AddDefaultSystemProperty(args, customArgs, "-Dstderr.encoding=", "UTF-8");
+        // 主控台以 UTF-8 讀取標準輸出／錯誤；JVM 預設依系統字碼頁輸出，需明確指定
+        JvmOptionPolicy.AddUtf8EncodingArgs(args, customArgs);
 
         // 注入推薦 GC 與 JVM 參數
         if (!JvmOptionPolicy.HasGcOption(customArgs))
@@ -179,19 +178,6 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
         loader == LoaderKind.Paper || target.StartsWith(LoaderLayout.For(LoaderKind.Paper).LaunchJarPrefix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>使用者自訂參數未指定該系統屬性時才加入預設值</summary>
-    private static void AddDefaultSystemProperty(List<string> args, IReadOnlyList<string> customArgs, string prefix, string value)
-    {
-        foreach (string custom in customArgs)
-        {
-            if (custom.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return;
-            }
-        }
-
-        args.Add(prefix + value);
-    }
-
     /// <summary>建立 Java 環境變數（JAVA_HOME 與 PATH）</summary>
     private static Dictionary<string, string?> BuildJavaEnvironment(string javaExecutablePath)
     {

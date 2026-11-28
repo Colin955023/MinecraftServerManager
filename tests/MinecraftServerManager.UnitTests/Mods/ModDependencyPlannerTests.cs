@@ -118,6 +118,60 @@ public sealed class ModDependencyPlannerTests
     }
 
     [Fact]
+    public async Task ResolveDependenciesRecursivelyAsync_WideLevels_KeepsBreadthFirstOrderAndDedupesWithinLevel()
+    {
+        var stubClient = new StubModrinthClient();
+        static OnlineModVersion Version(string id, params string[] deps) => new(
+            $"ver-{id}", "1.0", id,
+            gameVersions: ["1.20.1"],
+            loaders: ["fabric"],
+            versionType: "release",
+            dependencies: [.. deps.Select(static d => new OnlineModDependency(d, ModDependencyType.Required))],
+            files: [new ModFile($"{id}.jar", $"https://example.com/{id}.jar", true, 100, new Dictionary<string, string>())]);
+
+        // 第一層 a～f；a 與 b 都相依 shared，第二層只應查一次
+        string[] firstLevel = ["a", "b", "c", "d", "e", "f"];
+        foreach (string id in firstLevel)
+        {
+            stubClient.Versions[id] = [id is "a" or "b" ? Version(id, "shared") : Version(id)];
+        }
+
+        stubClient.Versions["shared"] = [Version("shared")];
+
+        var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
+            [.. firstLevel.Select(static id => new OnlineModDependency(id, ModDependencyType.Required)), new OnlineModDependency("a", ModDependencyType.Required)],
+            serverMinecraftVersion: "1.20.1",
+            serverLoader: LoaderKind.Fabric,
+            installedMods: [],
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["ver-a", "ver-b", "ver-c", "ver-d", "ver-e", "ver-f", "ver-shared"], result.Select(static r => r.TargetVersion.VersionId));
+        Assert.Equal(1, stubClient.RequestedProjects.Count(static p => p == "shared"));
+        Assert.Equal(1, stubClient.RequestedProjects.Count(static p => p == "a"));
+    }
+
+    [Fact]
+    public async Task ResolveDependenciesRecursivelyAsync_MaxItems_StopsInQueueOrder()
+    {
+        var stubClient = new StubModrinthClient();
+        foreach (string id in new[] { "a", "b", "c" })
+        {
+            stubClient.Versions[id] = [new OnlineModVersion($"ver-{id}", "1.0", id, gameVersions: ["1.20.1"], loaders: ["fabric"], versionType: "release",
+                files: [new ModFile($"{id}.jar", $"https://example.com/{id}.jar", true, 100, new Dictionary<string, string>())])];
+        }
+
+        var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
+            [new("a", ModDependencyType.Required), new("b", ModDependencyType.Required), new("c", ModDependencyType.Required)],
+            serverMinecraftVersion: "1.20.1",
+            serverLoader: LoaderKind.Fabric,
+            installedMods: [],
+            maxItems: 2,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["ver-a", "ver-b"], result.Select(static r => r.TargetVersion.VersionId));
+    }
+
+    [Fact]
     public async Task ResolveDependenciesRecursivelyAsync_CyclicTree_ResolvesOnce()
     {
         var stubClient = new StubModrinthClient();

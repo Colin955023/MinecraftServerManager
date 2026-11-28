@@ -154,98 +154,75 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         }
 
         var resolvedPlans = new List<ModDependencyPlanItem>();
-        var queue = new Queue<(OnlineModDependency dep, int depth)>();
-
+        var level = new List<OnlineModDependency>();
         foreach (var dep in initialDependencies)
         {
             if (dep.DependencyType == ModDependencyType.Required)
             {
-                queue.Enqueue((dep, 1));
+                level.Add(dep);
             }
         }
 
-        while (queue.Count > 0 && resolvedPlans.Count < maxItems)
+        // 逐層 BFS：同層先依佇列順序去重，再以有限並行查詢，最後依原順序套用結果，維持確定性
+        for (int depth = 1; depth <= maxDepth && level.Count > 0 && resolvedPlans.Count < maxItems; depth++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            var (currentDep, currentDepth) = queue.Dequeue();
-            if (currentDepth > maxDepth)
+            var pending = new List<PendingDependency>();
+            foreach (var dep in level)
             {
-                continue;
-            }
-
-            string? targetKey = currentDep.ProjectId ?? currentDep.VersionId;
-            if (string.IsNullOrWhiteSpace(targetKey))
-            {
-                continue;
-            }
-
-            string normalizedKey = ModHelpers.NormalizeIdentifier(targetKey);
-            if (visited.Contains(normalizedKey))
-            {
-                continue;
-            }
-
-            visited.Add(normalizedKey);
-            var localMod = installedIndex.TryFind(targetKey, currentDep.FileName);
-            if (!upgradeInstalled && localMod is not null)
-            {
-                // 已安裝即視為滿足，不查詢也不升級（僅補齊缺少的必要相依）
-                continue;
-            }
-
-            if (KnownModProjectAliases.TryGetValue(targetKey, out string? alias))
-            {
-                visited.Add(ModHelpers.NormalizeIdentifier(alias));
-            }
-
-            try
-            {
-                IReadOnlyList<OnlineModVersion> versions;
-                if (currentDep.ProjectId is null && !string.IsNullOrWhiteSpace(currentDep.VersionId))
+                string? targetKey = dep.ProjectId ?? dep.VersionId;
+                if (string.IsNullOrWhiteSpace(targetKey))
                 {
-                    // 僅指定版本 ID 的相依直接查詢該版本
-                    var pinned = await _modrinthClient.GetVersionAsync(currentDep.VersionId, cancellationToken).ConfigureAwait(false);
-                    versions = pinned is null ? [] : [pinned];
-                }
-                else
-                {
-                    versions = await _modrinthClient.GetProjectVersionsAsync(
-                        targetKey,
-                        loader: serverLoader,
-                        minecraftVersion: serverMinecraftVersion,
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
-                }
-
-                LoaderKind? fallbackLoader = currentDep.ProjectId is null ? null : LoaderCompatibility.GetFallbackLoader(serverLoader, serverMinecraftVersion);
-                if (versions.Count == 0 && fallbackLoader is { } fallback)
-                {
-                    // Quilt 可載入 Fabric 模組；NeoForge 1.20.1 可載入 Forge 模組
-                    versions = await _modrinthClient.GetProjectVersionsAsync(
-                        targetKey,
-                        loader: fallback,
-                        minecraftVersion: serverMinecraftVersion,
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
-                }
-
-                if (versions.Count == 0)
-                {
-                    Logger.Warning("相依模組「{Name}」在 MC {MC} / {Loader} 下無相容版本", targetKey, serverMinecraftVersion, LoaderKinds.ToModrinthId(serverLoader));
                     continue;
                 }
 
-                var matchedVersion = SelectBestCompatibleVersion(versions, serverMinecraftVersion, serverLoader);
-                if (matchedVersion is null)
+                string normalizedKey = ModHelpers.NormalizeIdentifier(targetKey);
+                if (!visited.Add(normalizedKey))
                 {
-                    Logger.Warning("相依模組「{Name}」找不到具備有效 JAR 檔案的相容版本", targetKey);
+                    continue;
+                }
+
+                var localMod = installedIndex.TryFind(targetKey, dep.FileName);
+                if (!upgradeInstalled && localMod is not null)
+                {
+                    // 已安裝即視為滿足，不查詢也不升級（僅補齊缺少的必要相依）
+                    continue;
+                }
+
+                if (KnownModProjectAliases.TryGetValue(targetKey, out string? alias))
+                {
+                    visited.Add(ModHelpers.NormalizeIdentifier(alias));
+                }
+
+                pending.Add(new PendingDependency(dep, targetKey, normalizedKey, localMod));
+            }
+
+            var matched = new OnlineModVersion?[pending.Count];
+            await Parallel.ForAsync(
+                0,
+                pending.Count,
+                new ParallelOptions { MaxDegreeOfParallelism = MaxParallelDependencyQueries, CancellationToken = cancellationToken },
+                async (i, ct) => matched[i] = await TryResolveDependencyVersionAsync(pending[i], serverMinecraftVersion, serverLoader, ct).ConfigureAwait(false)).ConfigureAwait(false);
+
+            var nextLevel = new List<OnlineModDependency>();
+            var resolvedVersionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < pending.Count && resolvedPlans.Count < maxItems; i++)
+            {
+                var item = pending[i];
+                // 依序處理時，前一項解析出的版本 ID 可能正是本項，比照逐筆處理略過
+                if (matched[i] is not { } matchedVersion || resolvedVersionIds.Contains(item.NormalizedKey))
+                {
                     continue;
                 }
 
                 if (!string.IsNullOrWhiteSpace(matchedVersion.VersionId))
                 {
-                    visited.Add(ModHelpers.NormalizeIdentifier(matchedVersion.VersionId));
+                    string normalizedVersionId = ModHelpers.NormalizeIdentifier(matchedVersion.VersionId);
+                    visited.Add(normalizedVersionId);
+                    resolvedVersionIds.Add(normalizedVersionId);
                 }
 
+                var localMod = item.LocalMod;
                 if (localMod is not null)
                 {
                     // 雜湊相同或本機版本不舊於候選版時不降級，但仍展開其子相依
@@ -268,32 +245,88 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
                         "全新安裝相依模組"));
                 }
 
-                if (currentDepth < maxDepth && matchedVersion.Dependencies is not null)
+                if (depth < maxDepth && matchedVersion.Dependencies is not null)
                 {
                     foreach (var childDep in matchedVersion.Dependencies)
                     {
-                        if (childDep.DependencyType == ModDependencyType.Required)
+                        if (childDep.DependencyType == ModDependencyType.Required
+                            && (childDep.ProjectId ?? childDep.VersionId) is { } childKey
+                            && !string.IsNullOrWhiteSpace(childKey)
+                            && !visited.Contains(ModHelpers.NormalizeIdentifier(childKey)))
                         {
-                            string? childKey = childDep.ProjectId ?? childDep.VersionId;
-                            if (!string.IsNullOrWhiteSpace(childKey))
-                            {
-                                string normChild = ModHelpers.NormalizeIdentifier(childKey);
-                                if (!visited.Contains(normChild))
-                                {
-                                    queue.Enqueue((childDep, currentDepth + 1));
-                                }
-                            }
+                            nextLevel.Add(childDep);
                         }
                     }
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Logger.Warning(ex, "查詢相依模組「{Name}」失敗", targetKey);
-            }
+
+            level = nextLevel;
         }
 
         return resolvedPlans;
+    }
+
+    private const int MaxParallelDependencyQueries = 4;
+
+    private sealed record PendingDependency(OnlineModDependency Dependency, string TargetKey, string NormalizedKey, LocalModInfo? LocalMod);
+
+    /// <summary>查詢相依的相容版本；無相容版本或查詢失敗時記錄並回傳 null</summary>
+    private async Task<OnlineModVersion?> TryResolveDependencyVersionAsync(
+        PendingDependency item,
+        string serverMinecraftVersion,
+        LoaderKind serverLoader,
+        CancellationToken cancellationToken)
+    {
+        var currentDep = item.Dependency;
+        string targetKey = item.TargetKey;
+        try
+        {
+            IReadOnlyList<OnlineModVersion> versions;
+            if (currentDep.ProjectId is null && !string.IsNullOrWhiteSpace(currentDep.VersionId))
+            {
+                // 僅指定版本 ID 的相依直接查詢該版本
+                var pinned = await _modrinthClient.GetVersionAsync(currentDep.VersionId, cancellationToken).ConfigureAwait(false);
+                versions = pinned is null ? [] : [pinned];
+            }
+            else
+            {
+                versions = await _modrinthClient.GetProjectVersionsAsync(
+                    targetKey,
+                    loader: serverLoader,
+                    minecraftVersion: serverMinecraftVersion,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            LoaderKind? fallbackLoader = currentDep.ProjectId is null ? null : LoaderCompatibility.GetFallbackLoader(serverLoader, serverMinecraftVersion);
+            if (versions.Count == 0 && fallbackLoader is { } fallback)
+            {
+                // Quilt 可載入 Fabric 模組；NeoForge 1.20.1 可載入 Forge 模組
+                versions = await _modrinthClient.GetProjectVersionsAsync(
+                    targetKey,
+                    loader: fallback,
+                    minecraftVersion: serverMinecraftVersion,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            if (versions.Count == 0)
+            {
+                Logger.Warning("相依模組「{Name}」在 MC {MC} / {Loader} 下無相容版本", targetKey, serverMinecraftVersion, LoaderKinds.ToModrinthId(serverLoader));
+                return null;
+            }
+
+            var matchedVersion = SelectBestCompatibleVersion(versions, serverMinecraftVersion, serverLoader);
+            if (matchedVersion is null)
+            {
+                Logger.Warning("相依模組「{Name}」找不到具備有效 JAR 檔案的相容版本", targetKey);
+            }
+
+            return matchedVersion;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "查詢相依模組「{Name}」失敗", targetKey);
+            return null;
+        }
     }
 
     private sealed class InstalledModIndex

@@ -15,6 +15,8 @@ public sealed class LaunchArgumentListTests
         Assert.Equal("-Xmx2048M", args[1]);
         Assert.Contains("-Dstdout.encoding=UTF-8", args);
         Assert.Contains("-Dstderr.encoding=UTF-8", args);
+        Assert.Contains("-Dsun.stdout.encoding=UTF-8", args);
+        Assert.Contains("-Dsun.stderr.encoding=UTF-8", args);
         Assert.True(JvmOptionPolicy.HasGcOption(args));
         string[] expectedTail = ["-jar", "server.jar", "nogui"];
         Assert.Equal(expectedTail, args.TakeLast(3));
@@ -28,6 +30,7 @@ public sealed class LaunchArgumentListTests
         Assert.Contains("-Dstdout.encoding=GBK", args);
         Assert.DoesNotContain("-Dstdout.encoding=UTF-8", args);
         Assert.Contains("-Dstderr.encoding=UTF-8", args);
+        Assert.Contains("-Dsun.stdout.encoding=UTF-8", args);
     }
 
     [Fact]

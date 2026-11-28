@@ -36,6 +36,39 @@ public static class JvmOptionPolicy
         "-XX:+UseConcMarkSweepGC",
         "-XX:+UseEpsilonGC");
 
+    // Java 18+ 屬性與 Java 8～17 使用的 sun.* 屬性；舊版 JVM 會忽略未知系統屬性
+    private static readonly string[] ConsoleUtf8PropertyPrefixes =
+    [
+        "-Dstdout.encoding=",
+        "-Dstderr.encoding=",
+        "-Dsun.stdout.encoding=",
+        "-Dsun.stderr.encoding=",
+    ];
+
+    /// <summary>加入主控台 UTF-8 輸出參數；<paramref name="customArgs"/> 已指定的屬性略過</summary>
+    public static void AddUtf8EncodingArgs(List<string> args, IReadOnlyList<string> customArgs)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(customArgs);
+        foreach (string prefix in ConsoleUtf8PropertyPrefixes)
+        {
+            bool specified = false;
+            foreach (string custom in customArgs)
+            {
+                if (custom.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    specified = true;
+                    break;
+                }
+            }
+
+            if (!specified)
+            {
+                args.Add(prefix + "UTF-8");
+            }
+        }
+    }
+
     private static readonly SearchValues<char> ScriptUnsafeChars = SearchValues.Create("\r\n\0&|<>^%\"");
 
     /// <summary>參數是否為可執行任意外部命令、載入原生程式庫或引用參數檔的 JVM 選項；引號未閉合亦視為無效輸入</summary>

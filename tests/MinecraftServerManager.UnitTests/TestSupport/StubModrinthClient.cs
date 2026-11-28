@@ -28,8 +28,12 @@ internal sealed class StubModrinthClient : IModrinthClient
         string? minecraftVersion = null,
         CancellationToken cancellationToken = default)
     {
-        RequestedProjects.Add(projectIdOrSlug);
-        RequestedLoaders.Add(loader);
+        // 規劃器會並行查詢，記錄須加鎖
+        lock (RequestedProjects)
+        {
+            RequestedProjects.Add(projectIdOrSlug);
+            RequestedLoaders.Add(loader);
+        }
         if (LoaderVersions.Count > 0)
         {
             string loaderKey = loader is { } kind ? LoaderKinds.ToModrinthId(kind) : string.Empty;

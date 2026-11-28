@@ -370,14 +370,11 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         string serverDirectory,
         string javaExecutablePath)
     {
-        var args = new List<string>
-        {
-            "-Dfile.encoding=UTF-8",
-            "-Dsun.stdout.encoding=UTF-8",
-            "-Dsun.stderr.encoding=UTF-8",
-            "-jar",
-            installerJarPath
-        };
+        // 安裝器另需 file.encoding 以 UTF-8 讀寫設定檔
+        var args = new List<string> { "-Dfile.encoding=UTF-8" };
+        JvmOptionPolicy.AddUtf8EncodingArgs(args, []);
+        args.Add("-jar");
+        args.Add(installerJarPath);
 
         switch (loader)
         {

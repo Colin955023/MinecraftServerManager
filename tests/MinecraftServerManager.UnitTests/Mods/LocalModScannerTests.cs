@@ -86,6 +86,22 @@ public sealed class LocalModScannerTests : IDisposable
     }
 
     [Fact]
+    public async Task ScanMods_CacheDirectoryDeletedBetweenScans_RecreatesIndex()
+    {
+        TestZip.Create(Path.Combine(_modsDir, "first.jar"), ("fabric.mod.json", """{"schemaVersion":1,"id":"first","version":"1.0","name":"First"}"""));
+        var scanner = new LocalModScanner();
+        await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+
+        string cacheDir = Path.Combine(_modsDir, ".modcache");
+        Directory.Delete(cacheDir, recursive: true);
+        TestZip.Create(Path.Combine(_modsDir, "second.jar"), ("fabric.mod.json", """{"schemaVersion":1,"id":"second","version":"1.0","name":"Second"}"""));
+        var mods = await scanner.ScanModsAsync(_modsDir, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, mods.Count);
+        Assert.True(File.Exists(Path.Combine(cacheDir, "mod_index.json")));
+    }
+
+    [Fact]
     public async Task ScanMods_ForgeModsToml_ExtractsMetadata()
     {
         string jarPath = Path.Combine(_modsDir, "forge-mod-2.0.0.jar.disabled");

@@ -76,29 +76,23 @@ public sealed partial class JavaRuntimeDetector
             AddCandidate(candidates, Path.Combine(folder, "java.exe"));
         }
 
+        // 安裝根目錄×廠牌平行探測（stat 與 FileVersionInfo），結果依原順序合併
+        var vendorRoots = new List<string>();
         foreach (string root in _sources.InstallRoots)
         {
             foreach (string vendor in CommonVendors)
             {
-                string vendorRoot = Path.Combine(root, vendor);
-                if (!SafeFileSystem.DirectoryExists(vendorRoot))
-                {
-                    continue;
-                }
+                vendorRoots.Add(Path.Combine(root, vendor));
+            }
+        }
 
-                IReadOnlyList<FileSystemEntry> entries;
-                try
-                {
-                    // 只取子目錄；單一 reparse 子項不應使整個廠牌目錄被略過，改為逐項跳過
-                    entries = SafeFileSystem.ListBoundedDirectory(vendorRoot, maxEntries: MaxJavaDirectoryEntries, rejectReparse: false);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    Logger.Warning(ex, "列舉 Java 廠牌目錄失敗: {Path}", vendorRoot);
-                    continue;
-                }
-
-                AddDirectoryCandidates(candidates, entries);
+        var probed = new List<string>?[vendorRoots.Count];
+        Parallel.For(0, vendorRoots.Count, i => probed[i] = ProbeVendorRoot(vendorRoots[i]));
+        foreach (var paths in probed)
+        {
+            foreach (string path in paths ?? [])
+            {
+                candidates.Add(path);
             }
         }
 
@@ -123,6 +117,38 @@ public sealed partial class JavaRuntimeDetector
         return candidates;
     }
 
+    /// <summary>列出廠牌目錄下各 JDK 的有效 java.exe；可平行呼叫（不共用可變狀態）</summary>
+    private static List<string>? ProbeVendorRoot(string vendorRoot)
+    {
+        if (!SafeFileSystem.DirectoryExists(vendorRoot))
+        {
+            return null;
+        }
+
+        IReadOnlyList<FileSystemEntry> entries;
+        try
+        {
+            // 只取子目錄；單一 reparse 子項不應使整個廠牌目錄被略過，改為逐項跳過
+            entries = SafeFileSystem.ListBoundedDirectory(vendorRoot, maxEntries: MaxJavaDirectoryEntries, rejectReparse: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(ex, "列舉 Java 廠牌目錄失敗: {Path}", vendorRoot);
+            return null;
+        }
+
+        var paths = new List<string>();
+        foreach (var entry in entries)
+        {
+            if (entry.IsDirectory && !entry.IsReparsePoint && TryNormalizeCandidate(Path.Combine(entry.FullPath, "bin", "java.exe")) is { } path)
+            {
+                paths.Add(path);
+            }
+        }
+
+        return paths;
+    }
+
     private static void AddDirectoryCandidates(HashSet<string> candidates, IReadOnlyList<FileSystemEntry> entries)
     {
         foreach (var entry in entries)
@@ -141,12 +167,24 @@ public sealed partial class JavaRuntimeDetector
             return;
         }
 
-        // 已收錄者略過，避免重複讀取版本資訊；FileExists 經穩定路徑檢查，路徑或任一上層為 reparse point 時回傳 false
+        // 已收錄者略過，避免重複讀取版本資訊
         string fullPath = Path.GetFullPath(path);
-        if (!candidates.Contains(fullPath) && !IsIgnoredJavaPath(fullPath) && SafeFileSystem.FileExists(fullPath) && !IsShimLauncher(fullPath))
+        if (!candidates.Contains(fullPath) && TryNormalizeCandidate(fullPath) is { } valid)
         {
-            candidates.Add(fullPath);
+            candidates.Add(valid);
         }
+    }
+
+    /// <summary>有效候選回傳完整路徑；FileExists 經穩定路徑檢查，路徑或任一上層為 reparse point 時視為無效</summary>
+    private static string? TryNormalizeCandidate(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+        {
+            return null;
+        }
+
+        string fullPath = Path.GetFullPath(path);
+        return !IsIgnoredJavaPath(fullPath) && SafeFileSystem.FileExists(fullPath) && !IsShimLauncher(fullPath) ? fullPath : null;
     }
 
     private static bool IsIgnoredJavaPath(string path) =>
