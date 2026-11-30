@@ -8,6 +8,27 @@ public static class JavaResolutionHelper
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(JavaResolutionHelper));
 
+    /// <summary>查詢 Minecraft 版本所需的 Java major；線上查詢失敗時改用快取，仍無資料回傳 null</summary>
+    public static async Task<int?> GetRequiredMajorWithCacheFallbackAsync(
+        IMinecraftJavaRequirementService requirementService,
+        string minecraftVersion,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requirementService);
+        int? requiredMajor;
+        try
+        {
+            requiredMajor = await requirementService.GetRequiredJavaMajorAsync(minecraftVersion, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "查詢 Minecraft {Version} 的 Java 需求失敗，改用快取", minecraftVersion);
+            requiredMajor = requirementService.GetCachedJavaMajor(minecraftVersion);
+        }
+
+        return requiredMajor is > 0 ? requiredMajor : null;
+    }
+
     /// <summary>尋找符合指定 major 版本的最佳 Java 執行環境；版本不相符時回傳 null</summary>
     public static async Task<JavaRuntimeInfo?> FindMatchingJavaAsync(
         IJavaRuntimeDetector detector,

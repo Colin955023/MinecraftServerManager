@@ -22,7 +22,7 @@ public sealed class ModsContext
     public bool IsPluginServer => Server?.LoaderType == LoaderKind.Paper;
 
     /// <summary>依目前伺服器載入器決定顯示名詞（「外掛」或「模組」）</summary>
-    public string ContentTerm => IsPluginServer ? "外掛" : "模組";
+    public string ContentTerm => LoaderKinds.ContentTerm(Server?.LoaderType ?? LoaderKind.Unknown);
 
     /// <summary>檢查目前是否已選取伺服器；未選取時以警告通知使用者並回傳 false</summary>
     public bool TryRequireServer(INotificationService notifications, [NotNullWhen(true)] out ServerConfig? server, string? customMessage = null)

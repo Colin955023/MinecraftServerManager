@@ -5,6 +5,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
+  xmlns:formatting="using:MinecraftServerManager.Presentation.Formatting"
   xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   mc:Ignorable="d">
 
@@ -218,8 +219,8 @@
                     Text="{x:Bind Loader, Mode=OneWay}" />
                   <controls:TableCell Grid.Column="3"
                     Text="{x:Bind Status, Mode=OneWay}"
-                    ForegroundKey="{x:Bind controls:UiBindHelpers.ErrorBrushKey(HasMissingFiles), Mode=OneWay}"
-                    DotBrushKey="{x:Bind controls:UiBindHelpers.ServerStatusDotBrushKey(IsRunning, HasMissingFiles), Mode=OneWay}" />
+                    ForegroundKey="{x:Bind formatting:TablePresentationMath.ErrorBrushKey(HasMissingFiles), Mode=OneWay}"
+                    DotBrushKey="{x:Bind formatting:TablePresentationMath.ServerStatusDotBrushKey(IsRunning, HasMissingFiles), Mode=OneWay}" />
                   <controls:TableCell Grid.Column="4"
                     Text="{x:Bind Size, Mode=OneWay}" />
                   <controls:TableCell Grid.Column="5"
@@ -311,7 +312,7 @@
         <controls:LabeledValue Grid.Row="1"
           Grid.Column="2"
           Margin="0,0,8,4"
-          Label="備份狀況："
+          Label="備份狀態："
           Value="{x:Bind ViewModel.List.SelectedServer.BackupStatus, Mode=OneWay}" />
 
         <controls:LabeledValue Grid.Row="1"

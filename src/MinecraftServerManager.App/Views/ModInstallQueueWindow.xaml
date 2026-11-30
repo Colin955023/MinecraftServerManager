@@ -14,7 +14,7 @@
 
     <TextBlock Grid.Row="0"
       Style="{StaticResource SecondaryCaptionTextStyle}"
-      Text="目前已排入安裝佇列的模組與相依項目如下：" />
+      Text="{x:Bind ViewModel.Description}" />
 
     <controls:TableFrame Grid.Row="1"
       SortTarget="{x:Bind HeaderSort}"
@@ -33,7 +33,7 @@
             Text="動作"
             SortPropertyName="ActionText" />
           <controls:SortableTableHeader Grid.Column="1"
-            Text="模組名稱"
+            Text="{x:Bind ViewModel.NameHeader}"
             SortPropertyName="Title" />
           <controls:SortableTableHeader Grid.Column="2"
             Text="版本"
@@ -50,7 +50,7 @@
         <ListView Style="{StaticResource TableListViewStyle}"
           ItemsSource="{x:Bind ViewModel.Queue}"
           SelectionMode="None"
-          AutomationProperties.Name="待安裝模組">
+          AutomationProperties.Name="{x:Bind ViewModel.ListName}">
           <ListView.ItemTemplate>
             <DataTemplate
               x:DataType="vm:ModInstallQueueItem">

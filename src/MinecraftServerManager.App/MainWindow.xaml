@@ -15,7 +15,7 @@
     <TitleBar x:Name="AppTitleBar"
       Title="Minecraft 伺服器管理器" />
 
-    <!-- 左側導覽：匯入、開啟資料夾與管理 Java 為動作項目，不改變選取 -->
+    <!-- 左側導覽：匯入伺服器與開啟資料夾為動作項目，不改變選取 -->
     <NavigationView x:Name="NavView"
       Grid.Row="1"
       OpenPaneLength="240"
@@ -71,15 +71,6 @@
           SelectsOnInvoked="False">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="{StaticResource IconFolder}"
-              FontFamily="{StaticResource SymbolThemeFontFamily}"
-              AutomationProperties.AccessibilityView="Raw" />
-          </NavigationViewItem.Icon>
-        </NavigationViewItem>
-        <NavigationViewItem Content="管理 Java"
-          Tag="manage_java"
-          SelectsOnInvoked="False">
-          <NavigationViewItem.Icon>
-            <FontIcon Glyph="{StaticResource IconJava}"
               FontFamily="{StaticResource SymbolThemeFontFamily}"
               AutomationProperties.AccessibilityView="Raw" />
           </NavigationViewItem.Icon>

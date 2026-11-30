@@ -21,7 +21,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
     // 同目錄掃描共用 .modcache 索引檔，須序列化避免互相覆寫
     private readonly KeyedAsyncLock _directoryGates = new();
 
-    // 每個穩定目錄共用一份索引實例，於 _directoryGates 範圍內使用，免去每次掃描重讀索引檔
+    // 每個穩定目錄共用一份索引執行個體，於 _directoryGates 範圍內使用，免去每次掃描重讀索引檔
     private readonly ConcurrentDictionary<string, ModIndexPersistence> _indexes = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, bool computeMissingHashes = true, CancellationToken cancellationToken = default)
@@ -35,24 +35,40 @@ public sealed partial class LocalModScanner : ILocalModScanner
             .Where(static e => !e.IsDirectory && ModHelpers.IsModFileName(e.FullPath))
             .ToList();
 
+        PruneRemovedDirectories(stableModsDir);
         var persistence = _indexes.GetOrAdd(stableModsDir, static dir => new ModIndexPersistence(dir));
         persistence.CleanupStaleEntries(entries.Select(static e => Path.GetFileName(e.FullPath)));
+
+        // 根目錄的真實路徑只解析一次，供每個 JAR 開檔時比對邊界
+        string canonicalModsDir = SafeFileSystem.ResolveCanonicalReadRoot(stableModsDir);
 
         // 平行掃描上限設為 4，避免磁碟 I/O 與 CPU 爭搶；各項結果依索引寫入陣列，免去並行集合
         var scanned = new LocalModInfo?[entries.Count];
         await Parallel.ForAsync(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken }, async (i, ct) =>
-            scanned[i] = await ScanSingleModAsync(stableModsDir, entries[i], persistence, computeMissingHashes, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            scanned[i] = await ScanSingleModAsync(stableModsDir, canonicalModsDir, entries[i], persistence, computeMissingHashes, ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         persistence.Flush();
         return [.. scanned.OfType<LocalModInfo>().OrderBy(static m => m.FileName, StringComparer.OrdinalIgnoreCase)];
     }
 
+    /// <summary>伺服器刪除或遷移後其模組目錄不再存在，釋放對應索引執行個體避免長期累積</summary>
+    private void PruneRemovedDirectories(string currentDirectory)
+    {
+        foreach (string directory in _indexes.Keys)
+        {
+            if (!string.Equals(directory, currentDirectory, StringComparison.OrdinalIgnoreCase) && !SafeFileSystem.DirectoryExists(directory))
+            {
+                _indexes.TryRemove(directory, out _);
+            }
+        }
+    }
+
     /// <summary>單一模組失敗只略過該筆，不中斷整體掃描</summary>
-    private static async Task<LocalModInfo?> ScanSingleModAsync(string stableModsDir, FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
+    private static async Task<LocalModInfo?> ScanSingleModAsync(string stableModsDir, string canonicalModsDir, FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
     {
         try
         {
-            return await ScanSingleModCoreAsync(stableModsDir, entry, persistence, computeMissingHashes, cancellationToken).ConfigureAwait(false);
+            return await ScanSingleModCoreAsync(stableModsDir, canonicalModsDir, entry, persistence, computeMissingHashes, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -61,7 +77,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
         }
     }
 
-    private static async Task<LocalModInfo?> ScanSingleModCoreAsync(string stableModsDir, FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
+    private static async Task<LocalModInfo?> ScanSingleModCoreAsync(string stableModsDir, string canonicalModsDir, FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -83,7 +99,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
         }
         else
         {
-            metadata = ExtractMetadataFromJar(stableModsDir, fileName, baseStem);
+            metadata = ExtractMetadataFromJar(stableModsDir, canonicalModsDir, fileName, baseStem);
             ApplyFallbackLogic(baseStem, metadata);
             persistence.CacheMetadata(fileName, metadata.ToDictionary(), fileLength, lastWriteTicks);
         }
@@ -119,13 +135,13 @@ public sealed partial class LocalModScanner : ILocalModScanner
         return modInfo;
     }
 
-    private static LocalModMetadataBuilder ExtractMetadataFromJar(string stableModsDir, string fileName, string fallbackName)
+    private static LocalModMetadataBuilder ExtractMetadataFromJar(string stableModsDir, string canonicalModsDir, string fileName, string fallbackName)
     {
         var meta = new LocalModMetadataBuilder { Name = fallbackName };
 
         try
         {
-            using var archive = SafeZipArchive.OpenReadForMetadataUnder(stableModsDir, fileName);
+            using var archive = SafeZipArchive.OpenReadForMetadataUnder(stableModsDir, canonicalModsDir, fileName);
 
             // 1~2. fabric.mod.json / quilt.mod.json / mods.toml / neoforge.mods.toml
             if (TryParseModDescriptor(archive, meta))

@@ -11,8 +11,8 @@ internal static class TestUpdateResults
         string latestVersion = "2.0.1",
         string releaseTitle = "2.0.1",
         string releaseNotes = "測試更新",
-        string? downloadUrl = "https://github.com/Colin955023/MinecraftServerManager/releases/download/v2.0.1/MinecraftServerManager-2.0.1.exe",
-        string? sha256ChecksumUrl = "https://github.com/Colin955023/MinecraftServerManager/releases/download/v2.0.1/MinecraftServerManager-2.0.1.exe.sha256",
+        string? downloadUrl = "https://github.com/Colin955023/MinecraftServerManager/releases/download/v2.0.1/MinecraftServerManager-win-x64.zip",
+        string? sha256ChecksumUrl = "https://github.com/Colin955023/MinecraftServerManager/releases/download/v2.0.1/MinecraftServerManager-win-x64.zip.sha256",
         string releasePageUrl = "https://example.com") =>
         new(
             hasUpdate,

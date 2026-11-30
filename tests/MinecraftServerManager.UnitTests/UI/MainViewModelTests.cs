@@ -258,17 +258,6 @@ public sealed class MainViewModelTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class ManageJavaRecordingUiService : ManualUiService
-    {
-        public int ManageJavaOpenedCount { get; private set; }
-
-        public override Task<bool?> ShowManageJavaAsync(ManageJavaViewModel viewModel)
-        {
-            ManageJavaOpenedCount++;
-            return Task.FromResult<bool?>(false);
-        }
-    }
-
     [Fact]
     public async Task RunningServerCount_TracksHostEventsAndUnsubscribesOnDispose()
     {
@@ -293,16 +282,5 @@ public sealed class MainViewModelTests : IDisposable
 
         await vm.DisposePagesAsync();
         Assert.Equal(0, host.SubscriberCount);
-    }
-
-    [Fact]
-    public async Task OpenManageJavaCommand_OpensManageJavaDialog()
-    {
-        var ui = new ManageJavaRecordingUiService();
-        var vm = CreateIsolatedViewModel(uiService: ui);
-
-        await vm.OpenManageJavaCommand.ExecuteAsync(null);
-
-        Assert.Equal(1, ui.ManageJavaOpenedCount);
     }
 }

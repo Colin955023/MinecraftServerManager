@@ -110,7 +110,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 
         if (IsServerRunning)
         {
-            // 由執行階段的啟動時間還原運行時間，重開監控視窗不歸零
+            // 由執行階段的啟動時間還原執行時間，重開監控視窗不歸零
             _startTimestamp = serverRuntime.StartedTimestamp ?? Stopwatch.GetTimestamp();
             _serverReadyNotified = _serverRuntime.IsReady;
         }
@@ -187,7 +187,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     public partial string SelectedLogLevelFilter { get; set; } = "全部";
 
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "x:Bind 靜態路徑在 SelectedLogLevelFilter 之後才更新，ItemsSource 為空時 SelectedItem 會被回寫為 null")]
-    public IReadOnlyList<string> LogLevelFilters => LogLevelFiltersCache;
+    public string[] LogLevelFilters => LogLevelFiltersCache;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCrashReport))]
@@ -207,6 +207,9 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
 
     /// <summary>監控視窗是否處於前景使用狀態（用於背景降頻輪詢）</summary>
     public bool IsWindowActive { get; private set; } = true;
+
+    // 視窗最小化時統計完全暫停（不只降頻），還原時立即更新一次
+    private bool _isWindowMinimized;
 
     public BulkObservableCollection<ConsoleLogEntry> Logs { get; } = [];
 
@@ -263,7 +266,11 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        if (IsWindowActive)
+        if (_isWindowMinimized)
+        {
+            StopStatsTimers();
+        }
+        else if (IsWindowActive)
         {
             _inactiveStatsTimer.StopTimer();
             _activeStatsTimer.StartTimer();
@@ -361,7 +368,28 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>格式化運行時間；小時數不以 24 取餘</summary>
+    /// <summary>視窗最小化時暫停統計計時器；還原時重新啟動並立即更新一次</summary>
+    public void SetWindowMinimized(bool isMinimized)
+    {
+        if (_disposed || _isWindowMinimized == isMinimized)
+        {
+            return;
+        }
+
+        _isWindowMinimized = isMinimized;
+        if (!IsServerRunning)
+        {
+            return;
+        }
+
+        StartTimers();
+        if (!isMinimized)
+        {
+            OnStatsTimerTick();
+        }
+    }
+
+    /// <summary>格式化執行時間；小時數不以 24 取餘</summary>
     public static string FormatUptime(TimeSpan elapsed) =>
         $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
 
@@ -578,5 +606,9 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _serverRuntime.ServerStarted -= OnServerStarted;
         _serverRuntime.ServerExited -= OnServerExited;
         _serverRuntime.ServerReady -= OnServerReady;
+
+        // 繫結中的 Logs／OnlinePlayers 隨 ViewModel 釋放；僅清除未繫結的大型緩衝，避免關閉中視窗收到集合變更
+        _logBuffer.Clear();
+        _allLogs.Clear();
     }
 }

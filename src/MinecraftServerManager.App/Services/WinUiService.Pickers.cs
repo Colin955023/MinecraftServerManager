@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Windows.Storage.Pickers;
 using MinecraftServerManager.Presentation.Services;
 using Windows.ApplicationModel.DataTransfer;
@@ -26,7 +27,7 @@ public sealed partial class WinUiService
     }
 
     public Task<IReadOnlyList<string>?> PickFilesAsync(string title, FileTypeChoice fileType, bool multiselect = false) =>
-        RunOnUiAsync<IReadOnlyList<string>?>(async () =>
+        RunPickerAsync<IReadOnlyList<string>>(async () =>
         {
             var picker = new FileOpenPicker(CurrentActiveWindow.AppWindow.Id)
             {
@@ -45,7 +46,7 @@ public sealed partial class WinUiService
         });
 
     public Task<string?> PickSaveFileAsync(string title, string fileName, FileTypeChoice fileType) =>
-        RunOnUiAsync(async () =>
+        RunPickerAsync(async () =>
         {
             var picker = new FileSavePicker(CurrentActiveWindow.AppWindow.Id)
             {
@@ -59,7 +60,7 @@ public sealed partial class WinUiService
         });
 
     public Task<string?> PickFolderAsync(string title, string? initialDirectory = null) =>
-        RunOnUiAsync(async () =>
+        RunPickerAsync(async () =>
         {
             var picker = new FolderPicker(CurrentActiveWindow.AppWindow.Id)
             {
@@ -72,5 +73,22 @@ public sealed partial class WinUiService
 
             var folder = await picker.PickSingleFolderAsync();
             return folder?.Path;
+        });
+
+    /// <summary>於 UI 執行緒開啟選取器；原生層失敗時記錄並以錯誤對話框通知，回傳 null</summary>
+    private Task<T?> RunPickerAsync<T>(Func<Task<T?>> pick)
+        where T : class =>
+        RunOnUiAsync(async () =>
+        {
+            try
+            {
+                return await pick();
+            }
+            catch (COMException ex)
+            {
+                Logger.Error(ex, "開啟選取視窗失敗");
+                await ShowErrorAsync("無法開啟選取視窗，請稍後再試。", "選取失敗");
+                return null;
+            }
         });
 }

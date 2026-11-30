@@ -35,7 +35,6 @@ public sealed class OnlineModRowItem
 /// <summary>模組頁：線上平台、關鍵字、排序與搜尋結果</summary>
 public sealed partial class OnlineModSearchViewModel : ViewModelBase, IDisposable
 {
-    private const string CurseForgeComingSoonHint = "CurseForge 模組搜尋即將推出，敬請期待";
     private const string NoServerFilterHint = "請先選擇伺服器以篩選相容模組";
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(OnlineModSearchViewModel));
@@ -94,13 +93,15 @@ public sealed partial class OnlineModSearchViewModel : ViewModelBase, IDisposabl
 
     public BulkObservableCollection<OnlineModRowItem> OnlineMods { get; } = [];
 
-    public IReadOnlyList<string> OnlineSortOptions { get; } = OnlineSortOptionsValues;
+    public string[] OnlineSortOptions { get; } = OnlineSortOptionsValues;
 
-    public IReadOnlyList<string> PlatformOptions { get; } = PlatformOptionsValues;
+    public string[] PlatformOptions { get; } = PlatformOptionsValues;
 
     public string OpenPlatformPageButtonText => IsCurseForge ? "開啟 CurseForge 頁面" : "開啟 Modrinth 頁面";
 
     private bool IsCurseForge => string.Equals(SelectedPlatform, "CurseForge", StringComparison.OrdinalIgnoreCase);
+
+    private string CurseForgeComingSoonHint => $"CurseForge {_context.ContentTerm}搜尋即將推出，敬請期待";
 
     /// <summary>切換伺服器：取消進行中的搜尋並清空舊結果；線上分頁顯示中則依新伺服器重新搜尋</summary>
     private void OnServerChanged()

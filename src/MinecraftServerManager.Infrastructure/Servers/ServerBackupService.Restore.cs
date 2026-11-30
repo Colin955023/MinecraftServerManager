@@ -30,8 +30,7 @@ public sealed partial class ServerBackupService
             return false;
         }
 
-        string serverDir = GetServerDirectory(serverName);
-        string backupsDir = ResolveExternalBackupDirectory(backupDirectory);
+        string backupsDir = ResolveExternalBackupDirectory(backupDirectory, create: false);
         string backupFilePath = Path.Combine(backupsDir, Path.GetFileName(backupFileName));
 
         if (!SafeFileSystem.FileExists(backupFilePath))
@@ -41,13 +40,17 @@ public sealed partial class ServerBackupService
 
         using var gate = await _serverGates.AcquireAsync(serverName, cancellationToken).ConfigureAwait(false);
 
+        // 伺服器資料夾被刪除時仍可還原：確認備份檔存在並取得伺服器鎖後才於根目錄內重建；還原失敗時移除這個新建的空資料夾
+        bool serverDirExisted = SafeFileSystem.DirectoryExists(Path.Combine(_resolvedServersRoot, serverName));
+        string serverDir = GetServerDirectory(serverName, create: true);
+
         string stagingDir = Path.Combine(_resolvedServersRoot, $"{ServerDefaults.InternalPrefix}restore-staging-{Guid.NewGuid():N}");
         string rollbackDir = Path.Combine(_resolvedServersRoot, $"{ServerDefaults.InternalPrefix}restore-rollback-{Guid.NewGuid():N}");
         string preservedLogsDir = Path.Combine(_resolvedServersRoot, $"{ServerDefaults.InternalPrefix}restore-preserved-logs-{Guid.NewGuid():N}");
         bool hasPreservedLogs = false;
         bool snapshotCompleted = false;
 
-        progress?.Report(new ServerBackupProgressReport(5, "正在暫存現場診斷記錄檔...", 0, 0));
+        progress?.Report(new ServerBackupProgressReport(5, "正在暫存現場診斷記錄檔..."));
 
         return await Task.Run(() =>
         {
@@ -63,7 +66,7 @@ public sealed partial class ServerBackupService
 
                 // 階段一：在暫存 staging 目錄解壓縮並驗證完整性
                 SafeFileSystem.CreateDirectory(stagingDir);
-                progress?.Report(new ServerBackupProgressReport(10, "正在解壓縮備份檔案...", 0, 0));
+                progress?.Report(new ServerBackupProgressReport(10, "正在解壓縮備份檔案..."));
                 var extractThrottle = new ProgressThrottle(ProgressReportInterval, _timeProvider);
                 SafeZipArchive.Extract(backupFilePath, stagingDir, (extracted, total) =>
                 {
@@ -75,13 +78,13 @@ public sealed partial class ServerBackupService
                     int pct = ProgressMapping.Map(extracted, total, 10, 60, unknown: 35);
                     if (extractThrottle.ShouldReport(pct))
                     {
-                        progress.Report(new ServerBackupProgressReport(pct, $"正在解壓縮檔案 ({pct}%)...", extracted, total));
+                        progress.Report(new ServerBackupProgressReport(pct, $"正在解壓縮檔案 ({pct}%)..."));
                     }
                 }, cancellationToken);
                 SafeFileSystem.RemoveReadOnlyAttributesRecursive(stagingDir);
 
                 // 階段二：建立既有伺服器檔案之 rollback 快照
-                progress?.Report(new ServerBackupProgressReport(65, "正在建立伺服器現況快照...", 0, 0));
+                progress?.Report(new ServerBackupProgressReport(65, "正在建立伺服器現況快照..."));
                 SafeFileSystem.CreateDirectory(rollbackDir);
                 string legacyBackupsDir = Path.Combine(serverDir, ServerDefaults.BackupsDirectoryName);
                 SafeFileSystem.MoveChildren(
@@ -93,7 +96,7 @@ public sealed partial class ServerBackupService
                 snapshotCompleted = true;
 
                 // 階段三：將 staging 中的還原內容搬移至伺服器目錄
-                progress?.Report(new ServerBackupProgressReport(80, "正在還原備份檔案至伺服器目錄...", 0, 0));
+                progress?.Report(new ServerBackupProgressReport(80, "正在還原備份檔案至伺服器目錄..."));
 
                 SafeFileSystem.MoveChildren(
                     stagingDir,
@@ -103,17 +106,17 @@ public sealed partial class ServerBackupService
                 // 階段四：將現場保留之診斷記錄檔安全合併移回伺服器目錄
                 if (hasPreservedLogs)
                 {
-                    progress?.Report(new ServerBackupProgressReport(92, "正在合併保留之診斷記錄檔...", 0, 0));
+                    progress?.Report(new ServerBackupProgressReport(92, "正在合併保留之診斷記錄檔..."));
                     RestorePreservedDiagnostics(preservedLogsDir, serverDir);
                 }
 
                 // 還原成功後清理 rollback 快照與 staging 暫存目錄
-                progress?.Report(new ServerBackupProgressReport(96, "正在清理暫存快照環境...", 0, 0));
+                progress?.Report(new ServerBackupProgressReport(96, "正在清理暫存快照環境..."));
                 SafeFileSystem.DeleteWithin(_resolvedServersRoot, rollbackDir);
                 SafeFileSystem.DeleteWithin(_resolvedServersRoot, stagingDir);
                 SafeFileSystem.DeleteWithin(_resolvedServersRoot, preservedLogsDir);
 
-                progress?.Report(new ServerBackupProgressReport(100, "備份還原完成！", 0, 0));
+                progress?.Report(new ServerBackupProgressReport(100, "備份還原完成！"));
                 return true;
             }
             catch (Exception ex)
@@ -169,6 +172,10 @@ public sealed partial class ServerBackupService
                     if (rollbackSucceeded)
                     {
                         SafeFileSystem.DeleteWithin(_resolvedServersRoot, rollbackDir);
+                        if (!serverDirExisted && SafeFileSystem.DirectoryExists(serverDir) && SafeFileSystem.IsDirectoryEmpty(serverDir))
+                        {
+                            SafeFileSystem.DeleteWithin(_resolvedServersRoot, serverDir);
+                        }
                     }
 
                     SafeFileSystem.DeleteWithin(_resolvedServersRoot, stagingDir);

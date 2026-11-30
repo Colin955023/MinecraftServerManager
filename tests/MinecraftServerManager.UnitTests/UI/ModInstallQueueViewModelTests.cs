@@ -1,3 +1,4 @@
+using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
@@ -269,11 +270,19 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
 
     private sealed class FakeDependencyPlanner(IReadOnlyList<ModDependencyPlanItem> plans) : IModDependencyPlanner
     {
+        public InstalledModSnapshot CreateInstalledSnapshot(IReadOnlyList<LocalModInfo> installedMods) => new FakeInstalledModSnapshot();
+
+        public IReadOnlyList<string> EvaluateEnvironment(
+            OnlineModVersion targetVersion,
+            string serverMinecraftVersion,
+            LoaderKind serverLoader,
+            string? serverSide = null) => [];
+
         public OnlineModCompatibilityReport EvaluateCompatibility(
             OnlineModVersion targetVersion,
             string serverMinecraftVersion,
             LoaderKind serverLoader,
-            IReadOnlyList<LocalModInfo> installedMods,
+            InstalledModSnapshot installedSnapshot,
             string? serverSide = null) =>
             throw new NotSupportedException();
 
@@ -281,12 +290,14 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
             IReadOnlyList<OnlineModDependency> initialDependencies,
             string serverMinecraftVersion,
             LoaderKind serverLoader,
-            IReadOnlyList<LocalModInfo> installedMods,
+            InstalledModSnapshot installedSnapshot,
             string? rootProjectId = null,
             int maxDepth = 5,
             int maxItems = 20,
             bool upgradeInstalled = true,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(plans);
+
+        private sealed class FakeInstalledModSnapshot : InstalledModSnapshot;
     }
 }

@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -6,7 +5,7 @@ using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Http;
 
-/// <summary>受信任來源驗證下載共用管線：初始主機白名單、重導向主機策略、串流進度、雜湊與選填檔案大小檢查</summary>
+/// <summary>受信任來源驗證下載共用管線：重導向主機策略、串流進度、雜湊、選填檔案大小檢查與失敗清理</summary>
 internal static class VerifiedDownloadHelper
 {
     public readonly record struct VerifiedDownloadResult(bool Success, string? Error = null)
@@ -15,45 +14,30 @@ internal static class VerifiedDownloadHelper
         public static VerifiedDownloadResult Fail(string error) => new(false, error);
     }
 
+    /// <summary>下載並驗證；<paramref name="trustedUri"/> 須已由 <see cref="TrustedHostPolicy.TryCreate"/> 驗證，失敗時刪除目的檔</summary>
     public static async Task<VerifiedDownloadResult> DownloadAsync(
         IHttpPort httpPort,
-        string rawUrl,
-        FrozenSet<string> allowedInitialHosts,
+        Uri trustedUri,
         RedirectHostPolicy redirectPolicy,
         string destinationPath,
         string expectedHash,
         string expectedHashAlgorithm,
         long? expectedFileSize = null,
-        IProgress<int>? percentProgress = null,
+        IProgress<HttpProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpPort);
-        ArgumentNullException.ThrowIfNull(allowedInitialHosts);
+        ArgumentNullException.ThrowIfNull(trustedUri);
         ArgumentNullException.ThrowIfNull(redirectPolicy);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedHash);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedHashAlgorithm);
 
-        if (!TrustedHostPolicy.TryCreate(rawUrl, allowedInitialHosts, out Uri? uri))
-        {
-            return VerifiedDownloadResult.Fail($"不允許的下載來源主機：{rawUrl}");
-        }
-
-        IProgress<HttpProgress>? httpProgress = percentProgress is null
-            ? null
-            : new SynchronousProgress<HttpProgress>(p =>
-            {
-                if (p.TotalBytes > 0)
-                {
-                    percentProgress.Report(ProgressMapping.Map(p.BytesDownloaded, p.TotalBytes, 0, 100));
-                }
-            });
-
         HttpResult download = await httpPort.DownloadAsync(
-            uri,
+            trustedUri,
             destinationPath,
             redirectPolicy,
-            progress: httpProgress,
+            progress: progress,
             expectedHash: expectedHash,
             expectedHashAlgorithm: expectedHashAlgorithm,
             cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -76,4 +60,16 @@ internal static class VerifiedDownloadHelper
 
         return VerifiedDownloadResult.Ok;
     }
+
+    /// <summary>將位元組進度轉為 0–100 百分比；總長未知時不回報</summary>
+    public static IProgress<HttpProgress>? ToPercentProgress(IProgress<int>? percentProgress) =>
+        percentProgress is null
+            ? null
+            : new SynchronousProgress<HttpProgress>(p =>
+            {
+                if (p.TotalBytes > 0)
+                {
+                    percentProgress.Report(ProgressMapping.Map(p.BytesDownloaded, p.TotalBytes, 0, 100));
+                }
+            });
 }

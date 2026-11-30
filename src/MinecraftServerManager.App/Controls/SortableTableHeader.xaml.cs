@@ -57,10 +57,14 @@ public sealed partial class SortableTableHeader : UserControl
     private double _dragStartWidth;
     private double? _initialPixelWidth;
 
+    // 載入時快取所屬表格，拖曳欄寬時不必每次 PointerMoved 都走訪視覺樹
+    private TableFrame? _tableFrame;
+
     public SortableTableHeader()
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        Unloaded += (_, _) => _tableFrame = null;
     }
 
     public string Text
@@ -113,6 +117,7 @@ public sealed partial class SortableTableHeader : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _tableFrame = this.FindAncestor<TableFrame>();
         UpdateHitTestState();
         int col = Grid.GetColumn(this);
         if (Parent is Grid parentGrid && col >= 0 && col < parentGrid.ColumnDefinitions.Count)
@@ -180,7 +185,7 @@ public sealed partial class SortableTableHeader : UserControl
     {
         ColumnWidth = width;
         int col = Grid.GetColumn(this);
-        this.FindAncestor<TableFrame>()?.SyncColumnWidth(col, width);
+        (_tableFrame ??= this.FindAncestor<TableFrame>())?.SyncColumnWidth(col, width);
     }
 
     /// <summary>僅記錄載入前（XAML 宣告）的初始寬度，拖曳或自動對齊後的寬度不得成為下限</summary>
@@ -219,7 +224,7 @@ public sealed partial class SortableTableHeader : UserControl
         FindSortTarget()?.Sort(SortPropertyName, nextDirection);
     }
 
-    private ITableSortTarget? FindSortTarget() => this.FindAncestor<TableFrame>()?.SortTarget;
+    private ITableSortTarget? FindSortTarget() => (_tableFrame ??= this.FindAncestor<TableFrame>())?.SortTarget;
 
     private void EndDrag(bool releaseCapture)
     {

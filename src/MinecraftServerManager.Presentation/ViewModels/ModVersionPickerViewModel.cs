@@ -57,10 +57,20 @@ public sealed partial class ModVersionPickerViewModel : DialogViewModelBase
         _minecraftVersion = minecraftVersion;
 
         ProjectTitle = projectTitle;
+        Term = LoaderKinds.ContentTerm(loader ?? LoaderKind.Unknown);
         Versions = [];
 
-        _ = RunSafeAsync(LoadVersionsAsync, "載入模組版本清單", Logger);
+        _ = RunSafeAsync(LoadVersionsAsync, "載入版本清單", Logger);
     }
+
+    /// <summary>「模組」或「外掛」</summary>
+    public string Term { get; }
+
+    public string WindowTitle => $"選擇{Term}版本 - {ProjectTitle}";
+
+    public string Description => $"選擇要安裝的{Term}版本（已依伺服器的 Minecraft 版本與載入器篩選）";
+
+    public string ListName => $"{Term}版本清單";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand), nameof(QueueCommand))]
@@ -121,16 +131,16 @@ public sealed partial class ModVersionPickerViewModel : DialogViewModelBase
             }
             else
             {
-                StatusMessage = "此模組在目前伺服器的 Minecraft 版本與載入器下無相容版本";
+                StatusMessage = $"此{Term}在目前伺服器的 Minecraft 版本與載入器下無相容版本";
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            Logger.Information("模組版本選擇視窗已關閉，取消讀取版本清單");
+            Logger.Information("版本選擇視窗已關閉，取消讀取版本清單");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Logger.Warning(exception, "讀取模組版本清單失敗");
+            Logger.Warning(exception, "讀取{Term}版本清單失敗", Term);
             StatusMessage = $"讀取版本清單失敗：{exception.Message}";
         }
     }

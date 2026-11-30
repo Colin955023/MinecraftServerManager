@@ -79,7 +79,7 @@ public interface IDialogService
     public Task<ServerDeleteDecision> ShowServerDeleteConfirmationAsync(string serverName, int backupCount);
 
     /// <summary>顯示匯出模組清單格式選擇對話方塊；使用者取消時回傳 null</summary>
-    public Task<ModListExportFormat?> ShowExportModListAsync();
+    public Task<ModListExportFormat?> ShowExportModListAsync(string contentTerm);
 
     /// <summary>顯示初次啟動初始化對話方塊，回傳是否成功完成初始化</summary>
     public Task<bool> ShowServerInitializationAsync(ServerInitializationViewModel viewModel);

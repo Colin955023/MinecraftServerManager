@@ -208,14 +208,14 @@ public sealed class ModFileInstaller
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!IsOfficialModrinthSource(downloadUrl))
+        if (!TrustedHostPolicy.TryCreate(downloadUrl, ModrinthHosts, out Uri? downloadUri))
         {
             return ModFileOperationResult.Fail("模組下載來源非官方 Modrinth CDN，已拒絕下載");
         }
 
         if (string.IsNullOrWhiteSpace(expectedHash))
         {
-            return ModFileOperationResult.Fail("線上模組缺少校驗雜湊值，已拒絕下載");
+            return ModFileOperationResult.Fail("線上模組缺少驗證用雜湊值，已拒絕下載");
         }
 
         string safeFileName = Path.GetFileName(fileName);
@@ -240,13 +240,12 @@ public sealed class ModFileInstaller
             // 透過共用驗證管線串流下載並增量驗證雜湊與重新導向主機白名單
             var downloadResult = await VerifiedDownloadHelper.DownloadAsync(
                 _httpPort,
-                downloadUrl,
-                ModrinthHosts,
+                downloadUri,
                 ModrinthRedirectPolicy,
                 tempFilePath,
                 expectedHash: expectedHash,
                 expectedHashAlgorithm: algo,
-                percentProgress: progress,
+                progress: VerifiedDownloadHelper.ToPercentProgress(progress),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (!downloadResult.Success)
@@ -284,7 +283,7 @@ public sealed class ModFileInstaller
         }
         catch (OperationCanceledException)
         {
-            Logger.Information("線上模組安裝已取消，已回滾暫存檔案: {FileName}", safeFileName);
+            Logger.Information("線上模組安裝已取消，已回復暫存檔案: {FileName}", safeFileName);
             Rollback(stableModsDir, tempFilePath, finalTargetPath, backupFilePath);
             return ModFileOperationResult.Cancel("已取消安裝");
         }

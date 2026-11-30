@@ -114,7 +114,7 @@ internal static class JavaWingetOutputParser
         return -1;
     }
 
-    /// <summary>以連續兩個以上空白計算表頭欄數（不依賴特定語系標題文字）</summary>
+    /// <summary>以連續兩個以上空白計算表頭欄數（不相依於特定語系標題文字）</summary>
     private static int CountColumnsByDoubleSpace(string headerLine)
     {
         ReadOnlySpan<char> span = headerLine.AsSpan().Trim();

@@ -104,6 +104,43 @@ public sealed class HttpDownloadClientTests
     }
 
     [Fact]
+    public async Task DownloadAsync_LocalTemporaryFileLocked_FailsWithoutNetworkRetry()
+    {
+        using var temp = new TempDirectory("msm-http-");
+        string target = temp.Combine("download.bin");
+        using var locker = new FileStream(target + ".part", FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        using var fixture = new DownloadFixture(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("內容"u8.ToArray()) },
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("內容"u8.ToArray()) });
+        var (handler, downloader) = fixture;
+
+        var result = await DownloadFileAsync(downloader, target, new HttpDownloadOptions { MaxAttempts = 3, RetryDelay = TimeSpan.Zero });
+
+        Assert.False(result.Success);
+        Assert.Equal(1, handler.RequestCount);
+        Assert.False(HttpDownloadClient.IsRetryableTransportException(new Infrastructure.FileSystem.SafeFileSystemException("x")));
+    }
+
+    [Fact]
+    public async Task DownloadAsync_SameTargetConcurrently_BothSucceed()
+    {
+        using var temp = new TempDirectory("msm-http-");
+        string target = temp.Combine("download.bin");
+        using var fixture = new DownloadFixture(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("first"u8.ToArray()) },
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("second"u8.ToArray()) });
+        var (handler, downloader) = fixture;
+        var options = new HttpDownloadOptions { MaxAttempts = 1 };
+
+        var results = await Task.WhenAll(DownloadFileAsync(downloader, target, options), DownloadFileAsync(downloader, target, options));
+
+        Assert.All(results, r => Assert.True(r.Success, r.Error));
+        Assert.Equal(2, handler.RequestCount);
+        Assert.Contains(await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken), new[] { "first", "second" });
+        Assert.False(File.Exists(target + ".part"));
+    }
+
+    [Fact]
     public async Task DownloadAsync_TransientStatus_Retries()
     {
         using var temp = new TempDirectory("msm-http-");
@@ -526,11 +563,11 @@ public sealed class HttpDownloadClientTests
         using var fixture = new DownloadFixture(time, first, second);
         var (handler, client) = fixture;
 
-        string? r1 = await client.GetTextAsync(new Uri("https://api.modrinth.com/v2/one"), TestContext.Current.CancellationToken);
+        string? r1 = await client.GetTextAsync(new Uri("https://api.modrinth.com/v2/one"), RedirectHostPolicy.PublicOnly, TestContext.Current.CancellationToken);
         Assert.Equal("one", r1);
         Assert.Equal(1, handler.RequestCount);
 
-        var secondTask = client.GetTextAsync(new Uri("https://api.modrinth.com/v2/two"), TestContext.Current.CancellationToken);
+        var secondTask = client.GetTextAsync(new Uri("https://api.modrinth.com/v2/two"), RedirectHostPolicy.PublicOnly, TestContext.Current.CancellationToken);
         await TestWait.UntilAsync(() => !secondTask.IsCompleted && handler.RequestCount == 1, "等待速率限制延後");
         time.Advance(TimeSpan.FromSeconds(3));
 

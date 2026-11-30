@@ -19,6 +19,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
     private readonly Lock _lock = new();
     private readonly Dictionary<string, ServerSchedule> _schedules = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _generations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<Task> _pendingTasks = [];
     private readonly ConcurrentDictionary<string, byte> _missingPathWarned = new(StringComparer.OrdinalIgnoreCase);
     private int _disposed;
 
@@ -47,7 +48,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         _runtimeHost.ServerStateChanged += OnServerStateChanged;
     }
 
-    public event Action<string>? ScheduleChanged;
+    public event Action<string, bool>? ScheduleChanged;
 
     public DateTimeOffset? GetNextScheduledBackupUtc(string serverName)
     {
@@ -81,7 +82,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         var runtime = _runtimeHost.GetRuntime(serverName);
         if (!runtime.IsRunning || !runtime.IsReady)
         {
-            ScheduleChanged?.Invoke(serverName);
+            ScheduleChanged?.Invoke(serverName, false);
             return;
         }
 
@@ -115,6 +116,25 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             await WaitQuietlyAsync(schedule).ConfigureAwait(false);
             schedule.Release();
         }
+
+        while (true)
+        {
+            Task[] pending;
+            lock (_lock)
+            {
+                if (_pendingTasks.Count == 0)
+                {
+                    break;
+                }
+
+                pending = [.. _pendingTasks];
+            }
+
+            foreach (var task in pending)
+            {
+                await WaitTaskQuietlyAsync(task).ConfigureAwait(false);
+            }
+        }
     }
 
     private void OnServerStateChanged(string serverName)
@@ -131,8 +151,8 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             CancelScheduleAndAdvanceGeneration(serverName, out var previous);
             if (previous is not null)
             {
-                _ = DisposeStoppedScheduleAsync(previous);
-                ScheduleChanged?.Invoke(serverName);
+                TrackTask(DisposeStoppedScheduleAsync(previous));
+                ScheduleChanged?.Invoke(serverName, false);
             }
 
             return;
@@ -154,7 +174,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             generation = NextGenerationLocked(serverName);
         }
 
-        _ = Task.Run(() => StartScheduleForReadyEventAsync(serverName, generation));
+        TrackTask(Task.Run(() => StartScheduleForReadyEventAsync(serverName, generation)));
     }
 
     private async Task StartScheduleForReadyEventAsync(string serverName, long generation)
@@ -178,19 +198,20 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         ServerConfig? config = await _serverManager.GetServerAsync(serverName, cancellationToken).ConfigureAwait(false);
         if (config is null || config.BackupIntervalHours <= 0)
         {
-            ScheduleChanged?.Invoke(serverName);
+            ScheduleChanged?.Invoke(serverName, false);
             return;
         }
 
         var runtime = _runtimeHost.GetRuntime(serverName);
         if (!runtime.IsRunning || !runtime.IsReady)
         {
-            ScheduleChanged?.Invoke(serverName);
+            ScheduleChanged?.Invoke(serverName, false);
             return;
         }
 
         var period = TimeSpan.FromHours(config.BackupIntervalHours);
         ServerSchedule? schedule = new(period, _timeProvider.GetUtcNow() + period, _timeProvider);
+        Task? trackedLoop = null;
         try
         {
             lock (_lock)
@@ -203,7 +224,14 @@ public sealed class ScheduledBackupService : IScheduledBackupService
                 }
 
                 _schedules[serverName] = schedule;
-                schedule.LoopTask = RunLoopAsync(serverName, schedule, schedule.Cts.Token);
+                Task loopTask = RunLoopAsync(serverName, schedule, schedule.Cts.Token);
+                schedule.LoopTask = loopTask;
+                if (!loopTask.IsCompleted)
+                {
+                    _pendingTasks.Add(loopTask);
+                    trackedLoop = loopTask;
+                }
+
                 schedule = null;
             }
         }
@@ -212,8 +240,13 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             schedule?.Release();
         }
 
+        if (trackedLoop is not null)
+        {
+            AttachUntrackContinuation(trackedLoop);
+        }
+
         Logger.Information("伺服器「{Server}」已啟動排程備份，每 {Hours} 小時執行一次", serverName, config.BackupIntervalHours);
-        ScheduleChanged?.Invoke(serverName);
+        ScheduleChanged?.Invoke(serverName, false);
     }
 
     private async Task RunLoopAsync(string serverName, ServerSchedule schedule, CancellationToken cancellationToken)
@@ -229,7 +262,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
                         schedule.NextRunUtc = _timeProvider.GetUtcNow() + schedule.Period;
                     }
 
-                    ScheduleChanged?.Invoke(serverName);
+                    ScheduleChanged?.Invoke(serverName, false);
 
                     bool keepRunning = await ExecuteScheduledBackupAsync(serverName, cancellationToken).ConfigureAwait(false);
                     if (!keepRunning)
@@ -261,7 +294,8 @@ public sealed class ScheduledBackupService : IScheduledBackupService
 
             if (removed)
             {
-                ScheduleChanged?.Invoke(serverName);
+                schedule.Release();
+                ScheduleChanged?.Invoke(serverName, false);
             }
         }
     }
@@ -298,9 +332,9 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             return true;
         }
 
-        if (_liveBackup.IsBackingUp(serverName))
+        if (_liveBackup.IsBackingUp(serverName) || _liveBackup.IsStopping(serverName))
         {
-            Logger.Information("伺服器「{Server}」已有進行中的備份，略過本次排程備份", serverName);
+            Logger.Information("伺服器「{Server}」正在備份或停止，略過本次排程備份", serverName);
             return true;
         }
 
@@ -315,7 +349,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
                 _notifications.Notify($"伺服器「{serverName}」排程備份已完成，但略過 {result.SkippedFiles.Count} 個使用中的檔案（清單見日誌）", NotificationType.Warning);
             }
 
-            ScheduleChanged?.Invoke(serverName);
+            ScheduleChanged?.Invoke(serverName, true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -336,13 +370,44 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         lock (_lock)
         {
             generation = NextGenerationLocked(serverName);
-            if (_schedules.Remove(serverName, out previous))
-            {
-                previous.Cts.Cancel();
-            }
+            _schedules.Remove(serverName, out previous);
         }
 
+        previous?.Cts.Cancel();
         return generation;
+    }
+
+    private void TrackTask(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            _pendingTasks.Add(task);
+        }
+
+        AttachUntrackContinuation(task);
+    }
+
+    private void AttachUntrackContinuation(Task task)
+    {
+        _ = task.ContinueWith(
+            static (completed, state) => ((ScheduledBackupService)state!).UntrackTask(completed),
+            this,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void UntrackTask(Task task)
+    {
+        lock (_lock)
+        {
+            _pendingTasks.Remove(task);
+        }
     }
 
     private long NextGenerationLocked(string serverName)
@@ -358,16 +423,14 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         schedule.Release();
     }
 
-    private static async Task WaitQuietlyAsync(ServerSchedule schedule)
-    {
-        if (schedule.LoopTask is not { } loop)
-        {
-            return;
-        }
+    private static Task WaitQuietlyAsync(ServerSchedule schedule) =>
+        schedule.LoopTask is { } loop ? WaitTaskQuietlyAsync(loop) : Task.CompletedTask;
 
+    private static async Task WaitTaskQuietlyAsync(Task task)
+    {
         try
         {
-            await loop.ConfigureAwait(false);
+            await task.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -381,6 +444,8 @@ public sealed class ScheduledBackupService : IScheduledBackupService
 
     private sealed class ServerSchedule(TimeSpan period, DateTimeOffset nextRunUtc, TimeProvider timeProvider)
     {
+        private int _released;
+
         public TimeSpan Period { get; } = period;
         public DateTimeOffset NextRunUtc { get; set; } = nextRunUtc;
         public CancellationTokenSource Cts { get; } = new();
@@ -389,6 +454,11 @@ public sealed class ScheduledBackupService : IScheduledBackupService
 
         public void Release()
         {
+            if (Interlocked.Exchange(ref _released, 1) != 0)
+            {
+                return;
+            }
+
             Timer.Dispose();
             Cts.Dispose();
         }

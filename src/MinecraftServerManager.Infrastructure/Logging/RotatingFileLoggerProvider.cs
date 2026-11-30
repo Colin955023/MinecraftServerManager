@@ -40,7 +40,7 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     private readonly ConcurrentDictionary<string, RotatingFileLogger> _loggers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Channel<string> _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(QueueCapacity)
     {
-        SingleReader = true,
+        SingleReader = false,
         FullMode = BoundedChannelFullMode.Wait,
     });
     private readonly Task _drainTask;
@@ -52,6 +52,9 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     private TimestampText? _timestampCache;
     private bool _isWriting;
     private volatile bool _isDisposed;
+
+    // 輪替後待清理舊檔（1＝待清理）；於 _syncRoot 外執行，避免刪檔拖慢寫入
+    private int _rolloverPrunePending;
 
     public RotatingFileLoggerProvider(RotatingFileLoggerOptions options)
     {
@@ -171,6 +174,8 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
             WriteLineLocked(logLine);
             FlushLocked();
         }
+
+        PruneAfterRollover();
     }
 
     /// <summary>背景工作：等待佇列有資料後整批寫入，批次結束排清一次</summary>
@@ -184,6 +189,17 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
                 DrainQueueLocked();
                 FlushLocked();
             }
+
+            PruneAfterRollover();
+        }
+    }
+
+    /// <summary>輪替後於鎖外清理舊檔；Interlocked 確保同一次輪替只清理一次</summary>
+    private void PruneAfterRollover()
+    {
+        if (Interlocked.Exchange(ref _rolloverPrunePending, 0) == 1)
+        {
+            PruneLogs(Path.GetDirectoryName(Volatile.Read(ref _currentFilePath))!, _maxArchiveFiles - 1);
         }
     }
 
@@ -236,7 +252,7 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         }
     }
 
-    /// <summary>時間戳每秒只格式化一次；以不可變物件整體替換，免鎖</summary>
+    /// <summary>時間戳記每秒只格式化一次；以不可變物件整體替換，免鎖</summary>
     private string GetTimestampText()
     {
         var now = DateTimeOffset.Now;
@@ -285,6 +301,16 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         }
     }
 
+    /// <summary>清除超出保留份數或過期的舊記錄檔；啟動時延後至開窗後於背景呼叫，目前記錄檔為最新一份不受影響</summary>
+    public void PruneArchivedLogs()
+    {
+        string currentFilePath = Volatile.Read(ref _currentFilePath);
+        if (currentFilePath.Length > 0)
+        {
+            PruneLogs(Path.GetDirectoryName(currentFilePath)!, _maxArchiveFiles);
+        }
+    }
+
     private void InitializeWriter()
     {
         lock (_syncRoot)
@@ -292,8 +318,6 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
             try
             {
                 string logDir = ResolveLogDirectory();
-                PruneLogs(logDir, _maxArchiveFiles - 1);
-
                 string timestamp = DateTime.Now.ToString("yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture);
                 _currentFilePath = Path.Combine(logDir, $"{timestamp}-p{_processId}.log");
                 OpenWriter(truncate: false);
@@ -392,13 +416,15 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
 
             for (int i = maxBackup - 1; i >= 1; i--)
             {
-                TryMove($"{_currentFilePath}.{i}", $"{_currentFilePath}.{i + 1}");
+                _ = TryMove($"{_currentFilePath}.{i}", $"{_currentFilePath}.{i + 1}");
             }
 
-            TryMove(_currentFilePath, $"{_currentFilePath}.1");
-            PruneLogs(Path.GetDirectoryName(_currentFilePath)!, maxBackup);
+            bool movedCurrent = TryMove(_currentFilePath, $"{_currentFilePath}.1");
+            Volatile.Write(ref _rolloverPrunePending, 1);
             OpenWriter(truncate: false);
-            _nextRolloverThresholdBytes = _maxFileBytes;
+            _nextRolloverThresholdBytes = movedCurrent
+                ? _maxFileBytes
+                : _currentFileBytes + RolloverRetryBackoffBytes;
         }
         catch (Exception)
         {
@@ -416,15 +442,17 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         }
     }
 
-    private static void TryMove(string source, string target)
+    private static bool TryMove(string source, string target)
     {
         try
         {
             File.Move(source, target, overwrite: true);
+            return true;
         }
         catch (Exception)
         {
             // 來源不存在或單一檔案搬移失敗不影響其餘輪替
+            return false;
         }
     }
 

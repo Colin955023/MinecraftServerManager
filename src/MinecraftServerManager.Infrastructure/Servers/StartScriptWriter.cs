@@ -62,34 +62,46 @@ public static class StartScriptWriter
         AtomicFileWriter.WriteTextOrThrow(Path.Combine(directory, ServerDefaults.StartServerBatFileName), builder.ToString());
     }
 
+    /// <summary>依伺服器設定更新 user_jvm_args.txt</summary>
+    public static void UpdateUserJvmArgs(string serverDirectory, ServerConfig config, int? javaMajor)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        UpdateUserJvmArgs(serverDirectory, config.MemoryMaxMb, config.MemoryMinMb, config.JvmArgs, config.LoaderType, javaMajor);
+    }
+
     /// <summary>更新 user_jvm_args.txt</summary>
-    public static void UpdateUserJvmArgs(string serverDirectory, ServerConfig config, int? javaMajor = null)
+    public static void UpdateUserJvmArgs(
+        string serverDirectory,
+        int memoryMaxMb,
+        int? memoryMinMb,
+        IReadOnlyList<string>? jvmArgs,
+        LoaderKind loader,
+        int? javaMajor)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverDirectory);
-        ArgumentNullException.ThrowIfNull(config);
 
         string stableDir = SafeFileSystem.ResolveStableDirectory(serverDirectory);
         var lines = new List<string>();
 
-        var customJvmArgs = config.JvmArgs ?? [];
+        var customJvmArgs = jvmArgs ?? [];
         ValidateJvmArguments(customJvmArgs);
         if (!JvmOptionPolicy.HasGcOption(customJvmArgs))
         {
-            var recommendedGc = JvmOptionPolicy.RecommendGcArgs(config.MemoryMaxMb, javaMajor: javaMajor, loaderType: config.LoaderType, existingArgs: customJvmArgs);
+            var recommendedGc = JvmOptionPolicy.RecommendGcArgs(memoryMaxMb, javaMajor: javaMajor, loaderType: loader, existingArgs: customJvmArgs);
             lines.AddRange(recommendedGc);
         }
 
         // java 引數檔以空白分隔，含空白者須加引號
         lines.AddRange(customJvmArgs.Select(FormatBatchArgument));
 
-        if (config.MemoryMinMb.HasValue)
+        if (memoryMinMb.HasValue)
         {
-            lines.Add($"-Xms{config.MemoryMinMb.Value}M");
+            lines.Add($"-Xms{memoryMinMb.Value}M");
         }
 
-        if (config.MemoryMaxMb > 0)
+        if (memoryMaxMb > 0)
         {
-            lines.Add($"-Xmx{config.MemoryMaxMb}M");
+            lines.Add($"-Xmx{memoryMaxMb}M");
         }
 
         string userJvmArgsPath = Path.Combine(stableDir, ServerDefaults.UserJvmArgsFileName);
@@ -165,7 +177,7 @@ public static class StartScriptWriter
         {
             if (JvmOptionPolicy.ContainsScriptUnsafeChars(argument))
             {
-                return $"JVM 參數「{argument}」含有不允許的字元（換行或批次特殊字元）";
+                return $"JVM 參數「{argument}」含有不允許的字元（換行、批次特殊字元，或含空白且以反斜線結尾）";
             }
 
             if (JvmOptionPolicy.IsCommandExecutionOption(argument))
@@ -180,9 +192,10 @@ public static class StartScriptWriter
     /// <summary>拒絕寫入雙引號後仍會被 cmd 展開或破壞引號的路徑</summary>
     private static void ValidateQuotedScriptToken(string value, string label)
     {
-        if (value.AsSpan().ContainsAny(QuotedScriptUnsafeChars))
+        // 以反斜線結尾時，包上雙引號會變成 \"，破壞引號邊界
+        if (value.AsSpan().ContainsAny(QuotedScriptUnsafeChars) || value.EndsWith('\\'))
         {
-            throw new InvalidOperationException($"{label}「{value}」含有不允許的字元（%、雙引號或換行），無法寫入啟動腳本");
+            throw new InvalidOperationException($"{label}「{value}」含有不允許的字元（%、雙引號、換行或結尾反斜線），無法寫入啟動腳本");
         }
     }
 

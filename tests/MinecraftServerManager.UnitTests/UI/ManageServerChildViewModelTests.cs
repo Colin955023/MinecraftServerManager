@@ -348,12 +348,12 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             vm.List.Servers.Add(new ServerRowItem { Name = "Live", Path = _root, Status = "執行中" });
 
             var stopTask = _coordinator!.StopAsync("Live");
-            await vm.List.UpdateServerStatusInPlaceAsync();
+            await vm.List.UpdateServerStatusInPlaceAsync("Live");
             Assert.Equal("停止中", vm.List.Servers.Single(static s => s.Name == "Live").Status);
 
             _ui.ChoiceGate.SetResult(true);
             await stopTask;
-            await vm.List.UpdateServerStatusInPlaceAsync();
+            await vm.List.UpdateServerStatusInPlaceAsync("Live");
             Assert.NotEqual("停止中", vm.List.Servers.Single(static s => s.Name == "Live").Status);
         }
     }
@@ -466,7 +466,7 @@ public sealed class ManageServerChildViewModelTests : IDisposable
             _ui.TickRunningTimers();
             Assert.Equal("1 個備份（5 分鐘前）", row.BackupStatus);
 
-            // 頁面隱藏後計時器停止，不再刷新
+            // 頁面隱藏後計時器停止，不再更新
             vm.List.SetPageVisible(false);
             clock.Advance(TimeSpan.FromMinutes(5));
             _ui.TickRunningTimers();

@@ -2,7 +2,8 @@
   x:Class="MinecraftServerManager.App.Views.UpgradeServerWindow"
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-  xmlns:controls="using:MinecraftServerManager.App.Controls">
+  xmlns:controls="using:MinecraftServerManager.App.Controls"
+  xmlns:formatting="using:MinecraftServerManager.Presentation.Formatting">
 
   <Grid Style="{StaticResource DialogRootGridStyle}">
     <Grid.RowDefinitions>
@@ -53,6 +54,7 @@
 
         <TextBlock Text="{x:Bind ViewModel.JavaRequirementHint, Mode=OneWay}"
           Style="{StaticResource SecondaryCaptionTextStyle}"
+          controls:ThemeBrush.ForegroundKey="{x:Bind formatting:TablePresentationMath.WarningBrushKey(ViewModel.HasJavaMismatchHint), Mode=OneWay}"
           TextWrapping="Wrap"
           Visibility="{x:Bind controls:UiBindHelpers.NullOrWhitespaceToVis(ViewModel.JavaRequirementHint), Mode=OneWay}" />
       </StackPanel>

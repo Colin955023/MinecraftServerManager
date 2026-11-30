@@ -100,14 +100,25 @@ public static partial class SafeFileSystem
         int bufferSize = 4096) =>
         OpenResolvedRead(ResolveStablePath(filePath), share, options, bufferSize);
 
-    /// <summary>於已驗證的根目錄下以相對路徑透過控制代碼安全開啟唯讀串流（驗證邊界與 reparse point，消除 TOCTOU）</summary>
-    public static FileStream OpenReadUnder(
-        string validatedRoot,
-        string relativePath,
-        FileShare share = FileShare.Read,
-        FileOptions options = FileOptions.SequentialScan,
-        int bufferSize = 4096) =>
-        OpenReadUnderHandle(validatedRoot, relativePath, share, options, bufferSize);
+    /// <summary>安全開啟文字讀取器（UTF-8，依 BOM 偵測編碼）；檔案超過 <paramref name="maxBytes"/> 時回傳 null</summary>
+    public static StreamReader? OpenTextReader(string filePath, long maxBytes = long.MaxValue)
+    {
+        FileStream stream = OpenRead(filePath);
+        if (stream.Length > maxBytes)
+        {
+            stream.Dispose();
+            return null;
+        }
+
+        return new StreamReader(stream, Encoding.UTF8);
+    }
+
+    /// <summary>解析 <see cref="OpenReadUnderHandle"/> 比對邊界用的真實根路徑；批次讀取時於迴圈外解析一次</summary>
+    internal static string ResolveCanonicalReadRoot(string validatedRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(validatedRoot);
+        return ResolveRealDirectoryPath(Path.TrimEndingDirectorySeparator(GetFullPath(validatedRoot)));
+    }
 
     private static FileStream OpenResolvedRead(string stablePath, FileShare share, FileOptions options, int bufferSize)
     {

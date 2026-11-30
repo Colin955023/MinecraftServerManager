@@ -14,7 +14,7 @@ public static class AppInfo
     public const string Author = "Colin955023";
     public const string LicenseUrl = "https://www.gnu.org/licenses/gpl-3.0.html";
     public const string RepositoryUrl = "https://github.com/Colin955023/MinecraftServerManager";
-    public const string TargetFramework = ".NET 10 (WinUI 3)";
+    public const string TargetFramework = ".NET 10 Native AOT (WinUI 3)";
 
     private static string ResolveVersion()
     {

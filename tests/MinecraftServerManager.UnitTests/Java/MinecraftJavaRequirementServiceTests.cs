@@ -82,7 +82,7 @@ public sealed class MinecraftJavaRequirementServiceTests : IDisposable
         var writer = new MinecraftJavaRequirementService(mockHttp, _testTempDir);
         Assert.Equal(21, await writer.GetRequiredJavaMajorAsync("1.21.4", cancellationToken: TestContext.Current.CancellationToken));
 
-        // 另一實例改寫磁碟快取後，原實例重新載入應取得新值且不再連網
+        // 另一執行個體改寫磁碟快取後，原執行個體重新載入應取得新值且不再連網
         string cachePath = Path.Combine(_testTempDir, MojangVersionCatalog.VersionsCacheFileName);
         string cached = await File.ReadAllTextAsync(cachePath, TestContext.Current.CancellationToken);
         string updated = System.Text.RegularExpressions.Regex.Replace(cached, @"(?<=:\s*)21\b", "25");

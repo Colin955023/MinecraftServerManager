@@ -39,6 +39,26 @@ public sealed class KeyedAsyncLockTests
     }
 
     [Fact]
+    public async Task Releaser_DisposeTwice_ReleasesOnlyOnce()
+    {
+        var gates = new KeyedAsyncLock();
+        var first = await gates.AcquireAsync("a", TestContext.Current.CancellationToken);
+        Task<KeyedAsyncLock.Releaser> second = gates.AcquireAsync("a", TestContext.Current.CancellationToken);
+
+        first.Dispose();
+        using var secondHeld = await second;
+        first.Dispose();
+
+        // 重複釋放不可讓第三個等待者插隊
+        Task<KeyedAsyncLock.Releaser> third = gates.AcquireAsync("a", TestContext.Current.CancellationToken);
+        Assert.False(third.IsCompleted);
+
+        secondHeld.Dispose();
+        (await third).Dispose();
+        Assert.Equal(0, gates.Count);
+    }
+
+    [Fact]
     public async Task AcquireAsync_DifferentKeys_DoNotBlock()
     {
         var gates = new KeyedAsyncLock();

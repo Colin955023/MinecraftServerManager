@@ -218,6 +218,31 @@ public static class CrashDiagnostics
         Logger.Warning("{Report}", sb.ToString());
     }
 
+    /// <summary>只格式化前幾幀（略多於 <see cref="MaxStackLines"/> 以容納被過濾的內部幀），避免 UI 執行緒為完整堆疊配置大量字串</summary>
+    internal static string FormatTopFrames(StackTrace trace)
+    {
+        int frameCount = Math.Min(trace.FrameCount, MaxStackLines + 4);
+        var sb = new StringBuilder(frameCount * 64);
+        for (int i = 0; i < frameCount; i++)
+        {
+            // DiagnosticMethodInfo 為修剪安全的堆疊幀方法資訊，不同於 GetMethod 不需保留反映中繼資料
+            if (trace.GetFrame(i) is not { } frame || DiagnosticMethodInfo.Create(frame) is not { } method)
+            {
+                continue;
+            }
+
+            sb.Append("at ");
+            if (!string.IsNullOrEmpty(method.DeclaringTypeName))
+            {
+                sb.Append(method.DeclaringTypeName).Append('.');
+            }
+
+            sb.Append(method.Name).AppendLine("()");
+        }
+
+        return sb.ToString();
+    }
+
     private static void OnFirstChanceException(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
     {
         if (t_inHandler ||
@@ -236,7 +261,7 @@ public static class CrashDiagnostics
                 return;
             }
 
-            string detail = FormatFirstChance(e.Exception, new StackTrace(1, false).ToString());
+            string detail = FormatFirstChance(e.Exception, FormatTopFrames(new StackTrace(1, false)));
             Logger.Warning("UI 執行緒擲出例外（若隨後閃退，此即最後線索）: {Detail}", detail);
             if (count == MaxFirstChanceRecords)
             {

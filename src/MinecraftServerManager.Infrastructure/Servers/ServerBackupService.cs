@@ -52,7 +52,7 @@ public sealed partial class ServerBackupService : IServerBackupService
 
     private IReadOnlyList<ServerBackupInfo> ListBackups(string serverName, string backupDirectory)
     {
-        string backupsDir = ResolveExternalBackupDirectory(backupDirectory);
+        string backupsDir = ResolveExternalBackupDirectory(backupDirectory, create: false);
         return !SafeFileSystem.DirectoryExists(backupsDir)
             ? []
             : [.. EnumerateServerBackups(serverName, backupsDir).OrderByDescending(static b => b.CreatedAt)];
@@ -157,8 +157,8 @@ public sealed partial class ServerBackupService : IServerBackupService
 
         return Task.Run(() =>
         {
-            SafeFileSystem.CreateDirectory(destinationDirectory);
-            return Path.Combine(destinationDirectory, BuildBackupFileName(serverName, shortId: null));
+            string resolvedDirectory = ResolveExternalBackupDirectory(destinationDirectory, create: true);
+            return Path.Combine(resolvedDirectory, BuildBackupFileName(serverName, shortId: null));
         }, cancellationToken);
     }
 
@@ -212,12 +212,22 @@ public sealed partial class ServerBackupService : IServerBackupService
     }
 
     /// <summary>伺服器名稱須為單一路徑段且解析後位於伺服器根目錄內</summary>
-    private string GetServerDirectory(string serverName) =>
-        ServerSetupHelpers.ResolveServerDirectory(_resolvedServersRoot, serverName);
+    private string GetServerDirectory(string serverName, bool create = false) =>
+        ServerSetupHelpers.ResolveServerDirectory(_resolvedServersRoot, serverName, create);
 
-    private string ResolveExternalBackupDirectory(string backupDirectory)
+    private string ResolveExternalBackupDirectory(string backupDirectory, bool create)
     {
-        string resolved = SafeFileSystem.ResolveStableDirectory(backupDirectory, create: true);
+        if (IsInsideServersRoot(backupDirectory))
+        {
+            throw new InvalidOperationException("備份資料夾不得位於伺服器根目錄 (servers/) 或其子目錄內");
+        }
+
+        if (!create && !SafeFileSystem.DirectoryExists(backupDirectory))
+        {
+            return Path.GetFullPath(backupDirectory);
+        }
+
+        string resolved = SafeFileSystem.ResolveStableDirectory(backupDirectory, create: create);
         if (IsInsideServersRoot(resolved))
         {
             throw new InvalidOperationException("備份資料夾不得位於伺服器根目錄 (servers/) 或其子目錄內");

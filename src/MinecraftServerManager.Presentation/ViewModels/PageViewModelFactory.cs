@@ -155,19 +155,6 @@ public sealed class PageViewModelFactory
         services.AppUpdateService,
         services.AccentColorService);
 
-    /// <summary>建立「管理 Java 環境」對話視窗 ViewModel</summary>
-    public ManageJavaViewModel CreateManageJavaViewModel(string currentJavaPath, string minecraftVersion) => new(
-        services.JavaDetector,
-        services.JavaRequirementService,
-        services.JavaInstaller,
-        currentJavaPath,
-        minecraftVersion,
-        services.FileSystem,
-        services.Dialogs,
-        services.Notifications,
-        services.Pickers,
-        services.RuntimeHost);
-
     /// <summary>建立匯入伺服器對話方塊 ViewModel</summary>
     public ImportServerViewModel CreateImportServerDialog() => new(services.ServerManager, services.Dialogs, services.Pickers, services.Progress);
 }

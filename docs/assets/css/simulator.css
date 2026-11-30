@@ -190,6 +190,18 @@
     margin: 0.5rem 0.4rem;
   }
 
+  .winui-nav-badge {
+    margin-inline-start: auto;
+    min-inline-size: 1.25rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: var(--w-accent);
+    color: var(--w-on-accent, #ffffff);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-align: center;
+  }
+
   .winui-main {
     position: relative;
     padding: 1.35rem 1.5rem;
@@ -399,13 +411,19 @@
   }
 
   .winui-btn:hover:not(:disabled) {
-    filter: brightness(1.08);
+    background: color-mix(in oklab, var(--w-text) 8%, var(--w-card-alt));
     border-color: var(--w-accent);
   }
 
   .winui-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  .winui-btn-sm {
+    min-block-size: 26px;
+    padding: 0.2rem 0.55rem;
+    font-size: 0.78rem;
   }
 
   .winui-input:not([type="checkbox"], [type="radio"], [type="color"], [type="range"]):user-invalid {
@@ -428,6 +446,23 @@
     background: var(--success-bg);
     border-color: var(--success-bg);
     color: #ffffff;
+  }
+
+  .winui-btn-accent:hover:not(:disabled) {
+    background: var(--w-accent);
+    filter: brightness(1.08);
+  }
+
+  .winui-btn-danger:hover:not(:disabled) {
+    background: var(--danger-bg);
+    border-color: var(--danger-bg);
+    filter: brightness(1.08);
+  }
+
+  .winui-btn-success:hover:not(:disabled) {
+    background: var(--success-bg);
+    border-color: var(--success-bg);
+    filter: brightness(1.08);
   }
 
   .winui-table-scroll {
@@ -547,6 +582,48 @@
     overflow-wrap: anywhere;
   }
 
+  .winui-monitor-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .winui-log-line {
+    line-height: 1.5;
+  }
+
+  .winui-log-line.is-info {
+    color: var(--console-fg);
+  }
+
+  .winui-log-line.is-warn {
+    color: #fbbf24;
+  }
+
+  .winui-log-line.is-error {
+    color: #f87171;
+  }
+
+  .winui-log-line.is-system {
+    color: #7dd3fc;
+  }
+
+  .log-highlight {
+    background: rgb(250 204 21 / 0.35);
+    color: #fef08a;
+    border-radius: 2px;
+    padding-inline: 1px;
+  }
+
+  .winui-quick-cmds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    inline-size: 100%;
+  }
+
   .winui-monitor-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 210px;
@@ -607,6 +684,16 @@
     font-weight: 600;
   }
 
+  .winui-java-ok {
+    color: var(--success-fg);
+    font-weight: 600;
+  }
+
+  .winui-java-missing {
+    color: var(--danger-fg);
+    font-weight: 600;
+  }
+
   .winui-empty-state {
     padding: 1.15rem;
     text-align: center;
@@ -652,6 +739,44 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
+  }
+
+  /* 強調色浮出面板：錨定在「挑選自訂顏色」按鈕下方；不支援錨點定位時置中顯示 */
+  .winui-accent-btn {
+    anchor-name: --sim-accent-btn;
+  }
+
+  .winui-flyout {
+    padding: 0.9rem;
+    inline-size: 260px;
+    max-inline-size: calc(100dvw - 2rem);
+    background: var(--w-card);
+    color: var(--w-text);
+    border: 1px solid var(--w-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+
+    &:popover-open {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    & .winui-color-input {
+      inline-size: 100%;
+      block-size: 120px;
+    }
+  }
+
+  @supports (position-area: block-end) {
+    .winui-flyout {
+      position: fixed;
+      inset: auto;
+      margin: 0.25rem 0 0;
+      position-anchor: --sim-accent-btn;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline;
+    }
   }
 
   .winui-color-input {
@@ -984,6 +1109,15 @@
     .winui-btn-accent {
       outline: 2px solid Highlight;
       outline-offset: -2px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+
+    input.winui-toggle,
+    input.winui-toggle::before,
+    .winui-progress-fill {
+      transition: none;
     }
   }
 }

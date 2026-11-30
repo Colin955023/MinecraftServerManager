@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using MinecraftServerManager.App.Controls;
+using MinecraftServerManager.Presentation.Formatting;
 using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App.Views;
@@ -24,10 +24,10 @@ public sealed partial class CustomConfirmDialog : ContentDialog
 
         (string glyphKey, IconBrushKey) = level switch
         {
-            UiMessageLevel.Error => ("IconError", UiBindHelpers.DangerTextBrushKey),
-            UiMessageLevel.Warning => ("IconWarning", UiBindHelpers.WarningTextBrushKey),
-            UiMessageLevel.Information => ("IconInfo", UiBindHelpers.AccentTextBrushKey),
-            UiMessageLevel.Question or _ => ("IconQuestion", UiBindHelpers.AccentTextBrushKey),
+            UiMessageLevel.Error => ("IconError", TablePresentationMath.DangerTextBrushKey),
+            UiMessageLevel.Warning => ("IconWarning", TablePresentationMath.WarningTextBrushKey),
+            UiMessageLevel.Information => ("IconInfo", TablePresentationMath.AccentTextBrushKey),
+            UiMessageLevel.Question or _ => ("IconQuestion", TablePresentationMath.AccentTextBrushKey),
         };
         IconGlyph = (string)Application.Current.Resources[glyphKey];
 

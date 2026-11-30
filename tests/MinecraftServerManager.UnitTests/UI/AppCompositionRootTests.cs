@@ -38,7 +38,7 @@ public sealed class AppCompositionRootTests : IDisposable
         root.MainViewModel.Navigate("manage");
         var manageVm = Assert.IsType<ManageServerViewModel>(root.MainViewModel.CurrentPage);
 
-        // 等待導覽觸發之背景清單刷新完成，避免釋放後仍存取暫存目錄
+        // 等待導覽觸發之背景清單更新完成，避免釋放後仍存取暫存目錄
         await WaitUntilIdleAsync(manageVm.List);
     }
 
@@ -94,5 +94,5 @@ public sealed class AppCompositionRootTests : IDisposable
     }
 
     private static Task WaitUntilIdleAsync(ServerListViewModel list) =>
-        TestWait.UntilAsync(() => !list.IsBusy, "伺服器清單刷新完成");
+        TestWait.UntilAsync(() => !list.IsBusy, "伺服器清單更新完成");
 }

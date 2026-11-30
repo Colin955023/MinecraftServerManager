@@ -15,7 +15,6 @@ namespace MinecraftServerManager.Infrastructure.Servers;
 public sealed class ServerUpgradeWorkflow : IServerUpgradeService
 {
     private const string UpgradeBackupDirName = ".upgrade-old";
-    private const string RunShFileName = "run.sh";
     private const string LegacyVanillaPrefix = "minecraft_server";
     private const string ScriptCopyDirName = ".scripts";
 
@@ -30,6 +29,7 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
     private readonly IJavaRuntimeDetector _javaDetector;
     private readonly IMinecraftJavaRequirementService _javaRequirementService;
     private readonly IServerRuntimeHost _runtimeHost;
+    private readonly KeyedAsyncLock _upgradeLocks = new(StringComparer.OrdinalIgnoreCase);
 
     public ServerUpgradeWorkflow(
         IServerManager serverManager,
@@ -68,6 +68,9 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+
+        // 序列化同一伺服器的核心升級作業
+        using var upgradeLock = await _upgradeLocks.AcquireAsync(serverName, cancellationToken).ConfigureAwait(false);
 
         // 1. 確認伺服器已停止
         if (_runtimeHost.IsRunning(serverName))
@@ -118,10 +121,10 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
 
         progress?.Report(new ServerUpgradeProgressReport(5, "正在確認目標版本所需的 Java 環境..."));
 
-        ResolvedJavaRuntime? resolvedJava = await ResolveJavaForUpgradeAsync(config, targetMinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
+        var (resolvedJava, requiredMajor) = await ServerSetupHelpers.ResolveRequiredJavaAsync(
+            _javaDetector, _javaRequirementService, config.JavaPath, targetMinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
         if (resolvedJava is null)
         {
-            int requiredMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(targetMinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
             return new ServerUpgradeResult(false, $"本機找不到符合 Minecraft {targetMinecraftVersion.Value} 所需的 Java {requiredMajor}，請先安裝後再升級");
         }
 
@@ -156,6 +159,13 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
         {
             Logger.Error(ex, "伺服器「{Name}」升級前備份失敗，已中止核心升級", serverName);
             return new ServerUpgradeResult(false, $"升級前建立備份失敗，已中止升級：{ex.Message}");
+        }
+
+        // 備份期間伺服器可能被啟動，進入核心替換前二次確認已停止
+        if (_runtimeHost.IsRunning(serverName))
+        {
+            Logger.Warning("伺服器「{Name}」在升級前備份期間已啟動，已中止核心升級", serverName);
+            return new ServerUpgradeResult(false, $"伺服器「{serverName}」在備份期間已啟動，已中止核心升級（升級前備份已保留）", PreUpgradeBackup: preUpgradeBackup);
         }
 
         string stableServerDir = SafeFileSystem.ResolveStableDirectory(config.Path);
@@ -223,11 +233,6 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
                 updatedConfig.LoaderType,
                 resolvedJava.MajorVersion);
 
-            if (StartScriptWriter.UsesUserJvmArgsFile(updatedConfig.LoaderType, stableServerDir))
-            {
-                StartScriptWriter.UpdateUserJvmArgs(stableServerDir, updatedConfig);
-            }
-
             ServerOperationResult updateResult = await _serverManager.UpdateServerAsync(updatedConfig, cancellationToken).ConfigureAwait(false);
             if (!updateResult.Success)
             {
@@ -236,7 +241,10 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
 
             // 6. 成功後刪除 .upgrade-old/
             progress?.Report(new ServerUpgradeProgressReport(96, "正在清理舊核心暫存檔案..."));
-            SafeFileSystem.DeleteWithin(stableServerDir, oldCoreDir);
+            if (!SafeFileSystem.DeleteWithin(stableServerDir, oldCoreDir))
+            {
+                Logger.Warning("伺服器「{Name}」升級完成，但無法移除舊核心暫存目錄 {OldCoreDir}，請手動移除", serverName, oldCoreDir);
+            }
 
             progress?.Report(new ServerUpgradeProgressReport(100, "核心升級完成！"));
             Logger.Information("伺服器「{Name}」核心已升級至 MC {Mc} / {Loader} {LoaderVer}", serverName, targetMinecraftVersion.Value, config.LoaderType, effectiveLoaderVersion);
@@ -279,30 +287,6 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
         }
 
         return restored;
-    }
-
-    private async Task<ResolvedJavaRuntime?> ResolveJavaForUpgradeAsync(
-        ServerConfig config,
-        string targetMinecraftVersion,
-        CancellationToken cancellationToken)
-    {
-        int requiredMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(targetMinecraftVersion, cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(config.JavaPath))
-        {
-            var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-            var custom = detected.FirstOrDefault(j =>
-                j.MajorVersion == requiredMajor &&
-                string.Equals(j.ExecutablePath, config.JavaPath, StringComparison.OrdinalIgnoreCase));
-            if (custom is not null && SafeFileSystem.FileExists(custom.ExecutablePath))
-            {
-                return new ResolvedJavaRuntime(custom.ExecutablePath, custom.MajorVersion);
-            }
-        }
-
-        var match = await _javaDetector.FindBestMatchAsync(requiredMajor, cancellationToken).ConfigureAwait(false);
-        return match is not null && match.MajorVersion == requiredMajor && SafeFileSystem.FileExists(match.ExecutablePath)
-            ? new ResolvedJavaRuntime(match.ExecutablePath, match.MajorVersion)
-            : null;
     }
 
     /// <summary>將舊核心檔案與 libraries/ 逐項移至 .upgrade-old/，受管腳本另存複本；不碰 world/、mods/、plugins/ 與設定檔</summary>
@@ -356,12 +340,17 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
             }
 
             // 只刪新安裝寫出的項目與將被移回者；尚未暫存的舊項目原地保留
+            bool allDeleted = true;
             foreach (var entry in SafeFileSystem.ListBoundedDirectory(stableServerDir, rejectReparse: false))
             {
                 string name = Path.GetFileName(entry.FullPath);
                 if (IsCoreArtifactEntry(name, entry.IsDirectory, loader) && (staged.Contains(name) || !originalCoreNames.Contains(name)))
                 {
-                    SafeFileSystem.DeleteWithin(stableServerDir, entry.FullPath);
+                    if (!SafeFileSystem.DeleteWithin(stableServerDir, entry.FullPath))
+                    {
+                        Logger.Warning("回復舊核心時無法移除新版殘留項目：{Path}", entry.FullPath);
+                        allDeleted = false;
+                    }
                 }
             }
 
@@ -380,8 +369,13 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
                 }
             }
 
-            SafeFileSystem.DeleteWithin(stableServerDir, oldCoreDir);
-            return true;
+            if (!SafeFileSystem.DeleteWithin(stableServerDir, oldCoreDir))
+            {
+                Logger.Warning("回復舊核心時無法移除暫存目錄：{OldCoreDir}", oldCoreDir);
+                return false;
+            }
+
+            return allDeleted;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -407,7 +401,7 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
 
         if (string.Equals(name, ServerDefaults.ServerJarFileName, StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, ServerDefaults.RunBatFileName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, RunShFileName, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(name, ServerDefaults.RunShFileName, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

@@ -6,7 +6,7 @@ using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 
-/// <summary>模組更新視窗</summary>
+/// <summary>模組或外掛更新視窗</summary>
 public sealed partial class ModUpdatesWindow : Window
 {
     public ModUpdatesWindow(ModUpdateSelectionViewModel viewModel)
@@ -14,7 +14,7 @@ public sealed partial class ModUpdatesWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         ViewModel = viewModel;
         InitializeComponent();
-        ModalWindowHost.AttachDialog(this, "發現模組更新", 800, 540, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
+        ModalWindowHost.AttachDialog(this, viewModel.WindowTitle, 800, 540, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
     }
 
     public ModUpdateSelectionViewModel ViewModel { get; }

@@ -5,7 +5,7 @@ using MinecraftServerManager.Presentation.Sorting;
 
 namespace MinecraftServerManager.App.Controls;
 
-/// <summary>WinUI 表頭自動欄寬擴充與表頭排序對象</summary>
+/// <summary>WinUI 表頭自動欄寬擴充與表頭排序目標</summary>
 public static class TableHeaderExtensions
 {
     /// <summary>表頭按兩下自動欄寬共用入口：依欄位顯示文字對齊最寬項目；集合為空時不調整</summary>
@@ -21,7 +21,7 @@ public static class TableHeaderExtensions
     }
 }
 
-/// <summary>表頭排序與自動欄寬的對象</summary>
+/// <summary>表頭排序與自動欄寬的目標</summary>
 public interface ITableSortTarget
 {
     /// <summary>依欄位與方向排序</summary>
@@ -37,7 +37,7 @@ public interface ITableSortTarget
     public void Detach();
 }
 
-/// <summary>以集合與排序鍵實作的 WinUI 表頭排序對象，委派純排序控制至 <see cref="CollectionSortController{T}"/></summary>
+/// <summary>以集合與排序鍵實作的 WinUI 表頭排序目標，委派純排序控制至 <see cref="CollectionSortController{T}"/></summary>
 public sealed partial class TableSortTarget<T>(Func<ObservableCollection<T>> items, SortKeyMap<T> keys, Func<Action, bool>? enqueueLow = null) : ITableSortTarget
 {
     private readonly CollectionSortController<T> _controller = new(items, keys, enqueueLow ?? EnqueueLowOnUiThread);

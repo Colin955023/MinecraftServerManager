@@ -6,7 +6,7 @@ using MinecraftServerManager.Infrastructure.Settings;
 
 namespace MinecraftServerManager.UnitTests.Security;
 
-/// <summary>資料遺失與安全性修正的回歸測試</summary>
+/// <summary>資料遺失與安全性修正的迴歸測試</summary>
 public sealed class DataSafetyRegressionTests : IDisposable
 {
     private readonly TempDirectory _temp = new("msm-safety-");

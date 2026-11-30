@@ -1,6 +1,4 @@
-using System.Buffers;
 using System.IO.Compression;
-using MinecraftServerManager.Domain.ValueObjects;
 
 namespace MinecraftServerManager.Infrastructure.FileSystem;
 
@@ -10,11 +8,6 @@ public static partial class SafeZipArchive
     private const int UnixFileTypeMask = 0xF000;
     private const int UnixRegularFile = 0x8000;
     private const int UnixDirectory = 0x4000;
-
-    // Windows 檔名非法字元與控制字元
-    private static readonly SearchValues<char> InvalidMemberChars = SearchValues.Create(
-        "<>:\"|?*\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000B\f\r\u000E\u000F" +
-        "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
 
     private static void ValidateEntry(ZipArchiveEntry entry)
     {
@@ -50,47 +43,12 @@ public static partial class SafeZipArchive
         }
     }
 
-    private static string SanitizeMemberName(string memberName)
-    {
-        if (string.IsNullOrEmpty(memberName))
-        {
-            throw new SafeArchiveException($"壓縮檔包含不安全的成員名稱： {memberName}");
-        }
+    private static string SanitizeMemberName(string memberName) =>
+        SafeFileSystem.TrySanitizeRelativePath(memberName, allowTrailingSeparator: true, out string normalized)
+            ? normalized
+            : throw new SafeArchiveException($"壓縮檔包含不安全的成員名稱： {memberName}");
 
-        ReadOnlySpan<char> span = memberName.AsSpan();
-        if (span[0] is '/' or '\\' || span.Contains(':'))
-        {
-            throw new SafeArchiveException($"壓縮檔包含不安全的成員名稱： {memberName}");
-        }
-
-        ReadOnlySpan<char> trimmed = span.TrimEnd("/\\");
-        if (trimmed.IsEmpty || Path.IsPathRooted(trimmed))
-        {
-            throw new SafeArchiveException($"壓縮檔包含不安全的成員名稱： {memberName}");
-        }
-
-        foreach (Range range in trimmed.SplitAny("/\\"))
-        {
-            ReadOnlySpan<char> part = trimmed[range];
-            if (part.IsEmpty ||
-                part is "." or ".." ||
-                part[^1] is '.' or ' ' ||
-                part.ContainsAny(InvalidMemberChars) ||
-                ServerName.IsWindowsDeviceName(part))
-            {
-                throw new SafeArchiveException($"壓縮檔包含不安全的成員名稱： {memberName}");
-            }
-        }
-
-        return string.Create(trimmed.Length, trimmed, static (dst, src) =>
-        {
-            src.CopyTo(dst);
-            dst.Replace('/', Path.DirectorySeparatorChar);
-            dst.Replace('\\', Path.DirectorySeparatorChar);
-        });
-    }
-
-    /// <summary>解壓與寫入共用的成員路徑衝突檢查：拒絕重複路徑，以及同一路徑同時作為檔案與目錄</summary>
+    /// <summary>解壓縮與寫入共用的成員路徑衝突檢查：拒絕重複路徑，以及同一路徑同時作為檔案與目錄</summary>
     private sealed class PathCollisionTracker
     {
         private readonly Dictionary<string, bool> _paths = new(StringComparer.OrdinalIgnoreCase);

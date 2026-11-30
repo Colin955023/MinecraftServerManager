@@ -54,7 +54,7 @@ credited here as a courtesy.
 
 ## Bundled third-party components
 
-The single-file self-contained executable bundles the following components,
+The release ZIP (NativeAOT executable and Windows App SDK runtime files) bundles the following components,
 each distributed under its own license:
 
 | Component | License |
@@ -63,4 +63,4 @@ each distributed under its own license:
 | CommunityToolkit.Mvvm | MIT (<https://github.com/CommunityToolkit/dotnet/blob/main/License.md>) |
 | Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.DependencyInjection.Abstractions | MIT (<https://github.com/dotnet/runtime/blob/main/LICENSE.TXT>) |
 | Microsoft.Windows.CsWinRT | MIT (<https://github.com/microsoft/CsWinRT/blob/master/LICENSE>) |
-| Microsoft.WindowsAppSDK.WinUI（含遞移相依的 Windows App SDK 套件） | Microsoft Software License Terms (<https://www.nuget.org/packages/Microsoft.WindowsAppSDK/License>) |
+| Microsoft.WindowsAppSDK.WinUI (including transitive Windows App SDK packages) | Microsoft Software License Terms (<https://www.nuget.org/packages/Microsoft.WindowsAppSDK/License>) |

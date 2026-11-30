@@ -60,7 +60,7 @@ public sealed class UpdateCheckerService : IUpdateCheckerService
                 return Unavailable("無法驗證更新來源", "最新 Release 未標記為不可變更，已略過此更新");
             }
 
-            // 只接受 MinecraftServerManager.exe 與其 .sha256
+            // 只接受發布 ZIP 與其 .sha256
             List<GitHubReleaseAsset> assets = release.Assets ?? [];
             string? FindTrustedAssetUrl(string name) => assets
                 .FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)
@@ -68,8 +68,8 @@ public sealed class UpdateCheckerService : IUpdateCheckerService
                     && GitHubReleaseTrustPolicy.IsTrustedAssetUrl(a.BrowserDownloadUrl))
                 ?.BrowserDownloadUrl;
 
-            string? downloadUrl = FindTrustedAssetUrl("MinecraftServerManager.exe");
-            string? checksumUrl = downloadUrl is null ? null : FindTrustedAssetUrl("MinecraftServerManager.exe.sha256");
+            string? downloadUrl = FindTrustedAssetUrl(GitHubReleaseTrustPolicy.ReleaseZipName);
+            string? checksumUrl = downloadUrl is null ? null : FindTrustedAssetUrl(GitHubReleaseTrustPolicy.ReleaseZipName + ".sha256");
 
             return new UpdateCheckResult(
                 HasUpdate: hasUpdate,

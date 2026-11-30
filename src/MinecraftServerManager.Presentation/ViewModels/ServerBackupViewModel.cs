@@ -180,7 +180,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
     {
         string serverName = selected.Name;
 
-        var vm = new RestoreBackupViewModel(
+        using var vm = new RestoreBackupViewModel(
             _backupService,
             serverName,
             _dialogs,

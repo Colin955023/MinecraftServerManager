@@ -5,6 +5,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
+  xmlns:formatting="using:MinecraftServerManager.Presentation.Formatting"
   mc:Ignorable="d">
 
   <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -104,7 +105,7 @@
           Text="{x:Bind ViewModel.JavaRequirementHint, Mode=OneWay}"
           FontSize="{StaticResource CaptionTextBlockFontSize}"
           FontWeight="SemiBold"
-          controls:ThemeBrush.ForegroundKey="{x:Bind controls:UiBindHelpers.ErrorBrushKey(ViewModel.IsJavaRequirementMissing), Mode=OneWay}"
+          controls:ThemeBrush.ForegroundKey="{x:Bind formatting:TablePresentationMath.ErrorBrushKey(ViewModel.IsJavaRequirementMissing), Mode=OneWay}"
           Visibility="{x:Bind controls:UiBindHelpers.NullOrWhitespaceToVis(ViewModel.JavaRequirementHint), Mode=OneWay}"
           AutomationProperties.LiveSetting="Polite" />
 
@@ -248,12 +249,12 @@
           <TextBlock Style="{StaticResource SecondaryCaptionTextStyle}"
             Text="最小記憶體選填，若留空由 Java 決定" />
           <TextBlock Style="{StaticResource SecondaryCaptionTextStyle}"
-            Text="最大記憶體（必要）建議：2048MB（預設）| 4096MB（一般）| 8192MB（多人遊戲）" />
+            Text="最大記憶體（必要）建議：2048 MB（預設）／ 4096 MB（一般）／ 8192 MB（多人遊戲）" />
           <TextBlock Margin="0,2,0,0"
             Text="{x:Bind ViewModel.MemoryWarningText, Mode=OneWay}"
             FontSize="{StaticResource CaptionTextBlockFontSize}"
             FontWeight="SemiBold"
-            controls:ThemeBrush.ForegroundKey="{x:Bind controls:UiBindHelpers.ErrorBrushKey(ViewModel.IsMemoryError), Mode=OneWay}"
+            controls:ThemeBrush.ForegroundKey="{x:Bind formatting:TablePresentationMath.ErrorBrushKey(ViewModel.IsMemoryError), Mode=OneWay}"
             Visibility="{x:Bind controls:UiBindHelpers.NullOrWhitespaceToVis(ViewModel.MemoryWarningText), Mode=OneWay}"
             AutomationProperties.LiveSetting="Polite" />
         </StackPanel>

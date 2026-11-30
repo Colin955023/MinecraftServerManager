@@ -70,6 +70,9 @@ public sealed class AppCompositionRoot : IAsyncDisposable
         _httpHandler = new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            // 閒置連線 45 秒後關閉；同主機最多 10 條連線，避免大量平行下載占滿連線
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45),
+            MaxConnectionsPerServer = 10,
             ConnectTimeout = TimeSpan.FromSeconds(20),
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
             AllowAutoRedirect = false,
@@ -115,7 +118,7 @@ public sealed class AppCompositionRoot : IAsyncDisposable
         var dependencyPlanner = new ModDependencyPlanner(modrinthClient);
         var modListExporter = new ModListExporter();
         var updateCheckerService = new UpdateCheckerService(httpPort);
-        _appUpdateService = new AppUpdateService(httpPort, Path.Combine(RuntimePaths.GetUserDataDir(), "updates"), _sharedProcessRunner);
+        _appUpdateService = new AppUpdateService(httpPort, Path.Combine(RuntimePaths.GetUserDataDir(), "updates"), _sharedProcessRunner, TimeProvider.System);
 
         var services = new PageServices(
             SettingsManager: _settingsManager,
@@ -196,12 +199,8 @@ public sealed class AppCompositionRoot : IAsyncDisposable
     /// <summary>執行預熱作業</summary>
     private async Task WarmupAsync(CancellationToken cancellationToken)
     {
-        // 暫存清理與偵測並行，不阻擋 Java 偵測與清單載入
-        var cleanupTask = Task.Run(() =>
-        {
-            RuntimePaths.CleanupStaleSingleFileExtractDirectories();
-            _appUpdateService.CleanupPreviousUpdateBackup();
-        }, cancellationToken);
+        // 主視窗已載入即視為新版正常啟動：清理前次更新備份，與偵測並行不阻擋 Java 偵測與清單載入
+        var cleanupTask = Task.Run(_appUpdateService.CleanupPreviousUpdateBackup, cancellationToken);
         var detectTask = _javaDetector.DetectAsync(cancellationToken: cancellationToken);
         var loadersTask = _loaderCatalog.WarmupLoadersAsync(cancellationToken);
 

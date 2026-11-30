@@ -10,7 +10,7 @@ using MinecraftServerManager.Presentation.Services;
 namespace MinecraftServerManager.Presentation.ViewModels;
 
 /// <summary>關於與偏好設定整合頁面 ViewModel；設定變更以防抖批次寫檔，處置時寫入未儲存變更</summary>
-public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposable
+public sealed partial class AboutPreferencesViewModel : PageViewModel
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(AboutPreferencesViewModel));
     private static readonly TimeSpan SaveDebounce = TimeSpan.FromMilliseconds(500);
@@ -33,7 +33,6 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
     private bool _suppressSave;
     private bool _savePending;
     private int _updateInProgress;
-    private bool _disposed;
 
     public AboutPreferencesViewModel(
         IDialogService dialogs,
@@ -150,7 +149,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
     [NotifyCanExecuteChangedFor(nameof(ResetAccentColorCommand))]
     public partial bool IsCustomAccentColor { get; set; }
 
-    public IReadOnlyList<string> ThemeModes { get; } = ThemeModeNames;
+    public string[] ThemeModes { get; } = ThemeModeNames;
 
     private string SelectedThemeMode => SelectedThemeModeIndex switch
     {
@@ -269,7 +268,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
     /// <summary>未使用自訂色時，系統強調色變更即同步顯示</summary>
     private void OnAccentColorChanged()
     {
-        if (!_disposed && !IsCustomAccentColor)
+        if (!IsDisposed && !IsCustomAccentColor)
         {
             CurrentAccentColor = _accentColorService.GetSystemAccentColor();
         }
@@ -278,7 +277,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
     /// <summary>重新計時防抖寫檔</summary>
     private void ScheduleSave()
     {
-        if (_suppressSave || _disposed)
+        if (_suppressSave || IsDisposed)
         {
             return;
         }
@@ -326,14 +325,8 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel, IDisposab
         }
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
         _accentColorService.AccentColorChanged -= OnAccentColorChanged;
         _saveTimer.Dispose();
     }

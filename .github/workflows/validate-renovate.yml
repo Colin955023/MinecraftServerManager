@@ -12,6 +12,8 @@ on:
       - ".github/renovate.json"
       - ".github/workflows/validate-renovate.yml"
   pull_request:
+    branches:
+      - master
     paths:
       - ".github/renovate.json"
       - ".github/workflows/validate-renovate.yml"
@@ -44,4 +46,4 @@ jobs:
 
       - name: Validate renovate.json
         run: |
-          npx --yes --package renovate@44.256.1 -- renovate-config-validator ./.github/renovate.json --strict
+          npx --yes --package renovate@45.4.0 -- renovate-config-validator ./.github/renovate.json --strict

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Mods;
 
 namespace MinecraftServerManager.UnitTests.Mods;
@@ -27,7 +28,7 @@ public sealed class ModListExporterTests : IDisposable
             new("disabledmod", "Disabled Mod", "0.9.0", "disabledmod.jar.disabled", "5 KiB", "-", "fabric", "1.20.1", "2026-01-01", "", false)
         };
 
-        await exporter.ExportAsync(rows, ModListExportFormat.Text, filePath, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(rows, ModListExportFormat.Text, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         string text = await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken);
 
         Assert.Contains("# 模組清單", text, StringComparison.Ordinal);
@@ -48,7 +49,7 @@ public sealed class ModListExporterTests : IDisposable
             new("off-mod", "Off Mod", "1.0.0", "off-mod.jar.disabled", "8 KiB", "AuthorTwo", "forge", "1.20.1", "2026-01-01", "Off", false)
         };
 
-        await exporter.ExportAsync(rows, ModListExportFormat.Xlsx, filePath, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(rows, ModListExportFormat.Xlsx, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
 
         Assert.True(File.Exists(filePath));
         Assert.True(new FileInfo(filePath).Length > 0);
@@ -78,7 +79,7 @@ public sealed class ModListExporterTests : IDisposable
             new("mod", "Mod", "1.0", "mod.jar", "10 KiB", "-", "fabric", "1.20.1", "2026-01-01", "", true)
         };
 
-        await exporter.ExportAsync(rows, ModListExportFormat.Json, filePath, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(rows, ModListExportFormat.Json, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         string json = await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken);
 
         Assert.StartsWith("[", json.Trim(), StringComparison.Ordinal);
@@ -95,7 +96,7 @@ public sealed class ModListExporterTests : IDisposable
             new("mod_plus", "Create Crafts & Additions", "2.5.1+mc1.20.1", "Connector-1.0.0+1.20.1.jar", "10 KiB", "Let's Do", "forge", "1.20.1", "2026-01-01", "you're 30+ easings", true)
         };
 
-        await exporter.ExportAsync(rows, ModListExportFormat.Json, filePath, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(rows, ModListExportFormat.Json, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         string json = await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken);
 
         // 確保加號、單引號、與符號保持原樣，絕不出現 \u002B, \u0027, \u0026
@@ -109,13 +110,28 @@ public sealed class ModListExporterTests : IDisposable
         Assert.DoesNotContain("\\u0026", json, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(ModListExportFormat.Text, "# 外掛清單")]
+    [InlineData(ModListExportFormat.Html, "<th>外掛名稱</th>")]
+    public async Task ExportAsync_PaperServer_UsesPluginTerm(ModListExportFormat format, string expected)
+    {
+        string filePath = Path.Combine(_testDir, "plugins.out");
+        await new ModListExporter().ExportAsync(
+            [new("p", "Plugin", "1.0", "p.jar", "1 KiB", "-", "paper", "1.21", "2026-01-01", "", true)],
+            format, filePath, LoaderKind.Paper, TestContext.Current.CancellationToken);
+
+        string text = await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken);
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("模組", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ExportModListAsync_JsonFormat_HasNoBom()
     {
         string filePath = Path.Combine(_testDir, "nobom.json");
         await new ModListExporter().ExportAsync(
             [new("mod", "Mod", "1.0", "mod.jar", "10 KiB", "-", "fabric", "1.20.1", "2026-01-01", "", true)],
-            ModListExportFormat.Json, filePath, TestContext.Current.CancellationToken);
+            ModListExportFormat.Json, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
 
         byte[] bytes = await File.ReadAllBytesAsync(filePath, TestContext.Current.CancellationToken);
         Assert.NotEqual(0xEF, bytes[0]);
@@ -124,7 +140,7 @@ public sealed class ModListExporterTests : IDisposable
     [Fact]
     public async Task ExportModListAsync_UnknownFormat_Rejects() =>
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => new ModListExporter().ExportAsync(
-            [], (ModListExportFormat)99, Path.Combine(_testDir, "x.out"), TestContext.Current.CancellationToken));
+            [], (ModListExportFormat)99, Path.Combine(_testDir, "x.out"), LoaderKind.Fabric, TestContext.Current.CancellationToken));
 
     [Theory]
     [InlineData("=SUM(A1)", "'=SUM(A1)")]
@@ -147,7 +163,7 @@ public sealed class ModListExporterTests : IDisposable
             new("mod-off", "Mod Off", "0.5", "mod-off.jar.disabled", "4 KiB", "-", "fabric", "1.20.1", "2026-01-01", "", false)
         };
 
-        await exporter.ExportAsync(rows, ModListExportFormat.Html, filePath, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(rows, ModListExportFormat.Html, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         string html = await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken);
 
         Assert.Contains("<table>", html, StringComparison.Ordinal);
@@ -171,7 +187,7 @@ public sealed class ModListExporterTests : IDisposable
 
         await new ModListExporter().ExportAsync(
             [Row("<script>alert(1)</script>", "\"onmouseover=x\" & <img src=x onerror=y>", "<b>me</b>")],
-            ModListExportFormat.Html, filePath, TestContext.Current.CancellationToken);
+            ModListExportFormat.Html, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         string html = await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain("<script>", html, StringComparison.Ordinal);
@@ -188,7 +204,7 @@ public sealed class ModListExporterTests : IDisposable
 
         await new ModListExporter().ExportAsync(
             [Row("=HYPERLINK(\"http://x\")", "+cmd|' /C calc'!A0", "@SUM(A1)")],
-            ModListExportFormat.Xlsx, filePath, TestContext.Current.CancellationToken);
+            ModListExportFormat.Xlsx, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
 
         using var archive = ZipFile.OpenRead(filePath);
         string sheet = string.Concat(archive.Entries.Where(static e => e.FullName.EndsWith(".xml", StringComparison.Ordinal)).Select(static e =>
@@ -210,7 +226,7 @@ public sealed class ModListExporterTests : IDisposable
     {
         string filePath = Path.Combine(_testDir, "bom.out");
 
-        await new ModListExporter().ExportAsync([Row("Mod")], format, filePath, TestContext.Current.CancellationToken);
+        await new ModListExporter().ExportAsync([Row("Mod")], format, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         byte[] bytes = await File.ReadAllBytesAsync(filePath, TestContext.Current.CancellationToken);
 
         Assert.Equal([0xEF, 0xBB, 0xBF], bytes[..3]);
@@ -224,7 +240,7 @@ public sealed class ModListExporterTests : IDisposable
         await new ModListExporter().ExportAsync(
             [Row("§aGreen Mod", "§lBold", "-", enabled: false)],
             ModListExportFormat.Json,
-            filePath,
+            filePath, LoaderKind.Fabric,
             TestContext.Current.CancellationToken);
         string json = await File.ReadAllTextAsync(filePath, TestContext.Current.CancellationToken);
 
@@ -240,7 +256,7 @@ public sealed class ModListExporterTests : IDisposable
         string filePath = Path.Combine(_testDir, "canceled.txt");
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new ModListExporter().ExportAsync([Row("Mod")], ModListExportFormat.Text, filePath, new CancellationToken(canceled: true)));
+            new ModListExporter().ExportAsync([Row("Mod")], ModListExportFormat.Text, filePath, LoaderKind.Fabric, new CancellationToken(canceled: true)));
         Assert.False(File.Exists(filePath));
     }
 }

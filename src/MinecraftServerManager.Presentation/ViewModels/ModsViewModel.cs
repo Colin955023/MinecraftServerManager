@@ -10,7 +10,7 @@ using MinecraftServerManager.Presentation.Services;
 namespace MinecraftServerManager.Presentation.ViewModels;
 
 /// <summary>模組管理頁面：伺服器選取、分頁導覽與各子 ViewModel</summary>
-public sealed partial class ModsViewModel : PageViewModel, IDisposable
+public sealed partial class ModsViewModel : PageViewModel
 {
     private const string NoServerPlaceholder = "請選擇伺服器";
 
@@ -21,7 +21,6 @@ public sealed partial class ModsViewModel : PageViewModel, IDisposable
     private readonly INotificationService _notifications;
     private bool _isLoadingServers;
     private bool _reloadPending;
-    private bool _disposed;
 
     /// <summary>子 ViewModel 由 <see cref="PageViewModelFactory"/> 以同一 <paramref name="context"/> 組裝後注入</summary>
     public ModsViewModel(
@@ -254,14 +253,8 @@ public sealed partial class ModsViewModel : PageViewModel, IDisposable
 
     private bool CanCheckModUpdates() => Local.CanCheckUpdates;
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
         Context.ServerChanged -= OnContextServerChanged;
         Local.PropertyChanged -= OnLocalPropertyChanged;
         Local.Dispose();

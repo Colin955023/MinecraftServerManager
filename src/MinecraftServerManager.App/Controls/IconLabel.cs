@@ -21,6 +21,9 @@ public sealed partial class IconLabel : UserControl
     public static readonly DependencyProperty SpacingProperty =
         DependencyProperty.Register(nameof(Spacing), typeof(double), typeof(IconLabel), new PropertyMetadata(6d, OnSpacingChanged));
 
+    // 與 WinUI 的 SymbolThemeFontFamily 相同；NativeAOT 下自資源字典取出的 FontFamily 無法轉型
+    private static readonly FontFamily SymbolFontFamily = new("Segoe Fluent Icons,Segoe MDL2 Assets");
+
     private readonly StackPanel _panel;
     private readonly FontIcon _icon;
     private readonly TextBlock _text;
@@ -30,7 +33,7 @@ public sealed partial class IconLabel : UserControl
         VerticalAlignment = VerticalAlignment.Center;
         _icon = new FontIcon
         {
-            FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
+            FontFamily = SymbolFontFamily,
             FontSize = 14d,
             VerticalAlignment = VerticalAlignment.Center,
         };

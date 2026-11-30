@@ -22,6 +22,7 @@ public sealed partial class WinUiService
             window.Closed += (_, _) =>
             {
                 _isOpen = false;
+                _window = null;
                 Closed?.Invoke();
             };
             if (_closeRequested)

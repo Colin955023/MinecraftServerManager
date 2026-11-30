@@ -1,4 +1,5 @@
 using MinecraftServerManager.Core.Mods;
+using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -135,7 +136,7 @@ public sealed partial class LoaderInstallerService
     /// <summary>取得遠端雜湊檔內容；無檔、格式不符或連線失敗回傳 null</summary>
     private async Task<string?> TryFetchInstallerHashAsync(string hashUrl, int hexLength, CancellationToken cancellationToken)
     {
-        string? text = await _httpPort.TryGetTextAsync(new Uri(hashUrl), Logger, "取得安裝器雜湊檔失敗: {Url}", cancellationToken).ConfigureAwait(false);
+        string? text = await _httpPort.TryGetTextAsync(new Uri(hashUrl), RedirectHostPolicy.PublicOnly, Logger, "取得安裝器雜湊檔失敗: {Url}", cancellationToken).ConfigureAwait(false);
         return ExtractValidHexHash(text, hexLength);
     }
 

@@ -3,11 +3,12 @@ using MinecraftServerManager.Domain.Mods;
 
 namespace MinecraftServerManager.Infrastructure.Mods;
 
-/// <summary>Modrinth 回應記憶體快取：專案名稱快取與專案版本清單快取（TTL 5 分鐘、上限 256 筆）</summary>
+/// <summary>Modrinth 回應記憶體快取：專案名稱快取（上限 1024 筆）與專案版本清單快取（TTL 5 分鐘、上限 256 筆）</summary>
 internal sealed class ModrinthResponseCache
 {
     internal static readonly TimeSpan VersionListTtl = TimeSpan.FromMinutes(5);
     internal const int MaxVersionListEntries = 256;
+    internal const int MaxProjectTitleEntries = 1024;
 
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<string, string> _projectTitles = new(StringComparer.OrdinalIgnoreCase);
@@ -22,7 +23,16 @@ internal sealed class ModrinthResponseCache
 
     public bool TryGetTitle(string key, out string title) => _projectTitles.TryGetValue(key, out title!);
 
-    public void SetTitle(string key, string title) => _projectTitles[key] = title;
+    /// <summary>超過上限時整批清空：名稱可隨時重新查詢，不需逐筆淘汰</summary>
+    public void SetTitle(string key, string title)
+    {
+        if (_projectTitles.Count >= MaxProjectTitleEntries && !_projectTitles.ContainsKey(key))
+        {
+            _projectTitles.Clear();
+        }
+
+        _projectTitles[key] = title;
+    }
 
     public bool TryGetProjectVersions(string requestUrl, out IReadOnlyList<OnlineModVersion> versions)
     {

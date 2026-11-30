@@ -1,5 +1,6 @@
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -119,6 +120,81 @@ public sealed class ServerManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportServerAsync_CanceledDuringCopy_ThrowsAndLeavesNoServer()
+    {
+        string source = Path.Combine(_testRoot, "..", Path.GetFileName(_testRoot) + "-import-src");
+        Directory.CreateDirectory(source);
+        try
+        {
+            File.WriteAllText(Path.Combine(source, "server.jar"), "dummy jar");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            var progress = new SynchronousProgress<ServerImportProgressReport>(_ => cts.Cancel());
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                _manager.ImportServerAsync(source, "Imported", ImportTransferMode.Copy, progress, cts.Token));
+
+            Assert.False(Directory.Exists(Path.Combine(_testRoot, "Imported")));
+            Assert.True(File.Exists(Path.Combine(source, "server.jar")));
+        }
+        finally
+        {
+            Directory.Delete(source, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateServerAsync_ScriptWriteFails_KeepsPreviousRegistryConfig()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("LockedScript"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+        var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(creation.Completed);
+        string scriptPath = Path.Combine(creation.Config!.Path, "start_server.bat");
+
+        var updated = new ServerConfig(creation.Config.Name, creation.Config.MinecraftVersion, creation.Config.LoaderType, string.Empty, 4096, null, path: creation.Config.Path);
+        using (new FileStream(scriptPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            // 寫入失敗以例外或失敗結果回報皆可；重點是清單不得先被改寫
+            ServerOperationResult? result = null;
+            Exception? error = await Record.ExceptionAsync(async () => result = await _manager.UpdateServerAsync(updated, TestContext.Current.CancellationToken));
+            Assert.True(error is IOException || result is { Success: false });
+        }
+
+        var fetched = await _manager.GetServerAsync("LockedScript", TestContext.Current.CancellationToken);
+        Assert.Equal(2048, fetched!.MemoryMaxMb);
+    }
+
+    [Fact]
+    public async Task UpdateServerJavaPathAsync_ScriptWriteFails_KeepsPreviousRegistryConfig()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("LockedJava"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+        var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(creation.Completed);
+        string scriptPath = Path.Combine(creation.Config!.Path, "start_server.bat");
+        string javaPath = Path.Combine(_testRoot, "jdk", "bin", "java.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(javaPath)!);
+        await File.WriteAllBytesAsync(javaPath, [], TestContext.Current.CancellationToken);
+
+        using (new FileStream(scriptPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            // 腳本寫入失敗以例外或失敗結果回報皆可；重點是清單不得先被改寫
+            ServerOperationResult? result = null;
+            Exception? error = await Record.ExceptionAsync(async () => result = await _manager.UpdateServerJavaPathAsync("LockedJava", javaPath, TestContext.Current.CancellationToken));
+            Assert.True(error is IOException || result is { Success: false });
+        }
+
+        var fetched = await _manager.GetServerAsync("LockedJava", TestContext.Current.CancellationToken);
+        Assert.Equal(string.Empty, fetched!.JavaPath);
+    }
+
+    [Fact]
     public async Task UpdateServerAsync_CustomJvmArgs_SyncsManagedScript()
     {
         var plan = ServerCreationPlan.Create(
@@ -214,6 +290,31 @@ public sealed class ServerManagerTests : IDisposable
 
         string toDeleteDir = Path.Combine(_testRoot, "ToDelete");
         Assert.False(Directory.Exists(toDeleteDir));
+    }
+
+    [Fact]
+    public async Task DeleteServerAsync_RegistryWriteFails_RestoresServerDirectory()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("KeepMe"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+        var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(creation.Completed);
+        Assert.NotNull(await _manager.GetServerAsync("KeepMe", TestContext.Current.CancellationToken));
+        string serverDir = creation.Config!.Path;
+
+        ServerOperationResult deleteResult;
+        using (new FileStream(Path.Combine(_testRoot, ServerDefaults.RegistryFileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            deleteResult = await _manager.DeleteServerAsync("KeepMe", TestContext.Current.CancellationToken);
+        }
+
+        Assert.False(deleteResult.Success);
+        Assert.True(File.Exists(Path.Combine(serverDir, "start_server.bat")));
+        Assert.Empty(Directory.GetDirectories(_testRoot, ".msm-delete-*"));
+        Assert.NotNull(await _manager.GetServerAsync("KeepMe", TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -344,7 +445,8 @@ public sealed class ServerManagerTests : IDisposable
         Assert.Contains("-Xms2048M", content);
         Assert.Contains("-Xmx4096M", content);
         Assert.Contains("-Dcustom.flag=true", content);
-        Assert.Contains("-XX:+UseG1GC", content);
+        // 建立時即依解析到的 Java 主版本推薦 GC，與啟動腳本一致（不再退回未知版本的 G1）
+        Assert.Contains("-XX:+UseZGC", content);
 
         // user_jvm_args.txt 以空白分隔引數，含空白者須加引號
         var updated = new ServerConfig(creation.Config!.Name, creation.Config.MinecraftVersion, creation.Config.LoaderType, creation.Config.LoaderVersion, 4096, 2048, path: serverDir, jvmArgs: ["-Dpath=C:\\a b"]);

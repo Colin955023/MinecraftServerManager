@@ -11,7 +11,7 @@ using MinecraftServerManager.Presentation.Services;
 namespace MinecraftServerManager.Presentation.ViewModels;
 
 /// <summary>建立伺服器頁面 ViewModel</summary>
-public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
+public sealed partial class CreateServerViewModel : PageViewModel
 {
     private const string NoAvailableVersion = "無可用版本";
     private const string DefaultLoader = "Paper";
@@ -50,7 +50,6 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
     private bool _isProgrammaticServerNameUpdate;
     private bool _isUserManuallySelectedVersion;
     private bool _isProgrammaticVersionUpdate;
-    private bool _disposed;
 
     public CreateServerViewModel(
         ILocalFileSystem fileSystem,
@@ -228,7 +227,7 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
 
     partial void OnJavaPathChanged(string value)
     {
-        if (!_disposed && !string.IsNullOrWhiteSpace(SelectedMinecraftVersion))
+        if (!IsDisposed && !string.IsNullOrWhiteSpace(SelectedMinecraftVersion))
         {
             _ = RunSafeAsync(RefreshJavaRequirementHintAsync, "更新 Java 就緒狀態提示", Logger);
         }
@@ -383,12 +382,14 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
             _pickers,
             _runtimeHost);
 
+        string previousJavaPath = JavaPath;
         if (await _dialogs.ShowManageJavaAsync(vm) == true && !string.IsNullOrWhiteSpace(vm.ResultJavaPath))
         {
             JavaPath = vm.ResultJavaPath;
         }
 
-        if (!_disposed && !string.IsNullOrWhiteSpace(SelectedMinecraftVersion))
+        // JavaPath 有變更時 OnJavaPathChanged 已重新偵測；未變更時才手動補刷（可能新安裝了 Java）
+        if (!IsDisposed && string.Equals(JavaPath, previousJavaPath, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(SelectedMinecraftVersion))
         {
             await RefreshJavaRequirementHintAsync();
         }
@@ -467,14 +468,8 @@ public sealed partial class CreateServerViewModel : PageViewModel, IDisposable
         IsMemoryError = check.Level == Core.Utilities.MemoryCheckLevel.Error;
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
         _lifetime.Cancel();
         _versionFetch.Dispose();
         _selectionFetch.Dispose();

@@ -8,7 +8,10 @@ using MinecraftServerManager.Presentation.Services;
 namespace MinecraftServerManager.Presentation.ViewModels;
 
 /// <summary>排程備份間隔下拉選項</summary>
-public sealed record BackupIntervalOption(int Hours, string Label);
+public sealed record BackupIntervalOption(int Hours, string Label)
+{
+    public override string ToString() => Label;
+}
 
 /// <summary>伺服器備份設定對話方塊 ViewModel（外部備份資料夾與排程間隔）</summary>
 public sealed partial class BackupSettingsViewModel : ViewModelBase
@@ -51,7 +54,8 @@ public sealed partial class BackupSettingsViewModel : ViewModelBase
 
     public string ServerDetails => $"伺服器：{_config.Name.Value}";
 
-    public IReadOnlyList<BackupIntervalOption> IntervalOptions { get; } = IntervalOptionsList;
+    // 具體陣列型別讓 CsWinRT 產生封送碼；介面型別在 NativeAOT 下 set_ItemsSource 會失敗
+    public BackupIntervalOption[] IntervalOptions { get; } = IntervalOptionsList;
 
     [ObservableProperty]
     public partial string BackupPath { get; set; } = string.Empty;

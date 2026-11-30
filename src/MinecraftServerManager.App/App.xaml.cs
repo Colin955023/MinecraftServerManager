@@ -59,7 +59,7 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += OnCurrentDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
-        // 2. 單一實體防護：AppInstance 喚醒既有執行個體（煙霧測試改用獨立金鑰，避免與既有實例衝突誤判）
+        // 2. 單一實體防護：AppInstance 喚醒既有執行個體（煙霧測試改用獨立金鑰，避免與既有執行個體衝突誤判）
         try
         {
             var mainInstance = AppInstance.FindOrRegisterForKey(SingleInstanceKey);
@@ -82,14 +82,20 @@ public partial class App : Application
             return;
         }
 
-        // 3. 於背景初始化記錄管線與當機診斷（原生閃退改以工作階段標記與 UI 例外追蹤留線索），避免 UI 執行緒同步檔案 I/O
+        // 3. 於背景並行初始化記錄管線與當機診斷（原生閃退改以工作階段標記與 UI 例外追蹤留線索），以及讀取設定檔並驗證既有伺服器目錄，避免 UI 執行緒同步檔案 I/O
         int uiThreadId = Environment.CurrentManagedThreadId;
-        await Task.Run(() =>
+        var loggingTask = Task.Run(() =>
         {
             AppLogging.Initialize();
             Logger.Information("Minecraft Server Manager 啟動中（版本 {Version}）", AppInfo.Version);
             CrashDiagnostics.Install(uiThreadId);
         });
+        var settingsTask = Task.Run(async () =>
+        {
+            var settings = new SettingsManager(RuntimePaths.GetUserDataDir());
+            return (Settings: settings, ServersRoot: await TryResolveExistingServersRootAsync(settings));
+        });
+        await loggingTask;
 
         // 最後註冊：其他結束處理常式寫完記錄後再排清並釋放記錄檔
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => AppLogging.Shutdown();
@@ -97,8 +103,7 @@ public partial class App : Application
         MainWindow? mainWindow = null;
         try
         {
-            // 於背景執行緒讀取設定檔，避免啟動階段在 UI 執行緒執行同步檔案 I/O
-            var settingsManager = await Task.Run(() => new SettingsManager(RuntimePaths.GetUserDataDir()));
+            var (settingsManager, serversRoot) = await settingsTask;
 
             // 4. 先套用強調色再建立視窗，使控制項一開始就解析到可就地更新的筆刷
             var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
@@ -120,11 +125,13 @@ public partial class App : Application
                 currentInstance.Activated -= OnInstanceActivated;
                 uiService.Dispose();
                 accentColorService.Dispose();
+
+                // 服務釋放時仍可能寫日誌，最後才關閉日誌
+                AppLogging.Shutdown();
             };
 
             // 5. 先還原位置；若已有有效伺服器目錄則與開窗並行初始化組合根與背景預熱，僅首次啟動才等待 Loaded 彈引導對話框
             mainWindow.PrepareForActivation(settingsManager, uiService);
-            string? serversRoot = await TryResolveExistingServersRootAsync(settingsManager);
             if (string.IsNullOrWhiteSpace(serversRoot))
             {
                 mainWindow.Activate();
@@ -156,6 +163,7 @@ public partial class App : Application
             }
 
             compositionRoot.StartBackgroundWarmup();
+            _ = Task.Run(AppLogging.PruneArchivedLogs);
         }
         catch (OperationCanceledException)
         {

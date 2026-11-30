@@ -20,9 +20,7 @@ public sealed record ServerBackupResult(ServerBackupInfo Backup, IReadOnlyList<s
 /// <summary>備份進度回報資訊</summary>
 public sealed record ServerBackupProgressReport(
     int PercentCompleted,
-    string CurrentFile,
-    long ProcessedBytes,
-    long TotalBytes);
+    string CurrentFile);
 
 /// <summary>外部備份資料夾狀態</summary>
 public enum ServerBackupSummaryStatus

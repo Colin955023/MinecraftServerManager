@@ -49,12 +49,12 @@ internal static class LocalModRowMapper
         }
     }
 
-    /// <summary>組合模組資訊純文字（略過空白或 "-" 欄位）</summary>
-    public static string BuildModInfoText(LocalModRowItem target)
+    /// <summary>組合模組或外掛資訊純文字（略過空白或 "-" 欄位）；<paramref name="term"/> 為「模組」或「外掛」</summary>
+    public static string BuildModInfoText(LocalModRowItem target, string term)
     {
         ArgumentNullException.ThrowIfNull(target);
         var lines = new List<string>();
-        AddLine(lines, "模組名稱", target.Name);
+        AddLine(lines, $"{term}名稱", target.Name);
         AddLine(lines, "版本", target.Version);
         lines.Add($"狀態：{(target.IsEnabled ? "啟用" : "停用")}");
         AddLine(lines, "作者", target.Author);

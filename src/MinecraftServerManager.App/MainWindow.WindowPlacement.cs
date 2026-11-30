@@ -48,7 +48,7 @@ public sealed partial class MainWindow
         // 最大化前先記下還原後的視窗範圍，供關閉時儲存（最大化時的外框尺寸不可當作還原尺寸）
         _restoredBounds = WindowLayoutHelper.GetBounds(AppWindow);
 
-        if (saved.Maximized && AppWindow.Presenter is OverlappedPresenter presenter)
+        if (saved.Maximized && WindowLayoutHelper.GetOverlappedPresenter(AppWindow) is { } presenter)
         {
             presenter.Maximize();
         }
@@ -56,9 +56,14 @@ public sealed partial class MainWindow
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (args.DidPresenterChange)
+        {
+            _viewModel?.SetWindowMinimized(WindowLayoutHelper.GetOverlappedPresenter(AppWindow) is { State: OverlappedPresenterState.Minimized });
+        }
+
         if (args.DidSizeChange || args.DidPositionChange)
         {
-            if (AppWindow.Presenter is not OverlappedPresenter { State: not OverlappedPresenterState.Restored })
+            if (WindowLayoutHelper.GetOverlappedPresenter(AppWindow) is not { State: not OverlappedPresenterState.Restored })
             {
                 _restoredBounds = WindowLayoutHelper.GetBounds(AppWindow);
             }
@@ -96,7 +101,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        var state = (AppWindow.Presenter as OverlappedPresenter)?.State;
+        var state = WindowLayoutHelper.GetOverlappedPresenter(AppWindow)?.State;
         bool isMax = state == OverlappedPresenterState.Maximized;
 
         // 最大化或最小化時改存先前的還原範圍
@@ -121,7 +126,7 @@ public sealed partial class MainWindow
 
     private void OnResetWindowSizeRequested()
     {
-        if (AppWindow.Presenter is OverlappedPresenter presenter &&
+        if (WindowLayoutHelper.GetOverlappedPresenter(AppWindow) is { } presenter &&
             presenter.State == OverlappedPresenterState.Maximized)
         {
             presenter.Restore();

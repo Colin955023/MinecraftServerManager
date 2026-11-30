@@ -51,7 +51,7 @@ internal static class HttpResponses
     }
 }
 
-/// <summary>以佇列回應組成的下載客戶端；Dispose 時釋放 HttpClient 與專屬暫存目錄</summary>
+/// <summary>以佇列回應組成的下載用戶端；Dispose 時釋放 HttpClient 與專屬暫存目錄</summary>
 internal sealed class DownloadFixture : IDisposable
 {
     private readonly HttpClient _client;

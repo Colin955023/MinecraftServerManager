@@ -1,8 +1,8 @@
-using System.Buffers;
 using System.Collections.Frozen;
 using System.IO.Compression;
 using System.Text.Json;
 using MinecraftServerManager.Core.Loaders;
+using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Core.Utilities;
@@ -22,13 +22,23 @@ internal sealed class MrpackImportWorkflow
     private const string OverridesPrefix = "overrides";
     private const string ServerOverridesPrefix = "server-overrides";
     private const int MaxIndexBytes = 16 * 1024 * 1024;
+    private const long MaxMrpackBytes = 2L * 1024 * 1024 * 1024;
     private const int Sha512HexLength = 128;
+    private const string LegacyVanillaJarPrefix = "minecraft_server";
+
+    // 模組包檔案同時下載數
+    private const int MaxParallelDownloads = 4;
+
+    private static readonly LoaderKind[] LoaderKindsWithLaunchJar =
+    [
+        LoaderKind.Paper,
+        LoaderKind.Fabric,
+        LoaderKind.Quilt,
+        LoaderKind.Forge,
+        LoaderKind.NeoForge,
+    ];
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(MrpackImportWorkflow));
-
-    private static readonly SearchValues<char> InvalidPathChars = SearchValues.Create(
-        "<>:\"|?*\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000B\f\r\u000E\u000F" +
-        "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
 
     /// <summary>Modrinth .mrpack 規格允許的初始下載主機白名單</summary>
     internal static readonly FrozenSet<string> AllowedInitialHosts = TrustedHostPolicy.Hosts(
@@ -51,7 +61,7 @@ internal sealed class MrpackImportWorkflow
         StringComparer.OrdinalIgnoreCase,
         ServerDefaults.StartServerBatFileName,
         ServerDefaults.RunBatFileName,
-        "run.sh",
+        ServerDefaults.RunShFileName,
         ServerDefaults.UserJvmArgsFileName,
         ServerDefaults.ServerJarFileName,
         ServerDefaults.LibrariesDirectoryName);
@@ -123,13 +133,24 @@ internal sealed class MrpackImportWorkflow
             return ServerImportResult.Failed(targetName, targetError);
         }
 
-        // 複製到私有暫存檔後再解析與解壓，避免兩次開檔之間來源被替換
+        // 複製到私有暫存檔後再解析與解壓縮，避免兩次開檔之間來源被替換
         string packCopy = AtomicFileWriter.CreateTempSiblingPath(Path.Combine(_serversRoot, $"{ServerDefaults.InternalPrefix}mrpack"));
         try
         {
             if (!SafeFileSystem.FileExists(mrpackPath))
             {
                 return ServerImportResult.Failed(targetName, "找不到指定的 .mrpack 檔案");
+            }
+
+            FileSystemMetadata packMetadata = SafeFileSystem.GetFileMetadata(mrpackPath);
+            if (packMetadata.Length > MaxMrpackBytes)
+            {
+                return ServerImportResult.Failed(targetName, $".mrpack 檔案大小超過安全上限（上限 {UnitFormatter.FormatBytes(MaxMrpackBytes)}）");
+            }
+
+            if (ServerSetupHelpers.CheckFreeSpace(_serversRoot, packMetadata.Length) is { } copySpaceError)
+            {
+                return ServerImportResult.Failed(targetName, copySpaceError);
             }
 
             await Task.Run(() => SafeFileSystem.CopyFile(mrpackPath, packCopy), cancellationToken).ConfigureAwait(false);
@@ -167,7 +188,9 @@ internal sealed class MrpackImportWorkflow
         long estimatedBytes = 500L * 1024 * 1024;
         foreach (var file in filesToDownload)
         {
-            estimatedBytes += Math.Max(0, file.FileSize);
+            // 飽和加法：清單宣告的大小異常時不得溢位而繞過空間檢查
+            long size = Math.Max(0, file.FileSize);
+            estimatedBytes = size > long.MaxValue - estimatedBytes ? long.MaxValue : estimatedBytes + size;
         }
 
         if (ServerSetupHelpers.CheckFreeSpace(_serversRoot, estimatedBytes) is { } insufficientSpace)
@@ -220,18 +243,52 @@ internal sealed class MrpackImportWorkflow
                 return ServerImportResult.Failed(targetName, "找不到可用的伺服器啟動檔案");
             }
 
-            // 3. 下載模組包內宣告的檔案（驗證白名單、重新導向白名單、SHA-512 與 fileSize）
-            for (int i = 0; i < filesToDownload.Count; i++)
+            // 依實際安裝產生的 launchTarget 再次確認模組包檔案與覆寫目錄不會取代啟動核心
+            string? launchTargetTopLevel = launchTarget.StartsWith('@')
+                ? null
+                : ExtractTopLevelSegment(launchTarget);
+            foreach (var file in filesToDownload)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                MrpackFileEntry file = filesToDownload[i];
-                int pct = ProgressMapping.Map(i, Math.Max(1, filesToDownload.Count), 45, 82);
-                progress?.Report(new ServerImportProgressReport(pct, $"正在下載檔案 ({i + 1}／{filesToDownload.Count})：{file.RelativePath}"));
-
-                await DownloadPackFileAsync(stableStaging, file, cancellationToken).ConfigureAwait(false);
+                if (IsProtectedPath(file.RelativePath, manifest.LoaderType, launchTargetTopLevel))
+                {
+                    return ServerImportResult.Failed(targetName, $"模組包檔案不可取代受管啟動檔案或核心：{file.RelativePath}");
+                }
             }
 
-            // 4. 解壓 overrides/，再解壓 server-overrides/（同名後者優先；不解壓 client-overrides/）
+            if (!string.IsNullOrEmpty(launchTargetTopLevel))
+            {
+                string? protectedOverride = await Task.Run(() =>
+                {
+                    using var archive = SafeZipArchive.OpenRead(mrpackPath);
+                    return FindProtectedOverride(archive, manifest.LoaderType, launchTargetTopLevel);
+                }, cancellationToken).ConfigureAwait(false);
+                if (protectedOverride is not null)
+                {
+                    return ServerImportResult.Failed(targetName, $"模組包覆寫檔案不可取代受管啟動檔案或核心：{protectedOverride}");
+                }
+            }
+
+            // 3. 平行下載模組包內宣告的檔案（驗證白名單、重新導向白名單、SHA-512 與 fileSize）；路徑已確認不重複
+            int completed = 0;
+            int total = filesToDownload.Count;
+            var progressLock = new Lock();
+            await Parallel.ForEachAsync(
+                filesToDownload,
+                new ParallelOptions { MaxDegreeOfParallelism = MaxParallelDownloads, CancellationToken = cancellationToken },
+                async (file, token) =>
+                {
+                    await DownloadPackFileAsync(stableStaging, file, token).ConfigureAwait(false);
+                    // 計數與回報同在鎖內，進度才不會倒退
+                    lock (progressLock)
+                    {
+                        completed++;
+                        progress?.Report(new ServerImportProgressReport(
+                            ProgressMapping.Map(completed, Math.Max(1, total), 45, 82),
+                            $"已下載檔案 ({completed}／{total})：{file.RelativePath}"));
+                    }
+                }).ConfigureAwait(false);
+
+            // 4. 解壓縮 overrides/，再解壓縮 server-overrides/（同名後者優先；不解壓縮 client-overrides/）
             progress?.Report(new ServerImportProgressReport(85, "正在套用模組包覆寫檔案..."));
             await Task.Run(() =>
             {
@@ -259,11 +316,6 @@ internal sealed class MrpackImportWorkflow
                 loaderVersion: manifest.LoaderVersion,
                 memoryMaxMb: ServerDefaults.DefaultMemoryMaxMb,
                 path: targetDir);
-
-            if (StartScriptWriter.UsesUserJvmArgsFile(manifest.LoaderType, stableStaging))
-            {
-                StartScriptWriter.UpdateUserJvmArgs(stableStaging, config.WithPath(stableStaging));
-            }
 
             if (!staging.TryCommitToTarget())
             {
@@ -298,12 +350,11 @@ internal sealed class MrpackImportWorkflow
         }
 
         string? lastError = null;
-        foreach (string rawUrl in file.DownloadUrls)
+        foreach (Uri downloadUri in file.DownloadUrls)
         {
             var result = await VerifiedDownloadHelper.DownloadAsync(
                 _httpPort,
-                rawUrl,
-                AllowedInitialHosts,
+                downloadUri,
                 DownloadRedirectPolicy,
                 resolvedTarget,
                 expectedHash: file.Sha512,
@@ -345,13 +396,19 @@ internal sealed class MrpackImportWorkflow
                 return new MrpackInspectResult(false, "modrinth.index.json 大小異常或超過安全上限");
             }
 
-            if (FindProtectedOverride(archive) is { } protectedEntry)
+            using var doc = JsonCodec.ParseDocument(jsonBytes.Value);
+            MrpackInspectResult parsed = ParseManifest(doc.RootElement);
+            if (!parsed.Success || parsed.Manifest is null)
+            {
+                return parsed;
+            }
+
+            if (FindProtectedOverride(archive, parsed.Manifest.LoaderType) is { } protectedEntry)
             {
                 return new MrpackInspectResult(false, $"模組包覆寫檔案不可取代受管啟動檔案或核心：{protectedEntry}");
             }
 
-            using var doc = JsonCodec.ParseDocument(jsonBytes.Value);
-            return ParseManifest(doc.RootElement);
+            return parsed;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -381,8 +438,6 @@ internal sealed class MrpackImportWorkflow
         }
 
         string name = root.GetStringOrEmpty("name");
-        string versionId = root.GetStringOrEmpty("versionId");
-        string summary = root.GetStringOrEmpty("summary");
 
         if (!root.TryGetProperty("dependencies", JsonValueKind.Object, out var depsElem))
         {
@@ -463,12 +518,12 @@ internal sealed class MrpackImportWorkflow
 
                 bool isOptional = string.Equals(serverEnv, "optional", StringComparison.OrdinalIgnoreCase);
                 string rawPath = item.GetStringOrEmpty("path");
-                if (!TrySanitizeRelativePath(rawPath, out string safePath))
+                if (!SafeFileSystem.TrySanitizeRelativePath(rawPath, allowTrailingSeparator: false, out string safePath))
                 {
                     return new MrpackInspectResult(false, $"模組包包含不安全的檔案路徑：{rawPath}");
                 }
 
-                if (IsProtectedPath(safePath))
+                if (IsProtectedPath(safePath, resolvedLoader))
                 {
                     return new MrpackInspectResult(false, $"模組包檔案不可取代受管啟動檔案或核心：{rawPath}");
                 }
@@ -496,19 +551,19 @@ internal sealed class MrpackImportWorkflow
                     return new MrpackInspectResult(false, $"模組包檔案「{rawPath}」缺少有效的 fileSize");
                 }
 
-                var urls = new List<string>();
+                var urls = new List<Uri>();
                 if (item.TryGetProperty("downloads", JsonValueKind.Array, out var downloadsElem))
                 {
                     foreach (var urlElem in downloadsElem.EnumerateArray())
                     {
                         if (urlElem.GetStringValue() is { Length: > 0 } rawUrl)
                         {
-                            if (!TrustedHostPolicy.IsTrusted(rawUrl, AllowedInitialHosts))
+                            if (!TrustedHostPolicy.TryCreate(rawUrl, AllowedInitialHosts, out Uri? downloadUri))
                             {
                                 return new MrpackInspectResult(false, $"模組包檔案「{rawPath}」包含不在白名單內的下載來源：{rawUrl}");
                             }
 
-                            urls.Add(rawUrl.Trim());
+                            urls.Add(downloadUri);
                         }
                     }
                 }
@@ -522,12 +577,12 @@ internal sealed class MrpackImportWorkflow
             }
         }
 
-        var manifest = new MrpackManifest(name, versionId, summary, resolvedMc, resolvedLoader, loaderVersion, files);
+        var manifest = new MrpackManifest(name, resolvedMc, resolvedLoader, loaderVersion, files);
         return new MrpackInspectResult(true, string.Empty, manifest);
     }
 
-    /// <summary>overrides/ 或 server-overrides/ 內是否有寫入受管頂層項目的成員</summary>
-    private static string? FindProtectedOverride(ZipArchive archive)
+    /// <summary>overrides/ 或 server-overrides/ 內是否有寫入受管頂層項目或載入器啟動核心的成員</summary>
+    private static string? FindProtectedOverride(ZipArchive archive, LoaderKind loader, string? launchTargetTopLevel = null)
     {
         foreach (var entry in archive.Entries)
         {
@@ -537,7 +592,7 @@ internal sealed class MrpackImportWorkflow
                 if (name.Length > prefix.Length
                     && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                     && name[prefix.Length] is '/' or '\\'
-                    && IsProtectedPath(name[(prefix.Length + 1)..]))
+                    && IsProtectedPath(name[(prefix.Length + 1)..], loader, launchTargetTopLevel))
                 {
                     return entry.FullName;
                 }
@@ -547,48 +602,69 @@ internal sealed class MrpackImportWorkflow
         return null;
     }
 
-    /// <summary>相對路徑的第一段是否為受管頂層項目</summary>
-    private static bool IsProtectedPath(ReadOnlySpan<char> relativePath)
+    /// <summary>相對路徑的第一段是否為受管頂層項目或載入器啟動核心</summary>
+    private static bool IsProtectedPath(ReadOnlySpan<char> relativePath, LoaderKind loader, string? launchTargetTopLevel = null)
     {
         relativePath = relativePath.TrimStart("/\\");
         int separator = relativePath.IndexOfAny('/', '\\');
         ReadOnlySpan<char> first = separator < 0 ? relativePath : relativePath[..separator];
-        return !first.IsEmpty && ProtectedTopLevelNames.GetAlternateLookup<ReadOnlySpan<char>>().Contains(first);
+        if (first.IsEmpty)
+        {
+            return false;
+        }
+
+        if (ProtectedTopLevelNames.GetAlternateLookup<ReadOnlySpan<char>>().Contains(first))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(launchTargetTopLevel)
+            && first.Equals(launchTargetTopLevel.AsSpan(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return IsProtectedLoaderLaunchJar(first, loader);
     }
 
-    private static bool TrySanitizeRelativePath(string rawPath, out string normalized)
+    /// <summary>頂層檔名是否為任一載入器核心啟動 JAR</summary>
+    private static bool IsProtectedLoaderLaunchJar(ReadOnlySpan<char> topLevelName, LoaderKind loader)
     {
-        normalized = string.Empty;
-        if (string.IsNullOrWhiteSpace(rawPath))
+        if (!ModHelpers.IsJarFileName(topLevelName))
         {
             return false;
         }
 
-        ReadOnlySpan<char> span = rawPath.AsSpan();
-        if (span[0] is '/' or '\\' || span.Contains(':') || Path.IsPathFullyQualified(span))
+        if (topLevelName.StartsWith(LegacyVanillaJarPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            return false;
+            return true;
         }
 
-        foreach (Range range in span.SplitAny("/\\"))
+        if (MatchesLoaderLaunchJar(topLevelName, LoaderLayout.For(loader)))
         {
-            ReadOnlySpan<char> part = span[range];
-            if (part.IsEmpty
-                || part is "." or ".."
-                || part[^1] is '.' or ' '
-                || part.ContainsAny(InvalidPathChars)
-                || ServerName.IsWindowsDeviceName(part))
+            return true;
+        }
+
+        foreach (LoaderKind kind in LoaderKindsWithLaunchJar)
+        {
+            if (kind != loader && MatchesLoaderLaunchJar(topLevelName, LoaderLayout.For(kind)))
             {
-                return false;
+                return true;
             }
         }
 
-        normalized = string.Create(span.Length, span, static (dst, src) =>
-        {
-            src.CopyTo(dst);
-            dst.Replace('/', Path.DirectorySeparatorChar);
-            dst.Replace('\\', Path.DirectorySeparatorChar);
-        });
-        return true;
+        return false;
+    }
+
+    private static bool MatchesLoaderLaunchJar(ReadOnlySpan<char> fileName, LoaderLayout layout) =>
+        (layout.LauncherJarFileName.Length > 0 && fileName.Equals(layout.LauncherJarFileName.AsSpan(), StringComparison.OrdinalIgnoreCase))
+        || (layout.LaunchJarPrefix.Length > 0 && fileName.StartsWith(layout.LaunchJarPrefix.AsSpan(), StringComparison.OrdinalIgnoreCase));
+
+    private static string? ExtractTopLevelSegment(string path)
+    {
+        ReadOnlySpan<char> span = path.AsSpan().TrimStart("/\\");
+        int separator = span.IndexOfAny('/', '\\');
+        ReadOnlySpan<char> first = separator < 0 ? span : span[..separator];
+        return first.IsEmpty ? null : first.ToString();
     }
 }

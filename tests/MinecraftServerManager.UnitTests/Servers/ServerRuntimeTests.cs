@@ -1,4 +1,5 @@
 using MinecraftServerManager.Core.Servers;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.Servers;
 
 namespace MinecraftServerManager.UnitTests.Servers;
@@ -118,9 +119,9 @@ public sealed class ServerRuntimeTests : IAsyncLifetime
     }
 
     [Fact]
-    public void BuildProcessEnvironment_PlanVariables_OverrideDefaults()
+    public void CreateJavaProcessEnvironment_Overrides_TakePrecedence()
     {
-        var environment = ServerRuntime.BuildProcessEnvironment(new Dictionary<string, string?> { ["JAVA_HOME"] = "C:\\jdk" });
+        var environment = JvmOptionPolicy.CreateJavaProcessEnvironment(new Dictionary<string, string?> { ["JAVA_HOME"] = "C:\\jdk" });
 
         Assert.Equal("C:\\jdk", environment["JAVA_HOME"]);
         Assert.Null(environment["java_tool_options"]);
@@ -219,6 +220,36 @@ public sealed class ServerRuntimeTests : IAsyncLifetime
 
         Assert.True(runtime.IsReady);
         Assert.Equal(1, readyCount);
+    }
+
+    [Fact]
+    public async Task StartAsync_ProcessExitsImmediately_RaisesStartedBeforeExited()
+    {
+        var runner = new StubProcessRunner(exitCode: 1);
+        await using var runtime = new ServerRuntime(runner);
+        var events = new List<string>();
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.ServerStarted += _ => { lock (events) { events.Add("started"); } };
+        runtime.ServerExited += _ => { lock (events) { events.Add("exited"); } exited.TrySetResult(); };
+
+        await runtime.StartAsync(CreatePlan("server.jar", "java.exe", 1024), TestContext.Current.CancellationToken);
+        await exited.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["started", "exited"], events);
+        Assert.False(runtime.IsRunning);
+    }
+
+    [Fact]
+    public async Task StopAsync_StopCommandNotSent_ForceStopsWithoutWaiting()
+    {
+        var runner = new StubProcessRunner(interactive: true);
+        await using var runtime = new ServerRuntime(runner);
+        await runtime.StartAsync(CreatePlan("server.jar", "java.exe", 1024), TestContext.Current.CancellationToken);
+        runner.LastCreatedProcess!.FailWrites = true;
+
+        var result = await runtime.StopAsync(TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.True(result.WasForceStopped);
     }
 
     [Fact]

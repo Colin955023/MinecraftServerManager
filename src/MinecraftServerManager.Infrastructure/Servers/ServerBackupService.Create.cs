@@ -43,19 +43,20 @@ public sealed partial class ServerBackupService
         string backupFilePath;
         if (destinationPath.EndsWith(ZipExtension, StringComparison.OrdinalIgnoreCase))
         {
-            backupFilePath = Path.GetFullPath(destinationPath);
-            backupFileName = Path.GetFileName(backupFilePath);
-            string? parentDir = Path.GetDirectoryName(backupFilePath);
+            string fullDestinationPath = Path.GetFullPath(destinationPath);
+            backupFileName = Path.GetFileName(fullDestinationPath);
+            string? parentDir = Path.GetDirectoryName(fullDestinationPath);
             if (string.IsNullOrEmpty(parentDir))
             {
                 throw new InvalidOperationException("無法解析備份檔案的父資料夾");
             }
 
-            backupDirectory = ResolveExternalBackupDirectory(parentDir);
+            backupDirectory = ResolveExternalBackupDirectory(parentDir, create: true);
+            backupFilePath = Path.Combine(backupDirectory, backupFileName);
         }
         else
         {
-            backupDirectory = ResolveExternalBackupDirectory(destinationPath);
+            backupDirectory = ResolveExternalBackupDirectory(destinationPath, create: true);
             backupFilePath = Path.Combine(backupDirectory, backupFileName);
         }
 
@@ -168,17 +169,13 @@ public sealed partial class ServerBackupService
                     {
                         progress.Report(new ServerBackupProgressReport(
                             PercentCompleted: percent,
-                            CurrentFile: relativePath,
-                            ProcessedBytes: processedBytes,
-                            TotalBytes: totalBytes));
+                            CurrentFile: relativePath));
                     }
                 }
 
                 progress?.Report(new ServerBackupProgressReport(
                     PercentCompleted: 100,
-                    CurrentFile: string.Empty,
-                    ProcessedBytes: totalBytes,
-                    TotalBytes: totalBytes));
+                    CurrentFile: string.Empty));
             },
             maxTotalBytes: SafeFileSystem.DefaultMaxTotalBytes);
         return skipped;
@@ -207,7 +204,7 @@ public sealed partial class ServerBackupService
             return Task.FromResult(false);
         }
 
-        return Task.Run(() => DeleteBackupCore(ResolveExternalBackupDirectory(backupDirectory), backupFileName), cancellationToken);
+        return Task.Run(() => DeleteBackupCore(ResolveExternalBackupDirectory(backupDirectory, create: false), backupFileName), cancellationToken);
     }
 
     /// <summary>於已解析的備份資料夾刪除單一備份檔</summary>
@@ -238,7 +235,7 @@ public sealed partial class ServerBackupService
         // 清單皆來自同一資料夾且已比對伺服器名稱，只解析一次目錄
         await Task.Run(() =>
         {
-            string resolvedDirectory = ResolveExternalBackupDirectory(backupDirectory);
+            string resolvedDirectory = ResolveExternalBackupDirectory(backupDirectory, create: false);
             foreach (var backup in existing.Skip(maxRetentionCount))
             {
                 cancellationToken.ThrowIfCancellationRequested();

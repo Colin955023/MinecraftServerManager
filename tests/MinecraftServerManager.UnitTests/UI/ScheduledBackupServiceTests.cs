@@ -134,8 +134,18 @@ public sealed class ScheduledBackupServiceTests : IAsyncDisposable
             _time.Advance(TimeSpan.FromHours(1));
             await TestWait.UntilAsync(() => _ui.Notifications.Count == 1, "第一次略過提示");
 
+            // 迴圈逐次執行：第三次 tick 的排程事件必於第二次略過處理完成後才觸發
+            int ticks = 0;
+            service.ScheduleChanged += (name, _) =>
+            {
+                if (name == "NoDir")
+                {
+                    Interlocked.Increment(ref ticks);
+                }
+            };
             _time.Advance(TimeSpan.FromHours(1));
-            await Task.Delay(50, TestContext.Current.CancellationToken);
+            _time.Advance(TimeSpan.FromHours(1));
+            await TestWait.UntilAsync(() => Volatile.Read(ref ticks) >= 2, "第二次略過已處理完成");
 
             Assert.Single(_ui.Notifications);
             Assert.Equal(NotificationType.Warning, _ui.Notifications[0].Type);
@@ -194,12 +204,12 @@ public sealed class ScheduledBackupServiceTests : IAsyncDisposable
         {
             Assert.Null(service.GetNextScheduledBackupUtc(""));
 
-            // 未執行中重載不建立排程
+            // 未執行時重新載入不建立排程
             var cfg = await CreateServerAsync(manager, "RelSrv", _backupTemp.FullName, intervalHours: 1);
             await service.ReloadScheduleAsync("RelSrv", TestContext.Current.CancellationToken);
             Assert.Null(service.GetNextScheduledBackupUtc("RelSrv"));
 
-            // 啟動後自動建立排程，再重載為 6 小時
+            // 啟動後自動建立排程，再重新載入為 6 小時
             StartReadyServer("RelSrv");
             await TestWait.UntilAsync(() => service.GetNextScheduledBackupUtc("RelSrv") is not null, "初次排程建立");
 

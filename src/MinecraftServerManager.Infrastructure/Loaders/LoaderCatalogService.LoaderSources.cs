@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MinecraftServerManager.Core.Loaders;
+using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Http;
@@ -43,7 +44,7 @@ public sealed partial class LoaderCatalogService
     /// <summary>取得 Forge／NeoForge Maven 中繼資料內的版本清單</summary>
     private async Task<IReadOnlyList<LoaderVersion>> FetchMavenVersionsAsync(string url, bool isNeoForge, CancellationToken cancellationToken)
     {
-        string? xml = await _httpPort.TryGetTextAsync(new Uri(url), Logger, "抓取 Maven 載入器版本清單失敗 ({Url})", cancellationToken).ConfigureAwait(false);
+        string? xml = await _httpPort.TryGetTextAsync(new Uri(url), RedirectHostPolicy.PublicOnly, Logger, "抓取 Maven 載入器版本清單失敗 ({Url})", cancellationToken).ConfigureAwait(false);
         return string.IsNullOrWhiteSpace(xml) ? [] : ParseMavenMetadataXml(xml, isNeoForge);
     }
 

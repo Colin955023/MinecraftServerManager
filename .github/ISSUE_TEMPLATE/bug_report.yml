@@ -6,7 +6,7 @@ body:
     id: app-version
     attributes:
       label: 主程式版本
-      description: 「關於」頁面顯示的版本號
+      description: 「關於與設定」頁面顯示的版本號
       placeholder: 例如 v2.x.x
     validations:
       required: true
@@ -36,6 +36,6 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: 記錄檔
+      label: 程式日誌
       description: 位於 `%LOCALAPPDATA%\Programs\MinecraftServerManager\Logs`，請附上發生問題時段的內容並移除個人資訊
       render: text

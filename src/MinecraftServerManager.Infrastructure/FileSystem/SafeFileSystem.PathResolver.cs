@@ -1,7 +1,65 @@
+using System.Buffers;
+using MinecraftServerManager.Domain.ValueObjects;
+
 namespace MinecraftServerManager.Infrastructure.FileSystem;
 
 public static partial class SafeFileSystem
 {
+    // Windows 檔名非法字元與控制字元
+    private static readonly SearchValues<char> InvalidRelativePathChars = SearchValues.Create(
+        "<>:\"|?*\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000B\f\r\u000E\u000F" +
+        "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
+
+    /// <summary>
+    /// 驗證來自壓縮檔或外部清單的相對路徑：拒絕根路徑、磁碟代號、空段落、<c>.</c>／<c>..</c>、結尾點或空白、非法字元與裝置名稱，
+    /// 成功時以系統分隔字元輸出；<paramref name="allowTrailingSeparator"/> 允許目錄成員結尾的分隔字元（輸出時移除）
+    /// </summary>
+    public static bool TrySanitizeRelativePath(string? rawPath, bool allowTrailingSeparator, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrEmpty(rawPath))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> span = rawPath.AsSpan();
+        if (span[0] is '/' or '\\' || span.Contains(':'))
+        {
+            return false;
+        }
+
+        if (allowTrailingSeparator)
+        {
+            span = span.TrimEnd("/\\");
+        }
+
+        if (span.IsEmpty || Path.IsPathRooted(span))
+        {
+            return false;
+        }
+
+        foreach (Range range in span.SplitAny("/\\"))
+        {
+            ReadOnlySpan<char> part = span[range];
+            if (part.IsEmpty
+                || part is "." or ".."
+                || part[^1] is '.' or ' '
+                || part.ContainsAny(InvalidRelativePathChars)
+                || ServerName.IsWindowsDeviceName(part))
+            {
+                return false;
+            }
+        }
+
+        normalized = string.Create(span.Length, span, static (dst, src) =>
+        {
+            src.CopyTo(dst);
+            dst.Replace('/', Path.DirectorySeparatorChar);
+            dst.Replace('\\', Path.DirectorySeparatorChar);
+        });
+        return true;
+    }
+
     public static bool IsReparsePoint(string path)
     {
         try

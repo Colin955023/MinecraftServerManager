@@ -1,10 +1,11 @@
 using Microsoft.UI.Xaml.Controls;
+using MinecraftServerManager.App.Services;
 using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 
 /// <summary>伺服器記憶體設定對話方塊</summary>
-public sealed partial class ServerMemoryDialog : ContentDialog
+public sealed partial class ServerMemoryDialog : ContentDialog, IBindingTrackingDialog
 {
     public ServerMemoryDialog(ServerMemoryViewModel viewModel)
     {
@@ -12,6 +13,8 @@ public sealed partial class ServerMemoryDialog : ContentDialog
         ViewModel = viewModel;
         InitializeComponent();
     }
+
+    public void StopBindingTracking() => Bindings.StopTracking();
 
     public ServerMemoryViewModel ViewModel { get; }
 

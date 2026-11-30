@@ -1,5 +1,6 @@
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
@@ -11,12 +12,25 @@ public sealed class ExportModListViewModelTests
     {
         var fakeUi = new ManualUiService { SaveFileResult = null };
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], LoaderKind.Fabric, fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Json);
 
         Assert.False(result);
         Assert.False(fakeExporter.ExportCalled);
+    }
+
+    [Fact]
+    public async Task ExportAsync_PaperServer_UsesPluginTermForSaveDialogAndExporter()
+    {
+        var fakeUi = new ManualUiService { SaveFileResult = @"C:\Exports\plugins.txt" };
+        var fakeExporter = new FakeExporter();
+        var vm = new ExportModListViewModel("Lobby", [], LoaderKind.Paper, fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
+
+        Assert.True(await vm.ExportAsync(ModListExportFormat.Text));
+
+        Assert.Equal(("儲存外掛清單", "Lobby_外掛清單.txt"), fakeUi.LastSaveFilePrompt);
+        Assert.Equal(LoaderKind.Paper, fakeExporter.Loader);
     }
 
     [Fact]
@@ -29,7 +43,7 @@ public sealed class ExportModListViewModelTests
         };
         var fakeExporter = new FakeExporter();
         var fakeLauncher = new RecordingLauncher();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, fakeLauncher, fakeUi, fakeUi, fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], LoaderKind.Fabric, fakeExporter, fakeLauncher, fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Json);
 
@@ -47,7 +61,7 @@ public sealed class ExportModListViewModelTests
             SaveFileResult = @"C:\Exports\mods.json"
         };
         var fakeExporter = new FakeExporter { ShouldThrow = true };
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], LoaderKind.Fabric, fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Json);
 
@@ -61,7 +75,7 @@ public sealed class ExportModListViewModelTests
     {
         var fakeUi = new ManualUiService();
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], LoaderKind.Fabric, fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         await vm.RunAsync();
 
@@ -78,7 +92,7 @@ public sealed class ExportModListViewModelTests
         fakeUi.ExportModListFormats.Enqueue(ModListExportFormat.Json);
         fakeUi.ExportModListFormats.Enqueue(ModListExportFormat.Html);
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], LoaderKind.Fabric, fakeExporter, NoOp.Create<IExternalLauncher>(), fakeUi, fakeUi, fakeUi);
 
         await vm.RunAsync();
 
@@ -96,7 +110,7 @@ public sealed class ExportModListViewModelTests
             ConfirmThrows = true
         };
         var fakeExporter = new FakeExporter();
-        var vm = new ExportModListViewModel("TestServer", [], fakeExporter, new RecordingLauncher(), fakeUi, fakeUi, fakeUi);
+        var vm = new ExportModListViewModel("TestServer", [], LoaderKind.Fabric, fakeExporter, new RecordingLauncher(), fakeUi, fakeUi, fakeUi);
 
         bool result = await vm.ExportAsync(ModListExportFormat.Html);
 
@@ -110,9 +124,10 @@ public sealed class ExportModListViewModelTests
     {
         public bool ExportCalled { get; private set; }
         public string? SavedPath { get; private set; }
+        public LoaderKind? Loader { get; private set; }
         public bool ShouldThrow { get; init; }
 
-        public Task ExportAsync(IReadOnlyList<ModListExportRow> rows, ModListExportFormat format, string filePath, CancellationToken cancellationToken = default)
+        public Task ExportAsync(IReadOnlyList<ModListExportRow> rows, ModListExportFormat format, string filePath, LoaderKind loader, CancellationToken cancellationToken = default)
         {
             if (ShouldThrow)
             {
@@ -121,6 +136,7 @@ public sealed class ExportModListViewModelTests
 
             ExportCalled = true;
             SavedPath = filePath;
+            Loader = loader;
             return Task.CompletedTask;
         }
     }

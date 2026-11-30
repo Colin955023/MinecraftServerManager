@@ -158,7 +158,7 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
             if (missingTarget is not null)
             {
                 Logger.Error("啟動目標檔案不存在：{Target}", missingTarget);
-                _list.RequestStatusRefresh();
+                _list.RequestStatusRefresh(serverName);
                 await _dialogs.ShowErrorAsync($"啟動目標檔案不存在：\n{missingTarget}", "啟動伺服器失敗");
                 return false;
             }
@@ -181,14 +181,12 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
             MonitorServerByName(server.Name.Value, server.Path, server.MinecraftVersion.Value);
 
             await runtime.StartAsync(plan);
-            _list.RequestStatusRefresh();
 
             string? earlyExit = await DetectEarlyExitAsync(serverName, runtime);
             if (earlyExit is not null)
             {
                 Logger.Error("伺服器啟動後異常結束：{Message}", earlyExit);
                 await _dialogs.ShowErrorAsync($"伺服器啟動後異常結束：\n{earlyExit}", "伺服器異常結束");
-                _list.RequestStatusRefresh();
                 return false;
             }
 
@@ -212,7 +210,6 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
         }
 
         await _stopCoordinator.StopAsync(selected.Name);
-        _list.RequestStatusRefresh();
         Logger.Information("伺服器停止流程已結束：{Name}", selected.Name);
     }, "停止伺服器失敗", Logger);
 

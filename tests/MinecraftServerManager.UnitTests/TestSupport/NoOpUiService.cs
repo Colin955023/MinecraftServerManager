@@ -96,7 +96,7 @@ internal class NoOpUiService : IDialogService, INotificationService, IPickerServ
     public virtual Task<ServerDeleteDecision> ShowServerDeleteConfirmationAsync(string serverName, int backupCount) =>
         Task.FromResult(ServerDeleteDecision.DeleteServerOnly);
 
-    public virtual Task<ModListExportFormat?> ShowExportModListAsync() =>
+    public virtual Task<ModListExportFormat?> ShowExportModListAsync(string contentTerm) =>
         Task.FromResult<ModListExportFormat?>(null);
 
     public virtual Task<bool> ShowServerInitializationAsync(ServerInitializationViewModel viewModel) =>

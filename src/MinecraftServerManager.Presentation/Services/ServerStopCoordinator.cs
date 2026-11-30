@@ -102,6 +102,13 @@ public sealed class ServerStopCoordinator
             return false;
         }
 
+        // 確認期間可能有伺服器啟動或停止，重新取得清單
+        names = _runtimeHost.GetRunningServerNames();
+        if (names.Count == 0)
+        {
+            return true;
+        }
+
         var claimed = names.Where(name => _stopping.TryAdd(name, true)).ToList();
         foreach (string name in claimed)
         {
@@ -127,6 +134,26 @@ public sealed class ServerStopCoordinator
         IReadOnlyList<string> targets,
         IReadOnlyList<string> sendStopTargets,
         IOperationProgress? progress = null)
+    {
+        // 先登記停止中再檢查備份，避免排程備份插入「等待備份」與「送出 stop」之間
+        var stoppingScopes = sendStopTargets.Select(_backups.BeginStopping).ToList();
+        try
+        {
+            return await StopServersAfterBackupsAsync(targets, sendStopTargets, progress);
+        }
+        finally
+        {
+            foreach (var scope in stoppingScopes)
+            {
+                scope.Dispose();
+            }
+        }
+    }
+
+    private async Task<bool> StopServersAfterBackupsAsync(
+        IReadOnlyList<string> targets,
+        IReadOnlyList<string> sendStopTargets,
+        IOperationProgress? progress)
     {
         // 執行中備份結束並恢復自動存檔後才送出 stop，避免中斷備份
         var backingUp = sendStopTargets.Where(_backups.IsBackingUp).ToList();

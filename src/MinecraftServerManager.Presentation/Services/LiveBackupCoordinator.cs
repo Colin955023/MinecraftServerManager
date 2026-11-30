@@ -26,6 +26,7 @@ public sealed partial class LiveBackupCoordinator
     private readonly IRunningServerRegistry _registry;
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _active = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _stopping = new(StringComparer.OrdinalIgnoreCase);
 
     public LiveBackupCoordinator(
         INotificationService notifications,
@@ -56,6 +57,16 @@ public sealed partial class LiveBackupCoordinator
     /// <summary>指定伺服器是否正在備份</summary>
     public bool IsBackingUp(string serverName) => _active.ContainsKey(serverName);
 
+    /// <summary>指定伺服器是否正在停止（停止期間不接受新備份）</summary>
+    public bool IsStopping(string serverName) => _stopping.ContainsKey(serverName);
+
+    /// <summary>登記伺服器停止中，釋放前拒絕新備份；須先登記再檢查 <see cref="IsBackingUp"/>，備份端則先登記再檢查停止中，兩者不會同時通過</summary>
+    public IDisposable BeginStopping(string serverName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
+        return _stopping.TryAdd(serverName, 0) ? new StoppingScope(_stopping, serverName) : NoOpScope.Instance;
+    }
+
     /// <summary>等待指定伺服器進行中的備份（含恢復自動存檔）結束；沒有備份時立即完成</summary>
     public Task WaitForIdleAsync(string serverName) =>
         _active.TryGetValue(serverName, out var done) ? done.Task : Task.CompletedTask;
@@ -76,6 +87,11 @@ public sealed partial class LiveBackupCoordinator
 
         try
         {
+            if (IsStopping(serverName))
+            {
+                throw new InvalidOperationException($"伺服器「{serverName}」正在停止，無法備份");
+            }
+
             var runtime = _runtimeHost.GetRuntime(serverName);
             if (!runtime.IsRunning)
             {
@@ -113,8 +129,10 @@ public sealed partial class LiveBackupCoordinator
         }
         finally
         {
-            await ResumeAutoSaveAsync(serverName, runtime);
-            await _registry.SetLiveBackupActiveAsync(serverName, false);
+            if (await ResumeAutoSaveAsync(serverName, runtime))
+            {
+                await _registry.SetLiveBackupActiveAsync(serverName, false);
+            }
         }
     }
 
@@ -123,10 +141,10 @@ public sealed partial class LiveBackupCoordinator
     {
         using var timeout = new CancellationTokenSource(SaveTimeout, _timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        using var waiter = new SaveOutputWaiter(runtime);
         try
         {
             await SendAsync(runtime, "save-off", linked.Token);
+            using var waiter = new SaveOutputWaiter(runtime);
             await SendAsync(runtime, "save-all flush", linked.Token);
             if (await waiter.WaitAsync(linked.Token) == SaveOutcome.UnknownCommand)
             {
@@ -152,12 +170,12 @@ public sealed partial class LiveBackupCoordinator
         }
     }
 
-    /// <summary>不論備份結果都恢復自動存檔；失敗時提示使用者手動輸入 save-on</summary>
-    private async Task ResumeAutoSaveAsync(string serverName, IServerRuntime runtime)
+    /// <summary>不論備份結果都恢復自動存檔；成功或伺服器已停止時回傳 true，失敗時提示使用者手動輸入 save-on 並回傳 false</summary>
+    private async Task<bool> ResumeAutoSaveAsync(string serverName, IServerRuntime runtime)
     {
         if (!runtime.IsRunning)
         {
-            return;
+            return true;
         }
 
         try
@@ -165,7 +183,7 @@ public sealed partial class LiveBackupCoordinator
             if (await runtime.SendCommandAsync("save-on", CancellationToken.None))
             {
                 Logger.Information("伺服器「{Server}」已恢復自動存檔", serverName);
-                return;
+                return true;
             }
 
             Logger.Warning("伺服器「{Server}」未接受 save-on 指令", serverName);
@@ -176,6 +194,29 @@ public sealed partial class LiveBackupCoordinator
         }
 
         _notifications.Notify($"無法恢復伺服器「{serverName}」的自動存檔，請於主控台輸入 save-on", NotificationType.Warning);
+        return false;
+    }
+
+    private sealed class StoppingScope(ConcurrentDictionary<string, byte> stopping, string serverName) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                stopping.TryRemove(serverName, out _);
+            }
+        }
+    }
+
+    private sealed class NoOpScope : IDisposable
+    {
+        public static readonly NoOpScope Instance = new();
+
+        public void Dispose()
+        {
+        }
     }
 
     /// <summary>訂閱主控台輸出，等待存檔完成或指令不支援的訊息；伺服器結束時失敗</summary>
@@ -207,6 +248,11 @@ public sealed partial class LiveBackupCoordinator
         private void OnOutputLine(string line)
         {
             ReadOnlySpan<char> text = line;
+            if (IsChatLine(text))
+            {
+                return;
+            }
+
             if (text.ContainsAny(SavedMarkers))
             {
                 Volatile.Read(ref _source).TrySetResult(SaveOutcome.Saved);
@@ -215,6 +261,24 @@ public sealed partial class LiveBackupCoordinator
             {
                 Volatile.Read(ref _source).TrySetResult(SaveOutcome.UnknownCommand);
             }
+        }
+
+        /// <summary>避開玩家聊天輸出（例如「&lt;玩家&gt; ...」或「&gt; ...」），防止誤判為伺服器存檔完成</summary>
+        private static bool IsChatLine(ReadOnlySpan<char> line)
+        {
+            int prefixEnd = line.IndexOf("]: ", StringComparison.Ordinal);
+            ReadOnlySpan<char> message = (prefixEnd >= 0 ? line[(prefixEnd + 3)..] : line).TrimStart();
+            if (message.IsEmpty)
+            {
+                return false;
+            }
+
+            if (message.Contains("> ", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            return message[0] == '<' && message.IndexOf('>') > 0;
         }
 
         private void OnExited(int exitCode) =>

@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Utilities;
@@ -232,7 +231,7 @@ public sealed partial class ServerInspector
         string fileName = Path.GetFileName(logFile);
         try
         {
-            using var sr = new StreamReader(SafeFileSystem.OpenRead(logFile), Encoding.UTF8);
+            using StreamReader sr = SafeFileSystem.OpenTextReader(logFile)!;
             int lineCount = 0;
             string? line;
             while ((line = sr.ReadLine()) is not null && lineCount++ < 2000)

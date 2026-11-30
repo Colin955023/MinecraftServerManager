@@ -15,7 +15,7 @@
 
     <TextBlock Grid.Row="0"
       Style="{StaticResource SecondaryCaptionTextStyle}"
-      Text="選擇要安裝的模組版本（已依伺服器的 Minecraft 版本與載入器篩選）" />
+      Text="{x:Bind ViewModel.Description}" />
 
     <controls:TableFrame Grid.Row="1"
       SortTarget="{x:Bind HeaderSort}"
@@ -54,7 +54,7 @@
         SelectionMode="Single"
         controls:ListViewBehaviors.ClearOnOutsidePress="True"
         controls:ListViewBehaviors.InvokeCommand="{x:Bind ViewModel.InstallCommand}"
-        AutomationProperties.Name="模組版本清單">
+        AutomationProperties.Name="{x:Bind ViewModel.ListName}">
         <ListView.ItemTemplate>
           <DataTemplate
             x:DataType="vm:ModVersionDisplayItem">

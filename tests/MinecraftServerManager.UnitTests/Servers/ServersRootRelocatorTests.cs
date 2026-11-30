@@ -73,7 +73,8 @@ public sealed class ServersRootRelocatorTests : IDisposable
         string oldRoot = Root("old");
         string newRoot = Path.Combine(Root("new"), "servers");
         string serverDir = Path.Combine(oldRoot, "Alpha");
-        string backupDir = Path.Combine(oldRoot, "backups", "Alpha");
+        // 備份資料夾必須在伺服器根目錄外，搬移根目錄時維持原值
+        string backupDir = Path.Combine(Root("external-backups"), "Alpha");
         Directory.CreateDirectory(serverDir);
         Directory.CreateDirectory(backupDir);
         File.WriteAllText(Path.Combine(serverDir, "world.txt"), "data");
@@ -89,7 +90,7 @@ public sealed class ServersRootRelocatorTests : IDisposable
         Assert.False(Directory.Exists(oldRoot));
         string registryText = File.ReadAllText(Path.Combine(newRoot, ServerDefaults.RegistryFileName));
         Assert.Contains(Path.Combine(newRoot, "Alpha").Replace("\\", "\\\\"), registryText, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(Path.Combine(newRoot, "backups", "Alpha").Replace("\\", "\\\\"), registryText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(backupDir.Replace("\\", "\\\\"), registryText, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(100, reports[^1]);
     }
 
@@ -200,7 +201,7 @@ public sealed class ServersRootRelocatorTests : IDisposable
             Assert.Equal(name, File.ReadAllText(Path.Combine(oldRoot, name, "f.txt")));
         }
 
-        // 遷移前不存在的目標資料夾於回滾後一併移除
+        // 遷移前不存在的目標資料夾於回復後一併移除
         Assert.False(Directory.Exists(newRoot));
     }
 

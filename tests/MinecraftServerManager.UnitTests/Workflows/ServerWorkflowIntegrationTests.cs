@@ -192,8 +192,8 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         };
         string txtExportPath = Path.Combine(serverDir, "mods.txt");
         string jsonExportPath = Path.Combine(serverDir, "mods.json");
-        await exporter.ExportAsync(exportRows, ModListExportFormat.Text, txtExportPath, TestContext.Current.CancellationToken);
-        await exporter.ExportAsync(exportRows, ModListExportFormat.Json, jsonExportPath, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(exportRows, ModListExportFormat.Text, txtExportPath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(exportRows, ModListExportFormat.Json, jsonExportPath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         string txtContent = await File.ReadAllTextAsync(txtExportPath, TestContext.Current.CancellationToken);
         Assert.Contains("Test Mod", txtContent, StringComparison.Ordinal);
         Assert.Contains("[停用]", txtContent, StringComparison.Ordinal);

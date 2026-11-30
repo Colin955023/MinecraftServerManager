@@ -99,7 +99,9 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial PageViewModel CurrentPage { get; set; }
 
-    /// <summary>管理頁僅在顯示時定時刷新相對時間</summary>
+    private bool _isWindowMinimized;
+
+    /// <summary>管理頁僅在顯示時定時更新相對時間</summary>
     partial void OnCurrentPageChanged(PageViewModel oldValue, PageViewModel newValue)
     {
         if (oldValue is ManageServerViewModel oldManage)
@@ -109,7 +111,18 @@ public sealed partial class MainViewModel : ViewModelBase
 
         if (newValue is ManageServerViewModel newManage)
         {
+            newManage.List.SetWindowMinimized(_isWindowMinimized);
             newManage.List.SetPageVisible(true);
+        }
+    }
+
+    /// <summary>主視窗最小化時暫停管理頁的相對時間更新，還原時立即更新</summary>
+    public void SetWindowMinimized(bool isMinimized)
+    {
+        _isWindowMinimized = isMinimized;
+        if (CurrentPage is ManageServerViewModel manage)
+        {
+            manage.List.SetWindowMinimized(isMinimized);
         }
     }
 
@@ -346,14 +359,6 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         _notifications.OpenFolderOrWarn(_launcher, path);
-    }
-
-    /// <summary>開啟獨立「管理 Java 環境」視窗</summary>
-    [RelayCommand]
-    public async Task OpenManageJavaAsync()
-    {
-        using var vm = _pageViewModelFactory.CreateManageJavaViewModel(string.Empty, string.Empty);
-        await _dialogs.ShowManageJavaAsync(vm);
     }
 
     /// <summary>套用主題（不寫入設定）</summary>

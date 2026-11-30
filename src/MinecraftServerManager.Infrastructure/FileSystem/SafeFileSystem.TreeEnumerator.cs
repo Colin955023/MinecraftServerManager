@@ -107,6 +107,57 @@ public static partial class SafeFileSystem
         };
     }
 
+    /// <summary>
+    /// 加總目錄樹檔案大小，套用與 <see cref="EnumerateBoundedTree"/> 相同的項目數與總量上限（不拒絕 reparse point、不下探 reparse 目錄）；
+    /// 直接回傳長度而不配置項目或路徑字串，<paramref name="prunedTopLevelDirectory"/> 為根目錄下要略過的子目錄名稱
+    /// </summary>
+    public static long CalculateBoundedTreeSize(
+        string directoryPath,
+        int maxEntries,
+        long maxTotalBytes,
+        string? prunedTopLevelDirectory)
+    {
+        ValidateLimits(maxEntries, maxTotalBytes);
+        string root = ResolveStableDirectory(directoryPath);
+        string trimmedRoot = Path.TrimEndingDirectorySeparator(root);
+        int entryCount = 0;
+        long totalBytes = 0;
+        var enumerable = new FileSystemEnumerable<long>(
+            root,
+            (ref FindEntry entry) =>
+            {
+                long length = entry.IsDirectory ? 0 : entry.Length;
+                if (entryCount >= maxEntries)
+                {
+                    throw new SafeFileSystemException($"目錄項目數超過安全上限 ({maxEntries})：{directoryPath}", isLimitExceeded: true);
+                }
+
+                if (length > maxTotalBytes - totalBytes)
+                {
+                    throw new SafeFileSystemException($"目錄檔案總大小超過安全上限 ({maxTotalBytes} 位元組)：{directoryPath}", isLimitExceeded: true);
+                }
+
+                entryCount++;
+                totalBytes += length;
+                return length;
+            },
+            TreeEnumerationOptions)
+        {
+            // 不下探 reparse 目錄，避免跟隨 junction 走出邊界或形成迴圈
+            ShouldRecursePredicate = (ref FindEntry entry) =>
+                (entry.Attributes & FileAttributes.ReparsePoint) == 0
+                && !(prunedTopLevelDirectory is not null
+                    && entry.FileName.Equals(prunedTopLevelDirectory, StringComparison.OrdinalIgnoreCase)
+                    && Path.TrimEndingDirectorySeparator(entry.Directory).Equals(trimmedRoot, StringComparison.OrdinalIgnoreCase)),
+        };
+
+        foreach (long _ in enumerable)
+        {
+        }
+
+        return totalBytes;
+    }
+
     private sealed class BoundedEntryFactory(string directoryPath, int maxEntries, long maxTotalBytes, bool rejectReparse)
     {
         private int _entryCount;

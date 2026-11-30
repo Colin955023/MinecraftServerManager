@@ -80,6 +80,9 @@ internal sealed class StubManagedProcess : IManagedProcess
     public event Action<ProcessOutput>? OutputLineObserved;
     public long DroppedOutputLines { get; private set; }
 
+    /// <summary>模擬強制終止失敗：處置後行程仍存活，結束等待以例外結束</summary>
+    public bool SurvivesDispose { get; init; }
+
     public StubManagedProcess(
         int exitCode = 0,
         bool interactive = false,
@@ -111,8 +114,16 @@ internal sealed class StubManagedProcess : IManagedProcess
         OutputReceived?.Invoke(output);
     }
 
+    /// <summary>為 true 時寫入標準輸入一律失敗</summary>
+    public bool FailWrites { get; set; }
+
     public Task WriteLineAsync(string line, CancellationToken cancellationToken = default)
     {
+        if (FailWrites)
+        {
+            throw new IOException("stdin closed");
+        }
+
         WrittenLines.Add(line);
         if (line == "stop")
         {
@@ -147,6 +158,13 @@ internal sealed class StubManagedProcess : IManagedProcess
 
     public ValueTask DisposeAsync()
     {
+        if (SurvivesDispose)
+        {
+            _exitTcs.TrySetException(new ObjectDisposedException(nameof(StubManagedProcess)));
+            _disposedTcs.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
+
         HasExited = true;
         _exitTcs.TrySetResult(new ProcessExitResult(_defaultExitCode, true));
         _disposedTcs.TrySetResult();

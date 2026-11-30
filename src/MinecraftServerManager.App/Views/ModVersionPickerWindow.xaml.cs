@@ -6,7 +6,7 @@ using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 
-/// <summary>模組版本選擇視窗</summary>
+/// <summary>模組或外掛版本選擇視窗</summary>
 public sealed partial class ModVersionPickerWindow : Window
 {
     public ModVersionPickerWindow(ModVersionPickerViewModel viewModel)
@@ -14,7 +14,7 @@ public sealed partial class ModVersionPickerWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         ViewModel = viewModel;
         InitializeComponent();
-        ModalWindowHost.AttachDialog(this, $"選擇模組版本 - {viewModel.ProjectTitle}", 820, 560, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
+        ModalWindowHost.AttachDialog(this, viewModel.WindowTitle, 820, 560, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
     }
 
     public ModVersionPickerViewModel ViewModel { get; }

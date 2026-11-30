@@ -25,7 +25,7 @@ public static partial class SafeScriptValidator
     /// <summary>純檔名是否為允許的 Java 執行檔名稱（java／javaw，含 .exe）</summary>
     internal static bool IsJavaExecutableName(string fileName) => ValidJavaExecutables.Contains(fileName);
 
-    /// <summary>Java 路徑須為實體 java 執行檔；純檔名只接受 java 系列名稱，不符合時拋出 <see cref="InvalidOperationException"/></summary>
+    /// <summary>Java 路徑須為實體 java 執行檔；純檔名只接受 java 系列名稱，不符合時擲出 <see cref="InvalidOperationException"/></summary>
     internal static void ValidateJavaPath(string javaPath)
     {
         string trimmedJava = javaPath.Trim();

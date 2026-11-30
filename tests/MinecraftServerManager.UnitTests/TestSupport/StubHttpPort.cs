@@ -75,8 +75,12 @@ internal sealed class StubHttpPort : IHttpPort
 
     public string? LastDownloadExpectedAlgorithm { get; private set; }
 
+    public RedirectHostPolicy? LastTextRedirectPolicy { get; private set; }
+
+    public RedirectHostPolicy? LastDownloadRedirectPolicy { get; private set; }
+
     public async Task<HttpJsonResponse<JsonDocument>> GetJsonDocumentAsync(Uri uri, CancellationToken cancellationToken = default) =>
-        ToJsonResponse(await GetTextAsync(uri, cancellationToken).ConfigureAwait(false));
+        ToJsonResponse(await GetTextAsync(uri, RedirectHostPolicy.PublicOnly, cancellationToken).ConfigureAwait(false));
 
     public async Task<HttpJsonResponse<JsonDocument>> GetJsonDocumentIfChangedAsync(Uri uri, string? etag, CancellationToken cancellationToken = default)
     {
@@ -107,8 +111,9 @@ internal sealed class StubHttpPort : IHttpPort
         }
     }
 
-    public Task<string?> GetTextAsync(Uri uri, CancellationToken cancellationToken = default)
+    public Task<string?> GetTextAsync(Uri uri, RedirectHostPolicy redirectHostPolicy, CancellationToken cancellationToken = default)
     {
+        LastTextRedirectPolicy = redirectHostPolicy;
         Interlocked.Increment(ref _requestCount);
         if (cancellationToken.IsCancellationRequested)
         {
@@ -141,6 +146,7 @@ internal sealed class StubHttpPort : IHttpPort
     {
         ArgumentNullException.ThrowIfNull(redirectHostPolicy);
         Interlocked.Increment(ref _downloadCount);
+        LastDownloadRedirectPolicy = redirectHostPolicy;
         LastDownloadExpectedHash = expectedHash;
         LastDownloadExpectedAlgorithm = expectedHashAlgorithm;
         if (DownloadHandler is null)

@@ -17,6 +17,21 @@ public sealed class LogDataMaskerTests
     public void Mask_PerRegexKeywordGate_StillMasksMatches(string input, string expected) =>
         Assert.Equal(expected, LogDataMasker.Mask(input));
 
+    [Theory]
+    [InlineData("password=\"my secret pass\" next", "password=\"***\" next")]
+    [InlineData("{\"token\": \"a b c\"}", "{\"token\": \"***\"}")]
+    [InlineData("secret='two words'", "secret='***'")]
+    public void Mask_QuotedValueWithSpaces_MasksWholeValue(string input, string expected) =>
+        Assert.Equal(expected, LogDataMasker.Mask(input));
+
+    [Fact]
+    public void Mask_RconPasswordPropertyWithSpaces_MasksToEndOfLine()
+    {
+        string masked = LogDataMasker.Mask("motd=Hello\nrcon.password=my rcon pass\nserver-port=25565");
+
+        Assert.Equal("motd=Hello\nrcon.password=***\nserver-port=25565", masked);
+    }
+
     [Fact]
     public void Mask_PasswordsAndTokens_HidesSecrets()
     {

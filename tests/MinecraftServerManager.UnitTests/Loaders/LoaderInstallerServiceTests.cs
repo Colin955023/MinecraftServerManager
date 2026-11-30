@@ -406,6 +406,21 @@ public sealed class LoaderInstallerServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_cacheDir, "fabric-installer-1.0.1.jar.sha256")));
     }
 
+    [Theory]
+    [InlineData(LoaderKind.Fabric, "-Dinject=1")]
+    [InlineData(LoaderKind.Quilt, "--install-dir=C:\\other")]
+    [InlineData(LoaderKind.Fabric, "0.15 7")]
+    public async Task InstallLoaderAsync_LoaderVersionLooksLikeOption_RejectsBeforeDownload(LoaderKind loader, string loaderVersion)
+    {
+        var http = CreateHttpPort(installerSha256: null);
+        var runner = new StubProcessRunner(0);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => InstallAsync(http, runner, loader, loaderVersion));
+
+        Assert.Null(runner.LastCreatedProcess);
+        Assert.False(File.Exists(Path.Combine(_serverDir, "server.jar")));
+    }
+
     private Task<string> InstallAsync(StubHttpPort http, StubProcessRunner runner, LoaderKind loader, string loaderVersion) =>
         new LoaderInstallerService(http, runner, _cacheDir, _versionCacheDir, TimeProvider.System)
             .InstallLoaderAsync(loader, "1.20.4", loaderVersion, _serverDir, "java.exe", cancellationToken: TestContext.Current.CancellationToken);

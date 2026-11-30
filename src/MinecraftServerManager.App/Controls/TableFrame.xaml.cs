@@ -12,7 +12,7 @@ namespace MinecraftServerManager.App.Controls;
 public sealed partial class TableFrame : UserControl
 {
     public static readonly DependencyProperty HeaderProperty =
-        DependencyProperty.Register(nameof(Header), typeof(UIElement), typeof(TableFrame), new PropertyMetadata(null));
+        DependencyProperty.Register(nameof(Header), typeof(UIElement), typeof(TableFrame), new PropertyMetadata(null, OnHeaderChanged));
 
     public static readonly DependencyProperty BodyProperty =
         DependencyProperty.Register(nameof(Body), typeof(UIElement), typeof(TableFrame), new PropertyMetadata(null));
@@ -33,6 +33,7 @@ public sealed partial class TableFrame : UserControl
 
     private readonly ConditionalWeakTable<Grid, object?> _rowGrids = [];
     private ListViewBase? _listView;
+    private Grid? _headerGrid;
 
     public TableFrame()
     {
@@ -48,7 +49,7 @@ public sealed partial class TableFrame : UserControl
         set => SetValue(HeaderProperty, value);
     }
 
-    /// <summary>表頭排序與自動欄寬的對象</summary>
+    /// <summary>表頭排序與自動欄寬的目標</summary>
     public ITableSortTarget? SortTarget
     {
         get => (ITableSortTarget?)GetValue(SortTargetProperty);
@@ -106,7 +107,10 @@ public sealed partial class TableFrame : UserControl
         }
     }
 
-    public Grid? GetHeaderGrid() => Header as Grid ?? Header.FindDescendant<Grid>();
+    public Grid? GetHeaderGrid() => _headerGrid ??= Header as Grid ?? Header.FindDescendant<Grid>();
+
+    private static void OnHeaderChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+        ((TableFrame)d)._headerGrid = null;
 
     public void SyncColumnWidth(int columnIndex, GridLength width)
     {
@@ -150,10 +154,13 @@ public sealed partial class TableFrame : UserControl
 
         _listView.ContainerContentChanging += OnContainerContentChanging;
 
-        // 補同步掛鉤解除期間已產生的列
-        for (int i = 0; i < _listView.Items.Count; i++)
+        // 補同步掛鉤解除期間已產生的列：虛擬化下僅已建立的可見列有容器
+        if (_listView.ItemsPanelRoot is { } panel)
         {
-            SyncRow(_listView.ContainerFromIndex(i) as SelectorItem);
+            foreach (var child in panel.Children)
+            {
+                SyncRow(child as SelectorItem);
+            }
         }
     }
 
@@ -168,11 +175,20 @@ public sealed partial class TableFrame : UserControl
         SortTarget?.Detach();
         _listView?.ContainerContentChanging -= OnContainerContentChanging;
         _listView = null;
+        _headerGrid = null;
 
         _rowGrids.Clear();
     }
 
-    private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args) => SyncRow(args.ItemContainer);
+    private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue)
+        {
+            return;
+        }
+
+        SyncRow(args.ItemContainer);
+    }
 
     private void SyncRow(SelectorItem? container)
     {

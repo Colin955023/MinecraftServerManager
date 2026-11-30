@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using MinecraftServerManager.Presentation.Services;
 using Windows.Graphics;
+using WinRT;
 using WinRT.Interop;
 
 namespace MinecraftServerManager.App.Services;
@@ -72,10 +73,14 @@ public static partial class WindowLayoutHelper
         window.AppWindow.Resize(new SizeInt32(WindowLayoutMath.ToPixels(widthDip, s), WindowLayoutMath.ToPixels(heightDip, s)));
     }
 
+    /// <summary>取得重疊式展示器；NativeAOT 下 Presenter 僅投影為基底型別，須依 Kind 判斷後以 QueryInterface 轉型</summary>
+    public static OverlappedPresenter? GetOverlappedPresenter(AppWindow appWindow) =>
+        appWindow.Presenter is { Kind: AppWindowPresenterKind.Overlapped } presenter ? presenter.As<OverlappedPresenter>() : null;
+
     /// <summary>依縮放比例（未指定時取視窗 DPI）設定可調整的最小邏輯尺寸</summary>
     public static void SetMinimumSizeDip(Window window, int widthDip, int heightDip, double? scale = null)
     {
-        if (window.AppWindow.Presenter is OverlappedPresenter presenter)
+        if (GetOverlappedPresenter(window.AppWindow) is { } presenter)
         {
             double s = scale ?? GetScale(window);
             presenter.PreferredMinimumWidth = WindowLayoutMath.ToPixels(widthDip, s);

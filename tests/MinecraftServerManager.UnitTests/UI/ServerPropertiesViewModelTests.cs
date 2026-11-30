@@ -75,10 +75,27 @@ public sealed class ServerPropertiesViewModelTests
         Assert.False(vm.ResetAllToDefaultCommand.CanExecute(null));
     }
 
+    [Fact]
+    public void Dispose_WhileLoading_CancelsReadAndStaysUnloaded()
+    {
+        var store = new PendingServerPropertiesStore();
+        var vm = new ServerPropertiesViewModel(store, "TestServer", NoOpUiService.Instance);
+
+        vm.Dispose();
+
+        Assert.True(store.LastToken.IsCancellationRequested);
+        Assert.False(vm.IsLoaded);
+    }
+
     private sealed class PendingServerPropertiesStore : IServerPropertiesStore
     {
-        public Task<ServerPropertiesSnapshot> ReadAsync(string serverName, CancellationToken cancellationToken = default) =>
-            new TaskCompletionSource<ServerPropertiesSnapshot>().Task;
+        public CancellationToken LastToken { get; private set; }
+
+        public Task<ServerPropertiesSnapshot> ReadAsync(string serverName, CancellationToken cancellationToken = default)
+        {
+            LastToken = cancellationToken;
+            return new TaskCompletionSource<ServerPropertiesSnapshot>().Task;
+        }
 
         public Task<ServerPropertiesUpdateResult> UpdateAsync(string serverName, IReadOnlyDictionary<string, string> patches, string expectedRevision, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

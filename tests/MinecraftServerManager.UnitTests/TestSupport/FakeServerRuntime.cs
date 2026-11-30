@@ -14,6 +14,9 @@ internal sealed class FakeServerRuntime : IServerRuntime
     public List<string> SentCommands { get; } = [];
     /// <summary>收到指令後呼叫，可模擬伺服器回應輸出</summary>
     public Action<string>? CommandReceived { get; set; }
+
+    /// <summary>列出的指令會被回報為未接受（SendCommandAsync 回傳 false）</summary>
+    public HashSet<string> RejectedCommands { get; } = [];
     public Queue<ProcessExitResult?> WaitResults { get; } = new();
     public int StartCount { get; private set; }
     public int StopCount { get; private set; }
@@ -48,7 +51,7 @@ internal sealed class FakeServerRuntime : IServerRuntime
         _ = cancellationToken;
         SentCommands.Add(command);
         CommandReceived?.Invoke(command);
-        return Task.FromResult(true);
+        return Task.FromResult(!RejectedCommands.Contains(command));
     }
 
     public Task<ProcessExitResult> StopAsync(TimeSpan gracefulTimeout, CancellationToken cancellationToken = default)

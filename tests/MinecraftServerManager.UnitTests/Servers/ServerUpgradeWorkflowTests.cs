@@ -164,6 +164,45 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task UpgradeServer_StartedDuringBackup_AbortsBeforeTouchingCoreAndKeepsBackup()
+    {
+        var (workflow, manager, _, installer) = CreateWorkflow();
+        var config = await CreateFabricServerAsync(manager, "LateStart", "1.21.4", "0.16.10", _backupTemp.FullName);
+        string oldContent = await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken);
+        var progress = new Core.Utilities.SynchronousProgress<ServerUpgradeProgressReport>(report =>
+        {
+            if (report.StageText.Contains("升級前備份（", StringComparison.Ordinal))
+            {
+                _host.GetFake("LateStart").IsRunning = true;
+            }
+        });
+
+        var result = await workflow.UpgradeServerAsync("LateStart", MinecraftVersion.Parse("1.21.5"), "0.16.12", progress, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Contains("備份期間已啟動", result.Message, StringComparison.Ordinal);
+        Assert.NotNull(result.PreUpgradeBackup);
+        Assert.Equal(1, installer.InstallCount);
+        Assert.Equal(oldContent, await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken));
+        Assert.False(Directory.Exists(Path.Combine(config.Path, ".upgrade-old")));
+    }
+
+    [Fact]
+    public async Task UpgradeServer_ConcurrentSameServer_SerializesAndSecondRejectsAsSameVersion()
+    {
+        var (workflow, manager, _, installer) = CreateWorkflow();
+        await CreateFabricServerAsync(manager, "Twice", "1.21.4", "0.16.10", _backupTemp.FullName);
+
+        var results = await Task.WhenAll(
+            workflow.UpgradeServerAsync("Twice", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken),
+            workflow.UpgradeServerAsync("Twice", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Single(results, static r => r.Success);
+        Assert.Equal(2, installer.InstallCount);
+        Assert.Equal("1.21.5", (await manager.GetServerAsync("Twice", TestContext.Current.CancellationToken))!.MinecraftVersion.Value);
+    }
+
+    [Fact]
     public async Task UpgradeServer_LeftoverUpgradeOld_RejectsAndKeepsIt()
     {
         var (workflow, manager, _, installer) = CreateWorkflow();

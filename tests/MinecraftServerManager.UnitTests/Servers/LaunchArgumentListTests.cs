@@ -111,6 +111,8 @@ public sealed class LaunchArgumentListTests
     [InlineData("C:\\Java\"\\bin\\java.exe", "server.jar")]
     [InlineData(@"C:\Java\bin\java.exe", "server%TEMP%.jar")]
     [InlineData(@"C:\Java\bin\java.exe", "server\n.jar")]
+    [InlineData(@"C:\Java\bin\", "server.jar")]
+    [InlineData(@"C:\Java\bin\java.exe", @"libs\")]
     public void Write_UnsafeJavaPathOrTarget_ThrowsWithoutWriting(string javaPath, string target)
     {
         using var dir = new TempDirectory("msm-script-unsafe-");

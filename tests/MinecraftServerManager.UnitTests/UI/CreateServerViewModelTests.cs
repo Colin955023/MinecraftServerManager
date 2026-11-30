@@ -415,4 +415,37 @@ public sealed class CreateServerSynchronizationTests
         Assert.Equal("SuperServer", vm.ServerName);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpenManageJava_AppliedOrCancelled_UpdatesJavaPathOnlyWhenApplied(bool apply)
+    {
+        const string Picked = @"C:\Java\jdk-21\bin\java.exe";
+        var ui = new ManageJavaPickingUiService(apply ? Picked : null);
+        var vm = CreateServerViewModelTests.Create(ui: ui);
+        string original = vm.JavaPath;
+
+        await vm.OpenManageJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, ui.OpenedCount);
+        Assert.Equal(apply ? Picked : original, vm.JavaPath);
+    }
+
+    private sealed class ManageJavaPickingUiService(string? pickedJavaPath) : NoOpUiService
+    {
+        public int OpenedCount { get; private set; }
+
+        public override Task<bool?> ShowManageJavaAsync(ManageJavaViewModel viewModel)
+        {
+            OpenedCount++;
+            if (pickedJavaPath is null)
+            {
+                return Task.FromResult<bool?>(false);
+            }
+
+            viewModel.SelectedJava = new JavaItemViewModel { DisplayName = "Java 21", MajorVersion = 21, ExecutablePath = pickedJavaPath };
+            viewModel.Apply();
+            return Task.FromResult<bool?>(true);
+        }
+    }
 }

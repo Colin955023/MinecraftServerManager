@@ -69,6 +69,29 @@ public static class JvmOptionPolicy
         }
     }
 
+    /// <summary>java 啟動器會自動讀入的選項環境變數；啟動伺服器與安裝器時一律清除，避免繞過 JVM 參數檢查</summary>
+    private static readonly string[] InjectedJavaOptionVariables = ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"];
+
+    /// <summary>建立清除選項環境變數的 java 行程環境；<paramref name="overrides"/> 指定的變數優先</summary>
+    public static IReadOnlyDictionary<string, string?> CreateJavaProcessEnvironment(IReadOnlyDictionary<string, string?>? overrides = null)
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (string key in InjectedJavaOptionVariables)
+        {
+            environment[key] = null;
+        }
+
+        if (overrides is not null)
+        {
+            foreach (var (key, value) in overrides)
+            {
+                environment[key] = value;
+            }
+        }
+
+        return environment;
+    }
+
     private static readonly SearchValues<char> ScriptUnsafeChars = SearchValues.Create("\r\n\0&|<>^%\"");
 
     /// <summary>參數是否為可執行任意外部命令、載入原生程式庫或引用參數檔的 JVM 選項；引號未閉合亦視為無效輸入</summary>
@@ -90,8 +113,9 @@ public static class JvmOptionPolicy
         return unquoted.StartsWith('@') || StartsWithBlockedPrefix(unquoted);
     }
 
-    /// <summary>參數是否含換行、NUL 或批次特殊字元（寫入啟動腳本時會被 cmd 解析或展開）</summary>
-    public static bool ContainsScriptUnsafeChars(ReadOnlySpan<char> argument) => argument.ContainsAny(ScriptUnsafeChars);
+    /// <summary>參數是否含換行、NUL 或批次特殊字元，或含空白且以反斜線結尾（加雙引號後變成 \" 會破壞引號邊界）</summary>
+    public static bool ContainsScriptUnsafeChars(ReadOnlySpan<char> argument) =>
+        argument.ContainsAny(ScriptUnsafeChars) || (argument.ContainsAny(' ', '\t') && argument.EndsWith('\\'));
 
     /// <summary>參數是否不得寫入啟動腳本或引數檔（可執行外部命令或含批次特殊字元）</summary>
     public static bool IsRejectedCustomArgument(ReadOnlySpan<char> argument) =>

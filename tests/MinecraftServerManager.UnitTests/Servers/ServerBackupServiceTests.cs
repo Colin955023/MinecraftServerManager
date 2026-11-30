@@ -81,6 +81,41 @@ public sealed class ServerBackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RestoreBackupAsync_ServerDirectoryMissingAndBackupCorrupt_RemovesCreatedDirectory()
+    {
+        Directory.CreateDirectory(_externalBackupsDir);
+        string corruptName = "backup-TestServer-20260101-000000.zip";
+        await File.WriteAllBytesAsync(Path.Combine(_externalBackupsDir, corruptName), [1, 2, 3, 4], TestContext.Current.CancellationToken);
+        Directory.Delete(_serverDir, recursive: true);
+
+        Assert.False(await _backupService.RestoreBackupAsync("TestServer", corruptName, _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.False(Directory.Exists(_serverDir));
+    }
+
+    [Fact]
+    public async Task RestoreBackupAsync_ServerDirectoryMissing_RecreatesFromBackup()
+    {
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
+        Directory.Delete(_serverDir, recursive: true);
+
+        Assert.True(await _backupService.RestoreBackupAsync("TestServer", backup.FileName, _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal("world-data", File.ReadAllText(Path.Combine(_serverDir, "world.txt")));
+        Assert.Equal("motd=Initial Server", File.ReadAllText(Path.Combine(_serverDir, "server.properties")));
+    }
+
+    [Fact]
+    public async Task RestoreBackupAsync_MissingBackupFile_DoesNotCreateServerDirectory()
+    {
+        Directory.Delete(_serverDir, recursive: true);
+
+        Assert.False(await _backupService.RestoreBackupAsync("TestServer", "backup-TestServer-20260101-000000.zip", _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.False(Directory.Exists(_serverDir));
+    }
+
+    [Fact]
     public async Task RestoreBackupAsync_ForeignOrPathQualifiedName_Rejects()
     {
         string foreignFileName = "backup-OtherServer-20260101-120000.zip";

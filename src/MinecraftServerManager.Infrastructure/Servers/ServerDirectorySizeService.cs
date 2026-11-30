@@ -102,25 +102,7 @@ public sealed class ServerDirectorySizeService : IServerDirectorySizeService
 
         try
         {
-            var entries = SafeFileSystem.EnumerateBoundedTree(
-                normalizedPath,
-                maxEntries: _maxEntries,
-                maxTotalBytes: _maxTotalBytes,
-                rejectReparse: false,
-                pruneDirectory: (fullPath, name) =>
-                    string.Equals(name, RootBackupsDirectoryName, StringComparison.OrdinalIgnoreCase)
-                    && Path.GetDirectoryName(fullPath.AsSpan()).Equals(normalizedPath, StringComparison.OrdinalIgnoreCase));
-
-            long totalBytes = 0;
-            foreach (var entry in entries)
-            {
-                if (!entry.IsDirectory)
-                {
-                    totalBytes += entry.Length;
-                }
-            }
-
-            return totalBytes;
+            return SafeFileSystem.CalculateBoundedTreeSize(normalizedPath, _maxEntries, _maxTotalBytes, RootBackupsDirectoryName);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

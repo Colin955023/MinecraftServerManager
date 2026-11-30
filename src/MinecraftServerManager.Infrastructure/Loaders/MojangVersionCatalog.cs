@@ -356,7 +356,7 @@ internal static class MojangVersionCatalog
 
     private static async Task<int?> FetchJavaMajorSharedAsync((IHttpPort Port, string Url) key)
     {
-        // 共用請求不綁定單一呼叫端的取消權杖，各呼叫端以 WaitAsync 各自取消等待
+        // 共用請求不繫結單一呼叫端的取消權杖，各呼叫端以 WaitAsync 各自取消等待
         using var doc = await key.Port.TryGetJsonDocumentAsync(new Uri(key.Url), Logger, "抓取版本 package JSON 失敗 ({Url})", CancellationToken.None).ConfigureAwait(false);
         return doc is null ? null : ParseJavaMajorFromVersionJson(doc.RootElement);
     }

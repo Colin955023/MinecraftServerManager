@@ -98,7 +98,7 @@ public sealed partial class AccentColorService : IAccentColorService, IDisposabl
 
                 if (appResources.ThemeDictionaries != null)
                 {
-                    // Light 字典查無鍵時會回退取得 Default 的筆刷；先處理 Light 使其建立自有筆刷，避免改到深色主題
+                    // Light 字典查無鍵時會改為取得 Default 的筆刷；先處理 Light 使其建立自有筆刷，避免改到深色主題
                     foreach (object? key in appResources.ThemeDictionaries.Keys.OrderBy(static k => Equals(k, "Light") ? 0 : 1))
                     {
                         if (appResources.ThemeDictionaries[key] is ResourceDictionary themeDict)

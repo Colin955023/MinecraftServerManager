@@ -35,13 +35,13 @@ public static partial class ModalWindowHost
     private static partial bool SetForegroundWindow(IntPtr hWnd);
 
     /// <summary>設定對話視窗標題、外框與尺寸，註冊 Escape 關閉，關閉時解除 x:Bind 追蹤</summary>
-    public static void ConfigureDialogWindow(
+    private static void ConfigureDialogWindow(
         Window window,
         string title,
         int widthDip,
         int heightDip,
         Action stopBindings,
-        bool closeOnEscape = true)
+        bool closeOnEscape)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(stopBindings);
@@ -147,6 +147,13 @@ public static partial class ModalWindowHost
     public static void CloseDeferred(Window window, Action? beforeClose = null)
     {
         ArgumentNullException.ThrowIfNull(window);
+
+        // 同一視窗只排程一次關閉，避免重複呼叫 Close
+        if (States.TryGetValue(window, out var scheduled) && Interlocked.Exchange(ref scheduled.CloseScheduled, 1) != 0)
+        {
+            return;
+        }
+
         void CloseNow()
         {
             beforeClose?.Invoke();
@@ -164,18 +171,18 @@ public static partial class ModalWindowHost
     }
 
     /// <summary>訂閱 ViewModel 的 RequestClose：先記錄結果（若有）再延後關閉視窗，視窗關閉後自動退訂</summary>
-    public static void BindRequestClose(
+    private static void BindRequestClose(
         Window window,
         IDialogCloseRequester requester,
-        Action<bool>? setResult = null,
-        Action? beforeClose = null)
+        Action<bool> setResult,
+        Action? beforeClose)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(requester);
 
         void OnRequestClose(bool success)
         {
-            setResult?.Invoke(success);
+            setResult(success);
             CloseDeferred(window, beforeClose);
         }
 
@@ -371,7 +378,7 @@ public static partial class ModalWindowHost
             SetWindowLongPtr64(childHwnd, GWLP_HWNDPARENT, parentHwnd);
         }
 
-        if (childWindow.AppWindow.Presenter is OverlappedPresenter presenter)
+        if (WindowLayoutHelper.GetOverlappedPresenter(childWindow.AppWindow) is { } presenter)
         {
             presenter.IsMinimizable = true;
             presenter.IsMaximizable = true;
@@ -440,16 +447,20 @@ public static partial class ModalWindowHost
         public int HeightDip;
         public double AppliedScale;
         public int PromptActive;
+        public int CloseScheduled;
         public bool? DialogResult;
         public Action? CloseRequestHandler;
         public Action? StopBindings;
         private int _cleanupExecuted;
 
+        /// <summary>解除 x:Bind 追蹤並釋放捕獲視窗與 ViewModel 的委派；DialogResult 保留供關閉後讀取</summary>
         public void ExecuteCleanup()
         {
             if (Interlocked.Exchange(ref _cleanupExecuted, 1) == 0)
             {
                 StopBindings?.Invoke();
+                StopBindings = null;
+                CloseRequestHandler = null;
             }
         }
     }

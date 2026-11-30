@@ -7,7 +7,7 @@ using MinecraftServerManager.Presentation.Services;
 namespace MinecraftServerManager.Presentation.ViewModels;
 
 /// <summary>管理伺服器頁面：組合清單、生命週期、備份與存放目錄子 ViewModel</summary>
-public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
+public sealed partial class ManageServerViewModel : PageViewModel
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ManageServerViewModel));
 
@@ -129,7 +129,7 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
     /// <summary>伺服器存放根目錄變更與遷移</summary>
     public ServersRootViewModel ServersRoot { get; }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
         Lifecycle.Dispose();
         List.Dispose();
@@ -142,7 +142,7 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
     [RelayCommand(CanExecute = nameof(HasSelectedServer))]
     public Task ConfigureServerAsync() => List.RunForSelectedServerAsync(async selected =>
     {
-        var vm = new ServerPropertiesViewModel(_propertiesStore, selected.Name, dialogs: _dialogs);
+        using var vm = new ServerPropertiesViewModel(_propertiesStore, selected.Name, dialogs: _dialogs);
         if (await _dialogs.ShowServerPropertiesAsync(vm) == true)
         {
             _notifications.Notify($"伺服器「{selected.Name}」屬性設定已更新", NotificationType.Success);
@@ -157,11 +157,12 @@ public sealed partial class ManageServerViewModel : PageViewModel, IDisposable
             return;
         }
 
-        var vm = new PlayerManagementViewModel(
+        using var vm = new PlayerManagementViewModel(
             serverName: selected.Name,
             serverPath: selected.Path,
             configStore: _playerConfigStore,
-            dialogs: _dialogs);
+            dialogs: _dialogs,
+            dispatcher: _dispatcher);
 
         if (await _dialogs.ShowPlayerManagementAsync(vm) == true)
         {

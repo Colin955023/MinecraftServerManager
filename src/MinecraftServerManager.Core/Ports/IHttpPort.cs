@@ -97,9 +97,10 @@ public interface IHttpPort
         string? etag,
         CancellationToken cancellationToken = default);
 
-    /// <summary>安全取得遠端文字內容</summary>
+    /// <summary>安全取得遠端文字內容，重新導向僅限指定主機原則</summary>
     public Task<string?> GetTextAsync(
         Uri uri,
+        RedirectHostPolicy redirectHostPolicy,
         CancellationToken cancellationToken = default);
 
     /// <summary>安全傳送 POST JSON 請求並取得 JSON 文件回應（呼叫端負責處置）</summary>

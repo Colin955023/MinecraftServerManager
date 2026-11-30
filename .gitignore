@@ -37,8 +37,7 @@ secrets*.json
 .vs/
 TestResults/
 *.user
-*.suo
-*.userosscache
-*.sln.docstates
-.artifacts/
 output/
+
+# Claude Code 本機設定
+.claude/

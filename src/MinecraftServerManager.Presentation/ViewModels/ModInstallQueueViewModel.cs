@@ -78,7 +78,7 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
     public partial string InstallQueueHint { get; set; } = EmptyQueueHint;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(InstallQueuedModsCommand), nameof(ClearInstallQueueCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallQueuedModsCommand), nameof(ClearInstallQueueCommand), nameof(ViewInstallQueueCommand))]
     public partial bool IsInstalling { get; private set; }
 
     /// <summary>待安裝模組佇列（切換伺服器時清空）</summary>
@@ -86,7 +86,7 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
 
     private bool CanModifyQueue => !IsInstalling;
 
-    /// <summary>彈出版本選擇對話方塊，將選定版本與必要相依模組加入安裝清單</summary>
+    /// <summary>開啟版本選擇對話方塊，將選定版本與必要相依模組加入安裝清單</summary>
     public async Task PickVersionAndQueueAsync(OnlineModRowItem? mod)
     {
         if (mod is null)
@@ -114,6 +114,12 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
             _context.MinecraftVersion);
 
         if (await _dialogs.ShowModVersionPickerAsync(pickerVm) != true || pickerVm.QueuedVersion is not { } chosen)
+        {
+            return;
+        }
+
+        // 挑選期間伺服器已切換（清單已清空）：選到的版本屬於原伺服器，不加入佇列
+        if (!string.Equals(_context.Server?.Name.Value, server?.Name.Value, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -151,10 +157,11 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
 
     private async Task QueueMissingDependenciesAsync(string modTitle, string rootProjectId, IReadOnlyList<string> dependencyIds, ServerConfig server)
     {
-        string term = server.LoaderType == LoaderKind.Paper ? "外掛" : "模組";
+        string term = LoaderKinds.ContentTerm(server.LoaderType);
         try
         {
             var installed = await _modManager.GetModsAsync(server.Path, loader: server.LoaderType);
+            InstalledModSnapshot installedSnapshot = _dependencyPlanner.CreateInstalledSnapshot(installed);
             var rawDeps = dependencyIds
                 .Select(static d => new OnlineModDependency(d, ModDependencyType.Required))
                 .ToList();
@@ -163,7 +170,7 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
                 rawDeps,
                 server.MinecraftVersion.Value,
                 server.LoaderType,
-                installed,
+                installedSnapshot,
                 rootProjectId);
 
             var toAdd = plans
@@ -275,7 +282,7 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
             return;
         }
 
-        string term = server.LoaderType == LoaderKind.Paper ? "外掛" : "模組";
+        string term = LoaderKinds.ContentTerm(server.LoaderType);
         var pending = ModBatchOperations.ExcludeUnofficialSources(_notifications, _modFileService, InstallQueue, static u => u.Title, static u => u.DownloadUrl, $"待安裝{term}");
         if (pending.Count == 0)
         {
@@ -318,15 +325,22 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
         finally
         {
             IsInstalling = false;
+
+            // 安裝期間切換伺服器時 OnServerChanged 不會清空；殘留項目屬於原伺服器，於此清除
+            if (!string.Equals(_context.Server?.Name.Value, server.Name.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                InstallQueue.Clear();
+            }
+
             UpdateInstallQueueHint();
         }
     }
 
-    /// <summary>檢視待安裝佇列清單視窗</summary>
-    [RelayCommand]
+    /// <summary>檢視待安裝佇列清單視窗；安裝中不可開啟</summary>
+    [RelayCommand(CanExecute = nameof(CanModifyQueue))]
     public async Task ViewInstallQueueAsync()
     {
-        using var reviewVm = new ModInstallQueueReviewViewModel(InstallQueue);
+        using var reviewVm = new ModInstallQueueReviewViewModel(InstallQueue, _context.ContentTerm);
         bool? confirmed = await _dialogs.ShowModInstallQueueAsync(reviewVm);
         UpdateInstallQueueHint();
 

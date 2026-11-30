@@ -1,16 +1,19 @@
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.Presentation.ViewModels;
 
-/// <summary>模組清單匯出流程：選擇位置、匯出並詢問是否開啟</summary>
+/// <summary>模組或外掛清單匯出流程：選擇位置、匯出並詢問是否開啟</summary>
 public sealed class ExportModListViewModel
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ExportModListViewModel));
     private readonly string _serverName;
     private readonly IReadOnlyList<ModListExportRow> _rows;
+    private readonly LoaderKind _loader;
+    private readonly string _term;
     private readonly IModListExporter _exporter;
     private readonly IExternalLauncher _launcher;
     private readonly IDialogService _dialogs;
@@ -20,6 +23,7 @@ public sealed class ExportModListViewModel
     public ExportModListViewModel(
         string serverName,
         IReadOnlyList<ModListExportRow> rows,
+        LoaderKind loader,
         IModListExporter exporter,
         IExternalLauncher launcher,
         IDialogService dialogs,
@@ -36,6 +40,8 @@ public sealed class ExportModListViewModel
 
         _serverName = serverName;
         _rows = rows;
+        _loader = loader;
+        _term = LoaderKinds.ContentTerm(loader);
         _exporter = exporter;
         _launcher = launcher;
         _dialogs = dialogs;
@@ -46,7 +52,7 @@ public sealed class ExportModListViewModel
     /// <summary>顯示格式選擇對話方塊並執行匯出；取消儲存或匯出失敗時重新顯示格式選擇</summary>
     public async Task RunAsync()
     {
-        while (await _dialogs.ShowExportModListAsync() is { } format)
+        while (await _dialogs.ShowExportModListAsync(_term) is { } format)
         {
             if (await ExportAsync(format))
             {
@@ -59,7 +65,7 @@ public sealed class ExportModListViewModel
     public async Task<bool> ExportAsync(ModListExportFormat format)
     {
         FileTypeChoice fileType = Describe(format);
-        string? path = await _pickers.PickSaveFileAsync("儲存模組清單", $"{_serverName}_模組清單{fileType.Extension}", fileType);
+        string? path = await _pickers.PickSaveFileAsync($"儲存{_term}清單", $"{_serverName}_{_term}清單{fileType.Extension}", fileType);
         if (string.IsNullOrWhiteSpace(path))
         {
             return false;
@@ -67,21 +73,21 @@ public sealed class ExportModListViewModel
 
         try
         {
-            await _exporter.ExportAsync(_rows, format, path);
+            await _exporter.ExportAsync(_rows, format, path, _loader);
         }
         catch (OperationCanceledException)
         {
-            Logger.Information("模組清單匯出已取消");
+            Logger.Information("{Term}清單匯出已取消", _term);
             return false;
         }
         catch (Exception ex)
         {
-            Logger.Error(ex, "模組清單匯出失敗");
+            Logger.Error(ex, "{Term}清單匯出失敗", _term);
             await _dialogs.ShowErrorAsync($"匯出失敗：{ex.Message}", "匯出失敗");
             return false;
         }
 
-        Logger.Information("模組清單已匯出：{Path}", path);
+        Logger.Information("{Term}清單已匯出：{Path}", _term, path);
 
         // 匯出已成功；後續開啟確認若失敗只提示，不得誤報為匯出失敗
         try

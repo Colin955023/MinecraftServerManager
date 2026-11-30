@@ -33,6 +33,8 @@ public sealed partial class OperationProgressDialog : ContentDialog, INotifyProp
         // 作業在對話框顯示前就已完成時，開啟後立即關閉
         Opened += (_, _) =>
         {
+            // 未開啟時呼叫的讓位不會觸發 Closing，重新開啟時清除，避免之後被誤關
+            _allowNestedHide = false;
             if (_completed)
             {
                 Hide();

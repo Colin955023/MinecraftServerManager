@@ -162,4 +162,46 @@ public sealed class ServerScanAndImportTests : IDisposable
         Assert.Contains("eula=true", File.ReadAllText(Path.Combine(target, "eula.txt")), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(target, ServerDefaults.StartServerBatFileName)));
     }
+
+    [Fact]
+    public async Task Import_Folder_ReportsIntermediateCopyProgress()
+    {
+        string source = CreateServerFolder(Path.Combine(_temp.FullName, "src"), "one");
+        File.WriteAllBytes(Path.Combine(source, "world.dat"), new byte[9 * 1024 * 1024]);
+        var progress = new RecordingProgress();
+
+        var result = await _manager.ImportServerAsync(source, "Progress", progress: progress, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result.Completed);
+        int[] percentages = progress.Percentages;
+        Assert.Contains(percentages, static p => p is > 20 and < 60);
+        Assert.Equal(percentages.Order(), percentages);
+        Assert.Equal(100, percentages[^1]);
+    }
+
+    /// <summary>同步記錄進度，避免 <see cref="Progress{T}"/> 非同步回呼造成順序與時序不確定</summary>
+    private sealed class RecordingProgress : IProgress<ServerImportProgressReport>
+    {
+        private readonly Lock _lock = new();
+        private readonly List<int> _values = [];
+
+        public int[] Percentages
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return [.. _values];
+                }
+            }
+        }
+
+        public void Report(ServerImportProgressReport value)
+        {
+            lock (_lock)
+            {
+                _values.Add(value.Percentage);
+            }
+        }
+    }
 }

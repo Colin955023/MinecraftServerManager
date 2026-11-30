@@ -22,6 +22,7 @@ public sealed class ModrinthClient : IModrinthClient
 
     private readonly IHttpPort _httpPort;
     private readonly ModrinthResponseCache _cache;
+    private readonly SingleFlight<string, IReadOnlyList<OnlineModVersion>> _versionsInFlight = new(StringComparer.OrdinalIgnoreCase);
 
     public ModrinthClient(IHttpPort httpPort, TimeProvider timeProvider)
     {
@@ -159,7 +160,18 @@ public sealed class ModrinthClient : IModrinthClient
             return cached;
         }
 
-        using var doc = await GetDocumentAsync(url, cancellationToken).ConfigureAwait(false);
+        // 同網址並發請求共用一次下載；共用工作不受單一呼叫端取消影響
+        return await _versionsInFlight.WaitAsync(url, FetchProjectVersionsAsync, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<OnlineModVersion>> FetchProjectVersionsAsync(string url)
+    {
+        if (_cache.TryGetProjectVersions(url, out var cached))
+        {
+            return cached;
+        }
+
+        using var doc = await GetDocumentAsync(url, CancellationToken.None).ConfigureAwait(false);
         if (doc is null)
         {
             return [];
@@ -383,13 +395,14 @@ public sealed class ModrinthClient : IModrinthClient
 
     private static List<OnlineModVersion> ParseVersionList(JsonElement root)
     {
-        var list = new List<OnlineModVersion>();
+        if (root.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var list = new List<OnlineModVersion>(root.GetArrayLength());
         try
         {
-            if (root.ValueKind != JsonValueKind.Array)
-            {
-                return list;
-            }
 
             foreach (var elem in root.EnumerateArray())
             {
@@ -425,8 +438,9 @@ public sealed class ModrinthClient : IModrinthClient
         string versionType = elem.GetStringOrNull("version_type") ?? "release";
         string datePublished = elem.GetStringOrEmpty("date_published");
 
-        var files = new List<ModFile>();
-        if (elem.TryGetProperty("files", JsonValueKind.Array, out var filesElem))
+        bool hasFiles = elem.TryGetProperty("files", JsonValueKind.Array, out var filesElem);
+        var files = new List<ModFile>(hasFiles ? filesElem.GetArrayLength() : 0);
+        if (hasFiles)
         {
             foreach (var f in filesElem.EnumerateArray())
             {
@@ -455,8 +469,9 @@ public sealed class ModrinthClient : IModrinthClient
             }
         }
 
-        var dependencies = new List<OnlineModDependency>();
-        if (elem.TryGetProperty("dependencies", JsonValueKind.Array, out var depElem))
+        bool hasDependencies = elem.TryGetProperty("dependencies", JsonValueKind.Array, out var depElem);
+        var dependencies = new List<OnlineModDependency>(hasDependencies ? depElem.GetArrayLength() : 0);
+        if (hasDependencies)
         {
             foreach (var d in depElem.EnumerateArray())
             {
@@ -486,8 +501,9 @@ public sealed class ModrinthClient : IModrinthClient
 
     private static List<string> ReadStringArray(JsonElement elem, string propertyName)
     {
-        var list = new List<string>();
-        if (elem.TryGetProperty(propertyName, JsonValueKind.Array, out var array))
+        bool hasArray = elem.TryGetProperty(propertyName, JsonValueKind.Array, out var array);
+        var list = new List<string>(hasArray ? array.GetArrayLength() : 0);
+        if (hasArray)
         {
             foreach (var item in array.EnumerateArray())
             {

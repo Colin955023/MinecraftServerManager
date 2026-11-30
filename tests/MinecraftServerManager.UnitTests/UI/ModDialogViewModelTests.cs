@@ -10,7 +10,7 @@ public sealed class ModDialogViewModelTests
     {
         ModUpdateCandidateItem first = new() { ModName = "A" };
         ModUpdateCandidateItem second = new() { ModName = "B" };
-        using var vm = new ModUpdateSelectionViewModel([first, second]);
+        using var vm = new ModUpdateSelectionViewModel([first, second], "模組");
         bool? closed = null;
         vm.RequestClose += result => closed = result;
 
@@ -29,7 +29,7 @@ public sealed class ModDialogViewModelTests
     public void InstallQueueReview_QueueCountChanged_UpdatesCommands()
     {
         ObservableCollection<ModInstallQueueItem> queue = [new() { Title = "A" }];
-        using var vm = new ModInstallQueueReviewViewModel(queue);
+        using var vm = new ModInstallQueueReviewViewModel(queue, "模組");
         bool? closed = null;
         vm.RequestClose += result => closed = result;
 

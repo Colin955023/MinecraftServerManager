@@ -96,6 +96,32 @@ public sealed class ServerRuntimeHostTests : IDisposable
     }
 
     [Fact]
+    public async Task DisposeAsync_ProcessSurvivesForceKill_KeepsRegistryEntry()
+    {
+        var registry = new RecordingRegistry();
+        var host = new ServerRuntimeHost(
+            new StubProcessRunner(_ => new StubManagedProcess(interactive: true) { SurvivesDispose = true }),
+            registry);
+        await host.GetRuntime("Alpha").StartAsync(CreatePlan("Alpha"), TestContext.Current.CancellationToken);
+
+        await host.DisposeAsync();
+
+        Assert.Empty(registry.Removed);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_ProcessExits_RemovesRegistryEntry()
+    {
+        var registry = new RecordingRegistry();
+        var host = new ServerRuntimeHost(new StubProcessRunner(interactive: true), registry);
+        await host.GetRuntime("Alpha").StartAsync(CreatePlan("Alpha"), TestContext.Current.CancellationToken);
+
+        await host.DisposeAsync();
+
+        Assert.Contains("Alpha", registry.Removed);
+    }
+
+    [Fact]
     public async Task ReleaseIdleRuntimeAsync_RunningAndStopped_ReleasesOnlyStopped()
     {
         await using var host = new ServerRuntimeHost(new StubProcessRunner(interactive: true), new RecordingRegistry());

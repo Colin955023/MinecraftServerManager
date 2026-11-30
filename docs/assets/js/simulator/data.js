@@ -1,5 +1,7 @@
 // 示意資料：MC_JAVA_MAP 等對映為寫死值，僅供展示；實際 App 依 Mojang 官方資料取得。
 export const MC_JAVA_MAP = {
+  "26.1": 25,
+  "1.21.10": 21,
   "1.21.4": 21,
   "1.21.1": 21,
   "1.20.4": 17,
@@ -14,6 +16,36 @@ export const LOADER_VERSIONS = {
   NeoForge: ["21.4.112-beta", "21.1.121", "20.4.237"]
 };
 
+/** 升級核心對話框可選的 Minecraft 版本（新到舊，依目前版本過濾） */
+export const UPGRADE_MC_VERSIONS = ["26.1", "1.21.10", "1.21.4", "1.21.1", "1.20.4", "1.19.4"];
+
+/** 升級核心對話框可選的載入器版本（新到舊；Vanilla 不顯示） */
+export const UPGRADE_LOADER_VERSIONS = {
+  Paper: ["232", "220", "212"],
+  Fabric: ["0.17.2", "0.16.10", "0.16.9"],
+  Quilt: ["0.28.0", "0.27.1", "0.26.4"],
+  Forge: ["54.1.0", "54.0.26", "49.1.13"],
+  NeoForge: ["21.4.112-beta", "21.1.172", "21.1.121"]
+};
+
+/** 示範用 Modrinth 模組包（.mrpack）內容 */
+export const MRPACK_DEMO = {
+  path: "D:\\Downloads\\Cozy-Fabric-Pack-1.2.0.mrpack",
+  name: "Cozy Fabric Pack",
+  mc: "1.21.1",
+  loader: "Fabric",
+  loaderVersion: "0.16.10",
+  files: [
+    { path: "mods/fabric-api-0.115.1+1.21.1.jar", modId: "fabric-api", optional: false, size: "2.3 MB" },
+    { path: "mods/lithium-fabric-mc1.21.1-0.13.1.jar", modId: "lithium", optional: false, size: "684 KB" },
+    { path: "mods/ferritecore-7.0.2-fabric.jar", modId: "ferrite-core", optional: false, size: "112 KB" },
+    { path: "mods/cloth-config-15.0.140-fabric.jar", modId: "cloth-config", optional: false, size: "1.2 MB" },
+    { path: "mods/sodium-fabric-0.6.5+mc1.21.1.jar", modId: "sodium", optional: true, size: "1.0 MB" },
+    { path: "mods/spark-1.10.109-fabric.jar", modId: "spark", optional: true, size: "1.4 MB" },
+    { path: "config/cozy-motd.json", modId: null, optional: true, size: "2 KB" }
+  ]
+};
+
 export const DANGEROUS_JVM_PREFIXES = [
   "@",
   "-XX:OnError",
@@ -25,20 +57,30 @@ export const DANGEROUS_JVM_PREFIXES = [
   "-agentpath",
   "-agentlib",
   "-Xrun",
-  "-Xbootclasspath"
+  "-Xbootclasspath",
+  "-XX:ErrorFile=",
+  "-Djava.system.class.loader="
 ];
 
 export const JVM_PRESETS_ZGC = [
-  { opt: "-XX:+UseZGC", desc: "啟用低延遲 ZGC 垃圾回收器（Java 21+ 建議）" },
-  { opt: "-XX:+ZGenerational", desc: "啟用世代化 ZGC 以降低停頓時間" },
-  { opt: "-XX:+AlwaysPreTouch", desc: "啟動時預先配置記憶體分頁，減少執行期抖動" }
+  { opt: "-XX:+UseZGC", desc: "啟用低延遲 ZGC 垃圾回收器（Java 21+ 建議；Java 23+ 預設為世代化 ZGC）" },
+  { opt: "-XX:+ZGenerational", desc: "啟用世代化 ZGC 以降低停頓時間（Java 21–22 適用；Java 23+ 預設啟用）" },
+  { opt: "-XX:+AlwaysPreTouch", desc: "啟動時預先配置記憶體分頁，減少執行期抖動" },
+  { opt: "-XX:+DisableExplicitGC", desc: "忽略外掛或模組呼叫 System.gc()，避免非預期停頓" }
 ];
 
 export const JVM_PRESETS_G1 = [
   { opt: "-XX:+UseG1GC", desc: "啟用 G1GC 收集器（Java 8～17 建議）" },
-  { opt: "-XX:+ParallelRefProcEnabled", desc: "平行處理物件參考，縮短停頓時間" },
+  { opt: "-XX:+ParallelRefProcEnabled", desc: "並行處理物件參考，縮短停頓時間" },
   { opt: "-XX:MaxGCPauseMillis=200", desc: "設定單次 GC 最大停頓目標（200 ms）" },
-  { opt: "-XX:+AlwaysPreTouch", desc: "啟動時預先分派堆積記憶體分頁" }
+  { opt: "-XX:+UnlockExperimentalVMOptions", desc: "解鎖實驗性 G1GC 調整參數（Aikar's Flags）" },
+  { opt: "-XX:+DisableExplicitGC", desc: "忽略外掛或模組呼叫 System.gc()，避免非預期停頓" },
+  { opt: "-XX:+AlwaysPreTouch", desc: "啟動時預先分派堆積記憶體分頁" },
+  { opt: "-XX:G1NewSizePercent=30", desc: "設定新生代最小比例為 30%" },
+  { opt: "-XX:G1MaxNewSizePercent=40", desc: "設定新生代最大比例為 40%" },
+  { opt: "-XX:G1HeapRegionSize=8M", desc: "設定 G1 區域大小為 8 MB" },
+  { opt: "-XX:G1ReservePercent=20", desc: "保留 20% 空間作為疏散緩衝" },
+  { opt: "-XX:InitiatingHeapOccupancyPercent=15", desc: "堆積佔用達 15% 時觸發並行標記週期" }
 ];
 
 export const MODRINTH_CATALOG = [
@@ -143,20 +185,21 @@ export const MODRINTH_CATALOG = [
 ];
 
 export const DEFAULT_PROPERTIES = [
-  { key: "server-port", cat: "基本設定", type: "text", def: "25565", val: "25565", desc: "伺服器監聽的 TCP 連接埠 (1–65535)" },
+  { key: "server-port", cat: "基本設定", type: "text", def: "25565", val: "25565", desc: "伺服器監聽的 TCP 連接埠 (1–65534)" },
   { key: "motd", cat: "基本設定", type: "text", def: "A Minecraft Server", val: "Survival Paper 1.21.4 Community", desc: "多人遊戲伺服器清單顯示的歡迎標語" },
   { key: "max-players", cat: "基本設定", type: "text", def: "20", val: "20", desc: "同時可連線的最大玩家人數" },
+  { key: "white-list", cat: "基本設定", type: "boolean", def: "false", val: "true", desc: "啟用後僅允許白名單玩家連線" },
+  { key: "online-mode", cat: "基本設定", type: "boolean", def: "true", val: "true", desc: "向 Mojang 驗證正版玩家帳號" },
   { key: "gamemode", cat: "遊戲設定", type: "options", options: ["survival", "creative", "adventure", "spectator"], def: "survival", val: "survival", desc: "新加入玩家的預設遊戲模式" },
   { key: "difficulty", cat: "遊戲設定", type: "options", options: ["peaceful", "easy", "normal", "hard"], def: "easy", val: "hard", desc: "遊戲難度等級" },
   { key: "pvp", cat: "遊戲設定", type: "boolean", def: "true", val: "true", desc: "是否允許玩家之間互相攻擊" },
+  { key: "allow-flight", cat: "遊戲設定", type: "boolean", def: "false", val: "false", desc: "是否允許玩家在生存模式使用飛行外掛／模組" },
   { key: "level-name", cat: "世界設定", type: "text", def: "world", val: "world", desc: "主世界存檔資料夾名稱" },
-  { key: "view-distance", cat: "世界設定", type: "text", def: "10", val: "12", desc: "伺服器傳送給玩家的視距區塊半徑 (3–32)" },
-  { key: "allow-flight", cat: "世界設定", type: "boolean", def: "false", val: "false", desc: "是否允許玩家在生存模式使用飛行外掛／模組" },
-  { key: "white-list", cat: "網路與安全", type: "boolean", def: "false", val: "true", desc: "啟用後僅允許白名單玩家連線" },
-  { key: "online-mode", cat: "網路與安全", type: "boolean", def: "true", val: "true", desc: "向 Mojang 驗證正版玩家帳號" },
+  { key: "view-distance", cat: "世界設定", type: "text", def: "10", val: "12", desc: "伺服器傳送給玩家的視距區塊半徑 (2–32)" },
+  { key: "simulation-distance", cat: "世界設定", type: "text", def: "10", val: "10", desc: "實體與紅石模擬更新的區塊半徑" },
+  { key: "sync-chunk-writes", cat: "世界設定", type: "boolean", def: "true", val: "true", desc: "同步寫入區塊資料以降低當機損毀風險" },
   { key: "enable-rcon", cat: "遠端與進階", type: "boolean", def: "false", val: "false", desc: "是否啟用 RCON 遠端主控台協定" },
-  { key: "simulation-distance", cat: "遠端與進階", type: "text", def: "10", val: "10", desc: "實體與紅石模擬更新的區塊半徑" },
-  { key: "sync-chunk-writes", cat: "自訂屬性", type: "boolean", def: "true", val: "true", desc: "同步寫入區塊資料以降低當機損毀風險" }
+  { key: "rcon.password", cat: "遠端與進階", type: "text", def: "", val: "", desc: "RCON 遠端連線密碼（啟用 RCON 時建議至少 8 字元）" }
 ];
 
 export const SYSTEM_MEMORY_MB = 16384;
@@ -170,8 +213,9 @@ export function createInitialState() {
     createNameManuallyEdited: false,
     customJvmArgs: null,
     installedJavas: [
-      { major: 21, vendor: "Eclipse Adoptium", path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.6\\bin\\java.exe" },
-      { major: 17, vendor: "Microsoft Build of OpenJDK", path: "C:\\Program Files\\Microsoft\\jdk-17.0.14\\bin\\java.exe" }
+      { major: 21, detailedVersion: "21.0.6", vendor: "Eclipse Adoptium", path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.6\\bin\\java.exe", wingetId: "EclipseAdoptium.Temurin.21.JDK", available: "21.0.7" },
+      { major: 17, detailedVersion: "17.0.14", vendor: "Microsoft Build of OpenJDK", path: "C:\\Program Files\\Microsoft\\jdk-17.0.14\\bin\\java.exe", wingetId: "Microsoft.OpenJDK.17", available: null },
+      { major: 8, detailedVersion: "1.8.0_441", vendor: "Oracle Corporation", path: "C:\\Program Files\\Java\\jre1.8.0_441\\bin\\java.exe", wingetId: null, available: null }
     ],
     sortState: {
       servers: { key: "name", dir: "asc" },
@@ -179,6 +223,7 @@ export function createInitialState() {
     },
     prefs: {
       autoUpdate: true,
+      soundEffects: true,
       theme: "system",
       accent: "#005FB8",
       isCustomAccent: false,
@@ -191,6 +236,9 @@ export function createInitialState() {
         name: "Survival-Paper",
         version: "1.21.4",
         loader: "Paper",
+        loaderVersion: "212",
+        javaPath: "",
+        backupIntervalHours: 6,
         running: true,
         ready: true,
         sizeBytes: 342000000,
@@ -205,24 +253,26 @@ export function createInitialState() {
         uptimeSec: 6138,
         ramUsage: "2,418 MB",
         backups: [
-          { fileName: "Survival-Paper_20261114_1100.zip", size: "184.2 MB", created: "2026-11-14 11:00" },
-          { fileName: "Survival-Paper_20261113_2200.zip", size: "182.9 MB", created: "2026-11-13 22:00" },
-          { fileName: "Survival-Paper_20261112_2200.zip", size: "180.4 MB", created: "2026-11-12 22:00" }
+          { fileName: "backup-Survival-Paper-20261114-110000.zip", size: "184.2 MB", created: "2026-11-14 11:00" },
+          { fileName: "backup-Survival-Paper-20261113-220000.zip", size: "182.9 MB", created: "2026-11-13 22:00" },
+          { fileName: "backup-Survival-Paper-20261112-220000.zip", size: "180.4 MB", created: "2026-11-12 22:00" }
         ],
         onlinePlayers: ["Colin_TW", "AlexBuilder"],
         consoleLogs: [
           "[10:50:12] [Server thread/INFO]: Starting minecraft server version 1.21.4 (Paper Build #212)",
           "[10:50:14] [Server thread/INFO]: Preparing level \"world\"",
+          "[10:50:15] [Server thread/WARN]: [LuckPerms] 偵測到新版本 5.4.150 可供更新，建議停機後更新。",
           "[10:50:16] [Server thread/INFO]: Done (2.814s)! For help, type \"help\"",
           "[11:04:19] [Server thread/INFO]: Colin_TW joined the game",
+          "[11:12:03] [Server thread/ERROR]: [ChunkLoader] 區塊 (14, -8) 讀取逾時，已自動重試並恢復。",
           "[11:18:45] [Server thread/INFO]: AlexBuilder joined the game"
         ],
         cmdHistory: ["list", "save-all"],
         properties: DEFAULT_PROPERTIES.map((p) => ({ ...p })),
         usercache: [
-          { name: "Colin_TW", uuid: "c9f1a4b2-3e88-49e2-91a0-8f0123abcd01", expires: "2026-12-14 19:00 (GMT+8)" },
-          { name: "AlexBuilder", uuid: "a204d911-7b3c-4f21-83b1-5c9812efaa12", expires: "2026-12-12 21:15 (GMT+8)" },
-          { name: "SteveRedstone", uuid: "f88c210e-4412-40d9-b008-19bc77de4409", expires: "2026-12-03 14:40 (GMT+8)" }
+          { name: "Colin_TW", uuid: "c9f1a4b2-3e88-49e2-91a0-8f0123abcd01", expires: "2026-12-14 19:00" },
+          { name: "AlexBuilder", uuid: "a204d911-7b3c-4f21-83b1-5c9812efaa12", expires: "2026-12-12 21:15" },
+          { name: "SteveRedstone", uuid: "f88c210e-4412-40d9-b008-19bc77de4409", expires: "2026-12-03 14:40" }
         ],
         ops: [
           { name: "Colin_TW", uuid: "c9f1a4b2-3e88-49e2-91a0-8f0123abcd01", level: 4, bypass: true }
@@ -232,10 +282,10 @@ export function createInitialState() {
           { name: "AlexBuilder", uuid: "a204d911-7b3c-4f21-83b1-5c9812efaa12" }
         ],
         bannedPlayers: [
-          { name: "GrieferX99", uuid: "d10077ac-9831-42f0-991a-001122334455", reason: "惡意破壞公有建築", created: "2026-10-20 22:18 (GMT+8)" }
+          { name: "GrieferX99", uuid: "d10077ac-9831-42f0-991a-001122334455", reason: "惡意破壞公有建築", created: "2026-10-20 22:18" }
         ],
         bannedIps: [
-          { ip: "203.0.113.45", reason: "頻繁傳送異常連線封包", created: "2026-10-21 09:05 (GMT+8)" }
+          { ip: "203.0.113.45", reason: "頻繁傳送異常連線封包", created: "2026-10-21 09:05" }
         ]
       },
       {
@@ -243,6 +293,9 @@ export function createInitialState() {
         name: "Modded-Fabric",
         version: "1.21.1",
         loader: "Fabric",
+        loaderVersion: "0.16.9",
+        javaPath: "",
+        backupIntervalHours: 0,
         running: false,
         ready: false,
         sizeBytes: 626000000,
@@ -257,7 +310,7 @@ export function createInitialState() {
         uptimeSec: 0,
         ramUsage: "-",
         backups: [
-          { fileName: "Modded-Fabric_20261113_2100.zip", size: "310.5 MB", created: "2026-11-13 21:00" }
+          { fileName: "backup-Modded-Fabric-20261113-210000.zip", size: "310.5 MB", created: "2026-11-13 21:00" }
         ],
         onlinePlayers: [],
         consoleLogs: ["[系統] 伺服器目前未執行。按下上方「啟動」以啟動伺服器。"],
@@ -266,8 +319,8 @@ export function createInitialState() {
           p.key === "server-port" ? { ...p, val: "25566" } : p.key === "motd" ? { ...p, val: "Fabric 1.21.1 Modded World" } : { ...p }
         ),
         usercache: [
-          { name: "Colin_TW", uuid: "c9f1a4b2-3e88-49e2-91a0-8f0123abcd01", expires: "2026-12-10 20:00 (GMT+8)" },
-          { name: "SteveRedstone", uuid: "f88c210e-4412-40d9-b008-19bc77de4409", expires: "2026-12-01 12:30 (GMT+8)" }
+          { name: "Colin_TW", uuid: "c9f1a4b2-3e88-49e2-91a0-8f0123abcd01", expires: "2026-12-10 20:00" },
+          { name: "SteveRedstone", uuid: "f88c210e-4412-40d9-b008-19bc77de4409", expires: "2026-12-01 12:30" }
         ],
         ops: [{ name: "Colin_TW", uuid: "c9f1a4b2-3e88-49e2-91a0-8f0123abcd01", level: 4, bypass: false }],
         whitelist: [{ name: "Colin_TW", uuid: "c9f1a4b2-3e88-49e2-91a0-8f0123abcd01" }],
@@ -279,6 +332,9 @@ export function createInitialState() {
         name: "Tech-NeoForge",
         version: "1.21.1",
         loader: "NeoForge",
+        loaderVersion: "21.1.121",
+        javaPath: "",
+        backupIntervalHours: 0,
         running: false,
         ready: false,
         sizeBytes: 1210000000,
@@ -295,12 +351,17 @@ export function createInitialState() {
         backups: [],
         onlinePlayers: [],
         consoleLogs: ["[系統] 伺服器目前未執行。"],
+        crashReport: {
+          fileName: "crash-2026-11-10_18.02.11-server.txt",
+          time: "2026-11-10 18:02:11",
+          summary: "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.server.level.ChunkMap.tick(ChunkMap.java:412)\n\t建議：於「修改記憶體設定」調高 -Xmx 上限或檢查大型模組區塊負載。"
+        },
         cmdHistory: [],
         properties: DEFAULT_PROPERTIES.map((p) =>
           p.key === "server-port" ? { ...p, val: "25567" } : { ...p }
         ),
         usercache: [
-          { name: "AlexBuilder", uuid: "a204d911-7b3c-4f21-83b1-5c9812efaa12", expires: "2026-12-09 18:05 (GMT+8)" }
+          { name: "AlexBuilder", uuid: "a204d911-7b3c-4f21-83b1-5c9812efaa12", expires: "2026-12-09 18:05" }
         ],
         ops: [],
         whitelist: [],

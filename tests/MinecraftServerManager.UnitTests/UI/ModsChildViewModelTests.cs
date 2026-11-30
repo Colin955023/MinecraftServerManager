@@ -1,3 +1,4 @@
+using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
@@ -219,7 +220,7 @@ public sealed class ModsChildViewModelTests : IDisposable
             Author = "-",
             FileSize = "1.2 MB",
             IsEnabled = false,
-        });
+        }, "模組");
 
         Assert.Contains("模組名稱：Sodium", text, StringComparison.Ordinal);
         Assert.Contains("狀態：停用", text, StringComparison.Ordinal);
@@ -315,7 +316,8 @@ public sealed class ModsChildViewModelTests : IDisposable
         IReadOnlyList<LocalModInfo> installed,
         Dictionary<string, IReadOnlyList<OnlineModVersion>> projects,
         Dictionary<string, string>? projectIdsByHash = null,
-        bool hashLookupComplete = true)
+        bool hashLookupComplete = true,
+        IModDependencyPlanner? dependencyPlanner = null)
     {
         var context = new ModsContext();
         context.SetServer(CreateServer());
@@ -336,7 +338,7 @@ public sealed class ModsChildViewModelTests : IDisposable
             }
         }
 
-        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), ui, ui, ui, new FakeModManager(installed), modrinth, NoOp.Create<IServerRuntimeHost>());
+        var updates = new ModUpdateViewModel(context, dependencyPlanner ?? new ModDependencyPlanner(modrinth), new ModFileService(), ui, ui, ui, new FakeModManager(installed), modrinth, NoOp.Create<IServerRuntimeHost>());
 
         await updates.CheckModUpdatesAsync([new LocalModRowItem { Id = "sodium", Name = "Sodium", Version = "1.0.0", CurrentHash = "old", HashAlgorithm = "sha512" }]);
         return (ui, modrinth);
@@ -360,6 +362,47 @@ public sealed class ModsChildViewModelTests : IDisposable
     }
 
     private static readonly LocalModInfo InstalledSodium = new("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric");
+
+    [Fact]
+    public async Task CheckModUpdates_FullyEvaluatesOnlyLatestEnvironmentCompatibleCandidate()
+    {
+        var planner = new CountingDependencyPlanner("v3");
+        var (ui, _) = await RunUpdateCheckAsync(
+            [InstalledSodium],
+            new()
+            {
+                ["sodium"] =
+                [
+                    UpdateVersion("v2", "2.0.0", "sodium"),
+                    UpdateVersion("v3", "3.0.0", "sodium"),
+                    UpdateVersion("v25", "2.5.0", "sodium")
+                ]
+            },
+            dependencyPlanner: planner);
+
+        Assert.Equal(3, planner.EnvironmentEvaluationCount);
+        Assert.Equal(1, planner.FullEvaluationCount);
+        Assert.Equal(1, planner.SnapshotCreationCount);
+        Assert.Same(planner.CreatedSnapshot, Assert.Single(planner.EvaluatedSnapshots));
+        Assert.Contains(ui.ShownModUpdateCandidates, static candidate => candidate.NewVersion == "2.5.0");
+    }
+
+    [Fact]
+    public async Task CheckModUpdates_UsesSameSnapshotForEvaluationAndDependencyResolution()
+    {
+        var planner = new CountingDependencyPlanner("never", reportMissingDependency: true);
+        await RunUpdateCheckAsync(
+            [InstalledSodium],
+            new()
+            {
+                ["sodium"] = [UpdateVersion("v2", "2.0.0", "sodium", new OnlineModDependency("dep-lib", ModDependencyType.Required))]
+            },
+            dependencyPlanner: planner);
+
+        Assert.Equal(1, planner.SnapshotCreationCount);
+        Assert.Same(planner.CreatedSnapshot, Assert.Single(planner.EvaluatedSnapshots));
+        Assert.Same(planner.CreatedSnapshot, Assert.Single(planner.ResolutionSnapshots));
+    }
 
     [Fact]
     public async Task CheckModUpdates_MissingRequiredDependency_AddsToList()
@@ -387,6 +430,63 @@ public sealed class ModsChildViewModelTests : IDisposable
             hashLookupComplete: false);
 
         Assert.Contains(ui.Notifications, static n => n.Type == NotificationType.Warning && n.Message == "部分模組查詢失敗，結果可能不完整");
+    }
+
+    private sealed class CountingDependencyPlanner(string incompatibleVersionId, bool reportMissingDependency = false) : IModDependencyPlanner
+    {
+        public int EnvironmentEvaluationCount { get; private set; }
+        public int FullEvaluationCount { get; private set; }
+        public int SnapshotCreationCount { get; private set; }
+        public InstalledModSnapshot? CreatedSnapshot { get; private set; }
+        public List<InstalledModSnapshot> EvaluatedSnapshots { get; } = [];
+        public List<InstalledModSnapshot> ResolutionSnapshots { get; } = [];
+
+        public InstalledModSnapshot CreateInstalledSnapshot(IReadOnlyList<LocalModInfo> installedMods)
+        {
+            SnapshotCreationCount++;
+            return CreatedSnapshot = new FakeInstalledModSnapshot();
+        }
+
+        public IReadOnlyList<string> EvaluateEnvironment(
+            OnlineModVersion targetVersion,
+            string serverMinecraftVersion,
+            LoaderKind serverLoader,
+            string? serverSide = null)
+        {
+            EnvironmentEvaluationCount++;
+            return targetVersion.VersionId == incompatibleVersionId ? ["環境不相容"] : [];
+        }
+
+        public OnlineModCompatibilityReport EvaluateCompatibility(
+            OnlineModVersion targetVersion,
+            string serverMinecraftVersion,
+            LoaderKind serverLoader,
+            InstalledModSnapshot installedSnapshot,
+            string? serverSide = null)
+        {
+            FullEvaluationCount++;
+            EvaluatedSnapshots.Add(installedSnapshot);
+            return reportMissingDependency
+                ? new(["缺少必要相依模組：dep-lib"], ["dep-lib"], [], [])
+                : new([], [], [], []);
+        }
+
+        public Task<IReadOnlyList<ModDependencyPlanItem>> ResolveDependenciesRecursivelyAsync(
+            IReadOnlyList<OnlineModDependency> initialDependencies,
+            string serverMinecraftVersion,
+            LoaderKind serverLoader,
+            InstalledModSnapshot installedSnapshot,
+            string? rootProjectId = null,
+            int maxDepth = 5,
+            int maxItems = 20,
+            bool upgradeInstalled = true,
+            CancellationToken cancellationToken = default)
+        {
+            ResolutionSnapshots.Add(installedSnapshot);
+            return Task.FromResult<IReadOnlyList<ModDependencyPlanItem>>([]);
+        }
+
+        private sealed class FakeInstalledModSnapshot : InstalledModSnapshot;
     }
 
     [Fact]

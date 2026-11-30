@@ -46,15 +46,11 @@ jobs:
           . ./scripts/lib/Common.ps1
           $archive = Join-Path $env:RUNNER_TEMP "gitleaks.tar.gz"
           $url = "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_$($env:GITLEAKS_VERSION)_linux_x64.tar.gz"
-          Invoke-WithRetry -Description "下載 Gitleaks" -Action { Invoke-WebRequest -Uri $url -OutFile $archive }
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-          if ($actual -ne $env:GITLEAKS_SHA256.ToUpperInvariant()) {
-              throw "Gitleaks SHA-256 不符：預期 $env:GITLEAKS_SHA256，實際 $actual"
-          }
+          Save-VerifiedDownload -Uri $url -OutFile $archive -ExpectedSha256 $env:GITLEAKS_SHA256 -Description "Gitleaks"
           $toolDir = Join-Path $env:RUNNER_TEMP "gitleaks"
           New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
           tar -xzf $archive -C $toolDir gitleaks
-          if ($LASTEXITCODE -ne 0) { throw "解壓 Gitleaks 失敗" }
+          if ($LASTEXITCODE -ne 0) { throw "解壓縮 Gitleaks 失敗" }
           & (Join-Path $toolDir "gitleaks") git --redact --verbose --exit-code 1 .
           if ($LASTEXITCODE -ne 0) { throw "Gitleaks 偵測到機密資訊" }
 
@@ -97,7 +93,7 @@ jobs:
           retention-days: 7
 
   publish-check:
-    name: 單一執行檔發布驗證
+    name: NativeAOT 發布驗證
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -111,5 +107,5 @@ jobs:
         with:
           cache: "true"
 
-      - name: 發布單一執行檔（裁剪檢查）
+      - name: 發布 NativeAOT 主程式與 ZIP（裁剪與 AOT 檢查）
         run: ./scripts/dotnet_publish.ps1

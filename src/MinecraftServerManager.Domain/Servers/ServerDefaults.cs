@@ -79,6 +79,9 @@ public static class ServerDefaults
     /// <summary>Forge／NeoForge 官方產生之 Windows 啟動腳本檔名</summary>
     public const string RunBatFileName = "run.bat";
 
+    /// <summary>Forge／NeoForge 官方產生之 Unix 啟動腳本檔名</summary>
+    public const string RunShFileName = "run.sh";
+
     /// <summary>Forge／NeoForge 函式庫內之 JVM 引數檔檔名</summary>
     public const string WinArgsFileName = "win_args.txt";
 

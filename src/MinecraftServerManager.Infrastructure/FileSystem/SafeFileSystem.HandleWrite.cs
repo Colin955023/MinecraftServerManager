@@ -119,12 +119,14 @@ public static partial class SafeFileSystem
     /// </summary>
     internal static FileStream OpenReadUnderHandle(
         string validatedRoot,
+        string canonicalRoot,
         string relativePath,
-        FileShare share = FileShare.Read,
-        FileOptions options = FileOptions.SequentialScan,
-        int bufferSize = 4096)
+        FileShare share,
+        FileOptions options,
+        int bufferSize)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(validatedRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(canonicalRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
         if (Path.IsPathFullyQualified(relativePath))
         {
@@ -138,7 +140,6 @@ public static partial class SafeFileSystem
             throw new SafeFileSystemException($"目標路徑超出已驗證根目錄： {relativePath}");
         }
 
-        string canonicalRoot = ResolveRealDirectoryPath(root);
         uint winShare = MapFileShare(share);
         uint winFlags = MapReadFlags(options);
         bool isAsync = (options & FileOptions.Asynchronous) != 0;
@@ -189,12 +190,24 @@ public static partial class SafeFileSystem
             throw new SafeFileSystemException($"寫入目標缺少有效的父目錄： {fullTarget}");
         }
 
+        EnsureWriteParentWithinRoot(normalizedRoot, parentDir);
+        return OpenWriteUnderValidatedParent(normalizedRoot, fullTarget, expectedLength);
+    }
+
+    /// <summary>以目錄控制代碼確認父目錄真實路徑位於 <paramref name="canonicalRoot"/> 內；批次寫入可每個目錄只驗證一次</summary>
+    internal static void EnsureWriteParentWithinRoot(string canonicalRoot, string parentDir)
+    {
         string realParent = ResolveRealDirectoryPath(parentDir);
-        if (!IsSameOrDescendant(normalizedRoot, realParent))
+        if (!IsSameOrDescendant(Path.TrimEndingDirectorySeparator(canonicalRoot), realParent))
         {
             throw new SafeFileSystemException($"寫入目標父目錄超出目標根目錄： {realParent}");
         }
+    }
 
+    /// <summary>父目錄已由 <see cref="EnsureWriteParentWithinRoot"/> 驗證時開啟寫入串流；仍以控制代碼最終路徑核對邊界</summary>
+    internal static FileStream OpenWriteUnderValidatedParent(string canonicalRoot, string fullTarget, long expectedLength)
+    {
+        string normalizedRoot = Path.TrimEndingDirectorySeparator(canonicalRoot);
 #pragma warning disable CA2000 // 所有權於成功建立 FileStream 後轉移給回傳的串流，其餘例外路徑皆於 catch 中釋放
         SafeFileHandle handle = CreateFileW(
             fullTarget,

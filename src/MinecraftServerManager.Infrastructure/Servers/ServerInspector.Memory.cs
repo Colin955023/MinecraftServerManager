@@ -28,13 +28,12 @@ public sealed partial class ServerInspector
             int? foundMin = null;
 
             // 單次開啟並以串流長度檢查上限，省去額外的存在與大小查詢
-            using var stream = SafeFileSystem.OpenRead(filePath);
-            if (stream.Length > MaxMetadataBytes)
+            using StreamReader? reader = SafeFileSystem.OpenTextReader(filePath, MaxMetadataBytes);
+            if (reader is null)
             {
                 return (null, null);
             }
 
-            using var reader = new StreamReader(stream);
             while (reader.ReadLine() is { } line)
             {
                 string trimmed = line.Trim();

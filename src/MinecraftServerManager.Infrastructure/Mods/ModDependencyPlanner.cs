@@ -43,51 +43,63 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         _modrinthClient = modrinthClient;
     }
 
-    public OnlineModCompatibilityReport EvaluateCompatibility(
+    public IReadOnlyList<string> EvaluateEnvironment(
         OnlineModVersion targetVersion,
         string serverMinecraftVersion,
         LoaderKind serverLoader,
-        IReadOnlyList<LocalModInfo> installedMods,
         string? serverSide = null)
     {
         ArgumentNullException.ThrowIfNull(targetVersion);
 
-        var hardErrors = new List<string>();
         var environmentErrors = new List<string>();
-        var missingRequired = new List<string>();
-        var incompatible = new List<string>();
-
         string serverLoaderId = LoaderKinds.ToModrinthId(serverLoader);
         string normalizedServerMcVer = MinecraftVersion.TryParse(serverMinecraftVersion, out var parsedServerMc)
             ? parsedServerMc.Value
             : string.Empty;
 
-        // 0. 伺服器端環境相容性檢查 (純用戶端模組不可在伺服器運作)
         if (!string.IsNullOrWhiteSpace(serverSide) && string.Equals(serverSide.Trim(), "unsupported", StringComparison.OrdinalIgnoreCase))
         {
             environmentErrors.Add("此模組僅支援用戶端，不相容伺服器環境 (server_side: unsupported)");
         }
 
-        // 1. Loader 相容性檢查
-        if (serverLoader != LoaderKind.Vanilla)
+        if (serverLoader != LoaderKind.Vanilla &&
+            targetVersion.Loaders.Count > 0 &&
+            !IsLoaderCompatible(serverLoader, targetVersion.Loaders, normalizedServerMcVer))
         {
-            if (targetVersion.Loaders.Count > 0 && !IsLoaderCompatible(serverLoader, targetVersion.Loaders, normalizedServerMcVer))
-            {
-                environmentErrors.Add($"此版本不支援目前的伺服器載入器 {serverLoaderId}（僅支援: {string.Join(", ", targetVersion.Loaders)}）");
-            }
+            environmentErrors.Add($"此版本不支援目前的伺服器載入器 {serverLoaderId}（僅支援: {string.Join(", ", targetVersion.Loaders)}）");
         }
 
-        // 2. Minecraft 版本相容性檢查
-        if (!string.IsNullOrEmpty(normalizedServerMcVer))
+        if (!string.IsNullOrEmpty(normalizedServerMcVer) &&
+            targetVersion.GameVersions.Count > 0 &&
+            !IsMinecraftVersionCompatible(normalizedServerMcVer, targetVersion.GameVersions))
         {
-            if (targetVersion.GameVersions.Count > 0 && !IsMinecraftVersionCompatible(normalizedServerMcVer, targetVersion.GameVersions))
-            {
-                environmentErrors.Add($"此版本不支援目前的 Minecraft 版本 {serverMinecraftVersion}");
-            }
+            environmentErrors.Add($"此版本不支援目前的 Minecraft 版本 {serverMinecraftVersion}");
         }
 
-        // 3. 本地模組識別索引建立 (包含 ID, Name, PlatformId, PlatformSlug 與別名；停用模組不計入)
-        var installedIndex = InstalledModIndex.Create(installedMods);
+        return environmentErrors;
+    }
+
+    public InstalledModSnapshot CreateInstalledSnapshot(IReadOnlyList<LocalModInfo> installedMods)
+    {
+        ArgumentNullException.ThrowIfNull(installedMods);
+        return new InfrastructureInstalledModSnapshot(InstalledModIndex.Create(installedMods));
+    }
+
+    public OnlineModCompatibilityReport EvaluateCompatibility(
+        OnlineModVersion targetVersion,
+        string serverMinecraftVersion,
+        LoaderKind serverLoader,
+        InstalledModSnapshot installedSnapshot,
+        string? serverSide = null)
+    {
+        ArgumentNullException.ThrowIfNull(targetVersion);
+
+        var hardErrors = new List<string>();
+        IReadOnlyList<string> environmentErrors = EvaluateEnvironment(targetVersion, serverMinecraftVersion, serverLoader, serverSide);
+        var missingRequired = new List<string>();
+        var incompatible = new List<string>();
+
+        InstalledModIndex installedIndex = GetInstalledIndex(installedSnapshot);
 
         // 4. 相依性檢查
         if (targetVersion.Dependencies is not null)
@@ -133,7 +145,7 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         IReadOnlyList<OnlineModDependency> initialDependencies,
         string serverMinecraftVersion,
         LoaderKind serverLoader,
-        IReadOnlyList<LocalModInfo> installedMods,
+        InstalledModSnapshot installedSnapshot,
         string? rootProjectId = null,
         int maxDepth = 5,
         int maxItems = 20,
@@ -146,7 +158,7 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         }
 
         // 停用的模組不載入，不能滿足相依
-        var installedIndex = InstalledModIndex.Create(installedMods);
+        InstalledModIndex installedIndex = GetInstalledIndex(installedSnapshot);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(rootProjectId))
         {
@@ -267,6 +279,19 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
     }
 
     private const int MaxParallelDependencyQueries = 4;
+
+    private static InstalledModIndex GetInstalledIndex(InstalledModSnapshot installedSnapshot)
+    {
+        ArgumentNullException.ThrowIfNull(installedSnapshot);
+        return installedSnapshot is InfrastructureInstalledModSnapshot snapshot
+            ? snapshot.Index
+            : throw new ArgumentException("已安裝模組快照必須由此相依規劃器建立", nameof(installedSnapshot));
+    }
+
+    private sealed class InfrastructureInstalledModSnapshot(InstalledModIndex index) : InstalledModSnapshot
+    {
+        public InstalledModIndex Index { get; } = index;
+    }
 
     private sealed record PendingDependency(OnlineModDependency Dependency, string TargetKey, string NormalizedKey, LocalModInfo? LocalMod);
 

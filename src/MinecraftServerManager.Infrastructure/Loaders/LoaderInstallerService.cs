@@ -96,6 +96,13 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             return await InstallPaperAsync(minecraftVersion, loaderVersion, stableServerDir, progress, cancellationToken).ConfigureAwait(false);
         }
 
+        // 版號會直接成為安裝器參數，下載前先以同一規則檢驗
+        ValidateVersionToken(minecraftVersion, nameof(minecraftVersion));
+        if (!string.IsNullOrWhiteSpace(loaderVersion))
+        {
+            ValidateVersionToken(loaderVersion, nameof(loaderVersion));
+        }
+
         int lastPct = 0;
         void SafeReport(LoaderInstallPhase phase, string message, int pct)
         {
@@ -221,7 +228,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             ? MojangVersionCatalog.PaperBuildUri(minecraftVersion, null)
             : MojangVersionCatalog.PaperBuildUri(minecraftVersion, loaderVersion);
 
-        var buildResponse = await _httpPort.GetJsonDocumentAsync(buildEndpoint, cancellationToken).ConfigureAwait(false);
+        using var buildResponse = await _httpPort.GetJsonDocumentAsync(buildEndpoint, cancellationToken).ConfigureAwait(false);
         if (!buildResponse.IsSuccess || buildResponse.Payload is null)
         {
             throw new InvalidOperationException($"無法取得 PaperMC {minecraftVersion} 的建置下載資訊");
@@ -311,7 +318,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             throw new InvalidOperationException($"找不到 Minecraft {minecraftVersion} 的官方下載詮釋資料");
         }
 
-        var metaResp = await _httpPort.GetJsonDocumentAsync(new Uri(versionMetaUrl), cancellationToken).ConfigureAwait(false);
+        using var metaResp = await _httpPort.GetJsonDocumentAsync(new Uri(versionMetaUrl), cancellationToken).ConfigureAwait(false);
         if (!metaResp.IsSuccess || metaResp.Payload is null)
         {
             throw new InvalidOperationException($"無法取得 Minecraft {minecraftVersion} 的版本詮釋資料");
@@ -414,7 +421,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         return new ProcessStartSpec(
             FileName: javaExecutablePath,
             Arguments: args,
-            WorkingDirectory: serverDirectory);
+            WorkingDirectory: serverDirectory,
+            Environment: JvmOptionPolicy.CreateJavaProcessEnvironment());
     }
 
     private static (string? Url, string? Sha1) ExtractServerDownloadInfo(JsonDocument doc) =>

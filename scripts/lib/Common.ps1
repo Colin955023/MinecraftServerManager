@@ -61,7 +61,7 @@ function Initialize-ScriptEnvironment
     }
     catch [System.IO.IOException]
     {
-        # 無主控台（如輸出重新導向的背景程序）時無法設定，不影響後續執行
+        # 無主控台（如輸出重新導向的背景行程）時無法設定，不影響後續執行
         Write-Verbose "略過主控台編碼設定：$($_.Exception.Message)"
     }
     Set-Variable -Name OutputEncoding -Value $Utf8NoBom -Scope 1
@@ -139,14 +139,12 @@ function Get-Sha256Hex
 {
     <#
     .SYNOPSIS
-        計算指定檔案的 SHA-256 十六進位雜湊字串（預設小寫）。
+        計算指定檔案的 SHA-256 小寫十六進位雜湊字串。
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [string]$LiteralPath,
-
-        [switch]$UpperCase
+        [string]$LiteralPath
     )
 
     $fullPath = [System.IO.Path]::GetFullPath($LiteralPath)
@@ -155,9 +153,7 @@ function Get-Sha256Hex
         throw "找不到要計算雜湊的檔案：$fullPath"
     }
 
-    $hash = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
-    if ($UpperCase) { return $hash }
-    return $hash.ToLowerInvariant()
+    return (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
 function Write-Sha256File
@@ -248,6 +244,18 @@ function Invoke-SmokeTest
     }
 }
 
+function Get-ReleaseZipName
+{
+    <#
+    .SYNOPSIS
+        發布 ZIP 檔名（固定不含版本號，自動更新與 releases/latest/download 連結皆依此名稱）。
+    #>
+    [CmdletBinding()]
+    param()
+
+    return 'MinecraftServerManager-win-x64.zip'
+}
+
 function Get-ReleaseAssetNames
 {
     <#
@@ -257,10 +265,11 @@ function Get-ReleaseAssetNames
     [CmdletBinding()]
     param()
 
+    $zipName = Get-ReleaseZipName
     return @(
-        'MinecraftServerManager.exe',
-        'MinecraftServerManager.exe.sha256',
-        'MinecraftServerManager.exe.intoto.jsonl',
+        $zipName,
+        "$zipName.sha256",
+        "$zipName.intoto.jsonl",
         'MinecraftServerManager.spdx.json',
         'MinecraftServerManager.spdx.json.sha256'
     )
@@ -310,6 +319,49 @@ function Invoke-WithRetry
     }
 
     throw "${Description}失敗（已嘗試 $MaxAttempts 次）：$lastError"
+}
+
+function Save-VerifiedDownload
+{
+    <#
+    .SYNOPSIS
+        下載檔案（失敗重試）並驗證 SHA-256；下載失敗或雜湊不符即刪除檔案並擲出例外。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Uri,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutFile,
+
+        [Parameter(Mandatory = $true)]
+        [ValidatePattern('^[0-9a-fA-F]{64}$')]
+        [string]$ExpectedSha256,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Description
+    )
+
+    $targetPath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutFile)
+    $expected = $ExpectedSha256.ToLowerInvariant()
+    try
+    {
+        Invoke-WithRetry -Description "下載 $Description" -Action { Invoke-WebRequest -Uri $Uri -OutFile $targetPath }
+        $actual = Get-Sha256Hex -LiteralPath $targetPath
+        if ($actual -ne $expected)
+        {
+            throw "$Description SHA-256 不符：預期 $expected，實際 $actual"
+        }
+    }
+    catch
+    {
+        if (Test-Path -LiteralPath $targetPath)
+        {
+            Remove-Item -LiteralPath $targetPath -Force
+        }
+        throw
+    }
 }
 
 function Sync-RemoteTags

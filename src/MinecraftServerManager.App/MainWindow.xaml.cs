@@ -19,7 +19,6 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
     private const int DefaultWidthDip = 1350;
     private const int DefaultHeightDip = 820;
     private const int MaxNotifications = 4;
-    private const string ManageJavaActionTag = "manage_java";
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(MainWindow));
 
@@ -47,7 +46,6 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         WindowIconHelper.SetIcon(AppWindow);
 
         AppWindow.Closing += OnAppWindowClosing;
-        Closed += (_, _) => AppLogging.Shutdown();
         RootGrid.Loaded += OnMainWindowLoaded;
     }
 
@@ -189,7 +187,6 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         }
 
         _shutdownInProgress = true;
-        _closingCts.Cancel();
         Logger.Information("主視窗關閉請求：停止伺服器並釋放資源");
         _ = ViewModelBase.RunSafeAsync(ShutdownAndCloseAsync, "關閉應用程式與伺服器資源", Logger);
     }
@@ -221,6 +218,8 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
                 return;
             }
 
+            // 使用者確認關閉後才取消啟動時的背景檢查；取消關閉時這些檢查照常進行
+            await _closingCts.CancelAsync();
             await CompleteShutdownAsync();
             try
             {
@@ -274,9 +273,6 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
                 break;
             case PageKeys.OpenFolder:
                 _viewModel?.OpenServersFolderCommand.TryExecute();
-                break;
-            case ManageJavaActionTag:
-                _viewModel?.OpenManageJavaCommand.TryExecute();
                 break;
             case { } pageKey:
                 _viewModel?.Navigate(pageKey);

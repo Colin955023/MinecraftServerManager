@@ -35,8 +35,18 @@ public static partial class LogDataMasker
     [GeneratedRegex(@"(?i)\b((?:set-)?cookie|authorization)(\s*[=:]\s*)[^\r\n]+")]
     private static partial Regex SensitiveHeaderRegex();
 
-    // 鍵值對：支援 JSON 與單雙引號鍵、=／: 或空白分隔（不跨行），以及引號包住的值
-    [GeneratedRegex(@"(?i)([""']?(?:rcon[._-]?(?:password|passwd|pass)|rconpass|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|token|api[_-]?key|access[_-]?key)[""']?)([ \t]*[=:][ \t]*|[ \t]+)([""']?)[^\s,;""'&}]+")]
+    private const string SensitiveKeyPattern = @"[""']?(?:rcon[._-]?(?:password|passwd|pass)|rconpass|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|token|api[_-]?key|access[_-]?key)[""']?";
+
+    // server.properties 的 RCON 密碼可含空白：整行遮罩到行尾
+    [GeneratedRegex(@"(?im)^([ \t]*rcon[._-]?password[ \t]*[=:][ \t]*)[^\r\n]+")]
+    private static partial Regex PropertiesPasswordLineRegex();
+
+    // 引號包住的值（可含空白）整段遮罩，保留原本的引號
+    [GeneratedRegex(@"(?i)(" + SensitiveKeyPattern + @")([ \t]*[=:][ \t]*|[ \t]+)([""'])(?:(?!\3)[^\r\n])*\3")]
+    private static partial Regex QuotedKeyValueRegex();
+
+    // 鍵值對：支援 JSON 與單雙引號鍵、=／: 或空白分隔（不跨行）
+    [GeneratedRegex(@"(?i)(" + SensitiveKeyPattern + @")([ \t]*[=:][ \t]*|[ \t]+)([""']?)[^\s,;""'&}]+")]
     private static partial Regex SensitiveKeyValueRegex();
 
     // Bearer 與 Basic 驗證（含 Base64 與 JWT 字元）
@@ -77,6 +87,8 @@ public static partial class LogDataMasker
 
         if (masked.AsSpan().ContainsAny(KeyValueKeywords))
         {
+            masked = PropertiesPasswordLineRegex().Replace(masked, "$1" + MaskReplacement);
+            masked = QuotedKeyValueRegex().Replace(masked, "$1$2$3" + MaskReplacement + "$3");
             masked = SensitiveKeyValueRegex().Replace(masked, "$1$2$3" + MaskReplacement);
         }
 

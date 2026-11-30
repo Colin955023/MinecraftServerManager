@@ -14,25 +14,34 @@ namespace MinecraftServerManager.Presentation.ViewModels;
 public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUnsavedChangesPrompt
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(PlayerManagementViewModel));
+    private static readonly TimeSpan SearchDebounce = TimeSpan.FromMilliseconds(180);
     private readonly IServerPlayerConfigStore _configStore;
     private readonly IDialogService _dialogs;
+    private readonly IUiTimer _searchTimer;
     private readonly List<ServerUserCacheEntry> _allUserCache = [];
 
     public PlayerManagementViewModel(
         string serverName,
         string serverPath,
         IServerPlayerConfigStore configStore,
-        IDialogService dialogs)
+        IDialogService dialogs,
+        IUiDispatcher dispatcher)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
         ArgumentException.ThrowIfNullOrWhiteSpace(serverPath);
         ArgumentNullException.ThrowIfNull(configStore);
         ArgumentNullException.ThrowIfNull(dialogs);
+        ArgumentNullException.ThrowIfNull(dispatcher);
 
         ServerName = serverName;
         ServerPath = serverPath;
         _configStore = configStore;
         _dialogs = dialogs;
+        _searchTimer = dispatcher.CreateUiTimer(SearchDebounce, () =>
+        {
+            _searchTimer!.StopTimer();
+            ApplyUserCacheFilter();
+        });
     }
 
     public string ServerName { get; }
@@ -59,7 +68,7 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     public partial bool IsSaving { get; private set; }
 
-    // --- 各標籤頁新增表單屬性 ---
+    // --- 各索引標籤新增表單屬性 ---
     [ObservableProperty]
     public partial ServerUserCacheEntry? SelectedWhitelistCandidate { get; set; }
 
@@ -85,7 +94,12 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
 
     private bool CanSave => IsLoaded && !IsSaving;
 
-    partial void OnPlayerSearchTextChanged(string value) => ApplyUserCacheFilter();
+    /// <summary>停止輸入 180 ms 後才篩選，避免每個按鍵都重建清單</summary>
+    partial void OnPlayerSearchTextChanged(string value)
+    {
+        _searchTimer.StopTimer();
+        _searchTimer.StartTimer();
+    }
 
     public async Task InitializeAsync()
     {
@@ -94,7 +108,11 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
 
         try
         {
-            var bundle = await _configStore.LoadBundleAsync(ServerPath);
+            var bundle = await _configStore.LoadBundleAsync(ServerPath, LifetimeToken);
+            if (IsDisposed)
+            {
+                return;
+            }
 
             _allUserCache.Clear();
             _allUserCache.AddRange(bundle.UserCache);
@@ -151,6 +169,8 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
             StatusMessage = $"讀取失敗：{ex.Message}";
         }
     }
+
+    protected override void OnDispose() => _searchTimer.Dispose();
 
     private void ApplyUserCacheFilter()
     {
@@ -356,7 +376,7 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
         }
     }
 
-    /// <summary>是否有尚未儲存之暫存變更；若有則彈出確認詢問對話方塊</summary>
+    /// <summary>是否有尚未儲存之暫存變更；若有則顯示確認詢問對話方塊</summary>
     public Task<bool> ConfirmDiscardAsync() =>
         ConfirmDiscardChangesAsync(_dialogs, HasUnsavedChanges, "有尚未儲存的名單設定變更，確定要捨棄變更並關閉嗎？");
 
@@ -375,7 +395,7 @@ public sealed partial class OperatorRowItem : ObservableObject
 {
     private static readonly int[] LevelsCache = [1, 2, 3, 4];
 
-    private readonly Action _onChanged;
+    private readonly Action? _onChanged;
 
     public OperatorRowItem(string name, string uuid, bool isOp, int level, bool bypassesPlayerLimit, Action onChanged)
     {
@@ -385,10 +405,11 @@ public sealed partial class OperatorRowItem : ObservableObject
 
         Name = name;
         Uuid = uuid;
-        _onChanged = onChanged;
         IsOp = isOp;
         Level = level is >= 1 and <= 4 ? level : 4;
         BypassesPlayerLimit = bypassesPlayerLimit;
+        // 初始值設定完才掛上回呼，建構時不觸發「已變更」
+        _onChanged = onChanged;
     }
 
     public string Name { get; init; }
@@ -404,9 +425,10 @@ public sealed partial class OperatorRowItem : ObservableObject
     public partial bool BypassesPlayerLimit { get; set; }
 
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "x:Bind 靜態路徑在 Level 之後才更新，ItemsSource 為空時 SelectedItem 回寫 null 會擲出例外")]
-    public IReadOnlyList<int> AvailableLevels => LevelsCache;
+    // 具體陣列型別讓 CsWinRT 產生封送碼；介面型別在 NativeAOT 下 set_ItemsSource 會失敗
+    public int[] AvailableLevels => LevelsCache;
 
-    partial void OnIsOpChanged(bool value) => _onChanged();
-    partial void OnLevelChanged(int value) => _onChanged();
-    partial void OnBypassesPlayerLimitChanged(bool value) => _onChanged();
+    partial void OnIsOpChanged(bool value) => _onChanged?.Invoke();
+    partial void OnLevelChanged(int value) => _onChanged?.Invoke();
+    partial void OnBypassesPlayerLimitChanged(bool value) => _onChanged?.Invoke();
 }

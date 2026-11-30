@@ -1,9 +1,9 @@
 using System.ComponentModel;
-using System.Text;
 using System.Text.Json.Serialization;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Infrastructure.Process;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Java;
@@ -189,30 +189,9 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
                 new ProcessStartSpec(probeExecutable, VersionArgs),
                 cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
-            var output = new StringBuilder();
-            var outputLock = new Lock();
-            ProcessExitResult result;
-            await using (process.ConfigureAwait(false))
-            {
-                // 標準輸出與錯誤可能並行回呼；版本資訊只在前幾行，超過上限即捨棄
-                process.OutputReceived += item =>
-                {
-                    lock (outputLock)
-                    {
-                        if (output.Length < MaxProbeOutputChars)
-                        {
-                            output.AppendLine(item.Text);
-                        }
-                    }
-                };
-                result = await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
-
-            string text;
-            lock (outputLock)
-            {
-                text = output.ToString();
-            }
+            // 版本資訊只在前幾行，超過上限即捨棄
+            var (result, text) = await ProcessOutputCapture.WaitForExitWithOutputAsync(
+                process, MaxProbeOutputChars, timeoutCts.Token).ConfigureAwait(false);
 
             var details = JavaVersionParser.ParseDetails(text);
             return result.ExitCode == 0 && details is { MajorVersion: > 0 } parsed

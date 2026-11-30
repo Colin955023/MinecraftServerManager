@@ -107,18 +107,8 @@ public sealed partial class CreateServerViewModel
             return;
         }
 
-        int? requiredMajor;
-        try
-        {
-            requiredMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(version, token);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.Warning(ex, "查詢 Minecraft {Version} 的 Java 需求失敗，改用快取", version);
-            requiredMajor = _javaRequirementService.GetCachedJavaMajor(version);
-        }
-
-        if (token.IsCancellationRequested || requiredMajor is not > 0)
+        int? requiredMajor = await JavaResolutionHelper.GetRequiredMajorWithCacheFallbackAsync(_javaRequirementService, version, token);
+        if (token.IsCancellationRequested || requiredMajor is null)
         {
             return;
         }
@@ -171,7 +161,7 @@ public sealed partial class CreateServerViewModel
         }
         else
         {
-            JavaRequirementHint = $"缺少 Java {major} · 請點擊「管理 Java」安裝";
+            JavaRequirementHint = $"缺少 Java {major} · 請點選「管理 Java」安裝";
             IsJavaRequirementMissing = true;
         }
     }

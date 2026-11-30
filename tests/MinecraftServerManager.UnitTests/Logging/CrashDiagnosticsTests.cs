@@ -91,6 +91,20 @@ public sealed class CrashDiagnosticsTests
     }
 
     [Fact]
+    public void FormatTopFrames_CurrentStack_IncludesCallerAndLimitsFrameCount()
+    {
+        var trace = new System.Diagnostics.StackTrace(0, false);
+
+        string text = CrashDiagnostics.FormatTopFrames(trace);
+        string[] lines = text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Contains(nameof(FormatTopFrames_CurrentStack_IncludesCallerAndLimitsFrameCount), lines[0], StringComparison.Ordinal);
+        Assert.All(lines, static line => Assert.StartsWith("at ", line, StringComparison.Ordinal));
+        Assert.True(lines.Length <= 16);
+        Assert.True(trace.FrameCount <= 16 || lines.Length < trace.FrameCount);
+    }
+
+    [Fact]
     public void CheckPreviousSession_MarkerLogPathOutsideLogDir_IgnoresExternalFile()
     {
         using var logDirTemp = new TempDirectory("msm-crash-logdir-");

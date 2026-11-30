@@ -40,7 +40,7 @@ public sealed partial class LabeledValue : UserControl
         set => SetValue(ValueWeightProperty, value);
     }
 
-    /// <summary>截斷時懸停檢視全文；值為空白時不顯示</summary>
+    /// <summary>截斷時游標停留可檢視全文；值為空白時不顯示</summary>
     public static string? ToToolTip(string? label, string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : label + value;
 }

@@ -207,8 +207,12 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
 
         FlushPendingLines();
         StatusText = "狀態：伺服器已就緒！正在平順關閉以完成初始化...";
-        AppendLog("[系統] 伺服器準備完畢，所有模組載入完成，正在傳送 stop 指令正常關閉...");
+        AppendLog($"[系統] 伺服器準備完畢，{ReadyDetail(_config.LoaderType)}，正在傳送 stop 指令正常關閉...");
     });
+
+    /// <summary>就緒說明：Vanilla 沒有模組或外掛</summary>
+    private static string ReadyDetail(LoaderKind loader) =>
+        loader == LoaderKind.Vanilla ? "伺服器初始化完成" : $"所有{LoaderKinds.ContentTerm(loader)}載入完成";
 
     private void OnServerExited(int exitCode) => _dispatcher.PostToUi(() => HandleServerExited(exitCode));
 

@@ -130,6 +130,7 @@ dotnet_diagnostic.IDE0060.severity = none
 
 # Tests 測試專案排除非必要約束
 [tests/**.cs]
+# IDE0005 僅降為 warning（TreatWarningsAsErrors 下建置仍失敗），非排除
 dotnet_diagnostic.IDE0005.severity = warning
 dotnet_diagnostic.CA1707.severity = none
 dotnet_diagnostic.CA1849.severity = none

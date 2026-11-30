@@ -8,14 +8,12 @@ public sealed record MrpackFileEntry(
     string RelativePath,
     string Sha512,
     long FileSize,
-    IReadOnlyList<string> DownloadUrls,
+    IReadOnlyList<Uri> DownloadUrls,
     bool IsOptional);
 
 /// <summary>解析後的 Modrinth 模組包中繼資訊</summary>
 public sealed record MrpackManifest(
     string Name,
-    string VersionId,
-    string Summary,
     MinecraftVersion MinecraftVersion,
     LoaderKind LoaderType,
     string LoaderVersion,

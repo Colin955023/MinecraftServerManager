@@ -90,15 +90,9 @@ public sealed partial class TableCell : UserControl
         set => SetValue(DotBrushKeyProperty, value);
     }
 
-    /// <summary>是否應顯示狀態圓點</summary>
-    public static bool ShouldShowDot(string? dotBrushKey) => TablePresentationMath.ShouldShowDot(dotBrushKey);
-
-    /// <summary>取得實際顯示的 ToolTip；空白時回傳 null 以免顯示空白提示</summary>
-    public static string? PickToolTip(string? toolTipText, string? text) => TablePresentationMath.PickToolTip(toolTipText, text);
-
     public static Thickness ToBorderThickness(bool showRightBorder) => new(0, 0, TablePresentationMath.RightBorderWidth(showRightBorder), 0);
 
-    private void UpdateToolTip() => ToolTipService.SetToolTip(_textBlock, PickToolTip(ToolTipText, Text));
+    private void UpdateToolTip() => ToolTipService.SetToolTip(_textBlock, TablePresentationMath.PickToolTip(ToolTipText, Text));
 
     private static void OnTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -123,11 +117,12 @@ public sealed partial class TableCell : UserControl
 
     private void UpdateDot(string? brushKey)
     {
-        if (!ShouldShowDot(brushKey))
+        if (!TablePresentationMath.ShouldShowDot(brushKey))
         {
             if (_dot is not null)
             {
                 _dot.Visibility = Visibility.Collapsed;
+                _dot.Tag = null;
                 _dot.ClearValue(Border.BackgroundProperty);
             }
 
@@ -136,6 +131,7 @@ public sealed partial class TableCell : UserControl
 
         Border dot = _dot ?? CreateDot();
         dot.Visibility = Visibility.Visible;
+        dot.Tag = brushKey;
         ApplyDotBrush(dot, brushKey!);
     }
 
@@ -164,15 +160,16 @@ public sealed partial class TableCell : UserControl
         return dot;
     }
 
-    private void OnDotActualThemeChanged(FrameworkElement sender, object args) => RefreshDotBrush();
+    // 靜態處理常式（比照 ThemeBrush）：色鍵存於狀態點 Tag，委派不捕獲 TableCell
+    private static void OnDotActualThemeChanged(FrameworkElement sender, object args) => RefreshDotBrush((Border)sender);
 
-    private void OnDotLoaded(object sender, RoutedEventArgs e) => RefreshDotBrush();
+    private static void OnDotLoaded(object sender, RoutedEventArgs e) => RefreshDotBrush((Border)sender);
 
-    private void RefreshDotBrush()
+    private static void RefreshDotBrush(Border dot)
     {
-        if (_dot is not null && DotBrushKey is { Length: > 0 } key && ShouldShowDot(key))
+        if (dot.Tag is string { Length: > 0 } key)
         {
-            ApplyDotBrush(_dot, key);
+            ApplyDotBrush(dot, key);
         }
     }
 

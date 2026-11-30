@@ -121,7 +121,7 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
         ComponentLogger logger,
         CancellationToken cancellationToken = default)
     {
-        string term = loader == LoaderKind.Paper ? "外掛" : "模組";
+        string term = LoaderKinds.ContentTerm(loader);
         var tasks = items.Select(taskSelector).ToList();
         var pendingTargetFileNames = ModBatchOperations.CollectTargetFileNames(tasks, static t => t.FileName);
         var succeeded = new System.Collections.Concurrent.ConcurrentBag<TItem>();

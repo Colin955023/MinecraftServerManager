@@ -79,7 +79,12 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
         StatusMessage = "正在讀取備份清單...";
         try
         {
-            var list = await _backupService.ListBackupsAsync(_serverName, _backupDirectory);
+            var list = await _backupService.ListBackupsAsync(_serverName, _backupDirectory, LifetimeToken);
+            if (IsDisposed)
+            {
+                return;
+            }
+
             var displayItems = list.Select(static b => new BackupDisplayItem(b.FileName, b.SizeBytes, b.CreatedAt));
             Backups.ReplaceAll(displayItems);
 

@@ -34,6 +34,24 @@ public sealed class JvmOptionPolicyTests
     public void IsCommandExecutionOption_OrdinaryArgument_ReturnsFalse(string argument) =>
         Assert.False(JvmOptionPolicy.IsCommandExecutionOption(argument));
 
+    [Theory]
+    [InlineData("-Dlog.dir=C:\\my logs\\", true)]
+    [InlineData("-Dlog.dir=C:\\logs\\", false)]
+    [InlineData("-Dmsg=hello!", false)]
+    [InlineData("-Dname=(test)", false)]
+    public void ContainsScriptUnsafeChars_TrailingBackslashOnlyWithWhitespace(string argument, bool expected) =>
+        Assert.Equal(expected, JvmOptionPolicy.ContainsScriptUnsafeChars(argument));
+
+    [Fact]
+    public void CreateJavaProcessEnvironment_NoOverrides_ClearsInjectedOptions()
+    {
+        var environment = JvmOptionPolicy.CreateJavaProcessEnvironment();
+
+        Assert.Null(environment["JAVA_TOOL_OPTIONS"]);
+        Assert.Null(environment["JDK_JAVA_OPTIONS"]);
+        Assert.Null(environment["_JAVA_OPTIONS"]);
+    }
+
     [Fact]
     public void NormalizeJvmArgs_QuotedPathWithSpaces_ReturnsSingleUnquotedToken() =>
         Assert.Equal(["-Xmx4G", "-Dlog.dir=C:/my logs"], JvmOptionPolicy.NormalizeJvmArgs("-Xmx4G \"-Dlog.dir=C:/my logs\""));

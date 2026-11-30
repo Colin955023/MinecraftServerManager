@@ -224,7 +224,7 @@ public sealed partial class WinUiService : IDialogService, INotificationService,
     /// <summary>將已開啟的視窗從最小化還原（如有）並帶至前景</summary>
     internal static void BringWindowToFront(Window window)
     {
-        if (window.AppWindow.Presenter is OverlappedPresenter presenter &&
+        if (WindowLayoutHelper.GetOverlappedPresenter(window.AppWindow) is { } presenter &&
             presenter.State == OverlappedPresenterState.Minimized)
         {
             presenter.Restore();
@@ -278,9 +278,12 @@ public sealed partial class WinUiService : IDialogService, INotificationService,
     {
         ArgumentNullException.ThrowIfNull(action);
         // afterLayout：以低優先權排入佇列，確保於版面配置與算繪完成後才執行
-        _dispatcherQueue.TryEnqueue(
+        if (!_dispatcherQueue.TryEnqueue(
             afterLayout ? DispatcherQueuePriority.Low : DispatcherQueuePriority.Normal,
-            () => action());
+            () => action()))
+        {
+            LogDroppedUiWork();
+        }
     }
 
     public void RunOnUi(Action action)
@@ -290,11 +293,14 @@ public sealed partial class WinUiService : IDialogService, INotificationService,
         {
             action();
         }
-        else
+        else if (!_dispatcherQueue.TryEnqueue(() => action()))
         {
-            _dispatcherQueue.TryEnqueue(() => action());
+            LogDroppedUiWork();
         }
     }
+
+    /// <summary>UI 佇列已關閉（程式結束中）時排入的工作會被捨棄，留下紀錄以便追查</summary>
+    private static void LogDroppedUiWork() => Logger.Warning("UI 執行緒佇列已關閉，略過排入的 UI 工作");
 
     public IUiTimer CreateUiTimer(TimeSpan interval, Action tick) =>
         new WinUiTimer(_dispatcherQueue, interval, tick);

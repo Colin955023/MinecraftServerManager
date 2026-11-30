@@ -4,6 +4,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   mc:Ignorable="d"
   Title="備份設定"
   PrimaryButtonText="儲存設定"
@@ -53,8 +54,13 @@
             AutomationProperties.Name="排程備份間隔"
             HorizontalAlignment="Stretch"
             ItemsSource="{x:Bind ViewModel.IntervalOptions}"
-            SelectedItem="{x:Bind ViewModel.SelectedInterval, Mode=TwoWay}"
-            DisplayMemberPath="Label" />
+            SelectedItem="{x:Bind ViewModel.SelectedInterval, Mode=TwoWay}">
+            <controls:WheelPassthroughComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:BackupIntervalOption">
+                <TextBlock Text="{x:Bind Label}" />
+              </DataTemplate>
+            </controls:WheelPassthroughComboBox.ItemTemplate>
+          </controls:WheelPassthroughComboBox>
           <TextBlock Text="僅在伺服器執行且就緒期間依設定間隔自動備份，保留份數沿用「關於與設定」中的設定。"
             Style="{StaticResource SecondaryCaptionTextStyle}"
             TextWrapping="Wrap" />

@@ -1,3 +1,4 @@
+using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Mods;
@@ -26,10 +27,35 @@ public sealed class ModDependencyPlannerTests
             new("fabric-api", "Fabric API", "fabric-api.jar", "0.92.0", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
         };
 
-        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, installedMods);
+        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, CreateSnapshot(installedMods));
 
         Assert.Empty(report.HardErrors);
         Assert.Empty(report.MissingRequiredDependencies);
+    }
+
+    [Fact]
+    public async Task CreateInstalledSnapshot_IsImmutableAndSafeForConcurrentEvaluation()
+    {
+        var planner = new ModDependencyPlanner(new StubModrinthClient());
+        var installedMods = new List<LocalModInfo>
+        {
+            new("fabric-api", "Fabric API", "fabric-api.jar", "0.92.0", "1.20.1", "fabric")
+        };
+        InstalledModSnapshot snapshot = planner.CreateInstalledSnapshot(installedMods);
+        installedMods.Clear();
+        var targetVersion = new OnlineModVersion(
+            versionId: "v1",
+            versionNumber: "1.0",
+            displayName: "Mod 1.0",
+            gameVersions: ["1.20.1"],
+            loaders: ["fabric"],
+            versionType: "release",
+            dependencies: [new OnlineModDependency("fabric-api", ModDependencyType.Required)]);
+
+        OnlineModCompatibilityReport[] reports = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(
+            () => planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, snapshot))));
+
+        Assert.All(reports, report => Assert.Empty(report.HardErrors));
     }
 
     [Theory]
@@ -58,7 +84,10 @@ public sealed class ModDependencyPlannerTests
             loaders: [modLoader],
             versionType: "release");
 
-        var report = planner.EvaluateCompatibility(targetVersion, mcVersion, serverLoader, [], serverSide: serverSide);
+        var report = planner.EvaluateCompatibility(targetVersion, mcVersion, serverLoader, CreateSnapshot([]), serverSide: serverSide);
+        var environmentErrors = planner.EvaluateEnvironment(targetVersion, mcVersion, serverLoader, serverSide);
+
+        Assert.Equal(report.EnvironmentErrors, environmentErrors);
 
         if (expectCompatible)
         {
@@ -87,7 +116,7 @@ public sealed class ModDependencyPlannerTests
             versionType: "release",
             dependencies: [new OnlineModDependency("cloth-config", ModDependencyType.Required)]);
 
-        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, []);
+        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, CreateSnapshot([]));
 
         Assert.NotEmpty(report.HardErrors);
         Assert.Contains("cloth-config", report.MissingRequiredDependencies);
@@ -111,7 +140,7 @@ public sealed class ModDependencyPlannerTests
             new("optifine", "OptiFine", "optifine.jar", "1.20.1", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
         };
 
-        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, installedMods);
+        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, CreateSnapshot(installedMods));
 
         Assert.NotEmpty(report.HardErrors);
         Assert.Contains("optifine", report.IncompatibleInstalled);
@@ -142,7 +171,7 @@ public sealed class ModDependencyPlannerTests
             [.. firstLevel.Select(static id => new OnlineModDependency(id, ModDependencyType.Required)), new OnlineModDependency("a", ModDependencyType.Required)],
             serverMinecraftVersion: "1.20.1",
             serverLoader: LoaderKind.Fabric,
-            installedMods: [],
+            installedSnapshot: CreateSnapshot([]),
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(["ver-a", "ver-b", "ver-c", "ver-d", "ver-e", "ver-f", "ver-shared"], result.Select(static r => r.TargetVersion.VersionId));
@@ -164,7 +193,7 @@ public sealed class ModDependencyPlannerTests
             [new("a", ModDependencyType.Required), new("b", ModDependencyType.Required), new("c", ModDependencyType.Required)],
             serverMinecraftVersion: "1.20.1",
             serverLoader: LoaderKind.Fabric,
-            installedMods: [],
+            installedSnapshot: CreateSnapshot([]),
             maxItems: 2,
             cancellationToken: TestContext.Current.CancellationToken);
 
@@ -213,7 +242,7 @@ public sealed class ModDependencyPlannerTests
             initialDeps,
             serverMinecraftVersion: "1.20.1",
             serverLoader: LoaderKind.Fabric,
-            installedMods: installedMods,
+            installedSnapshot: CreateSnapshot(installedMods),
             cancellationToken: TestContext.Current.CancellationToken);
 
         // 應成功解析出 mod-b 與 mod-c，且略過已安裝相容的 mod-installed 與循環的 mod-a
@@ -245,7 +274,7 @@ public sealed class ModDependencyPlannerTests
             [new OnlineModDependency("dep-mod", ModDependencyType.Required)],
             serverMinecraftVersion: "1.20.1",
             serverLoader: LoaderKind.Fabric,
-            installedMods: installedMods,
+            installedSnapshot: CreateSnapshot(installedMods),
             cancellationToken: TestContext.Current.CancellationToken);
 
         // 應標記為 Update，且關聯既有本地模組
@@ -276,7 +305,7 @@ public sealed class ModDependencyPlannerTests
             new("fabric-api", "Fabric API", "fabric-api.jar", "0.92.0", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
         };
 
-        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, installedMods);
+        var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, CreateSnapshot(installedMods));
 
         Assert.Empty(report.HardErrors);
         Assert.Empty(report.MissingRequiredDependencies);
@@ -308,12 +337,15 @@ public sealed class ModDependencyPlannerTests
             [new OnlineModDependency("target-dep", ModDependencyType.Required)],
             serverMinecraftVersion: "1.20.1",
             serverLoader: LoaderKind.Fabric,
-            installedMods: [],
+            installedSnapshot: CreateSnapshot([]),
             cancellationToken: TestContext.Current.CancellationToken);
 
         var plan = Assert.Single(result);
         Assert.Equal("ver-release", plan.TargetVersion.VersionId);
     }
+
+    private static InstalledModSnapshot CreateSnapshot(IReadOnlyList<LocalModInfo> installedMods) =>
+        new ModDependencyPlanner(new StubModrinthClient()).CreateInstalledSnapshot(installedMods);
 
     private static ModFile JarFile(string name, string sha1 = "") =>
         new(name, $"https://example.com/{name}", true, 100, sha1.Length == 0 ? new Dictionary<string, string>() : new Dictionary<string, string> { ["sha1"] = sha1 });
@@ -336,7 +368,7 @@ public sealed class ModDependencyPlannerTests
             [new OnlineModDependency("fabric-api", ModDependencyType.Required)],
             "1.20.1",
             LoaderKind.Fabric,
-            installed,
+            CreateSnapshot(installed),
             cancellationToken: TestContext.Current.CancellationToken);
 
         var plan = Assert.Single(result);
@@ -354,7 +386,7 @@ public sealed class ModDependencyPlannerTests
         var installed = new List<LocalModInfo> { new("dep-mod", "Dep", "dep-2.0.0.jar", "2.0.0", "1.20.1", "fabric", status: ModStatus.Enabled) };
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
-            [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, installed,
+            [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, CreateSnapshot(installed),
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(result);
@@ -370,7 +402,7 @@ public sealed class ModDependencyPlannerTests
         var installed = new List<LocalModInfo> { new("lib-a", "Lib A", "lib-a.jar", "1.0", "1.20.1", "fabric", status: ModStatus.Enabled, currentHash: "abc", hashAlgorithm: "sha1") };
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
-            [new OnlineModDependency("lib-a", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, installed,
+            [new OnlineModDependency("lib-a", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, CreateSnapshot(installed),
             cancellationToken: TestContext.Current.CancellationToken);
 
         var plan = Assert.Single(result);
@@ -387,7 +419,7 @@ public sealed class ModDependencyPlannerTests
         var installed = new List<LocalModInfo> { new("dep-mod", "Dep", "dep.jar.disabled", "1.0", "1.20.1", "fabric", status: ModStatus.Disabled) };
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
-            [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, installed, rootProjectId: "root-mod",
+            [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, CreateSnapshot(installed), rootProjectId: "root-mod",
             cancellationToken: TestContext.Current.CancellationToken);
 
         var plan = Assert.Single(result);
@@ -404,7 +436,7 @@ public sealed class ModDependencyPlannerTests
         stubClient.LoaderVersions["forge-lib|forge"] = [new OnlineModVersion("ver-forge", "1.0", "Forge Lib", gameVersions: [mcVersion], loaders: ["forge"], files: [JarFile("forge-lib.jar")])];
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
-            [new OnlineModDependency("forge-lib", ModDependencyType.Required)], mcVersion, LoaderKind.NeoForge, [],
+            [new OnlineModDependency("forge-lib", ModDependencyType.Required)], mcVersion, LoaderKind.NeoForge, CreateSnapshot([]),
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(expectResolved, result.Count == 1);
@@ -418,7 +450,7 @@ public sealed class ModDependencyPlannerTests
         stubClient.Versions["dep-mod"] = [new OnlineModVersion("ver-forge", "1.0", "Dep", gameVersions: ["1.20.1"], loaders: ["forge"], files: [JarFile("dep.jar")])];
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
-            [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, [],
+            [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, CreateSnapshot([]),
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(result);
@@ -437,7 +469,7 @@ public sealed class ModDependencyPlannerTests
             [new OnlineModDependency("vault", ModDependencyType.Required)],
             "1.21.4",
             LoaderKind.Paper,
-            [],
+            CreateSnapshot([]),
             cancellationToken: TestContext.Current.CancellationToken);
 
         var plan = Assert.Single(result);

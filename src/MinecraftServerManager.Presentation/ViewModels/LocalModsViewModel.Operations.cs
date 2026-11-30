@@ -109,7 +109,7 @@ public sealed partial class LocalModsViewModel
 
         try
         {
-            _dispatcher.CopyToClipboard(LocalModRowMapper.BuildModInfoText(target));
+            _dispatcher.CopyToClipboard(LocalModRowMapper.BuildModInfoText(target, _context.ContentTerm));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -285,7 +285,7 @@ public sealed partial class LocalModsViewModel
         }
 
         var rows = _allLocalMods.Select(LocalModRowMapper.ToExportRow).ToList();
-        var vm = new ExportModListViewModel(server.Name.Value, rows, _modListExporter, _launcher, _dialogs, _notifications, _pickers);
+        var vm = new ExportModListViewModel(server.Name.Value, rows, server.LoaderType, _modListExporter, _launcher, _dialogs, _notifications, _pickers);
         await vm.RunAsync();
     }
 }

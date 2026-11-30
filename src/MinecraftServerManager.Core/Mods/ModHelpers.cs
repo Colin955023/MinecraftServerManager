@@ -14,7 +14,10 @@ public static partial class ModHelpers
     public const string PreferredHashAlgorithm = Sha512HashAlgorithm;
     public const string JarExtension = ".jar";
     public const string DisabledModExtension = ".jar.disabled";
-    private static readonly SearchValues<char> FormattingChars = SearchValues.Create("\x1B§\\");
+    private static readonly SearchValues<char> FormattingChars = SearchValues.Create("\x1B§");
+
+    /// <summary>字面跳脫前綴；一般 Windows 路徑僅含反斜線時不觸發 Regex</summary>
+    private static readonly SearchValues<string> LiteralEscapePrefixes = SearchValues.Create(["\\u00", "\\x1b"], StringComparison.OrdinalIgnoreCase);
 
     /// <summary>檔名是否以 .jar 結尾（不分大小寫）</summary>
     public static bool IsJarFileName(ReadOnlySpan<char> fileName) =>
@@ -82,7 +85,8 @@ public static partial class ModHelpers
     /// <summary>清除 ANSI 跳脫序列與 Minecraft 格式化代碼；null 回傳空字串，其餘空白原樣保留</summary>
     public static string StripColorAndFormattingCodes(string? text)
     {
-        if (string.IsNullOrEmpty(text) || !text.AsSpan().ContainsAny(FormattingChars))
+        if (string.IsNullOrEmpty(text) ||
+            (!text.AsSpan().ContainsAny(FormattingChars) && !text.AsSpan().ContainsAny(LiteralEscapePrefixes)))
         {
             return text ?? string.Empty;
         }

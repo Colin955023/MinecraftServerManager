@@ -50,11 +50,16 @@ internal sealed class KeyedAsyncLock(IEqualityComparer<string>? comparer = null)
     {
         lock (_sync)
         {
-            if (--entry.References == 0)
+            if (--entry.References > 0)
             {
-                _gates.Remove(key);
+                return;
             }
+
+            _gates.Remove(key);
         }
+
+        // 已無持有者與等待者，可安全釋放
+        entry.Gate.Dispose();
     }
 
     internal sealed class Entry
@@ -64,12 +69,13 @@ internal sealed class KeyedAsyncLock(IEqualityComparer<string>? comparer = null)
         public int References { get; set; }
     }
 
-    /// <summary>釋放已取得的鎖</summary>
-    public readonly struct Releaser : IDisposable
+    /// <summary>釋放已取得的鎖；重複呼叫 <see cref="Dispose"/> 只生效一次</summary>
+    public sealed class Releaser : IDisposable
     {
         private readonly KeyedAsyncLock _owner;
         private readonly string _key;
         private readonly Entry _entry;
+        private int _disposed;
 
         internal Releaser(KeyedAsyncLock owner, string key, Entry entry)
         {
@@ -80,6 +86,11 @@ internal sealed class KeyedAsyncLock(IEqualityComparer<string>? comparer = null)
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
             _entry.Gate.Release();
             _owner.ReleaseReference(_key, _entry);
         }

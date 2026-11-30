@@ -13,6 +13,12 @@ public interface INestableContentDialog
     public void HideForNestedDialog();
 }
 
+/// <summary>具 OneWay x:Bind 的 ContentDialog；巢狀隱藏也會觸發 Closed，故於取得最終結果後才停止繫結追蹤</summary>
+public interface IBindingTrackingDialog
+{
+    public void StopBindingTracking();
+}
+
 public sealed partial class WinUiService
 {
     public Task<bool?> ShowManageJavaAsync(ManageJavaViewModel viewModel) =>
@@ -78,9 +84,9 @@ public sealed partial class WinUiService
             });
     }
 
-    public Task<ModListExportFormat?> ShowExportModListAsync() =>
+    public Task<ModListExportFormat?> ShowExportModListAsync(string contentTerm) =>
         ShowContentDialogAsync(
-            static () => new ExportModListDialog(),
+            () => new ExportModListDialog(contentTerm),
             static (dialog, result) => result == ContentDialogResult.Primary ? (ModListExportFormat?)dialog.SelectedFormat : null);
 
     public Task<bool> ShowServerInitializationAsync(ServerInitializationViewModel viewModel) =>
@@ -98,7 +104,13 @@ public sealed partial class WinUiService
         {
             TDialog dialog = factory();
             ContentDialogResult result = await ShowCreatedDialogAsync(dialog);
-            return selector(dialog, result);
+            TResult value = selector(dialog, result);
+            if (dialog is IBindingTrackingDialog tracking)
+            {
+                tracking.StopBindingTracking();
+            }
+
+            return value;
         });
 
     private Task<ContentDialogResult> ShowContentDialogAsync(Func<ContentDialog> factory) =>

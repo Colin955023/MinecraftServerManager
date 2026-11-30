@@ -37,6 +37,10 @@ public static class TablePresentationMath
     public static string ErrorBrushKey(bool hasError) =>
         hasError ? DangerTextBrushKey : MutedTextBrushKey;
 
+    /// <summary>警告狀態前景資源鍵</summary>
+    public static string WarningBrushKey(bool hasWarning) =>
+        hasWarning ? WarningTextBrushKey : MutedTextBrushKey;
+
     /// <summary>相容狀態前景資源鍵</summary>
     public static string FormatStatusBrushKey(bool isRecommended) =>
         isRecommended ? SuccessTextBrushKey : MutedTextBrushKey;

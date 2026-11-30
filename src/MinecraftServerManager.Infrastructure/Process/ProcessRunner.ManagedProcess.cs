@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using MinecraftServerManager.Core.Ports;
 
@@ -11,6 +12,27 @@ public sealed partial class ProcessRunner
         private const int MaxPendingOutputLines = 256;
         private const int ReadBufferSize = 8192;
         private static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>直接讀取工作集，避免 <see cref="System.Diagnostics.Process.Refresh"/> 重新列舉整份行程資訊</summary>
+        [LibraryImport("kernel32.dll", EntryPoint = "K32GetProcessMemoryInfo", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool K32GetProcessMemoryInfo(SafeHandle process, ref ProcessMemoryCounters counters, uint cb);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessMemoryCounters
+        {
+            public uint Cb;
+            public uint PageFaultCount;
+            public nuint PeakWorkingSetSize;
+            public nuint WorkingSetSize;
+            public nuint QuotaPeakPagedPoolUsage;
+            public nuint QuotaPagedPoolUsage;
+            public nuint QuotaPeakNonPagedPoolUsage;
+            public nuint QuotaNonPagedPoolUsage;
+            public nuint PagefileUsage;
+            public nuint PeakPagefileUsage;
+        }
 
         private readonly System.Diagnostics.Process _process;
         private readonly int _pid;
@@ -29,6 +51,7 @@ public sealed partial class ProcessRunner
         private int _exitLogged;
         private volatile bool _wasForceStopped;
         private volatile bool _disposed;
+        private volatile bool _confirmedExited;
         private int _disposeStarted;
         private Action<ProcessOutput>? _outputReceived;
         public event Action<ProcessOutput>? OutputLineObserved;
@@ -67,23 +90,35 @@ public sealed partial class ProcessRunner
 
         public int Pid => _pid;
 
-        // 處置後 Process 物件已釋放，不可再讀取其屬性；改用結束時留存的結果
+        // 處置後 Process 物件已釋放，不可再讀取其屬性；改用已確認的結束狀態
         public bool HasExited
         {
             get
             {
-                if (_exitResult is not null || _disposed)
+                if (_exitResult is not null || _confirmedExited)
                 {
                     return true;
                 }
 
+                // 處置後無法再查詢 Process；未確認結束即視為仍在執行，保留孤兒登記
+                if (_disposed)
+                {
+                    return false;
+                }
+
                 try
                 {
-                    return _process.HasExited;
+                    if (_process.HasExited)
+                    {
+                        _confirmedExited = true;
+                        return true;
+                    }
+
+                    return false;
                 }
                 catch (ObjectDisposedException)
                 {
-                    return true;
+                    return false;
                 }
             }
         }
@@ -158,8 +193,11 @@ public sealed partial class ProcessRunner
                     return null;
                 }
 
-                _process.Refresh();
-                return _process.WorkingSet64;
+                ProcessMemoryCounters counters = default;
+                counters.Cb = (uint)Marshal.SizeOf<ProcessMemoryCounters>();
+                return K32GetProcessMemoryInfo(_process.SafeHandle, ref counters, counters.Cb)
+                    ? (long)counters.WorkingSetSize
+                    : null;
             }
             catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or ObjectDisposedException)
             {
@@ -191,6 +229,7 @@ public sealed partial class ProcessRunner
             await DrainOutputAsync().ConfigureAwait(false);
             var result = new ProcessExitResult(_process.ExitCode, _wasForceStopped);
             _exitResult = result;
+            _confirmedExited = true;
             if (Interlocked.Exchange(ref _exitLogged, 1) == 0)
             {
                 Logger.Information("子行程 (PID: {Pid}) 結束，結束代碼: {ExitCode}, 強制終止: {WasForceStopped}", _pid, result.ExitCode, _wasForceStopped);
@@ -248,19 +287,27 @@ public sealed partial class ProcessRunner
             _disposed = true;
             try
             {
-                if (!_process.HasExited)
+                if (_process.HasExited)
+                {
+                    _confirmedExited = true;
+                }
+                else
                 {
                     ForceKill();
                 }
 
-                try
+                if (!_confirmedExited)
                 {
-                    // 強制終止失敗（權限不足等）時行程可能不會結束，設逾時避免處置流程無限等待
-                    await _process.WaitForExitAsync().WaitAsync(OutputDrainTimeout).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    Logger.Warning("子行程 (PID: {Pid}) 未在 {Timeout} 內結束，不再等待", _pid, OutputDrainTimeout);
+                    try
+                    {
+                        // 強制終止失敗（權限不足等）時行程可能不會結束，設逾時避免處置流程無限等待
+                        await _process.WaitForExitAsync().WaitAsync(OutputDrainTimeout).ConfigureAwait(false);
+                        _confirmedExited = true;
+                    }
+                    catch (TimeoutException)
+                    {
+                        Logger.Warning("子行程 (PID: {Pid}) 未在 {Timeout} 內結束，不再等待", _pid, OutputDrainTimeout);
+                    }
                 }
 
                 await DrainOutputAsync().ConfigureAwait(false);

@@ -29,6 +29,9 @@ public static class LoaderKinds
         .Where(static kind => kind != LoaderKind.Unknown)
         .ToFrozenDictionary(static kind => ToModrinthId(kind), static kind => kind, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>介面用語：Paper 為「外掛」，其餘為「模組」</summary>
+    public static string ContentTerm(LoaderKind loader) => loader == LoaderKind.Paper ? "外掛" : "模組";
+
     /// <summary>取得 Modrinth API 使用之小寫載入器識別字；未知載入器為 unknown</summary>
     public static string ToModrinthId(LoaderKind loader) => loader switch
     {

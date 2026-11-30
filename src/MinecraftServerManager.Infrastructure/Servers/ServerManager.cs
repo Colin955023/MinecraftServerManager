@@ -202,12 +202,6 @@ public sealed class ServerManager : IServerManager
             // ── Phase 5: Commit (95% ~ 100%) ──
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Commit, 95, "正在登錄伺服器設定..."));
 
-            var configForStaging = plan.Config.WithPath(stableStaging);
-            if (StartScriptWriter.UsesUserJvmArgsFile(plan.Config.LoaderType, stableStaging))
-            {
-                StartScriptWriter.UpdateUserJvmArgs(stableStaging, configForStaging);
-            }
-
             if (!staging.TryCommitToTarget())
             {
                 return ServerCreationResult.Failed("原子移動暫存目錄至正式伺服器目錄失敗");
@@ -224,7 +218,7 @@ public sealed class ServerManager : IServerManager
         catch (OperationCanceledException)
         {
             Logger.Information("使用者已取消建立伺服器「{Name}」", plan.Config.Name.Value);
-            return ServerCreationResult.Failed("已取消建立伺服器");
+            throw;
         }
         catch (Exception ex)
         {
@@ -241,25 +235,8 @@ public sealed class ServerManager : IServerManager
     {
         try
         {
-            int targetMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(minecraftVersion, cancellationToken).ConfigureAwait(false);
-
-            if (!string.IsNullOrWhiteSpace(configuredJava) && !string.Equals(configuredJava.Trim(), ServerDefaults.DefaultJavaCommand, StringComparison.OrdinalIgnoreCase))
-            {
-                string trimmed = configuredJava.Trim();
-                var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-                if (detected.Any(j => j.MajorVersion == targetMajor &&
-                                      string.Equals(j.ExecutablePath, trimmed, StringComparison.OrdinalIgnoreCase)) &&
-                    SafeFileSystem.FileExists(trimmed))
-                {
-                    return new ResolvedJavaRuntime(trimmed, targetMajor);
-                }
-            }
-
-            var match = await _javaDetector.FindBestMatchAsync(targetMajor, cancellationToken).ConfigureAwait(false);
-            if (match is not null && match.MajorVersion == targetMajor && SafeFileSystem.FileExists(match.ExecutablePath))
-            {
-                return new ResolvedJavaRuntime(match.ExecutablePath, targetMajor);
-            }
+            var (runtime, _) = await ServerSetupHelpers.ResolveRequiredJavaAsync(_javaDetector, _javaRequirementService, configuredJava, minecraftVersion, cancellationToken).ConfigureAwait(false);
+            return runtime;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -298,7 +275,16 @@ public sealed class ServerManager : IServerManager
                 (tombstonePath, journalPath) = ServerTombstoneManager.PrepareDeleteTombstone(_serversRoot, name, serverDir);
             }
 
-            _registry.Remove(name);
+            try
+            {
+                _registry.Remove(name);
+            }
+            catch (Exception) when (tombstonePath is not null && journalPath is not null)
+            {
+                // 清單未移除：立即把目錄移回，避免清單仍有伺服器但資料夾已不見
+                ServerTombstoneManager.RestoreTombstone(_serversRoot, tombstonePath, journalPath, serverDir);
+                throw;
+            }
 
             if (tombstonePath is not null && journalPath is not null)
             {
@@ -329,19 +315,18 @@ public sealed class ServerManager : IServerManager
             return ServerOperationResult.Fail($"找不到要更新的伺服器：{config.Name.Value}");
         }
 
-        // 先驗證再寫入清單，避免設定與啟動腳本不一致
+        // 先驗證參數，避免設定與啟動腳本不一致
         if (StartScriptWriter.DescribeRejectedJvmArgument(config.JvmArgs) is { } rejectedReason)
         {
             return ServerOperationResult.Fail(rejectedReason);
         }
 
-        _registry.Set(config.Name.Value, config);
-
+        // 啟動腳本寫入成功後才更新清單，寫入失敗時清單維持舊設定
         if (SafeFileSystem.DirectoryExists(config.Path))
         {
             if (StartScriptWriter.UsesUserJvmArgsFile(config.LoaderType, config.Path))
             {
-                StartScriptWriter.UpdateUserJvmArgs(config.Path, config);
+                StartScriptWriter.UpdateUserJvmArgs(config.Path, config, javaMajor: null);
             }
             else
             {
@@ -350,6 +335,8 @@ public sealed class ServerManager : IServerManager
 
             StartScriptWriter.UpdateMemory(config.Path, config);
         }
+
+        _registry.Set(config.Name.Value, config);
 
         string jvmText = config.JvmArgs is { Count: > 0 } ? string.Join(" ", config.JvmArgs) : "無";
         Logger.Information("伺服器「{Name}」設定更新成功 (記憶體: {Min}M-{Max}M, JVM參數: {Jvm})", config.Name.Value, config.MemoryMinMb, config.MemoryMaxMb, jvmText);
@@ -397,9 +384,10 @@ public sealed class ServerManager : IServerManager
         }
 
         var updatedConfig = existing.WithJavaPath(normalizedJavaPath);
-        _registry.Set(existing.Name.Value, updatedConfig);
 
+        // 先寫啟動腳本再寫清單：腳本失敗時清單維持舊設定，兩者不會不一致
         await RefreshManagedStartScriptForJavaPathAsync(updatedConfig, normalizedJavaPath, cancellationToken).ConfigureAwait(false);
+        _registry.Set(existing.Name.Value, updatedConfig);
 
         if (string.IsNullOrEmpty(normalizedJavaPath))
         {
@@ -448,7 +436,7 @@ public sealed class ServerManager : IServerManager
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Logger.Warning(ex, "查詢自訂 Java 版本資訊失敗，仍以指定路徑刷新啟動腳本: {Path}", normalizedJavaPath);
+                Logger.Warning(ex, "查詢自訂 Java 版本資訊失敗，仍以指定路徑更新啟動腳本: {Path}", normalizedJavaPath);
             }
         }
         else
@@ -479,7 +467,7 @@ public sealed class ServerManager : IServerManager
             config.JvmArgs,
             config.LoaderType,
             effectiveJavaMajor);
-        Logger.Information("已同步刷新受管啟動腳本 Java 路徑: {Path}", scriptPath);
+        Logger.Information("已同步更新受管啟動腳本 Java 路徑: {Path}", scriptPath);
     }
 
     public Task<ServerImportResult> ImportServerAsync(

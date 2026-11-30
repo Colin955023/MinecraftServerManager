@@ -28,7 +28,7 @@ public sealed partial class PropertyEditItem : ObservableObject
         string description,
         string defaultValue,
         PropertyEditorType editorType,
-        IReadOnlyList<string>? options = null)
+        string[]? options = null)
     {
         ArgumentNullException.ThrowIfNull(key);
         Key = key;
@@ -58,7 +58,7 @@ public sealed partial class PropertyEditItem : ObservableObject
     public string Description { get; }
     public string DefaultValue { get; }
     public PropertyEditorType EditorType { get; }
-    public IReadOnlyList<string> Options { get; }
+    public string[] Options { get; }
 
     /// <summary>載入時的值，用於判斷是否已修改</summary>
     public string InitialValue { get; }
@@ -186,7 +186,7 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
     public BulkObservableCollection<PropertyEditItem> DisplayItems { get; } = [];
 
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "x:Bind 靜態路徑在 SelectedCategory 之後才更新，ItemsSource 為空時 SelectedItem 會被回寫為 null")]
-    public IReadOnlyList<string> Categories => CategoriesCache;
+    public string[] Categories => CategoriesCache;
 
     public bool HasUnsavedChanges => _allItems.Exists(static item => item.IsChanged);
 
@@ -208,7 +208,12 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
     {
         try
         {
-            _snapshot = await _propertiesStore.ReadAsync(_serverName);
+            _snapshot = await _propertiesStore.ReadAsync(_serverName, LifetimeToken);
+            if (IsDisposed)
+            {
+                return;
+            }
+
             var props = _snapshot.Properties;
 
             DetachSecurityPropertyListeners();
@@ -233,7 +238,7 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
                 string currentValue = props.TryGetValue(key, out string? v) ? v : defaultValue;
 
                 PropertyEditorType editorType;
-                IReadOnlyList<string>? options = null;
+                string[]? options = null;
 
                 if (ServerPropertiesMetadata.IsBoolean(key))
                 {
@@ -245,7 +250,8 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
                     if (opt is not null)
                     {
                         editorType = PropertyEditorType.Options;
-                        options = opt;
+                        // ItemsSource 經 WinRT 封送，NativeAOT 僅能處理具體陣列（不可為 ImmutableArray 或集合運算式合成型別）
+                        options = [.. opt];
                     }
                     else
                     {
@@ -406,6 +412,14 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
             _onlineModeItem = item;
             item.PropertyChanged += OnSecurityPropertyChanged;
         }
+    }
+
+    /// <summary>退訂安全性屬性監聽並釋放屬性清單</summary>
+    protected override void OnDispose()
+    {
+        DetachSecurityPropertyListeners();
+        _allItems.Clear();
+        DisplayItems.Clear();
     }
 
     private void DetachSecurityPropertyListeners()

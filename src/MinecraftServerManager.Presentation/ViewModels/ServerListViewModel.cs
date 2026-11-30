@@ -31,6 +31,8 @@ public sealed partial class ServerListViewModel : ViewModelBase, IDisposable
     private readonly ILocalFileSystem _fileSystem;
     private readonly TimeProvider _timeProvider;
     private readonly IUiTimer _relativeTimeTimer;
+    private bool _pageVisible;
+    private bool _windowMinimized;
     private readonly Action<string> _navigateCallback;
     private readonly SerialCancellation _sizeCalculation = new();
     private readonly SerialCancellation _refresh = new();
@@ -133,9 +135,22 @@ public sealed partial class ServerListViewModel : ViewModelBase, IDisposable
     /// <summary>管理頁顯示時才定時重算備份相對時間；顯示當下立即更新一次</summary>
     public void SetPageVisible(bool visible)
     {
-        if (!visible)
+        _pageVisible = visible;
+        UpdateRelativeTimeTimer();
+    }
+
+    /// <summary>主視窗最小化時暫停重算；還原時立即更新一次</summary>
+    public void SetWindowMinimized(bool minimized)
+    {
+        _windowMinimized = minimized;
+        UpdateRelativeTimeTimer();
+    }
+
+    private void UpdateRelativeTimeTimer()
+    {
+        _relativeTimeTimer.StopTimer();
+        if (!_pageVisible || _windowMinimized)
         {
-            _relativeTimeTimer.StopTimer();
             return;
         }
 
@@ -152,7 +167,8 @@ public sealed partial class ServerListViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private void OnScheduleChanged(string serverName) =>
+    /// <summary>排程時間變更只更新下次備份；僅於排程備份完成時重新讀取磁碟上的備份摘要</summary>
+    private void OnScheduleChanged(string serverName, bool backupCompleted) =>
         _dispatcher.PostToUi(() =>
         {
             if (FindServer(serverName) is not { } row)
@@ -161,7 +177,10 @@ public sealed partial class ServerListViewModel : ViewModelBase, IDisposable
             }
 
             row.SetNextScheduledBackup(_scheduledBackup.GetNextScheduledBackupUtc(serverName), _timeProvider.GetLocalNow());
-            _ = RunSafeAsync(() => RefreshSingleBackupSummaryAsync(row), "更新伺服器備份摘要", Logger);
+            if (backupCompleted)
+            {
+                _ = RunSafeAsync(() => RefreshSingleBackupSummaryAsync(row), "更新伺服器備份摘要", Logger);
+            }
         });
 
     private async Task RefreshSingleBackupSummaryAsync(ServerRowItem row)

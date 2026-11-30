@@ -49,14 +49,14 @@ public sealed partial class SharedEntryArchitectureTests
     private static readonly string[] Xaml = ["*.xaml"];
     private static readonly string[] XamlAndCSharp = ["*.xaml", "*.cs"];
 
-    /// <summary>架構規則：範圍、違規正規式、說明、白名單（明確檔案）、違規樣本、是否保留字串、掃描樣式與是否跨行比對</summary>
+    /// <summary>架構規則：範圍、違規正規式、說明、白名單（明確檔案）、違規樣本（每筆皆須命中）、是否保留字串、掃描樣式與是否跨行比對</summary>
     private sealed record Rule(
         string Id,
         string[] Scopes,
         Regex Pattern,
         string Message,
         string[] Allowed,
-        string Sample,
+        string[] Samples,
         bool PreserveStrings = false,
         string[]? FilePatterns = null,
         bool Multiline = false)
@@ -80,182 +80,180 @@ public sealed partial class SharedEntryArchitectureTests
                 Infra + "FileSystem/SafeFileSystem.FileMutator.cs", Infra + "FileSystem/SafeFileSystem.PathResolver.cs", Infra + "FileSystem/SafeFileSystem.HandleWrite.cs",
                 Infra + "FileSystem/SafeZipArchive.BoundedZipWriter.cs", Infra + "Utilities/AtomicFileWriter.cs",
                 Infra + "Logging/RotatingFileLoggerProvider.cs", Infra + "Http/HttpDownloadClient.Download.cs",
-                Infra + "Utilities/OpenXmlSpreadsheetBuilder.cs", // 記憶體 ZIP 寫入，不涉及檔案系統
-                Infra + "Servers/ServerInspector.Memory.cs", // SafeFileSystem.OpenRead 串流外包 StreamReader 逐行解析
-                Infra + "Servers/ServerInspector.VersionDetection.cs"], // 同上（讀取記錄檔尾段）
-            "var text = File.ReadAllText(path);\nvar reader = new StreamReader(path);\nvar text2 = IO.File.ReadAllText(path);\nusing static System.IO.Path;"),
+                Infra + "Utilities/OpenXmlSpreadsheetBuilder.cs"], // 記憶體 ZIP 寫入，不涉及檔案系統
+            ["var text = File.ReadAllText(path);", "var reader = new StreamReader(path);", "var text2 = IO.File.ReadAllText(path);", "using static System.IO.Path;", "StreamReader reader = new(stream);", "var writer = new\n    StreamWriter(path);"], Multiline: true),
 
         new("A2", Src, A2Regex(), "壓縮檔操作與單一項目讀取必須透過 SafeZipArchive（OpenXmlSpreadsheetBuilder 僅限記憶體建構例外）",
             [Infra + "FileSystem/SafeZipArchive.cs", Infra + "FileSystem/SafeZipArchive.BoundedZipWriter.cs", Infra + "Utilities/OpenXmlSpreadsheetBuilder.cs"],
-            "archive.ExtractToDirectory(target);", Multiline: true),
+            ["archive.ExtractToDirectory(target);", "using var stream = zipEntry?.Open();"], Multiline: true),
 
         new("A3", Src, A3Regex(), "外部行程管理必須統一由 ProcessRunner 負責",
             [Infra + "Process/ProcessRunner.cs", Infra + "Process/ShellLauncher.cs"],
-            "var all = Process.GetProcessesByName(name);\nprivate readonly Process _p = new();", Multiline: true),
+            ["var all = Process.GetProcessesByName(name);", "private readonly Process _p = new();"], Multiline: true),
 
         new("A4", Src, A4Regex(), "HttpClient 與處理常式僅得於 AppCompositionRoot 集中建立",
             [Presentation + "AppCompositionRoot.cs"],
-            "var client = new HttpClient();\nHttpClient c = new();", Multiline: true),
+            ["var client = new HttpClient();", "HttpClient c = new();"], Multiline: true),
 
         new("A5", Src, A5Regex(), "JSON 解析與序列化必須透過 JsonCodec 與 JsonElementReader",
             [Infra + "Utilities/JsonCodec.cs", Infra + "Utilities/JsonElementReader.cs"],
-            "var model = JsonSerializer.Deserialize<Model>(json);\nvar node = JsonNode.Parse(text);\nvar m = serializer.Deserialize<Model>(json);\nvar r = response.Content.ReadFromJsonAsync<Model>();"),
+            ["var model = JsonSerializer.Deserialize<Model>(json);", "var node = JsonNode.Parse(text);", "var m = serializer.Deserialize<Model>(json);", "var r = response.Content.ReadFromJsonAsync<Model>();", "JsonSerializerOptions options = new();", "var options2 = new\n    JsonSerializerOptions();"], Multiline: true),
 
         new("A6", Src, A6Regex(), "正規表示式一律使用 [GeneratedRegex]，禁止執行期動態建構或靜態方法呼叫", [],
-            "var regex = new\n    Regex(pattern);\nRegex r = new(pattern);", Multiline: true),
+            ["var regex = new\n    Regex(pattern);", "Regex r = new(pattern);"], Multiline: true),
 
-        new("A7", Src, A7Regex(), "UI 派送、檔案選取器、對話方塊、訊息框與計時器必須由 UI 介面（IDialogService／INotificationService／IPickerService／IProgressService／IUiDispatcher，實作為 WinUiService）統一管理；ViewModel 禁用 DispatcherQueue",
+        new("A7", Src, A7Regex(), "UI 派送、檔案選取器、對話方塊、訊息框與計時器必須由 UI 介面（IDialogService／INotificationService／IPickerService／IProgressService／IUiDispatcher，實作為 WinUiService）統一管理；ViewModel 停用 DispatcherQueue",
             [App + "Services/WinUiService.cs", App + "Services/WinUiService.Pickers.cs", App + "Services/WinUiService.CoalescingProgress.cs", App + "Services/WinUiService.WinUiTimer.cs", App + "MainWindow.xaml.cs", App + "MainWindow.Notifications.cs", App + "Controls/TableSortExtensions.cs"],
-            "DispatcherQueue.TryEnqueue(Refresh);"),
+            ["DispatcherQueue.TryEnqueue(Refresh);", "ContentDialog dialog = new();", "var dialog2 = new\n    ContentDialog();"], Multiline: true),
 
         new("A8", ["src", "tests"], A8Regex(), "專案全境嚴格禁止 unsafe 程式碼", [],
-            "unsafe { }"),
+            ["unsafe { }"]),
 
         new("A10", [Presentation + "ViewModels"], A10Regex(), "ViewModel 嚴禁持有原生 Process 實體", [],
-            "private readonly List<Process> _processes = [];"),
+            ["private readonly List<Process> _processes = [];"]),
 
         new("A11", Src, A11Regex(), "檔案與資料雜湊計算必須統一經由 HashCalculator（HttpDownloadClient 僅限續傳下載串流例外）",
             [Infra + "Utilities/HashCalculator.cs", Infra + "Http/HttpDownloadClient.Download.cs"],
-            "byte[] hash = SHA256.HashData(bytes);"),
+            ["byte[] hash = SHA256.HashData(bytes);"]),
 
         new("A12", Src, A12Regex(), "記錄輸出必須統一由 AppLogging 與 ComponentLogger 管理，禁止直呼 Console、Trace 或 Debug 輸出", [],
-            "Console.Error.WriteLine(message);"),
+            ["Console.Error.WriteLine(message);"]),
 
         new("A13", [Presentation + "ViewModels"], A13Regex(), "ViewModel 內禁止出現裸 _ = XxxAsync(，必須經由 ViewModelBase.RunSafeAsync 統一處理例外與記錄", [],
-            "_ = _service.LoadAsync<Item>(token);", Multiline: true),
+            ["_ = _service.LoadAsync<Item>(token);", "_ = _service?.LoadAsync(token);"], Multiline: true),
 
         new("A14", Src, A14Regex(), "系統提示音效必須統一由 AudioFeedback 提供",
             [App + "Services/AudioFeedback.cs"],
-            "SystemSounds.Beep.Play();"),
+            ["SystemSounds.Beep.Play();"]),
 
         new("A15", Src, A15Regex(), "全專案嚴格禁止使用 Debug 或 Trace 等級輸出日誌（一般使用 Information，非致命例外使用 Warning，嚴重錯誤使用 Error）", [],
-            "_logger.LogDebug(message);"),
+            ["_logger.LogDebug(message);"]),
 
         new("A16", Src, A16Regex(), "視窗標題列、系統強調色、模態視窗繫結與圖示資源載入必須統一由專屬服務管理",
             [App + "Services/WindowChromeService.cs", App + "Services/AccentColorService.cs"],
-            "window.AppWindow.TitleBar.ButtonForegroundColor = color;"),
+            ["window.AppWindow.TitleBar.ButtonForegroundColor = color;"]),
 
         new("A17", Src, A17Regex(), "Windows 保留裝置名稱檢查必須統一使用 ServerName.IsWindowsDeviceName，模組檔名與雜湊挑選必須統一使用 ModHelpers",
             [Domain + "ValueObjects/ServerName.cs", Core + "Mods/ModHelpers.cs"],
-            "bool reserved = name is \"CON\" or \"NUL\";", PreserveStrings: true),
+            ["bool reserved = name is \"CON\" or \"NUL\";"], PreserveStrings: true),
 
-        new("A18", Src, A18Regex(), "例外攔截必須指定型別與變數（或重拋），不得無型別 catch 或吞沒 catch (Exception)",
+        new("A18", Src, A18Regex(), "例外攔截必須指定型別與變數（或重新擲出），不得無型別 catch 或吞沒 catch (Exception)",
             [Infra + "Logging/RotatingFileLoggerProvider.cs", Infra + "Logging/CrashDiagnostics.cs"],
-            "try { Run(); } catch (Exception) { Log(); }", Multiline: true),
+            ["try { Run(); } catch (Exception) { Log(); }", "try { Run(); } catch (Exception) when (IsTransient()) { Log(); }"], Multiline: true),
 
         new("A19", Src, A19Regex(), "模組檔案副檔名判斷必須統一使用 ModHelpers（Domain 層 OnlineModVersion 因相依方向例外）",
             [Core + "Mods/ModHelpers.cs", Domain + "Mods/OnlineModVersion.cs"],
-            "bool jar = name.EndsWith(\".jar\", StringComparison.OrdinalIgnoreCase);", PreserveStrings: true),
+            ["bool jar = name.EndsWith(\".jar\", StringComparison.OrdinalIgnoreCase);"], PreserveStrings: true),
 
         new("A20", Src, A20Regex(), "版本快取檔名、Mojang Manifest 與 PaperMC API 端點必須統一由 MojangVersionCatalog 提供",
             [Infra + "Loaders/MojangVersionCatalog.cs"],
-            "const string Url = \"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json\";", PreserveStrings: true),
+            ["const string Url = \"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json\";"], PreserveStrings: true),
 
-        new("A21", Src, A21Regex(), "原生 Win32 互通宣告必須集中於 App.Diagnostics、AudioFeedback、ModalWindowHost、WindowIconHelper、WindowLayoutHelper、SafeFileSystem.HandleWrite",
-            [App + "App.Diagnostics.cs", App + "Services/AudioFeedback.cs", App + "Services/ModalWindowHost.cs", App + "Services/WindowIconHelper.cs", App + "Services/WindowLayoutHelper.cs", Infra + "FileSystem/SafeFileSystem.HandleWrite.cs"],
-            "private static extern int GetDpiForWindow(nint hwnd);"),
+        new("A21", Src, A21Regex(), "原生 Win32 互通宣告必須集中於 App.Diagnostics、AudioFeedback、ModalWindowHost、WindowIconHelper、WindowLayoutHelper、SafeFileSystem.HandleWrite、ProcessRunner.ManagedProcess",
+            [App + "App.Diagnostics.cs", App + "Services/AudioFeedback.cs", App + "Services/ModalWindowHost.cs", App + "Services/WindowIconHelper.cs", App + "Services/WindowLayoutHelper.cs", Infra + "FileSystem/SafeFileSystem.HandleWrite.cs", Infra + "Process/ProcessRunner.ManagedProcess.cs"],
+            ["private static extern int GetDpiForWindow(nint hwnd);"]),
 
         new("A22", Src, A22Regex(), "系統資料夾路徑查詢必須統一使用 RuntimePaths",
             [Infra + "Utilities/RuntimePaths.cs"],
-            "string temp = Path.GetTempPath();"),
+            ["string temp = Path.GetTempPath();"]),
 
-        new("A23", Src, A23Regex(), "必須使用 Path.IsPathFullyQualified 與 Path.TrimEndingDirectorySeparator（SafeZipArchive 拒絕任何具根路徑之壓縮項目為例外）",
-            [Infra + "FileSystem/SafeZipArchive.MemberValidation.cs"],
-            "bool rooted = Path.IsPathRooted(path);"),
+        new("A23", Src, A23Regex(), "必須使用 Path.IsPathFullyQualified 與 Path.TrimEndingDirectorySeparator（SafeFileSystem.TrySanitizeRelativePath 拒絕任何具根路徑之相對路徑為例外）",
+            [Infra + "FileSystem/SafeFileSystem.PathResolver.cs"],
+            ["bool rooted = Path.IsPathRooted(path);"]),
 
         new("A24", Src, A24Regex(), "進度轉接、換算與節流必須使用 SynchronousProgress<T>、ProgressMapping 與 ProgressThrottle，禁止 new Progress<T>", [],
-            "var progress = new Progress<int>(Report);\nProgress<int> p = new(Report);", Multiline: true),
+            ["var progress = new Progress<int>(Report);", "Progress<int> p = new(Report);"], Multiline: true),
 
         new("A25", Src, A25Regex(), "表格排序必須統一使用 TableSortExtensions.SortBy",
             [Presentation + "Sorting/SortKeyMap.cs"],
-            "var comparer = new SortKeyComparer();", Multiline: true),
+            ["var comparer = new SortKeyComparer();"], Multiline: true),
 
         new("A26", Src, A26Regex(), "暫存檔命名必須統一使用 AtomicFileWriter.CreateTempSiblingPath",
             [Infra + "Utilities/AtomicFileWriter.cs"],
-            "string temp = path + \".tmp\";", PreserveStrings: true),
+            ["string temp = path + \".tmp\";"], PreserveStrings: true),
 
         new("A27", Src, A27Regex(), "ANSI 清洗必須使用 ModHelpers.StripColorAndFormattingCodes，記憶體參數解析必須使用 MemoryHelpers",
             [Core + "Mods/ModHelpers.cs", Core + "Utilities/MemoryHelpers.cs"],
-            "[GeneratedRegex(@\"\\e\\[[0-9;]*m\")]", PreserveStrings: true, Multiline: true),
+            ["[GeneratedRegex(@\"\\e\\[[0-9;]*m\")]"], PreserveStrings: true, Multiline: true),
 
         new("A28", Src, A28Regex(), "LoaderKind 解析必須統一使用 LoaderKinds",
             [],
-            "Enum.TryParse(text, ignoreCase: true, out LoaderKind kind);", Multiline: true),
+            ["Enum.TryParse(text, ignoreCase: true, out LoaderKind kind);"], Multiline: true),
 
         new("A29", [Presentation + "ViewModels", App + "Views", App + "Controls"], A29Regex(), "ViewModel、View 與控制項的檔案 I/O 必須經由 Core 連接埠注入，不得直接呼叫 Infrastructure 靜態工具", [],
-            "string dir = RuntimePaths.GetUserDataDir();"),
+            ["string dir = RuntimePaths.GetUserDataDir();"]),
 
         new("A30", Src, A30Regex(), "視窗尺寸調整必須統一使用 WindowLayoutHelper.ResizeToDip，避免實體像素與邏輯像素混用",
             [App + "Services/WindowLayoutHelper.cs"],
-            "_appWindow.ResizeClient(size);"),
+            ["_appWindow.ResizeClient(size);"]),
 
         new("A31", Src, A31Regex(), "PageServices 僅可出現在組合根與 PageViewModelFactory，ViewModel 不得持有整包服務",
             [Presentation + "AppCompositionRoot.cs", Presentation + "ViewModels/PageServices.cs", Presentation + "ViewModels/PageViewModelFactory.cs"],
-            "private readonly PageServices _services;"),
+            ["private readonly PageServices _services;"]),
 
         new("A32", Src, A32Regex(), "視窗材質與標題列必須統一由 WindowChromeService 套用",
             [App + "Services/WindowChromeService.cs"],
-            "SystemBackdrop = new MicaBackdrop();"),
+            ["SystemBackdrop = new MicaBackdrop();"]),
 
         new("A33", Src, A33Regex(), "有狀態的基礎設施物件只能由組合根或其專屬擁有者建立",
             [App + "App.xaml.cs", Presentation + "ViewModels/PageViewModelFactory.cs", Infra + "Servers/ServerManager.cs", Infra + "Servers/ServerRuntimeHost.cs", Infra + "Mods/LocalModScanner.cs"],
-            "var runner = new Infrastructure.Process.ProcessRunner();\nServerRuntime rt = new();", Multiline: true),
+            ["var runner = new Infrastructure.Process.ProcessRunner();", "ServerRuntime rt = new();"], Multiline: true),
 
         new("A34", [App.TrimEnd('/')], A34Regex(), "XAML 禁止寫死色碼與數值字級，必須使用主題資源與字階 token",
             [App + "App.xaml"],
-            "<Setter Property=\"FontSize\" Value=\"14\" />\n<Border Background=\"#FFF\" />", PreserveStrings: true, FilePatterns: Xaml, Multiline: true),
+            ["<Setter Property=\"FontSize\" Value=\"14\" />", "<Border Background=\"#FFF\" />"], PreserveStrings: true, FilePatterns: Xaml, Multiline: true),
 
         new("A35", Src, A35Regex(), "全專案原始碼與 XAML 禁止 emoji（保留 ➔），App 圖示字型必須使用 SymbolThemeFontFamily", [],
-            "<FontIcon FontFamily=\"Segoe Fluent Icons\" />", PreserveStrings: true, FilePatterns: XamlAndCSharp),
+            ["<FontIcon FontFamily=\"Segoe Fluent Icons\" />"], PreserveStrings: true, FilePatterns: XamlAndCSharp),
 
         new("A36", Src, A36Regex(), "載入器檔案配置字串（server.jar、win_args.txt、run.bat、latest.log、crash-reports）僅限 ServerDefaults／LoaderLayout 定義",
             [Domain + "Servers/ServerDefaults.cs"], // 標準檔名常數之唯一定義處
-            "var name = \"server.jar\";\nvar dir = \"crash-reports\";", PreserveStrings: true),
+            ["var name = \"server.jar\";", "var dir = \"crash-reports\";"], PreserveStrings: true),
 
         new("A37", [Core, Infra], A37Regex(), "Core／Infrastructure 禁比對載入器名稱字面值（fabric、forge、neoforge、quilt、paper），須使用 LoaderKind／LoaderKinds／LoaderLayout",
             [Infra + "Servers/ServerInspector.cs"], // 啟動 JAR 檔名前綴偵測（"fabric" 為檔名前綴，非載入器判斷）
-            "if (string.Equals(target, \"fabric\", StringComparison.OrdinalIgnoreCase)) { }\nif (name == \"paper\") { }", PreserveStrings: true),
+            ["if (string.Equals(target, \"fabric\", StringComparison.OrdinalIgnoreCase)) { }", "if (name == \"paper\") { }", "if (string.Equals(\n    target,\n    \"fabric\")) { }"], PreserveStrings: true, Multiline: true),
 
         new("A38", Src, A38Regex(), "禁手寫 Thread.Sleep 重試迴圈，暫時性 I/O 重試必須走 SafeFileSystem.RetryOnTransientIo",
             [Infra + "FileSystem/SafeFileSystem.FileMutator.cs"], // RetryOnTransientIo 本體
-            "for (int attempt = 1; ; attempt++) { Thread.Sleep(delay * attempt); }"),
+            ["for (int attempt = 1; ; attempt++) { Thread.Sleep(delay * attempt); }"]),
 
         new("A39", [Infra], A39Regex(), "禁直接建立 Lazy<Task<…>> 單飛快取，須統一使用 SingleFlight<TKey, TValue>",
             [Infra + "Utilities/SingleFlight.cs"], // 單飛實作本體
-            "private readonly ConcurrentDictionary<string, Lazy<Task<int>>> _cache = new();"),
+            ["private readonly ConcurrentDictionary<string, Lazy<Task<int>>> _cache = new();"]),
 
-        new("A40", [App + "Views"], A40Regex(), "對話框關閉必須經由 ModalWindowHost.BindRequestClose 繫結，禁止直接訂閱或取消訂閱 RequestClose",
+        new("A40", [App + "Views"], A40Regex(), "對話框關閉必須經由 ModalWindowHost.AttachDialog 繫結，禁止直接訂閱或取消訂閱 RequestClose",
             [],
-            "viewModel.RequestClose += OnClose;"),
+            ["viewModel.RequestClose += OnClose;"]),
 
         new("A41", [Presentation + "ViewModels"], A41Regex(), "ViewModel 禁直接呼叫 IExternalLauncher 的外部開啟方法，須經 UiServiceExtensions 的 *OrWarn 擴充方法",
             [],
-            "_launcher.OpenUrl(url);"),
+            ["_launcher.OpenUrl(url);"]),
 
         new("A42", ["tests"], A42Regex(), "測試衛生：禁 Thread.Sleep（改用可觀察訊號）、無 handler 的 new HttpClient()、Process.Start（實際行程測試限白名單）",
             [
                 "tests/MinecraftServerManager.UnitTests/TestSupport/TempDirectory.cs", // 清除暫存目錄時等待檔案釋放
                 "tests/MinecraftServerManager.UnitTests/TestSupport/TestJunction.cs", // 建立 junction 需啟動 cmd.exe
             ],
-            "Thread.Sleep(50);\nvar client = new HttpClient();\nProcess.Start(startInfo);"),
+            ["Thread.Sleep(50);", "var client = new HttpClient();", "Process.Start(startInfo);", "var client2 = new\n    HttpClient();"], Multiline: true),
 
-        new("A43", ["src", "tests"], A43Regex(), "禁止空 catch 區塊（含僅註解者），至少須記錄或重拋；日誌器自身失敗無回報管道者列白名單",
+        new("A43", ["src", "tests"], A43Regex(), "禁止空 catch 區塊（含僅註解者），至少須記錄或重新擲出；日誌器自身失敗無回報管道者列白名單",
             [
                 Infra + "Logging/RotatingFileLoggerProvider.cs", // 日誌器自身寫入、排清、輪替失敗，無其他回報管道
                 Infra + "Logging/CrashDiagnostics.cs", // 崩潰記錄自身失敗，無其他回報管道
             ],
-            "try { Run(); } catch { }", Multiline: true),
+            ["try { Run(); } catch { }"], Multiline: true),
 
-        new("A44", Src, A44Regex(), "攔截 OperationCanceledException 的區塊內須重拋、記錄（Logger／ComponentLogger／AppLogging）或經 UI 通知（_ui.／ui.／Notify／Show*），不得無聲結束",
+        new("A44", Src, A44Regex(), "攔截 OperationCanceledException 的區塊內須重拋、記錄（Logger／ComponentLogger／AppLogging）或經 UI 通知（_ui.／ui.／.Notify／.ShowError|Warning|InfoAsync），不得無聲結束",
             [
                 // RunOnUiAsync 將取消經 TrySetCanceled 傳回等待端，由等待端決定處理與記錄
                 App + "Services/WinUiService.cs",
             ],
-            "try { Run(); } catch (OperationCanceledException) { Log(); }", Multiline: true),
+            ["try { Run(); } catch (OperationCanceledException) { Log(); }", "try { Run(); } catch (OperationCanceledException) { NotifyListeners(); }"], Multiline: true),
 
         new("A45", [App.TrimEnd('/')], A45Regex(), "XAML 繫結一律使用 x:Bind，禁止 {Binding}",
             [],
-            "<TextBlock Text=\"{Binding Name}\" />", FilePatterns: Xaml),
+            ["<TextBlock Text=\"{Binding Name}\" />"], FilePatterns: Xaml),
     }.ToDictionary(static rule => rule.Id, StringComparer.Ordinal);
 
     /// <summary>所有以正規式掃描的規則代號</summary>
@@ -291,10 +289,13 @@ public sealed partial class SharedEntryArchitectureTests
     public void Rule_Sample_ShouldMatchPattern(string ruleId)
     {
         Rule rule = Rules[ruleId];
-        string extension = rule.Sample.StartsWith('<') ? "sample.xaml" : "sample.cs";
-        string cleaned = SourceScanner.Clean(extension, rule.Sample, rule.PreserveStrings);
-
-        Assert.Matches(rule.Pattern, cleaned);
+        Assert.NotEmpty(rule.Samples);
+        foreach (string sample in rule.Samples)
+        {
+            string extension = sample.StartsWith('<') ? "sample.xaml" : "sample.cs";
+            string cleaned = SourceScanner.Clean(extension, sample, rule.PreserveStrings);
+            Assert.True(rule.Pattern.IsMatch(cleaned), $"[{ruleId}] 樣本未命中規則：{sample}");
+        }
     }
 
     /// <summary>A44 反向樣本：區塊內重拋、記錄或 UI 通知者不得違規</summary>
@@ -305,6 +306,8 @@ public sealed partial class SharedEntryArchitectureTests
     [InlineData("try { Run(); } catch (OperationCanceledException) { Logger.Information(\"已取消\"); }")]
     [InlineData("try { Run(); } catch (OperationCanceledException) when (token.IsCancellationRequested) { _logger.Information(\"已取消\"); }")]
     [InlineData("try { Run(); } catch (OperationCanceledException) { _ui.Notify(\"已取消\", NotificationType.Info); }")]
+    [InlineData("try { Run(); } catch (OperationCanceledException) { _notifications.Notify(\"已取消\", NotificationType.Info); }")]
+    [InlineData("try { Run(); } catch (OperationCanceledException) { await _dialogs.ShowErrorAsync(\"已取消\"); }")]
     public void A44_Sample_HandledCancellation_ShouldNotMatch(string sample)
     {
         string cleaned = SourceScanner.Clean("sample.cs", sample, false);
@@ -339,6 +342,19 @@ public sealed partial class SharedEntryArchitectureTests
     /// <summary>Domain／Core 之 PackageReference 白名單（目前皆無套件參照）</summary>
     private static readonly string[] DomainPackageAllowlist = [];
     private static readonly string[] CorePackageAllowlist = [];
+
+    /// <summary>發布裁剪不得移除檔案選取器與 ColorPicker 相依的執行階段資源</summary>
+    [Theory]
+    [InlineData("Microsoft.WindowsAppRuntime.pri")]
+    [InlineData("Microsoft.UI.pri")]
+    public void AppCsproj_UnusedPayload_ShouldKeepRuntimeResources(string fileName)
+    {
+        string appCsproj = Path.Combine(SourceScanner.SolutionRoot, "src", "MinecraftServerManager.App", "MinecraftServerManager.App.csproj");
+        string payload = string.Concat(XDocument.Load(appCsproj).Descendants("_UnusedPayload").Select(static x => x.Value));
+
+        Assert.NotEmpty(payload);
+        Assert.DoesNotContain(";" + fileName, payload, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>A9-1：專案參照與套件白名單</summary>
     [Fact]
@@ -433,10 +449,10 @@ public sealed partial class SharedEntryArchitectureTests
 
     #region 規則比對正規式（A1～A45）
 
-    [GeneratedRegex(@"(?<![\w\.])((System\.IO\.|IO\.)?(File\.|Directory\.|FileInfo\b|DirectoryInfo\b|FileStream\b|DriveInfo\b))|(?<![\w\.])new\s+(System\.IO\.)?(StreamReader|StreamWriter|FileSystemWatcher)\s*\(|(?<![\w\.])using\s+static\s+System\.IO\.")]
+    [GeneratedRegex(@"(?<![\w\.])((System\.IO\.|IO\.)?(File\.|Directory\.|FileInfo\b|DirectoryInfo\b|FileStream\b|DriveInfo\b))|(?<![\w\.])new\s+(System\.IO\.)?(StreamReader|StreamWriter|FileSystemWatcher)\s*\(|(?<![\w\.])(System\.IO\.)?(StreamReader|StreamWriter|FileSystemWatcher)\??\s+\w+\s*=\s*new\s*\(|(?<![\w\.])using\s+static\s+System\.IO\.")]
     private static partial Regex A1Regex();
 
-    [GeneratedRegex(@"(?<![\w\.])((System\.IO\.Compression\.)?(ZipFile\.|ZipFile\b)|new\s+(System\.IO\.Compression\.)?ZipArchive\b|\b\w*Entry\w*\.Open\(\))|\.(ExtractToDirectory|ExtractToFile|CreateEntryFromFile)\(")]
+    [GeneratedRegex(@"(?<![\w\.])((System\.IO\.Compression\.)?(ZipFile\.|ZipFile\b)|new\s+(System\.IO\.Compression\.)?ZipArchive\b|\b\w*Entry\w*\??\.Open\(\))|\.(ExtractToDirectory|ExtractToFile|CreateEntryFromFile)\(")]
     private static partial Regex A2Regex();
 
     [GeneratedRegex(@"(?<![\w\.])((System\.Diagnostics\.)?(Process\.(Start|GetProcessById|GetProcessesByName|GetProcesses)\b|ProcessStartInfo\b)|new\s+(System\.Diagnostics\.)?Process\s*\()|(?<![\w\.])(System\.Diagnostics\.)?Process\??\s+\w+\s*=\s*new\s*\(")]
@@ -445,13 +461,13 @@ public sealed partial class SharedEntryArchitectureTests
     [GeneratedRegex(@"(?<![\w\.])(new\s+(System\.Net\.Http\.)?HttpClient\b|SocketsHttpHandler\b|HttpClientHandler\b|(System\.Net\.Http\.)?HttpClient\??\s+\w+\s*=\s*new\s*\()")]
     private static partial Regex A4Regex();
 
-    [GeneratedRegex(@"(?<![\w\.])((System\.Text\.Json\.)?(JsonSerializer\.|JsonDocument\.)|new\s+(System\.Text\.Json\.)?JsonSerializerOptions\b|(System\.Text\.Json\.)?JsonNode\.Parse\b)|(?<!JsonCodec)\.Deserialize<|\.(ReadFromJsonAsync|GetFromJsonAsync)\b|\.(GetString|GetInt32|GetInt64|GetBoolean)\(\)")]
+    [GeneratedRegex(@"(?<![\w\.])((System\.Text\.Json\.)?(JsonSerializer\.|JsonDocument\.)|new\s+(System\.Text\.Json\.)?JsonSerializerOptions\b|(System\.Text\.Json\.)?JsonSerializerOptions\??\s+\w+\s*=\s*new\s*\(|(System\.Text\.Json\.)?JsonNode\.Parse\b)|(?<!JsonCodec)\.Deserialize<|\.(ReadFromJsonAsync|GetFromJsonAsync)\b|\.(GetString|GetInt32|GetInt64|GetBoolean)\(\)")]
     private static partial Regex A5Regex();
 
     [GeneratedRegex(@"(?<![\w\.])(new\s+(System\.Text\.RegularExpressions\.)?Regex\s*\(|(System\.Text\.RegularExpressions\.)?Regex\.(IsMatch|Match|Matches|Replace|Split|Count|EnumerateMatches|EnumerateSplits)\s*\(|(System\.Text\.RegularExpressions\.)?Regex\??\s+\w+\s*=\s*new\s*\()")]
     private static partial Regex A6Regex();
 
-    [GeneratedRegex(@"(?<![\w\.])(MessageBoxW\b|DispatcherTimer\b|DispatcherQueueTimer\b|FileOpenPicker\b|FileSavePicker\b|FolderPicker\b|new\s+ContentDialog\b|DispatcherQueue\b)|\.CreateTimer\(")]
+    [GeneratedRegex(@"(?<![\w\.])(MessageBoxW\b|DispatcherTimer\b|DispatcherQueueTimer\b|FileOpenPicker\b|FileSavePicker\b|FolderPicker\b|new\s+ContentDialog\b|ContentDialog\??\s+\w+\s*=\s*new\s*\(|DispatcherQueue\b)|\.CreateTimer\(")]
     private static partial Regex A7Regex();
 
     [GeneratedRegex(@"(?<![\w\.])unsafe\b")]
@@ -472,7 +488,7 @@ public sealed partial class SharedEntryArchitectureTests
     [GeneratedRegex(@"(?<![\w\.])((System\.)?Console\.((Error|Out)\.)?(WriteLine|Write)|(System\.Diagnostics\.)?(Trace|Debug)\.(WriteLine|Write|Print|TraceInformation|TraceWarning|TraceError)|(System\.Diagnostics\.)?Debugger\.Log)\(")]
     private static partial Regex A12Regex();
 
-    [GeneratedRegex(@"(?<![\w\.])_\s*=\s*(?!(?:ViewModelBase\.)?RunSafeAsync\b)(?:([a-zA-Z_]\w*\.)*([a-zA-Z_]\w*Async)(<[^<>()]*>)?|Task\.Run)\(")]
+    [GeneratedRegex(@"(?<![\w\.])_\s*=\s*(?!(?:ViewModelBase\.)?RunSafeAsync\b)(?:([a-zA-Z_]\w*\??\.)*([a-zA-Z_]\w*Async)(<[^<>()]*>)?|Task\.Run)\(")]
     private static partial Regex A13Regex();
 
     [GeneratedRegex(@"(?<![\w\.])((System\.Media\.)?(SystemSounds\b|SoundPlayer\b)|MessageBeep\b)")]
@@ -487,7 +503,7 @@ public sealed partial class SharedEntryArchitectureTests
     [GeneratedRegex(@"(""(CLOCK\$|PRN|CON|NUL|AUX|COM1|LPT1)""|(?<!ModHelpers\.)\bModFilenameStem\s*\(|(?<!ModHelpers\.)\bResolveHash\s*\(\s*ModFile)")]
     private static partial Regex A17Regex();
 
-    [GeneratedRegex(@"(?<![\w\.])catch\s*(\{|$|\(\s*(System\.)?Exception\s*\)\s*\{(?!(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\bthrow\s*;))")]
+    [GeneratedRegex(@"(?<![\w\.])catch\s*(\{|$|\(\s*(System\.)?Exception\s*\)\s*(?:when\s*\((?:[^()]|\([^()]*\))*\)\s*)?\{(?!(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\bthrow\s*;))")]
     private static partial Regex A18Regex();
 
     [GeneratedRegex(@"EndsWith\(\s*""\.jar|\.jar\.disabled""")]
@@ -565,7 +581,7 @@ public sealed partial class SharedEntryArchitectureTests
     [GeneratedRegex(@"\bcatch\s*(\([^)]*\)\s*)?(when\s*\([^)]*\)\s*)?\{\s*\}")]
     private static partial Regex A43Regex();
 
-    [GeneratedRegex(@"catch\s*\(\s*(?:(?:System\.)?OperationCanceledException|(?:System\.Threading\.Tasks\.)?TaskCanceledException)\b[^)]*\)\s*(?:when\s*\([^)]*\)\s*)?\{(?!(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*(?:\bthrow\b|\w*[Ll]ogger\b|\bAppLogging\b|(?<!\w)_?ui\.|\bNotify\w*\(|\bShow\w*\())")]
+    [GeneratedRegex(@"catch\s*\(\s*(?:(?:System\.)?OperationCanceledException|(?:System\.Threading\.Tasks\.)?TaskCanceledException)\b[^)]*\)\s*(?:when\s*\([^)]*\)\s*)?\{(?!(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*(?:\bthrow\b|\w*[Ll]ogger\b|\bAppLogging\b|(?<!\w)_?ui\.|\.Notify\(|\.Show(?:Error|Warning|Info)Async\())")]
     private static partial Regex A44Regex();
 
     [GeneratedRegex(@"\{\s*Binding\b")]

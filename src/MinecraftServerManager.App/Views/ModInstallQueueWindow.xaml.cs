@@ -6,7 +6,7 @@ using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 
-/// <summary>待安裝模組清單視窗</summary>
+/// <summary>待安裝模組或外掛清單視窗</summary>
 public sealed partial class ModInstallQueueWindow : Window
 {
     public ModInstallQueueWindow(ModInstallQueueReviewViewModel viewModel)
@@ -14,7 +14,7 @@ public sealed partial class ModInstallQueueWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         ViewModel = viewModel;
         InitializeComponent();
-        ModalWindowHost.AttachDialog(this, "待安裝模組清單", 800, 540, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
+        ModalWindowHost.AttachDialog(this, viewModel.WindowTitle, 800, 540, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
     }
 
     public ModInstallQueueReviewViewModel ViewModel { get; }

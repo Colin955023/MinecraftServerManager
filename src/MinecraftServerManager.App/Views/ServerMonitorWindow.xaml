@@ -118,7 +118,7 @@
             VerticalContentAlignment="Center"
             Command="{x:Bind ViewModel.ClearLogsCommand}">
             <controls:IconLabel Icon="{StaticResource IconClear}"
-              Text="清除紀錄" />
+              Text="清除日誌" />
           </Button>
           <Button Padding="{StaticResource CompactButtonPadding}"
             VerticalContentAlignment="Center"
@@ -140,14 +140,14 @@
       </Grid>
     </Border>
 
-    <!-- 中間區域：左側終端機紀錄 + 右側線上玩家清單 -->
+    <!-- 中間區域：左側終端機日誌 + 右側線上玩家清單 -->
     <Grid Grid.Row="2">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="220" />
       </Grid.ColumnDefinitions>
 
-      <!-- 終端機紀錄檢視區（現代深色終端語意配色） -->
+      <!-- 終端機日誌檢視區（現代深色終端語意配色） -->
       <Border Grid.Column="0"
         Margin="0,0,12,0"
         Padding="10"
@@ -194,8 +194,8 @@
                 AutomationProperties.Name="日誌等級篩選" />
               <Button Padding="8,5"
                 Command="{x:Bind ViewModel.ZoomOutLogsCommand}"
-                ToolTipService.ToolTip="縮小日誌字體"
-                AutomationProperties.Name="縮小日誌字體">
+                ToolTipService.ToolTip="縮小日誌字型"
+                AutomationProperties.Name="縮小日誌字型">
                 <FontIcon Glyph="{StaticResource IconZoomOut}"
                   FontFamily="{StaticResource SymbolThemeFontFamily}"
                   FontSize="{StaticResource CaptionTextBlockFontSize}"
@@ -203,8 +203,8 @@
               </Button>
               <Button Padding="8,5"
                 Command="{x:Bind ViewModel.ZoomInLogsCommand}"
-                ToolTipService.ToolTip="放大日誌字體"
-                AutomationProperties.Name="放大日誌字體">
+                ToolTipService.ToolTip="放大日誌字型"
+                AutomationProperties.Name="放大日誌字型">
                 <FontIcon Glyph="{StaticResource IconZoomIn}"
                   FontFamily="{StaticResource SymbolThemeFontFamily}"
                   FontSize="{StaticResource CaptionTextBlockFontSize}"
@@ -214,7 +214,7 @@
                 Command="{x:Bind ViewModel.CopyAllLogsCommand}"
                 FontSize="{StaticResource CaptionTextBlockFontSize}">
                 <controls:IconLabel Icon="{StaticResource IconCopy}"
-                  Text="複製全部紀錄"
+                  Text="複製全部日誌"
                   IconSize="12" />
               </Button>
             </StackPanel>

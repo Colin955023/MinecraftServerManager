@@ -51,9 +51,8 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
 
         LoaderKind loaderKind = server.LoaderType;
         string mcVer = server.MinecraftVersion.Value;
-        string serverTerm = loaderKind == LoaderKind.Paper ? "外掛" : "模組";
 
-        IOperationProgress progressDialog = _progress.ShowOperationProgress($"檢查{serverTerm}更新中", "正在大量比對檔案雜湊...");
+        IOperationProgress progressDialog = _progress.ShowOperationProgress($"檢查{term}更新中", "正在大量比對檔案雜湊...");
         List<ModUpdateCandidateItem> sortedCandidates = [];
         List<string> blocked = [];
         string? failure = null;
@@ -61,7 +60,7 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
         {
             IReadOnlyList<LocalModInfo> installedMods = await _modManager.GetModsAsync(server.Path, loader: loaderKind, cancellationToken: cancellationToken);
             FillMissingHashes(targets, installedMods);
-            progressDialog.UpdateProgress(0, targets.Count, $"正在向 Modrinth 批次查詢 {targets.Count} 個模組雜湊資訊...");
+            progressDialog.UpdateProgress(0, targets.Count, $"正在向 Modrinth 批次查詢 {targets.Count} 個{term}雜湊資訊...");
             // 本機掃描不含專案識別碼，先以雜湊反查，才能判定相依是否已安裝
             List<(string Hash, string Algorithm)> hashedFiles =
             [
@@ -71,13 +70,14 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             var (projectMapByHash, lookupComplete) = await LookupProjectIdsByHashAsync(_modrinthClient, hashedFiles, cancellationToken);
             if (!lookupComplete)
             {
-                _notifications.Notify("部分模組查詢失敗，結果可能不完整", NotificationType.Warning);
+                _notifications.Notify($"部分{term}查詢失敗，結果可能不完整", NotificationType.Warning);
             }
 
             installedMods = installedMods.Select(m =>
                 string.IsNullOrWhiteSpace(m.PlatformId) && !string.IsNullOrWhiteSpace(m.CurrentHash) && projectMapByHash.TryGetValue(m.CurrentHash, out string? projectId)
                     ? m.WithPlatformId(projectId)
                     : m).ToList();
+            InstalledModSnapshot installedSnapshot = _dependencyPlanner.CreateInstalledSnapshot(installedMods);
 
             var proposals = new ConcurrentBag<UpdateProposal>();
             progressDialog.UpdateProgress(0, targets.Count, "正在平行查詢相容版本清單...");
@@ -88,24 +88,24 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
                 try
                 {
                     var versions = await FindProjectVersionsAsync(modrinthClient, mod, projectMapByHash, loaderKind, mcVer, token).ConfigureAwait(false);
-                    if (BuildProposal(mod, versions, mcVer, loaderKind, installedMods) is { } proposal)
+                    if (BuildProposal(mod, versions, mcVer, loaderKind, installedSnapshot) is { } proposal)
                     {
                         proposals.Add(proposal);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    Logger.Warning(ex, "檢查模組「{Name}」更新失敗", mod.Name);
+                    Logger.Warning(ex, "檢查{Term}「{Name}」更新失敗", term, mod.Name);
                 }
             }, cancellationToken);
 
             var ordered = proposals.OrderBy(static p => p.Candidate.ModName, StringComparer.Ordinal).ToList();
-            sortedCandidates = await ResolveProposalsAsync(ordered, mcVer, loaderKind, installedMods, blocked, progressDialog, cancellationToken);
+            sortedCandidates = await ResolveProposalsAsync(ordered, mcVer, loaderKind, term, installedSnapshot, blocked, progressDialog, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // 雜湊批次查詢等網路失敗須告知使用者，不可落入全域未處理例外
-            Logger.Error(ex, "檢查模組更新失敗");
+            Logger.Error(ex, "檢查{Term}更新失敗", term);
             failure = ex.Message;
         }
         finally
@@ -115,32 +115,32 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
 
         if (failure is not null)
         {
-            await _dialogs.ShowErrorAsync($"檢查模組更新失敗：\n{failure}", "檢查更新失敗");
+            await _dialogs.ShowErrorAsync($"檢查{term}更新失敗：\n{failure}", "檢查更新失敗");
             return;
         }
 
         if (blocked.Count > 0)
         {
-            _notifications.Notify($"以下模組因相容性或相依性問題無法更新：\n{string.Join('\n', blocked.Select(static b => $"．{b}"))}", NotificationType.Warning);
+            _notifications.Notify($"以下{term}因相容性或相依性問題無法更新：\n{string.Join('\n', blocked.Select(static b => $"．{b}"))}", NotificationType.Warning);
         }
 
         if (sortedCandidates.Count == 0)
         {
             if (blocked.Count == 0)
             {
-                _notifications.Notify($"檢查完成，選取的 {targets.Count} 個{serverTerm}皆為相容最新版本", NotificationType.Info);
+                _notifications.Notify($"檢查完成，選取的 {targets.Count} 個{term}皆為相容最新版本", NotificationType.Info);
             }
 
             return;
         }
 
-        using var selectionVm = new ModUpdateSelectionViewModel(sortedCandidates);
+        using var selectionVm = new ModUpdateSelectionViewModel(sortedCandidates, term);
         if (await _dialogs.ShowModUpdatesAsync(selectionVm) is not { Count: > 0 } toUpdate || !EnsureServerStopped(server, "更新"))
         {
             return;
         }
 
-        var allowed = ModBatchOperations.ExcludeUnofficialSources(_notifications, _modFileService, toUpdate, static u => u.ModName, static u => u.DownloadUrl, $"{serverTerm}更新");
+        var allowed = ModBatchOperations.ExcludeUnofficialSources(_notifications, _modFileService, toUpdate, static u => u.ModName, static u => u.DownloadUrl, $"{term}更新");
         if (allowed.Count == 0)
         {
             return;
@@ -160,13 +160,13 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
                 OldFileName = item.LocalMod?.FileName,
                 PreserveDisabledState = item.LocalMod is { IsEnabled: false }
             },
-            $"正在更新{serverTerm}",
+            $"正在更新{term}",
             "更新",
             Logger,
             cancellationToken);
 
         await _context.NotifyModsChangedAsync();
-        ModBatchOperations.NotifySummary(_notifications, "更新", succeeded.Count, failures, serverTerm);
+        ModBatchOperations.NotifySummary(_notifications, "更新", succeeded.Count, failures, term);
     }
 
     /// <summary>階段 1：以批次雜湊請求反查官方 ProjectId；任一批次失敗時 Complete 為 false</summary>
@@ -273,10 +273,9 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
         IReadOnlyList<OnlineModVersion> versions,
         string mcVer,
         LoaderKind loader,
-        IReadOnlyList<LocalModInfo> installedMods)
+        InstalledModSnapshot installedSnapshot)
     {
         OnlineModVersion? compatibleLatest = null;
-        OnlineModCompatibilityReport? latestReport = null;
         foreach (var ver in versions)
         {
             if (string.IsNullOrWhiteSpace(ver.VersionNumber) || string.IsNullOrWhiteSpace(ver.PrimaryFile?.Url))
@@ -285,12 +284,10 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             }
 
             // 只排除環境不相容版本；缺少相依與衝突交由後續解析
-            var report = _dependencyPlanner.EvaluateCompatibility(ver, mcVer, loader, installedMods);
-            if (!report.HasEnvironmentErrors &&
+            if (_dependencyPlanner.EvaluateEnvironment(ver, mcVer, loader).Count == 0 &&
                 (compatibleLatest is null || FlexVersion.Compare(ver.VersionNumber, compatibleLatest.VersionNumber) > 0))
             {
                 compatibleLatest = ver;
-                latestReport = report;
             }
         }
 
@@ -305,6 +302,8 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             return null;
         }
 
+        OnlineModCompatibilityReport latestReport = _dependencyPlanner.EvaluateCompatibility(compatibleLatest, mcVer, loader, installedSnapshot);
+
         string? expectedHash = ModHelpers.ResolveHash(primaryFile, out string resolvedAlgo);
         var candidate = new ModUpdateCandidateItem
         {
@@ -317,7 +316,7 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             HashAlgorithm = expectedHash is not null ? resolvedAlgo : null,
             LocalMod = mod,
         };
-        return new UpdateProposal(candidate, compatibleLatest, latestReport!);
+        return new UpdateProposal(candidate, compatibleLatest, latestReport);
     }
 
     /// <summary>標記衝突者為無法更新、補入缺少的必要相依；找不到相容相依則封鎖該候選</summary>
@@ -325,7 +324,8 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
         List<UpdateProposal> proposals,
         string mcVer,
         LoaderKind loader,
-        IReadOnlyList<LocalModInfo> installedMods,
+        string term,
+        InstalledModSnapshot installedSnapshot,
         List<string> blocked,
         IOperationProgress progress,
         CancellationToken cancellationToken)
@@ -341,18 +341,18 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
             var report = proposal.Report;
             if (report.IncompatibleInstalled.Count > 0)
             {
-                blocked.Add($"{name}：新版本與已安裝模組衝突（{string.Join("、", report.IncompatibleInstalled)}）");
+                blocked.Add($"{name}：新版本與已安裝{term}衝突（{string.Join("、", report.IncompatibleInstalled)}）");
                 continue;
             }
 
             if (report.MissingRequiredDependencies.Count > 0)
             {
-                progress.UpdateProgress(i, proposals.Count, $"正在解析「{name}」新版本所需的相依模組...");
+                progress.UpdateProgress(i, proposals.Count, $"正在解析「{name}」新版本所需的相依{term}...");
                 var plans = await _dependencyPlanner.ResolveDependenciesRecursivelyAsync(
                     proposal.Version.Dependencies,
                     mcVer,
                     loader,
-                    installedMods,
+                    installedSnapshot,
                     proposal.Version.ProjectId,
                     upgradeInstalled: false,
                     cancellationToken: cancellationToken);
@@ -360,7 +360,7 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
                 List<string> unresolved = [.. report.MissingRequiredDependencies.Where(missing => !plans.Any(plan => Covers(plan.TargetVersion, missing)))];
                 if (unresolved.Count > 0)
                 {
-                    blocked.Add($"{name}：新版本需要的相依模組找不到相容版本（{string.Join("、", unresolved)}）");
+                    blocked.Add($"{name}：新版本需要的相依{term}找不到相容版本（{string.Join("、", unresolved)}）");
                     continue;
                 }
 

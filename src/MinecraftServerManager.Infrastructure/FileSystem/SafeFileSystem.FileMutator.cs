@@ -374,14 +374,15 @@ public static partial class SafeFileSystem
         cancellationToken.ThrowIfCancellationRequested();
         string sourceRoot = ResolveStableDirectory(source);
         EnsureDestinationOutsideSource(sourceRoot, destination);
-        CopyEnumeratedTree(sourceRoot, [.. EnumerateBoundedTree(sourceRoot, rejectReparse: true)], destination, cancellationToken);
+        CopyEnumeratedTree(sourceRoot, [.. EnumerateBoundedTree(sourceRoot, rejectReparse: true)], destination, cancellationToken: cancellationToken);
     }
 
-    /// <summary>以呼叫端已用 <see cref="EnumerateBoundedTree"/>（rejectReparse: true）列舉的項目複製目錄樹，省去第二次走訪</summary>
+    /// <summary>以呼叫端已用 <see cref="EnumerateBoundedTree"/>（rejectReparse: true）列舉的項目複製目錄樹，省去第二次走訪；progress 回報（已複製位元組, 總位元組）</summary>
     public static void CopyEnumeratedTree(
         string sourceDirectory,
         IReadOnlyList<FileSystemEntry> entries,
         string destination,
+        Action<long, long>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entries);
@@ -390,7 +391,9 @@ public static partial class SafeFileSystem
         string destinationRoot = EnsureDestinationOutsideSource(sourceRoot, destination);
         EnsureNoReparseAlongPath(destinationRoot);
         string resolvedDestRoot = ResolveStableDirectory(destinationRoot, create: true);
+        string canonicalSourceRoot = ResolveCanonicalReadRoot(sourceRoot);
         string canonicalDestRoot = ResolveRealDirectoryPath(resolvedDestRoot);
+        CopyProgress? copyProgress = progress is null ? null : new CopyProgress(entries.Where(static e => !e.IsDirectory).Sum(static e => e.Length), progress);
         byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
         try
         {
@@ -409,7 +412,8 @@ public static partial class SafeFileSystem
                 {
                     string stableTarget = ResolveStablePath(target, createParent: true);
                     ClearReadOnlyAttribute(stableTarget);
-                    CopyFileByHandle(sourceRoot, rel, canonicalDestRoot, stableTarget, buffer, cancellationToken);
+                    CopyFileByHandle(sourceRoot, canonicalSourceRoot, rel, canonicalDestRoot, stableTarget, buffer, copyProgress, cancellationToken);
+                    copyProgress?.Flush();
                 }
             }
         }
@@ -421,13 +425,15 @@ public static partial class SafeFileSystem
 
     private static void CopyFileByHandle(
         string sourceRoot,
+        string canonicalSourceRoot,
         string relativePath,
         string canonicalDestRoot,
         string stableTarget,
         byte[] buffer,
+        CopyProgress? copyProgress,
         CancellationToken cancellationToken)
     {
-        using FileStream input = OpenReadUnder(sourceRoot, relativePath, bufferSize: 0);
+        using FileStream input = OpenReadUnderHandle(sourceRoot, canonicalSourceRoot, relativePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 0);
         long expectedLength = input.Length;
         using FileStream output = OpenWriteUnderHandle(canonicalDestRoot, stableTarget, expectedLength);
         long copied = 0;
@@ -437,11 +443,35 @@ public static partial class SafeFileSystem
             cancellationToken.ThrowIfCancellationRequested();
             output.Write(buffer, 0, read);
             copied += read;
+            copyProgress?.Add(read);
         }
 
         if (copied != expectedLength)
         {
             output.SetLength(copied);
+        }
+    }
+
+    /// <summary>目錄樹複製進度：每檔完成或每累積 4 MB 回報一次</summary>
+    private sealed class CopyProgress(long total, Action<long, long> report)
+    {
+        private const long ReportIntervalBytes = 4L * 1024 * 1024;
+        private long _copied;
+        private long _lastReported;
+
+        public void Add(int bytes)
+        {
+            _copied += bytes;
+            if (_copied - _lastReported >= ReportIntervalBytes)
+            {
+                Flush();
+            }
+        }
+
+        public void Flush()
+        {
+            _lastReported = _copied;
+            report(_copied, total);
         }
     }
 

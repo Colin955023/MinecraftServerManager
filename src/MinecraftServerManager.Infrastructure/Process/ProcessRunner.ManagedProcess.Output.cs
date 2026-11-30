@@ -152,6 +152,7 @@ public sealed partial class ProcessRunner
                 }
 
                 Action<ProcessOutput>? handler;
+                ProcessOutput[]? backlog = null;
                 lock (_outputLock)
                 {
                     handler = _outputReceived;
@@ -164,10 +165,24 @@ public sealed partial class ProcessRunner
                             Interlocked.Increment(ref _droppedOutputLines);
                         }
                     }
+                    else if (_pendingOutput.Count > 0)
+                    {
+                        backlog = [.. _pendingOutput];
+                        _pendingOutput.Clear();
+                        _replayRequested = false;
+                    }
                 }
 
                 if (handler is not null)
                 {
+                    if (backlog is not null)
+                    {
+                        foreach (ProcessOutput pending in backlog)
+                        {
+                            NotifyOutputReceived(handler, pending);
+                        }
+                    }
+
                     NotifyOutputReceived(handler, output);
                 }
             }

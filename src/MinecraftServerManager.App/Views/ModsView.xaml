@@ -143,7 +143,7 @@
             Spacing="6">
             <StackPanel Orientation="Horizontal"
               Spacing="8">
-              <TextBox x:Name="LocalSearchBox"
+              <TextBox
                 Width="150"
                 Height="32"
                 Text="{x:Bind ViewModel.Local.LocalSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -330,7 +330,7 @@
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <TextBox x:Name="OnlineSearchBox"
+          <TextBox
             Grid.Column="0"
             Height="32"
             Margin="0,0,10,0"

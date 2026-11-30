@@ -1,8 +1,8 @@
 using System.Collections.Frozen;
-using System.Text;
 using MinecraftServerManager.Core.Errors;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Infrastructure.Process;
 
 namespace MinecraftServerManager.Infrastructure.Java;
 
@@ -420,24 +420,8 @@ public sealed class JavaWingetInstaller : IJavaInstaller
                     UseShellExecute: false),
                 cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
-            var output = new StringBuilder();
-            var outputLock = new Lock();
-            ProcessExitResult result;
-            await using (process.ConfigureAwait(false))
-            {
-                process.OutputReceived += item =>
-                {
-                    lock (outputLock)
-                    {
-                        if (output.Length < MaxListOutputChars)
-                        {
-                            output.AppendLine(item.Text);
-                        }
-                    }
-                };
-
-                result = await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
+            var (result, text) = await ProcessOutputCapture.WaitForExitWithOutputAsync(
+                process, MaxListOutputChars, timeoutCts.Token).ConfigureAwait(false);
 
             uint unsignedCode = unchecked((uint)result.ExitCode);
             if (unsignedCode == WingetErrorNoApplicationsFound)
@@ -449,12 +433,6 @@ public sealed class JavaWingetInstaller : IJavaInstaller
             {
                 string hexCode = $"0x{unsignedCode:X8}";
                 return WingetQueryOutcome.Failed(FormatExitCodeReason(unsignedCode, hexCode));
-            }
-
-            string text;
-            lock (outputLock)
-            {
-                text = output.ToString();
             }
 
             JavaWingetListEntry? entry = JavaWingetOutputParser.ParseListOutput(text, packageId);

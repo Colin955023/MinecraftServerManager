@@ -24,7 +24,7 @@ public static partial class SafeFileSystem
     public const int DefaultMaxEntries = 100_000;
     public const long DefaultMaxTotalBytes = 128L * 1024 * 1024 * 1024;
 
-    // 剛解壓或寫入的檔案常被防毒或索引短暫開啟，稍候重試即可成功；存取遭拒多半為永久 ACL，只短暫重試
+    // 剛解壓縮或寫入的檔案常被防毒或索引短暫開啟，稍候重試即可成功；存取遭拒多半為永久 ACL，只短暫重試
     private const int TransientMoveMaxAttempts = 8;
     private const int AccessDeniedMoveMaxAttempts = 3;
     private const int ErrorAccessDenied = 5;

@@ -15,17 +15,22 @@
     <SelfContained>true</SelfContained>
     <CsWinRTAotWarningLevel>2</CsWinRTAotWarningLevel>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- NativeAOT 發布：資料夾形式（exe＋Windows App SDK 原生元件），不分組態以維持分析器與功能開關一致 -->
+    <PublishAot>true</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <!-- 以執行速度優先：記憶體用量與介面反應較佳 -->
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <StackTraceSupport>true</StackTraceSupport>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <UseSharedCompilation>false</UseSharedCompilation>
     <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <PublishTrimmed>true</PublishTrimmed>
-    <PublishReadyToRun>true</PublishReadyToRun>
-    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
-    <PublishReadyToRunCrossgen2ExtraArgs>--optimize-space</PublishReadyToRunCrossgen2ExtraArgs>
     <DebugType>none</DebugType>
     <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
     <MetricsSupport>false</MetricsSupport>
@@ -35,48 +40,16 @@
     <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
     <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
     <ServerGarbageCollection>false</ServerGarbageCollection>
+    <Http3Support>false</Http3Support>
+    <UseSizeOptimizedLinq>true</UseSizeOptimizedLinq>
   </PropertyGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Release'">
-    <!-- 非首幀組件不納入 ReadyToRun，改由 JIT 隨需編譯以縮小體積；
-         首幀前組合根會用到的自有組件與 CommunityToolkit.Mvvm 保留 R2R -->
-    <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
-    <PublishReadyToRunExclude Include="Microsoft.InteractiveExperiences.Projection.dll" />
-    <PublishReadyToRunExclude Include="Microsoft.Windows.AppLifecycle.Projection.dll" />
-    <PublishReadyToRunExclude Include="Microsoft.Windows.Storage.Pickers.Projection.dll" />
-    <PublishReadyToRunExclude Include="System.IO.Compression.dll" />
-    <PublishReadyToRunExclude Include="System.IO.Compression.Brotli.dll" />
-    <PublishReadyToRunExclude Include="System.IO.Compression.ZipFile.dll" />
-    <PublishReadyToRunExclude Include="System.IO.MemoryMappedFiles.dll" />
-    <PublishReadyToRunExclude Include="System.Reflection.Metadata.dll" />
-    <PublishReadyToRunExclude Include="System.Security.Cryptography.dll" />
-    <PublishReadyToRunExclude Include="System.Security.Principal.Windows.dll" />
-    <PublishReadyToRunExclude Include="System.Security.Claims.dll" />
-    <PublishReadyToRunExclude Include="System.Formats.Asn1.dll" />
-    <PublishReadyToRunExclude Include="System.Diagnostics.Process.dll" />
-    <PublishReadyToRunExclude Include="System.Diagnostics.DiagnosticSource.dll" />
-    <PublishReadyToRunExclude Include="System.Net.Security.dll" />
-    <PublishReadyToRunExclude Include="System.Net.Sockets.dll" />
-    <PublishReadyToRunExclude Include="System.Net.Http.dll" />
-    <PublishReadyToRunExclude Include="System.Net.Primitives.dll" />
-    <PublishReadyToRunExclude Include="System.Net.NameResolution.dll" />
-    <PublishReadyToRunExclude Include="System.Net.NetworkInformation.dll" />
-    <PublishReadyToRunExclude Include="System.Text.RegularExpressions.dll" />
-    <PublishReadyToRunExclude Include="System.Text.Encodings.Web.dll" />
-    <PublishReadyToRunExclude Include="System.Private.Uri.dll" />
-    <PublishReadyToRunExclude Include="System.Linq.dll" />
-    <PublishReadyToRunExclude Include="System.Linq.Expressions.dll" />
-    <PublishReadyToRunExclude Include="System.Collections.Immutable.dll" />
-    <PublishReadyToRunExclude Include="System.Collections.Concurrent.dll" />
-    <PublishReadyToRunExclude Include="System.Threading.Channels.dll" />
-    <PublishReadyToRunExclude Include="System.Threading.Tasks.Parallel.dll" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
     <PackageReference Include="Microsoft.Windows.CsWinRT" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
-  </ItemGroup>
-  <ItemGroup>
-    <InternalsVisibleTo Include="MinecraftServerManager.UnitTests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MinecraftServerManager.Core\MinecraftServerManager.Core.csproj" />
@@ -141,8 +114,8 @@
       Command='"$(MakePriExeFullPath)" new /pr "$(_PriProjectRoot)" /cf "$(_PriMergeCfg)" /in "$(ProjectPriIndexName)" /of "$(ProjectPriFullPath)" /o'
       StandardOutputImportance="Low" Condition="Exists('$(_PriSplitOut)')" />
   </Target>
-  <!-- 單檔打包前移除實測從未載入的檔案 -->
-  <Target Name="PruneUnusedSingleFilePayload" BeforeTargets="_ComputeFilesToBundle">
+  <!-- 發布前移除不會載入的檔案 -->
+  <Target Name="PruneUnusedPublishPayload" AfterTargets="ComputeResolvedFilesToPublishList">
     <PropertyGroup>
       <_UnusedPayload>
         ;WebView2Loader.dll
@@ -153,8 +126,6 @@
         ;RestartAgent.exe
         ;map.html
         ;Microsoft.UI.Xaml.Controls.pri
-        ;Microsoft.UI.pri
-        ;Microsoft.WindowsAppRuntime.pri
         ;packages.lock.json
         ;app.manifest
         ;Microsoft.UI.Xaml.Phone.dll.mui
@@ -169,9 +140,9 @@
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
         Condition="$(_UnusedPayload.Contains(';%(Filename)%(Extension);', StringComparison.OrdinalIgnoreCase))" />
-      <!-- 型別中繼資料已編入組件、XAML 已編為 .pri 內的 XBF -->
+      <!-- 型別中繼資料已編入原生執行檔、XAML 已編為 .pri 內的 XBF；不散布除錯符號 -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-        Condition="$([System.String]::Copy('%(Extension)').Equals('.winmd', StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(Extension)').Equals('.xaml', StringComparison.OrdinalIgnoreCase))" />
+        Condition="$([System.String]::Copy('%(Extension)').Equals('.winmd', StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(Extension)').Equals('.xaml', StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(Extension)').Equals('.pdb', StringComparison.OrdinalIgnoreCase))" />
       <!-- 只留 zh-TW 語系資源 -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
         Condition="$([System.String]::Copy('%(Extension)').Equals('.mui', StringComparison.OrdinalIgnoreCase)) and !$([System.String]::Copy('%(RelativePath)').Replace('/', '\').StartsWith('zh-TW\', StringComparison.OrdinalIgnoreCase))" />

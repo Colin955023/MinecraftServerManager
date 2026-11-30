@@ -99,11 +99,11 @@ internal static class PaperPluginYamlReader
 
             if (key.Equals("name", StringComparison.OrdinalIgnoreCase))
             {
-                name ??= ParseScalar(cleanVal);
+                name ??= Unquote(cleanVal);
             }
             else if (key.Equals("version", StringComparison.OrdinalIgnoreCase))
             {
-                version ??= ParseScalar(cleanVal);
+                version ??= Unquote(cleanVal);
             }
             else if (key.Equals("description", StringComparison.OrdinalIgnoreCase))
             {
@@ -114,16 +114,16 @@ internal static class PaperPluginYamlReader
                 }
                 else
                 {
-                    description ??= ParseScalar(cleanVal);
+                    description ??= Unquote(cleanVal);
                 }
             }
             else if (key.Equals("api-version", StringComparison.OrdinalIgnoreCase))
             {
-                apiVersion ??= ParseScalar(cleanVal);
+                apiVersion ??= Unquote(cleanVal);
             }
             else if (key.Equals("author", StringComparison.OrdinalIgnoreCase))
             {
-                AddAuthorIfValid(ParseScalar(cleanVal), authors);
+                AddAuthorIfValid(Unquote(cleanVal), authors);
             }
             else if (key.Equals("authors", StringComparison.OrdinalIgnoreCase))
             {
@@ -137,7 +137,7 @@ internal static class PaperPluginYamlReader
                 }
                 else
                 {
-                    AddAuthorIfValid(ParseScalar(cleanVal), authors);
+                    AddAuthorIfValid(Unquote(cleanVal), authors);
                 }
             }
         }
@@ -172,46 +172,70 @@ internal static class PaperPluginYamlReader
         authors.Add(value);
     }
 
-    private static ReadOnlySpan<char> StripInlineComment(ReadOnlySpan<char> value)
+    private enum QuoteState : byte
     {
-        bool inSingle = false;
-        bool inDouble = false;
+        None,
+        Single,
+        Double,
+    }
 
-        for (int i = 0; i < value.Length; i++)
+    /// <summary>引號內推進一個字元（單引號 '' 跳脫、雙引號 \ 跳脫）；回傳 true 表示字元屬於引號內</summary>
+    private static bool TryConsumeQuoted(ReadOnlySpan<char> text, ref int index, ref QuoteState state)
+    {
+        char c = text[index];
+        switch (state)
         {
-            char c = value[i];
-            if (inSingle)
-            {
+            case QuoteState.Single:
                 if (c == '\'')
                 {
-                    if (i + 1 < value.Length && value[i + 1] == '\'')
+                    if (index + 1 < text.Length && text[index + 1] == '\'')
                     {
-                        i++;
+                        index++;
                     }
                     else
                     {
-                        inSingle = false;
+                        state = QuoteState.None;
                     }
                 }
-            }
-            else if (inDouble)
-            {
+
+                return true;
+            case QuoteState.Double:
                 if (c == '\\')
                 {
-                    i++;
+                    index++;
                 }
                 else if (c == '"')
                 {
-                    inDouble = false;
+                    state = QuoteState.None;
                 }
-            }
-            else if (i == 0 && c == '\'')
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static QuoteState OpeningQuote(char c) => c switch
+    {
+        '\'' => QuoteState.Single,
+        '"' => QuoteState.Double,
+        _ => QuoteState.None,
+    };
+
+    private static ReadOnlySpan<char> StripInlineComment(ReadOnlySpan<char> value)
+    {
+        var state = QuoteState.None;
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (TryConsumeQuoted(value, ref i, ref state))
             {
-                inSingle = true;
+                continue;
             }
-            else if (i == 0 && c == '"')
+
+            char c = value[i];
+            if (i == 0 && OpeningQuote(c) is var quote and not QuoteState.None)
             {
-                inDouble = true;
+                state = quote;
             }
             else if (c == '#' && (i == 0 || char.IsWhiteSpace(value[i - 1])))
             {
@@ -222,9 +246,12 @@ internal static class PaperPluginYamlReader
         return value.TrimEnd();
     }
 
-    private static string ParseScalar(ReadOnlySpan<char> value)
+    /// <summary>去除行內註解後解引號</summary>
+    private static string ParseScalar(ReadOnlySpan<char> value) => Unquote(StripInlineComment(value).Trim());
+
+    /// <summary>解析已去除註解與前後空白的純量值（單／雙引號跳脫）</summary>
+    private static string Unquote(ReadOnlySpan<char> value)
     {
-        value = StripInlineComment(value).Trim();
         if (value.IsEmpty)
         {
             return string.Empty;
@@ -274,51 +301,19 @@ internal static class PaperPluginYamlReader
 
     private static void ParseInlineList(ReadOnlySpan<char> inner, List<string> target)
     {
-        bool inSingle = false;
-        bool inDouble = false;
+        var state = QuoteState.None;
         int start = 0;
-
-        for (int i = 0; i <= inner.Length; i++)
+        for (int i = 0; i < inner.Length; i++)
         {
-            if (i == inner.Length)
+            if (TryConsumeQuoted(inner, ref i, ref state))
             {
-                AddAuthorIfValid(ParseScalar(inner[start..]), target);
-                break;
+                continue;
             }
 
             char c = inner[i];
-            if (inSingle)
+            if (OpeningQuote(c) is var quote and not QuoteState.None && inner[start..i].Trim().IsEmpty)
             {
-                if (c == '\'')
-                {
-                    if (i + 1 < inner.Length && inner[i + 1] == '\'')
-                    {
-                        i++;
-                    }
-                    else
-                    {
-                        inSingle = false;
-                    }
-                }
-            }
-            else if (inDouble)
-            {
-                if (c == '\\')
-                {
-                    i++;
-                }
-                else if (c == '"')
-                {
-                    inDouble = false;
-                }
-            }
-            else if (c == '\'' && inner[start..i].Trim().IsEmpty)
-            {
-                inSingle = true;
-            }
-            else if (c == '"' && inner[start..i].Trim().IsEmpty)
-            {
-                inDouble = true;
+                state = quote;
             }
             else if (c == ',')
             {
@@ -326,5 +321,7 @@ internal static class PaperPluginYamlReader
                 start = i + 1;
             }
         }
+
+        AddAuthorIfValid(ParseScalar(inner[start..]), target);
     }
 }

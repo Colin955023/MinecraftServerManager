@@ -54,6 +54,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
     private readonly TimeProvider _timeProvider;
     private readonly HostCircuitBreaker _breaker;
     private readonly HostRateLimitPacer _rateLimitPacer;
+    private readonly KeyedAsyncLock _targetFileLocks = new(StringComparer.OrdinalIgnoreCase);
     private const int DefaultRequestMaxAttempts = 3;
     private const int DefaultRequestMaxRedirects = 10;
     private static readonly TimeSpan ProgressReportInterval = TimeSpan.FromMilliseconds(100);
@@ -63,15 +64,21 @@ public sealed partial class HttpDownloadClient : IHttpPort
     private enum AttemptFailureKind
     {
         Security,
+        LocalIo,
         Transport,
         Timeout,
         Exhausted,
     }
 
-    private readonly record struct AttemptCycle<TResult>(bool ShouldRetry, TResult Result)
+    /// <summary>標記本機檔案寫入或讀取失敗，與遠端網路傳輸例外區隔，避免觸發網路重試與主機熔斷</summary>
+    private sealed class LocalFileIoException(string message, Exception innerException)
+        : IOException(message, innerException);
+
+    /// <summary>單次嘗試結果；<see cref="HostFailed"/> 表示主機回應 5xx，計入熔斷器失敗</summary>
+    private readonly record struct AttemptCycle<TResult>(bool ShouldRetry, TResult Result, bool HostFailed)
     {
-        public static AttemptCycle<TResult> Retry() => new(true, default!);
-        public static AttemptCycle<TResult> Finish(TResult result) => new(false, result);
+        public static AttemptCycle<TResult> Retry() => new(true, default!, false);
+        public static AttemptCycle<TResult> Finish(TResult result, bool hostFailed = false) => new(false, result, hostFailed);
     }
 
     public HttpDownloadClient(HttpClient client, TimeProvider timeProvider)
@@ -123,7 +130,15 @@ public sealed partial class HttpDownloadClient : IHttpPort
                 var cycle = await attemptAction(attempt, attemptTimeout, attemptCancellation.Token).ConfigureAwait(false);
                 if (!cycle.ShouldRetry)
                 {
-                    _breaker.RecordSuccess(host);
+                    if (cycle.HostFailed)
+                    {
+                        _breaker.RecordFailure(host);
+                    }
+                    else
+                    {
+                        _breaker.RecordSuccess(host);
+                    }
+
                     return cycle.Result;
                 }
             }
@@ -136,6 +151,16 @@ public sealed partial class HttpDownloadClient : IHttpPort
             {
                 Logger.Warning(exception, "{Operation}連線遭安全原則拒絕: {Uri}", operationName, uri);
                 return failureFactory(AttemptFailureKind.Security, security.Message);
+            }
+            catch (LocalFileIoException exception)
+            {
+                Logger.Warning(exception.InnerException ?? exception, "{Operation}本機檔案操作失敗: {Uri}", operationName, uri);
+                return failureFactory(AttemptFailureKind.LocalIo, exception.InnerException?.Message ?? exception.Message);
+            }
+            catch (SafeFileSystemException exception)
+            {
+                Logger.Warning(exception, "{Operation}本機檔案系統安全檢查失敗: {Uri}", operationName, uri);
+                return failureFactory(AttemptFailureKind.LocalIo, exception.Message);
             }
             catch (Exception exception) when (IsRetryableTransportException(exception) && attempt < maxAttempts)
             {
@@ -201,7 +226,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
                     }
 
                     var result = await responseHandler(response, token).ConfigureAwait(false);
-                    return AttemptCycle<TResult>.Finish(result);
+                    return AttemptCycle<TResult>.Finish(result, hostFailed: IsServerError(response.StatusCode));
                 }
             },
             (kind, _) => kind switch
@@ -213,8 +238,11 @@ public sealed partial class HttpDownloadClient : IHttpPort
             cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>判定連線或回應串流的暫時性例外是否可重試（文字、JSON 與下載路徑共用）</summary>
-    internal static bool IsRetryableTransportException(Exception exception) => exception is HttpRequestException or IOException;
+    private static bool IsServerError(HttpStatusCode statusCode) => (int)statusCode >= 500;
+
+    /// <summary>判定連線或回應串流的暫時性例外是否可重試（文字、JSON 與下載路徑共用，排除本機檔案錯誤）</summary>
+    internal static bool IsRetryableTransportException(Exception exception) =>
+        exception is HttpRequestException or (IOException and not SafeFileSystemException and not LocalFileIoException);
 
     /// <summary>執行通用 JSON 請求解析</summary>
     private Task<HttpJsonResponse<T>> ExecuteJsonRequestAsync<T>(
@@ -244,7 +272,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
                     return new HttpJsonResponse<T>(statusCode, default, "rate_limited");
                 }
 
-                if ((int)response.StatusCode >= 500)
+                if (IsServerError(response.StatusCode))
                 {
                     return new HttpJsonResponse<T>(statusCode, default, "transient");
                 }
@@ -310,6 +338,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
 
     public Task<string?> GetTextAsync(
         Uri uri,
+        RedirectHostPolicy redirectHostPolicy,
         CancellationToken cancellationToken = default)
     {
         return ExecuteRequestWithRetryAsync(
@@ -321,7 +350,8 @@ public sealed partial class HttpDownloadClient : IHttpPort
                     : null;
             },
             failureFactory: (_, _) => null,
-            cancellationToken);
+            cancellationToken,
+            requestSender: token => SendWithRedirectsAsync(uri, DefaultRequestMaxRedirects, redirectHostPolicy, token));
     }
 
     public Task<HttpJsonResponse<JsonDocument>> PostJsonAsync(

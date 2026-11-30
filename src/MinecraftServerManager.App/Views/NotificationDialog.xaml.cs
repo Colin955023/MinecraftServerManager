@@ -2,8 +2,8 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
+using MinecraftServerManager.Presentation.Formatting;
 using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App.Views;
@@ -65,7 +65,7 @@ public sealed partial class NotificationDialog : ContentDialog, INotifyPropertyC
     public string Message { get; }
 
     /// <summary>圖示前景主題資源鍵</summary>
-    public string IconBrushKey { get; } = UiBindHelpers.DangerTextBrushKey;
+    public string IconBrushKey { get; } = TablePresentationMath.DangerTextBrushKey;
 
     public string ButtonText
     {

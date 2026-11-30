@@ -68,6 +68,27 @@ public sealed class HttpConditionalAndBreakerTests
     }
 
     [Fact]
+    public async Task Requests_ServerErrorsAfterAllRetries_OpenBreaker()
+    {
+        // 佇列為空時 QueueHandler 一律回 500
+        var handler = new QueueHandler();
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpDownloadClient(httpClient, TimeProvider.System);
+
+        for (int i = 0; i < HostCircuitBreaker.FailureThreshold; i++)
+        {
+            using var failed = await client.GetJsonDocumentAsync(JsonUri, TestContext.Current.CancellationToken);
+            Assert.Equal("transient", failed.ErrorKind);
+        }
+
+        int sentBeforeOpen = handler.RequestCount;
+        using (await client.GetJsonDocumentAsync(JsonUri, TestContext.Current.CancellationToken))
+        {
+            Assert.Equal(sentBeforeOpen, handler.RequestCount);
+        }
+    }
+
+    [Fact]
     public void HostCircuitBreaker_SuccessResetsCountAndHostsAreIndependent()
     {
         var time = new MutableTimeProvider(DateTimeOffset.UtcNow);

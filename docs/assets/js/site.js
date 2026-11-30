@@ -265,7 +265,7 @@ function loadStylesheet(href) {
   });
 }
 
-// 模擬器（約 150 KB）僅在接近視窗時才動態載入 CSS 與 JS，不阻塞首屏
+// 模擬器（約 200 KB）僅在接近視窗時才動態載入 CSS 與 JS，不阻塞首屏
 const simulatorSection = document.getElementById("simulator");
 if (simulatorSection) {
   const observer = new IntersectionObserver(
@@ -280,6 +280,15 @@ if (simulatorSection) {
         initWinUiSimulator();
       } catch (err) {
         console.error("模擬器載入失敗", err);
+        const host = document.getElementById("winui-infobar-host");
+        if (host) {
+          const alert = document.createElement("div");
+          alert.className = "winui-infobar panel-box";
+          alert.dataset.level = "error";
+          alert.setAttribute("role", "alert");
+          alert.textContent = "互動模擬器載入失敗，請重新整理頁面後再試。";
+          host.replaceChildren(alert);
+        }
       }
     },
     { rootMargin: "200px 0px" }

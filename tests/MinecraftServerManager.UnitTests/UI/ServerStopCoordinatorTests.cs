@@ -27,6 +27,22 @@ public sealed class ServerStopCoordinatorTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task StopAsync_WhileSendingStop_MarksServerStoppingForBackups()
+    {
+        var liveBackup = TestStopCoordinators.CreateLiveBackup(_ui, _host);
+        var runtime = _host.GetFake("A");
+        runtime.IsRunning = true;
+        runtime.WaitResults.Enqueue(Exited());
+        bool stoppingWhenStopSent = false;
+        runtime.CommandReceived = _ => stoppingWhenStopSent = liveBackup.IsStopping("A");
+
+        Assert.True(await TestStopCoordinators.Create(_ui, _host, liveBackup).StopAsync("A"));
+
+        Assert.True(stoppingWhenStopSent);
+        Assert.False(liveBackup.IsStopping("A"));
+    }
+
+    [Fact]
     public async Task StopAsync_WhenStopsWithinTimeout_SendsStopAndNotifiesSuccess()
     {
         var runtime = _host.GetFake("A");

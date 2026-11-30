@@ -32,7 +32,7 @@ public sealed partial class AboutPreferencesViewModel
         }
     }
 
-    /// <summary>處理檢查更新結果：提示使用者更新，確認後下載驗證、停止伺服器、置換執行檔並重新啟動；同時僅允許一個更新流程</summary>
+    /// <summary>處理檢查更新結果：提示使用者更新，確認後下載 ZIP、停止伺服器、更新並重新啟動；同時僅允許一個更新流程</summary>
     public async Task HandleUpdateResultAsync(UpdateCheckResult result, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -98,7 +98,7 @@ public sealed partial class AboutPreferencesViewModel
                 return;
             }
 
-            // 套用更新前先寫入防抖中的設定，檔案置換於背景執行緒；啟動新版前釋放單一執行個體鎖，失敗時取回
+            // 先儲存設定，解壓縮與覆蓋在背景執行；啟動新版前釋放單一執行個體鎖，失敗時取回
             await FlushPendingSaveAsync();
             await Task.Run(() => _appUpdateService.ApplyUpdateAndRestart(verifiedUpdate, _dispatcher.LaunchReplacementInstance), cancellationToken);
             _dispatcher.ShutdownApplication(0);

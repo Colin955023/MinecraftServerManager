@@ -97,8 +97,14 @@ internal class ManualUiService : NoOpUiService
     public override Task<string?> PickFolderAsync(string title, string? initialDirectory = null) =>
         Task.FromResult(FolderToPick);
 
-    public override Task<string?> PickSaveFileAsync(string title, string defaultFileName, FileTypeChoice fileType) =>
-        Task.FromResult(SaveFileResult);
+    /// <summary>最後一次存檔對話框的標題與預設檔名</summary>
+    public (string Title, string FileName)? LastSaveFilePrompt { get; private set; }
+
+    public override Task<string?> PickSaveFileAsync(string title, string defaultFileName, FileTypeChoice fileType)
+    {
+        LastSaveFilePrompt = (title, defaultFileName);
+        return Task.FromResult(SaveFileResult);
+    }
 
     public override Task<bool?> ShowImportServerAsync(ImportServerViewModel viewModel) =>
         Task.FromResult(ImportServerResult);
@@ -125,7 +131,7 @@ internal class ManualUiService : NoOpUiService
         return Task.FromResult(ModUpdatesResult);
     }
 
-    public override Task<ModListExportFormat?> ShowExportModListAsync() =>
+    public override Task<ModListExportFormat?> ShowExportModListAsync(string contentTerm) =>
         Task.FromResult(ExportModListFormats.Count > 0 ? ExportModListFormats.Dequeue() : null);
 
     public override void ActivateMainWindow() => ActivateMainWindowCount++;

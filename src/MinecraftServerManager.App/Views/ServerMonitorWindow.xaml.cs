@@ -39,7 +39,7 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
         WindowLayoutHelper.SetMinimumSizeDip(this, 720, 480);
         WindowChromeService.Apply(this, AppTitleBar);
 
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        if (WindowLayoutHelper.GetOverlappedPresenter(AppWindow) is { } presenter)
         {
             presenter.IsMinimizable = true;
             presenter.IsMaximizable = true;
@@ -124,13 +124,21 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
     private void OnServerMonitorWindowActivated(object sender, WindowActivatedEventArgs args)
     {
         bool isDeactivated = args.WindowActivationState == WindowActivationState.Deactivated;
-        bool isMinimized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        bool isMinimized = WindowLayoutHelper.GetOverlappedPresenter(AppWindow) is { State: OverlappedPresenterState.Minimized };
+        _viewModel.SetWindowMinimized(isMinimized);
         _viewModel.SetWindowActive(!isDeactivated && !isMinimized);
     }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (args.DidPresenterChange && sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+        if (!args.DidPresenterChange)
+        {
+            return;
+        }
+
+        bool isMinimized = WindowLayoutHelper.GetOverlappedPresenter(sender) is { State: OverlappedPresenterState.Minimized };
+        _viewModel.SetWindowMinimized(isMinimized);
+        if (isMinimized)
         {
             _viewModel.SetWindowActive(false);
         }
@@ -162,6 +170,7 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
 
     private void OnServerMonitorWindowClosed(object sender, WindowEventArgs args)
     {
+        Closed -= OnServerMonitorWindowClosed;
         Dispose();
         Bindings.StopTracking();
         Logger.Information("伺服器監控視窗已關閉");

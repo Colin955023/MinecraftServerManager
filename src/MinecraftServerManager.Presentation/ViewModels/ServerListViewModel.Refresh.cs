@@ -97,15 +97,16 @@ public sealed partial class ServerListViewModel
         }
     }
 
-    /// <summary>更新伺服器的執行與檔案狀態（<paramref name="serverName"/> 為 null 時更新全部），不重新計算目錄大小</summary>
-    public async Task UpdateServerStatusInPlaceAsync(string? serverName = null)
+    /// <summary>更新指定伺服器的執行與檔案狀態，不重新計算目錄大小</summary>
+    public async Task UpdateServerStatusInPlaceAsync(string serverName)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
         long probeSequence = Interlocked.Increment(ref _statusProbeSequence);
         try
         {
             var running = new HashSet<string>(_runtimeHost.GetRunningServerNames(), StringComparer.OrdinalIgnoreCase);
             var targets = Servers
-                .Where(s => serverName is null || string.Equals(s.Name, serverName, StringComparison.OrdinalIgnoreCase))
+                .Where(s => string.Equals(s.Name, serverName, StringComparison.OrdinalIgnoreCase))
                 .Select(s => (Row: s, s.Path, s.Loader, s.Name))
                 .ToList();
 
@@ -148,8 +149,11 @@ public sealed partial class ServerListViewModel
     }
 
     /// <summary>於 UI 執行緒排入伺服器狀態更新（不阻塞呼叫端）；指定名稱時僅更新該列</summary>
-    public void RequestStatusRefresh(string? serverName = null) =>
+    public void RequestStatusRefresh(string serverName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
         _dispatcher.PostToUi(() => { _ = RunSafeAsync(() => UpdateServerStatusInPlaceAsync(serverName), "更新伺服器就緒狀態", Logger); });
+    }
 
     private void OnServerStateChanged(string serverName) => RequestStatusRefresh(serverName);
 

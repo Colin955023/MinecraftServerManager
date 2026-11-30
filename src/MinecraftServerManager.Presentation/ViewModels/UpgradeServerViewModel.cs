@@ -26,9 +26,12 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
     private readonly INotificationService _notifications;
     private readonly IProgressService _progress;
     private readonly IUiDispatcher _dispatcher;
+
+    // 背景回報的最新進度；UI 尚未取走前只排一次派送，連續回報時只顯示最新一筆
+    private ServerUpgradeProgressReport? _pendingProgress;
     private readonly SerialCancellation _loaderVersionsLoad = new();
     private readonly SerialCancellation _javaCheck = new();
-    private CancellationTokenSource? _upgradeCts;
+    private readonly SerialCancellation _upgradeRun = new();
 
     public UpgradeServerViewModel(
         ServerConfig config,
@@ -96,7 +99,6 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartUpgradeCommand))]
-    [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
     public partial bool IsUpgrading { get; set; }
 
     [ObservableProperty]
@@ -112,8 +114,7 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
 
     protected override void OnDispose()
     {
-        _upgradeCts?.Cancel();
-        _upgradeCts?.Dispose();
+        _upgradeRun.Dispose();
         _loaderVersionsLoad.Dispose();
         _javaCheck.Dispose();
     }
@@ -128,9 +129,7 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         StatusMessage = "正在載入可升級的 Minecraft 版本...";
         try
         {
-            var catalog = _config.LoaderType == LoaderKind.Paper
-                ? await _loaderCatalog.GetPaperMinecraftVersionsAsync(cancellationToken: LifetimeToken)
-                : await _loaderCatalog.GetMinecraftVersionsForLoaderAsync(_config.LoaderType, includeSnapshots: false, cancellationToken: LifetimeToken);
+            var catalog = await _loaderCatalog.GetMinecraftVersionsForLoaderAsync(_config.LoaderType, includeSnapshots: false, cancellationToken: LifetimeToken);
 
             var allowed = catalog
                 .Select(static v => v.Version)
@@ -238,7 +237,13 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         CancellationToken ct = _javaCheck.Next();
         try
         {
-            int requiredMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(targetMc, ct);
+            if (await JavaResolutionHelper.GetRequiredMajorWithCacheFallbackAsync(_javaRequirementService, targetMc, ct) is not int requiredMajor)
+            {
+                JavaRequirementHint = string.Empty;
+                HasJavaMismatchHint = false;
+                return;
+            }
+
             var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: ct);
             ct.ThrowIfCancellationRequested();
 
@@ -306,7 +311,7 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         }
 
         if (!await _dialogs.ConfirmAsync(
-                $"即將把伺服器「{_config.Name.Value}」從 {_config.MinecraftVersion.Value}（{_config.LoaderType} {_config.LoaderVersion}）升級至 {targetMc}（{_config.LoaderType} {targetLoader}）。\n\n升級前會先自動建立備份，世界、模組與設定檔不會被清除。\n\n是否繼續？",
+                $"即將把伺服器「{_config.Name.Value}」從 {_config.MinecraftVersion.Value}（{_config.LoaderType} {_config.LoaderVersion}）升級至 {targetMc}（{_config.LoaderType} {targetLoader}）。\n\n升級前會先自動建立備份，世界、{LoaderKinds.ContentTerm(_config.LoaderType)}與設定檔不會被清除。\n\n是否繼續？",
                 "確認核心升級"))
         {
             return;
@@ -317,23 +322,23 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         UpgradeProgressPercent = 0;
         StatusMessage = "正在準備核心升級...";
 
-        _upgradeCts?.Dispose();
-        _upgradeCts = CancellationTokenSource.CreateLinkedTokenSource(LifetimeToken);
+        CancellationToken upgradeToken = _upgradeRun.Next();
         try
         {
             var progress = new SynchronousProgress<ServerUpgradeProgressReport>(report =>
-                _dispatcher.PostToUi(() =>
+            {
+                if (Interlocked.Exchange(ref _pendingProgress, report) is null)
                 {
-                    UpgradeProgressPercent = report.Percentage;
-                    StatusMessage = report.StageText;
-                }));
+                    _dispatcher.PostToUi(ApplyPendingProgress);
+                }
+            });
 
             ServerUpgradeResult result = await _upgradeService.UpgradeServerAsync(
                 _config.Name.Value,
                 MinecraftVersion.Parse(targetMc),
                 targetLoader,
                 progress,
-                _upgradeCts.Token);
+                upgradeToken);
 
             if (result.Success)
             {
@@ -405,12 +410,21 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         }
     }
 
+    private void ApplyPendingProgress()
+    {
+        if (Interlocked.Exchange(ref _pendingProgress, null) is { } report && !IsDisposed)
+        {
+            UpgradeProgressPercent = report.Percentage;
+            StatusMessage = report.StageText;
+        }
+    }
+
     [RelayCommand]
     public void Cancel()
     {
         if (IsUpgrading)
         {
-            _upgradeCts?.Cancel();
+            _upgradeRun.Cancel();
             return;
         }
 

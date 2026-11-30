@@ -144,7 +144,7 @@
       "updateNotScheduled": false
     },
     {
-      "description": "Renovate 發版極頻繁且僅用於驗證設定，改為每月單獨更新",
+      "description": "Renovate 發版極頻繁且僅用於驗證設定，改為每月 1 日 00:00–05:59（台北時間）單獨更新",
       "groupName": "Renovate CLI",
       "matchDepNames": [
         "renovate"
@@ -171,7 +171,7 @@
       ]
     },
     {
-      "description": "鎖定檔維護沒有單一套件發布時間戳，排除 minimumReleaseAge 以避免 PR 長期卡在 pending",
+      "description": "鎖定檔維護沒有單一套件發布時間戳記，排除 minimumReleaseAge 以避免 PR 長期卡在 pending",
       "matchUpdateTypes": [
         "lockFileMaintenance"
       ],

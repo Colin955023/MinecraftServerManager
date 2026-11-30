@@ -1,3 +1,4 @@
+using System.Buffers;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Domain.Servers;
@@ -17,6 +18,15 @@ public enum ConsoleLogLevel
 /// <summary>主控台單行日誌項目（含語意等級與對應主題筆刷鍵）</summary>
 public sealed record ConsoleLogEntry(string Text, ConsoleLogLevel Level)
 {
+    private static readonly SearchValues<string> ErrorMarkers =
+        SearchValues.Create(["/ERROR]", " ERROR]", " ERROR ", "[STDERR]"], StringComparison.OrdinalIgnoreCase);
+
+    private static readonly SearchValues<string> WarnMarkers =
+        SearchValues.Create(["/WARN]", " WARN]", " WARN "], StringComparison.OrdinalIgnoreCase);
+
+    private static readonly SearchValues<string> InfoMarkers =
+        SearchValues.Create(["/INFO]", " INFO]"], StringComparison.OrdinalIgnoreCase);
+
     public string ForegroundResourceKey => Level switch
     {
         ConsoleLogLevel.System => "ConsoleSystemBrush",
@@ -45,18 +55,18 @@ public sealed record ConsoleLogEntry(string Text, ConsoleLogLevel Level)
             return ConsoleLogLevel.System;
         }
 
-        if (line.Contains("/ERROR]", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains(" ERROR]", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains(" ERROR ", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("Exception:", StringComparison.Ordinal) ||
-            line.Contains("[STDERR]", StringComparison.OrdinalIgnoreCase))
+        if (line.ContainsAny(ErrorMarkers))
         {
             return ConsoleLogLevel.Error;
         }
 
-        if (line.Contains("/WARN]", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains(" WARN]", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains(" WARN ", StringComparison.OrdinalIgnoreCase))
+        // 無等級標記的例外行（堆疊追蹤）視為錯誤；已標示 INFO 的行（如玩家聊天）不因內容含 Exception: 而變色
+        if (line.Contains("Exception:", StringComparison.Ordinal) && !line.ContainsAny(InfoMarkers))
+        {
+            return ConsoleLogLevel.Error;
+        }
+
+        if (line.ContainsAny(WarnMarkers))
         {
             return ConsoleLogLevel.Warn;
         }
@@ -81,7 +91,7 @@ public sealed partial class ServerMonitorViewModel
     [RelayCommand(CanExecute = nameof(CanZoomOutLogs))]
     private void ZoomOutLogs() => AdjustLogFontSize(-1);
 
-    /// <summary>依增量調整日誌字體大小並限制於合法範圍內</summary>
+    /// <summary>依增量調整日誌字型大小並限制於合法範圍內</summary>
     public void AdjustLogFontSize(double delta) =>
         LogFontSize = Math.Clamp(LogFontSize + delta, MinLogFontSize, MaxLogFontSize);
 
@@ -188,14 +198,9 @@ public sealed partial class ServerMonitorViewModel
         string cleaned = ModHelpers.StripColorAndFormattingCodes(rawLine).TrimEnd('\r', '\n');
         ProcessPlayerEvents(cleaned);
         _logBuffer.Post(ConsoleLogEntry.Parse(cleaned));
-        if (_serverRuntime.IsRunning)
-        {
-            EnsureFlushTimerRunning();
-        }
-        else
-        {
-            RunOnUiIfAlive(OnFlushTimerTick);
-        }
+
+        // 停止瞬間的尾端日誌也走節流派送，不逐行排入 UI 佇列
+        EnsureFlushTimerRunning();
     }
 
     private void OnFlushTimerTick()
@@ -233,7 +238,16 @@ public sealed partial class ServerMonitorViewModel
             if (_allLogs.Count > DisplayedLogsHighWatermark)
             {
                 _allLogs.RemoveRange(0, _allLogs.Count - DisplayedLogsLowWatermark);
-                RebuildFilteredLogs();
+
+                // 未篩選時顯示清單與完整日誌相同，直接追加並修剪即可，免重建整份清單
+                if (IsLogFilterActive)
+                {
+                    RebuildFilteredLogs();
+                }
+                else
+                {
+                    Logs.AppendAndTrim(_filteredBatch, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark);
+                }
             }
             else if (_filteredBatch.Count > 0)
             {
@@ -247,10 +261,13 @@ public sealed partial class ServerMonitorViewModel
         }
     }
 
+    private bool IsLogFilterActive =>
+        _logQuery.Length > 0 || !string.Equals(SelectedLogLevelFilter, "全部", StringComparison.Ordinal);
+
     private void RebuildFilteredLogs()
     {
         _logQuery = LogSearchText.Trim();
-        if (_logQuery.Length == 0 && string.Equals(SelectedLogLevelFilter, "全部", StringComparison.Ordinal))
+        if (!IsLogFilterActive)
         {
             Logs.ReplaceAll(_allLogs);
             return;
@@ -415,8 +432,7 @@ public sealed partial class ServerMonitorViewModel
                 OnlinePlayers.ReplaceAll(list.Players);
             });
         }
-
-        if (ServerPlayerLogParser.TryParseJoin(line) is { } player)
+        else if (ServerPlayerLogParser.TryParseJoin(line) is { } player)
         {
             RunOnUiIfAlive(() =>
             {
@@ -427,8 +443,7 @@ public sealed partial class ServerMonitorViewModel
                 }
             });
         }
-
-        if (ServerPlayerLogParser.TryParseLeave(line) is { } leftPlayer)
+        else if (ServerPlayerLogParser.TryParseLeave(line) is { } leftPlayer)
         {
             RunOnUiIfAlive(() =>
             {

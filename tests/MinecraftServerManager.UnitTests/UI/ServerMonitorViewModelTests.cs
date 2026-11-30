@@ -316,6 +316,7 @@ public sealed class ServerMonitorViewModelTests : IDisposable
     [InlineData("[12:00:00 WARN]: Deprecated flag", ConsoleLogLevel.Warn, "ConsoleWarnBrush")]
     [InlineData("2026-11-26 WARN something", ConsoleLogLevel.Warn, "ConsoleWarnBrush")]
     [InlineData("[12:00:00] [Server thread/INFO]: Done (1.2s)!", ConsoleLogLevel.Info, "ConsoleForegroundBrush")]
+    [InlineData("[12:00:00] [Server thread/INFO]: <Steve> NullPointerException: lol", ConsoleLogLevel.Info, "ConsoleForegroundBrush")]
     public void ConsoleLogEntry_Parse_DetectsLevelAndBrushKey(string line, ConsoleLogLevel expectedLevel, string expectedBrushKey)
     {
         var entry = ConsoleLogEntry.Parse(line);
@@ -542,13 +543,7 @@ public sealed class ServerMonitorViewModelTests : IDisposable
         Assert.Equal(2, vm.Logs.Count);
 
         // 工作集於背景取得後回 UI 更新
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (!vm.MemoryUsageText.Contains("512", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
-
-        Assert.Contains("512", vm.MemoryUsageText);
+        await TestWait.UntilAsync(() => vm.MemoryUsageText.Contains("512", StringComparison.Ordinal), "工作集已更新");
     }
 
     private sealed class TimerRecordingUiService : ManualUiService

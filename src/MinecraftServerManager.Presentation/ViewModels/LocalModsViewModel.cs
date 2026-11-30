@@ -90,7 +90,7 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
 
     public BulkObservableCollection<LocalModRowItem> LocalMods { get; } = [];
 
-    public IReadOnlyList<string> LocalFilterOptions { get; } = LocalFilterOptionsValues;
+    public string[] LocalFilterOptions { get; } = LocalFilterOptionsValues;
 
     partial void OnLocalSearchTextChanged(string value)
     {

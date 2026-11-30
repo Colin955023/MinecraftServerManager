@@ -35,6 +35,25 @@ public sealed class LiveBackupCoordinatorTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task CreateBackup_WhileStopping_RejectsUntilScopeReleased()
+    {
+        _host.GetFake(Server);
+        var coordinator = CreateCoordinator();
+
+        using (coordinator.BeginStopping(Server))
+        {
+            Assert.True(coordinator.IsStopping(Server));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.CreateBackupAsync(Server, Destination, cancellationToken: TestContext.Current.CancellationToken));
+            Assert.False(coordinator.IsBackingUp(Server));
+        }
+
+        Assert.False(coordinator.IsStopping(Server));
+        await coordinator.CreateBackupAsync(Server, Destination, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal([BackupMode.Offline], _backups.Modes);
+    }
+
+    [Fact]
     public async Task CreateBackup_NotRunning_UsesOfflineModeWithoutCommands()
     {
         var runtime = _host.GetFake(Server);
@@ -123,6 +142,38 @@ public sealed class LiveBackupCoordinatorTests : IAsyncDisposable
 
         Assert.Equal("save-on", runtime.SentCommands[^1]);
         Assert.Equal([true, false], _registry.Changes);
+    }
+
+    [Fact]
+    public async Task CreateBackup_SaveOnRejected_KeepsLiveBackupFlag()
+    {
+        var runtime = RunningRuntime();
+        runtime.RejectedCommands.Add("save-on");
+
+        await CreateCoordinator().CreateBackupAsync(Server, Destination, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("save-on", runtime.SentCommands[^1]);
+        Assert.Equal([true], _registry.Changes);
+    }
+
+    [Fact]
+    public async Task CreateBackup_PlayerChatMentionsSaved_DoesNotCountAsSaved()
+    {
+        var runtime = RunningRuntime(static (r, command) =>
+        {
+            if (command == "save-all flush")
+            {
+                r.RaiseOutputLine("[Server thread/INFO]: <Steve> Saved the game");
+            }
+        });
+        var coordinator = CreateCoordinator();
+
+        var backup = coordinator.CreateBackupAsync(Server, Destination, cancellationToken: TestContext.Current.CancellationToken);
+        await TestWait.UntilAsync(() => _time.ScheduledTimerCount > 0, "存檔逾時計時器");
+        _time.Advance(LiveBackupCoordinator.SaveTimeout);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => backup);
+        Assert.Empty(_backups.Modes);
     }
 
     [Fact]

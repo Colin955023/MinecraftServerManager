@@ -5,19 +5,20 @@ using System.Text.Json.Serialization;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Mods;
 
-/// <summary>模組清單匯出（純文字、JSON、HTML、XLSX）</summary>
+/// <summary>模組或外掛清單匯出（純文字、JSON、HTML、XLSX）</summary>
 public sealed class ModListExporter : IModListExporter
 {
     private const string EmptyPlaceholder = "-";
-    private const string SheetName = "模組清單";
-    /// <summary>HTML 與 XLSX 共用欄位標題</summary>
-    private static readonly string[] Headers =
-        ["啟用狀態", "模組名稱", "版本", "Minecraft版本", "載入器", "作者", "檔案名稱", "模組ID", "檔案大小", "修改時間", "描述"];
+
+    /// <summary>HTML 與 XLSX 共用欄位標題；<paramref name="term"/> 為「模組」或「外掛」</summary>
+    private static string[] BuildHeaders(string term) =>
+        ["啟用狀態", $"{term}名稱", "版本", "Minecraft版本", "載入器", "作者", "檔案名稱", $"{term}ID", "檔案大小", "修改時間", "描述"];
 
     // 每列輸出長度估計，用於預先配置 StringBuilder 容量
     private const int EstimatedTextRowLength = 96;
@@ -27,28 +28,30 @@ public sealed class ModListExporter : IModListExporter
         IReadOnlyList<ModListExportRow> rows,
         ModListExportFormat format,
         string filePath,
+        LoaderKind loader,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         cancellationToken.ThrowIfCancellationRequested();
 
+        string term = LoaderKinds.ContentTerm(loader);
         if (format == ModListExportFormat.Xlsx)
         {
-            byte[] workbook = await Task.Run(() => BuildXlsx(rows), cancellationToken).ConfigureAwait(false);
+            byte[] workbook = await Task.Run(() => BuildXlsx(rows, term), cancellationToken).ConfigureAwait(false);
             await SafeFileSystem.WriteAllBytesAsync(filePath, workbook, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        Func<IReadOnlyList<ModListExportRow>, string> builder = format switch
+        Func<IReadOnlyList<ModListExportRow>, string, string> builder = format switch
         {
-            ModListExportFormat.Json => BuildJson,
+            ModListExportFormat.Json => static (r, _) => BuildJson(r),
             ModListExportFormat.Html => BuildHtml,
             ModListExportFormat.Text => BuildText,
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "不支援的匯出格式")
         };
 
-        string content = await Task.Run(() => builder(rows), cancellationToken).ConfigureAwait(false);
+        string content = await Task.Run(() => builder(rows, term), cancellationToken).ConfigureAwait(false);
 
         // JSON 不寫 BOM（部分解析器拒絕），文字與 HTML 保留 BOM 以利記事本辨識編碼
         Encoding? encoding = format == ModListExportFormat.Json ? null : Encoding.UTF8;
@@ -88,18 +91,18 @@ public sealed class ModListExporter : IModListExporter
     private static string BuildJson(IReadOnlyList<ModListExportRow> rows) =>
         JsonCodec.SerializeRelaxed<List<CleanRow>>([.. rows.Select(Sanitize)]);
 
-    private static string BuildHtml(IReadOnlyList<ModListExportRow> rows)
+    private static string BuildHtml(IReadOnlyList<ModListExportRow> rows, string term)
     {
         var sb = new StringBuilder(1024 + (rows.Count * EstimatedHtmlRowLength));
         sb.AppendLine("<!DOCTYPE html>");
         sb.AppendLine("<html lang=\"zh-TW\">");
-        sb.AppendLine("<head><meta charset=\"UTF-8\"><title>模組清單</title>");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"<head><meta charset=\"UTF-8\"><title>{term}清單</title>");
         sb.AppendLine("<style>table{border-collapse:collapse;width:100%;}th,td{border:1px solid silver;padding:6px;text-align:left;}th{background:whitesmoke;}.status-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.85em;font-weight:600;border:1px solid transparent;}.status-enabled{background:#e6f4ea;color:#137333;border-color:#a8dab5;}.status-disabled{background:#fce8e6;color:#c5221f;border-color:#f6aea9;}</style>");
         sb.AppendLine("</head><body>");
-        sb.AppendLine("<h2>模組清單</h2>");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"<h2>{term}清單</h2>");
         sb.AppendLine("<table>");
         sb.Append("<tr>");
-        foreach (string header in Headers)
+        foreach (string header in BuildHeaders(term))
         {
             sb.Append("<th>").Append(header).Append("</th>");
         }
@@ -120,9 +123,9 @@ public sealed class ModListExporter : IModListExporter
         return sb.ToString();
     }
 
-    private static byte[] BuildXlsx(IReadOnlyList<ModListExportRow> rows)
+    private static byte[] BuildXlsx(IReadOnlyList<ModListExportRow> rows, string term)
     {
-        var table = new List<IReadOnlyList<string>>(rows.Count + 1) { Headers };
+        var table = new List<IReadOnlyList<string>>(rows.Count + 1) { BuildHeaders(term) };
         foreach (ModListExportRow m in rows)
         {
             CleanRow c = Sanitize(m);
@@ -142,7 +145,7 @@ public sealed class ModListExporter : IModListExporter
             ]);
         }
 
-        return OpenXmlSpreadsheetBuilder.BuildWorkbook(SheetName, table);
+        return OpenXmlSpreadsheetBuilder.BuildWorkbook($"{term}清單", table);
     }
 
     /// <summary>略過前導空白後以公式字元或控制字元開頭時加上單引號，避免試算表執行公式</summary>
@@ -162,10 +165,10 @@ public sealed class ModListExporter : IModListExporter
         return trimmed[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n' ? "'" + value : value;
     }
 
-    private static string BuildText(IReadOnlyList<ModListExportRow> rows)
+    private static string BuildText(IReadOnlyList<ModListExportRow> rows, string term)
     {
         var sb = new StringBuilder(32 + (rows.Count * EstimatedTextRowLength));
-        sb.AppendLine("# 模組清單");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"# {term}清單");
         sb.AppendLine();
 
         foreach (ModListExportRow m in rows)
