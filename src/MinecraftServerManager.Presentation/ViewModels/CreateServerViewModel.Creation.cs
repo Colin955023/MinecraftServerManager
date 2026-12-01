@@ -71,22 +71,14 @@ public sealed partial class CreateServerViewModel
     private async Task<string?> ResolveJavaPathAsync(CancellationToken cancellationToken)
     {
         string version = SelectedMinecraftVersion;
-        int? targetMajor;
-        try
-        {
-            targetMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(version, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.Warning(ex, "取得 Minecraft {Version} 的 Java 需求失敗，改用快取", version);
-            targetMajor = _javaRequirementService.GetCachedJavaMajor(version);
-        }
+        int? targetMajor = await JavaResolutionHelper.GetRequiredMajorWithCacheFallbackAsync(_javaRequirementService, version, cancellationToken);
 
         string javaPath = JavaPath.Trim();
         if (targetMajor is > 0)
         {
             int major = targetMajor.Value;
-            if (!await IsJavaMajorAsync(javaPath, major, cancellationToken))
+            var customRuntime = await JavaResolutionHelper.FindByExecutablePathAsync(_javaDetector, javaPath, cancellationToken);
+            if (customRuntime?.MajorVersion != major)
             {
                 var matched = await JavaResolutionHelper.FindMatchingJavaAsync(_javaDetector, major, cancellationToken);
                 if (matched is null)
@@ -109,17 +101,6 @@ public sealed partial class CreateServerViewModel
         }
 
         return javaPath;
-    }
-
-    private async Task<bool> IsJavaMajorAsync(string javaPath, int major, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(javaPath))
-        {
-            return false;
-        }
-
-        var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken);
-        return detected.Any(j => j.MajorVersion == major && string.Equals(j.ExecutablePath, javaPath, StringComparison.OrdinalIgnoreCase));
     }
 
     private ServerCreationPlan BuildCreationPlan(LoaderKind loaderKind, string javaPath)

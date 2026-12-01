@@ -266,9 +266,10 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
         Func<CancellationToken, Task> work,
         string? errorDialogTitle = null,
         string? errorDialogPrefix = null,
-        bool logErrorLevel = false)
+        bool logErrorLevel = false,
+        CancellationToken? overrideToken = null)
     {
-        CancellationToken token = LifetimeToken;
+        CancellationToken token = overrideToken ?? LifetimeToken;
         BeginBusy();
         if (initialStatus is not null)
         {
@@ -319,71 +320,63 @@ public sealed partial class ManageJavaViewModel : DialogViewModelBase
     }
 
     /// <summary>重新載入已安裝 Java 清單；新的載入會取消尚未完成的前一次</summary>
-    private async Task LoadInstalledJavasAsync(string? preferredPath, bool forceRefresh = false)
+    private Task LoadInstalledJavasAsync(string? preferredPath, bool forceRefresh = false)
     {
         if (IsDisposed)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        CancellationToken token = _listFetch.Next();
-        BeginBusy();
-        try
-        {
-            var detected = await _javaDetector.DetectAsync(forceRefresh, token);
-            token.ThrowIfCancellationRequested();
-            var items = new List<JavaItemViewModel>();
-            JavaItemViewModel? toSelect = null;
-            foreach (var j in detected)
+        CancellationToken requestToken = _listFetch.Next();
+        return RunBusyAsync(
+            initialStatus: null,
+            cancelLog: "Java 清單載入已由新的載入取代或視窗已關閉",
+            failureStatusPrefix: "載入 Java 清單失敗",
+            failureLog: "載入已安裝 Java 清單失敗",
+            overrideToken: requestToken,
+            work: async token =>
             {
-                if (string.IsNullOrWhiteSpace(j.ExecutablePath) || !Path.IsPathFullyQualified(j.ExecutablePath))
+                var detected = await _javaDetector.DetectAsync(forceRefresh, token);
+                token.ThrowIfCancellationRequested();
+                var items = new List<JavaItemViewModel>();
+                JavaItemViewModel? toSelect = null;
+                foreach (var j in detected)
                 {
-                    continue;
+                    if (string.IsNullOrWhiteSpace(j.ExecutablePath) || !Path.IsPathFullyQualified(j.ExecutablePath))
+                    {
+                        continue;
+                    }
+
+                    bool isMatch = RequiredMajor.HasValue && j.MajorVersion == RequiredMajor.Value;
+                    var item = new JavaItemViewModel
+                    {
+                        DisplayName = $"Java {j.MajorVersion}",
+                        MajorVersion = j.MajorVersion,
+                        DetailedVersion = string.IsNullOrWhiteSpace(j.DetailedVersion) ? "-" : j.DetailedVersion,
+                        ExecutablePath = j.ExecutablePath,
+                        Vendor = string.IsNullOrWhiteSpace(j.Vendor) ? "OpenJDK / Oracle" : j.Vendor,
+                        IsRecommended = isMatch,
+                        StatusText = RequiredMajor.HasValue
+                            ? (isMatch ? "符合需求" : $"不符需求（需要 Java {RequiredMajor.Value}）")
+                            : "可用",
+                    };
+                    items.Add(item);
+
+                    if (!string.IsNullOrWhiteSpace(preferredPath) &&
+                        string.Equals(j.ExecutablePath, preferredPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        toSelect = item;
+                    }
+                    else if (toSelect is null && isMatch)
+                    {
+                        toSelect = item;
+                    }
                 }
 
-                bool isMatch = RequiredMajor.HasValue && j.MajorVersion == RequiredMajor.Value;
-                var item = new JavaItemViewModel
-                {
-                    DisplayName = $"Java {j.MajorVersion}",
-                    MajorVersion = j.MajorVersion,
-                    DetailedVersion = string.IsNullOrWhiteSpace(j.DetailedVersion) ? "-" : j.DetailedVersion,
-                    ExecutablePath = j.ExecutablePath,
-                    Vendor = string.IsNullOrWhiteSpace(j.Vendor) ? "OpenJDK / Oracle" : j.Vendor,
-                    IsRecommended = isMatch,
-                    StatusText = RequiredMajor.HasValue
-                        ? (isMatch ? "符合需求" : $"不符需求（需要 Java {RequiredMajor.Value}）")
-                        : "可用",
-                };
-                items.Add(item);
-
-                if (!string.IsNullOrWhiteSpace(preferredPath) &&
-                    string.Equals(j.ExecutablePath, preferredPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    toSelect = item;
-                }
-                else if (toSelect is null && isMatch)
-                {
-                    toSelect = item;
-                }
-            }
-
-            InstalledJavas.ReplaceAll(items);
-            SelectedJava = toSelect ?? InstalledJavas.FirstOrDefault();
-            UpgradeSelectedJavaCommand.NotifyCanExecuteChanged();
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            Logger.Information("Java 清單載入已由新的載入取代或視窗已關閉");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.Warning(ex, "載入已安裝 Java 清單失敗");
-            StatusMessage = $"載入 Java 清單失敗：{ex.Message}";
-        }
-        finally
-        {
-            EndBusy();
-        }
+                InstalledJavas.ReplaceAll(items);
+                SelectedJava = toSelect ?? InstalledJavas.FirstOrDefault();
+                UpgradeSelectedJavaCommand.NotifyCanExecuteChanged();
+            });
     }
 
     protected override void OnDispose() => _listFetch.Dispose();

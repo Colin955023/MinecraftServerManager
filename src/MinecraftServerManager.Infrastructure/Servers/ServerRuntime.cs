@@ -88,7 +88,7 @@ public sealed class ServerRuntime : IServerRuntime
 
         if (plan.IsScript)
         {
-            string fullScriptPath = ResolveScriptPath(stableDir, plan.JavaExecutable);
+            string fullScriptPath = Path.GetFullPath(plan.JavaExecutable, stableDir);
 
             if (!SafeFileSystem.IsPathWithin(stableDir, fullScriptPath, strict: false))
             {
@@ -453,6 +453,4 @@ public sealed class ServerRuntime : IServerRuntime
             Logger.Error(ex, "伺服器結束事件的處理常式發生錯誤 (ExitCode: {ExitCode})", exitCode);
         }
     }
-    private static string ResolveScriptPath(string stableDir, string scriptExecutable) =>
-        Path.GetFullPath(scriptExecutable, stableDir);
 }

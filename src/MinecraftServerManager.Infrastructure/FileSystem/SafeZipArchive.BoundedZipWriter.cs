@@ -112,7 +112,7 @@ public static partial class SafeZipArchive
             {
                 return SafeFileSystem.OpenRead(sourcePath, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
             }
-            catch (IOException ex) when (IsLockConflict(ex) || ex is FileNotFoundException or DirectoryNotFoundException)
+            catch (IOException ex) when (SafeFileSystem.IsTransientFileLock(ex) || ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 return null;
             }
@@ -130,7 +130,7 @@ public static partial class SafeZipArchive
                     FileOptions.SequentialScan,
                     bufferSize: 0);
             }
-            catch (IOException ex) when (IsLockConflict(ex) || ex is FileNotFoundException or DirectoryNotFoundException)
+            catch (IOException ex) when (SafeFileSystem.IsTransientFileLock(ex) || ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 return null;
             }
@@ -148,9 +148,6 @@ public static partial class SafeZipArchive
             return _canonicalReadRoot;
         }
 
-        /// <summary>共用衝突或位元組範圍鎖定（ERROR_SHARING_VIOLATION／ERROR_LOCK_VIOLATION）</summary>
-        private static bool IsLockConflict(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;
-
         internal long? WriteMember(string memberName, FileStream input, bool live)
         {
             string source = input.Name;
@@ -164,7 +161,7 @@ public static partial class SafeZipArchive
                 {
                     pending = input.Read(buffer, 0, (int)Math.Min(buffer.Length, fileLength));
                 }
-                catch (IOException ex) when (IsLockConflict(ex))
+                catch (IOException ex) when (SafeFileSystem.IsTransientFileLock(ex))
                 {
                     return null;
                 }
@@ -198,7 +195,7 @@ public static partial class SafeZipArchive
                 {
                     read = input.Read(buffer, 0, requested);
                 }
-                catch (IOException ex) when (live && IsLockConflict(ex))
+                catch (IOException ex) when (live && SafeFileSystem.IsTransientFileLock(ex))
                 {
                     // 執行中伺服器鎖定了檔案的後段；成員已建立無法移除，保留已讀內容並繼續備份其他檔案
                     Logger.Warning(ex, "執行中備份時檔案在讀取期間被鎖定，僅保留已讀取的內容: {Path} ({Copied}/{Length} bytes)", source, copied, fileLength);

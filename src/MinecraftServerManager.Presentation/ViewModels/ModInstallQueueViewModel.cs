@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -31,7 +32,7 @@ public sealed class ModInstallQueueItem
 
     public string? ExpectedHash { get; set; }
 
-    public string HashAlgorithm { get; set; } = ModHelpers.PreferredHashAlgorithm;
+    public string HashAlgorithm { get; set; } = HashAlgorithmNames.Sha512;
 
     public IReadOnlyList<string> Dependencies { get; set; } = (string[])[];
 

@@ -10,7 +10,7 @@ public sealed partial class ServerBackupService
     public async Task<bool> RestoreBackupAsync(
         string serverName,
         string backupFileName,
-        string? backupDirectory = null,
+        string backupDirectory,
         IProgress<ServerBackupProgressReport>? progress = null,
         CancellationToken cancellationToken = default)
     {

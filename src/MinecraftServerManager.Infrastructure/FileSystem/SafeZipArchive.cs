@@ -177,10 +177,8 @@ public static partial class SafeZipArchive
         }
 
         ReadOnlyMemory<byte> memory = bytes;
-        return memory.Span.StartsWith(Utf8Bom) ? memory[Utf8Bom.Length..] : memory;
+        return memory.Span.StartsWith(SafeFileSystem.Utf8Preamble) ? memory[SafeFileSystem.Utf8Preamble.Length..] : memory;
     }
-
-    private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
     /// <summary>讀取壓縮檔成員為 UTF-8 文字；超過 <paramref name="maxBytes"/> 回傳 null</summary>
     public static string? ReadEntryTextBounded(ZipArchiveEntry entry, int maxBytes) =>

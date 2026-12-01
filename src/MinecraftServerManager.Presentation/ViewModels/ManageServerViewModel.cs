@@ -272,14 +272,10 @@ public sealed partial class ManageServerViewModel : PageViewModel
         return failures;
     }
 
-    /// <summary>讀取伺服器設定；找不到時警告並回傳 null</summary>
-    private Task<ServerConfig?> GetServerOrWarnAsync(string name) =>
-        _notifications.GetServerOrWarnAsync(_serverManager, name);
-
     [RelayCommand(CanExecute = nameof(HasSelectedServer))]
     public Task EditServerMemoryAsync() => List.RunForSelectedServerAsync(async selected =>
     {
-        if (await GetServerOrWarnAsync(selected.Name) is not { } config)
+        if (await _notifications.GetServerOrWarnAsync(_serverManager, selected.Name) is not { } config)
         {
             return;
         }
@@ -306,7 +302,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
             return;
         }
 
-        if (await GetServerOrWarnAsync(selected.Name) is not { } config)
+        if (await _notifications.GetServerOrWarnAsync(_serverManager, selected.Name) is not { } config)
         {
             return;
         }
@@ -362,7 +358,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
             return;
         }
 
-        if (await GetServerOrWarnAsync(selected.Name) is not { } config)
+        if (await _notifications.GetServerOrWarnAsync(_serverManager, selected.Name) is not { } config)
         {
             return;
         }
@@ -428,7 +424,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(HasSelectedServer))]
     public Task RecheckServerAsync() => List.RunForSelectedServerAsync(async selected =>
     {
-        if (await GetServerOrWarnAsync(selected.Name) is not { } config)
+        if (await _notifications.GetServerOrWarnAsync(_serverManager, selected.Name) is not { } config)
         {
             return;
         }

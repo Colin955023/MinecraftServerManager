@@ -42,8 +42,6 @@ public sealed partial class ServerRowItem : ObservableObject
 
     public string? BackupPath { get; set; }
 
-    public int BackupIntervalHours { get; set; }
-
     [ObservableProperty]
     public partial bool HasMissingFiles { get; set; }
 

@@ -457,20 +457,9 @@ public sealed class JavaWingetInstaller : IJavaInstaller
             ? $"{message} ({hexCode})"
             : $"結束代碼: {hexCode}";
 
-    internal static string ResolvePackageId(int majorVersion)
-    {
-        if (majorVersion == 8)
-        {
-            return "Oracle.JavaRuntimeEnvironment";
-        }
-
-        if (majorVersion > 8)
-        {
-            return $"Microsoft.OpenJDK.{majorVersion}";
-        }
-
-        throw new JavaInstallException($"不支援自動安裝 Java 主要版本 {majorVersion}，請手動前往官網下載");
-    }
+    internal static string ResolvePackageId(int majorVersion) =>
+        JavaWingetPackageCatalog.TryResolveInstallPackageId(majorVersion)
+        ?? throw new JavaInstallException($"不支援自動安裝 Java 主要版本 {majorVersion}，請手動前往官網下載");
 
     private readonly record struct WingetQueryOutcome(JavaWingetListEntry? Entry, string? ErrorMessage)
     {

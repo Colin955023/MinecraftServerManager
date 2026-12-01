@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -89,9 +88,9 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
             RedirectStandardInput = redirect,
             RedirectStandardOutput = redirect,
             RedirectStandardError = redirect,
-            StandardInputEncoding = redirect ? Utf8NoBom : null,
-            StandardOutputEncoding = redirect ? Utf8NoBom : null,
-            StandardErrorEncoding = redirect ? Utf8NoBom : null,
+            StandardInputEncoding = redirect ? SafeFileSystem.DefaultUtf8Encoding : null,
+            StandardOutputEncoding = redirect ? SafeFileSystem.DefaultUtf8Encoding : null,
+            StandardErrorEncoding = redirect ? SafeFileSystem.DefaultUtf8Encoding : null,
         };
 
         if (redirect)
@@ -304,6 +303,5 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
     }
 
     private static readonly SearchValues<char> CmdMetaChars = SearchValues.Create("&|<>^%!()\"\r\n\0");
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly string CmdPath = Path.Combine(RuntimePaths.GetSystemDir(), "cmd.exe");
 }

@@ -141,14 +141,14 @@ public sealed class DomainModelTests
     {
         var compatibleReport = new OnlineModCompatibilityReport([], [], [], []);
         Assert.Empty(compatibleReport.HardErrors);
-        Assert.False(compatibleReport.HasEnvironmentErrors);
+        Assert.Empty(compatibleReport.EnvironmentErrors);
 
         var incompatibleReport = new OnlineModCompatibilityReport(["遊戲版本不相容", "缺少必要相依"], ["fabric-api"], [], ["遊戲版本不相容"]);
         Assert.NotEmpty(incompatibleReport.HardErrors);
-        Assert.True(incompatibleReport.HasEnvironmentErrors);
+        Assert.NotEmpty(incompatibleReport.EnvironmentErrors);
 
         var missingOnlyReport = new OnlineModCompatibilityReport(["缺少必要相依"], ["fabric-api"], [], []);
-        Assert.False(missingOnlyReport.HasEnvironmentErrors);
+        Assert.Empty(missingOnlyReport.EnvironmentErrors);
     }
 
     [Fact]

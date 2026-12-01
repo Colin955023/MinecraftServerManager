@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -102,7 +103,7 @@ internal sealed class ServerRegistryStore
                 loaderType: loader,
                 loaderVersion: payload.LoaderVersion ?? string.Empty,
                 memoryMaxMb: memoryMax,
-                memoryMinMb: payload.MemoryMinMb is > 0 and var min && min <= memoryMax ? min : null,
+                memoryMinMb: MemoryHelpers.NormalizeOptionalMinMemoryMb(payload.MemoryMinMb, memoryMax),
                 path: payload.Path ?? Path.Combine(serversRoot, payload.Name),
                 jvmArgs: payload.JvmArgs,
                 backupPath: payload.BackupPath ?? string.Empty,

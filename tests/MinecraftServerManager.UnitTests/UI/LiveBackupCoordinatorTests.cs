@@ -287,10 +287,10 @@ public sealed class LiveBackupCoordinatorTests : IAsyncDisposable
         public Task<IReadOnlyList<ServerBackupInfo>> ListBackupsAsync(string serverName, string? backupDirectory = null, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ServerBackupInfo>>([]);
 
-        public Task<bool> RestoreBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
+        public Task<bool> RestoreBackupAsync(string serverName, string backupFileName, string backupDirectory, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, CancellationToken cancellationToken = default) =>
+        public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string backupDirectory, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
         public Task<ServerBackupSummary> GetBackupSummaryAsync(string serverName, string? backupDirectory, CancellationToken cancellationToken = default) =>

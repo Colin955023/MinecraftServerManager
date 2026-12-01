@@ -110,6 +110,10 @@ public static partial class MemoryHelpers
         return Math.Min(ServerDefaults.DefaultMemoryMinMb, memoryMaxMb);
     }
 
+    /// <summary>將選填最小記憶體夾限為有效值（大於 0 且不超過最大記憶體，否則回傳 null）</summary>
+    public static int? NormalizeOptionalMinMemoryMb(int? configuredMinMb, int memoryMaxMb) =>
+        configuredMinMb is > 0 and var min && min <= memoryMaxMb ? min : null;
+
     /// <summary>改寫啟動腳本的 -Xmx／-Xms；缺少 -Xms 時插入於第一個 -Xmx 前</summary>
     public static string ApplyMemoryFlags(string content, int minMb, int maxMb)
     {

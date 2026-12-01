@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
@@ -99,32 +99,19 @@ public sealed class ModrinthClient : IModrinthClient
         CancellationToken cancellationToken)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        await ModrinthBatchExecutor.ExecuteAsync(
+        await FetchBatchedJsonArrayAsync(
             versionIds,
-            async (chunk, ct) =>
-            {
-                string idsParam = Uri.EscapeDataString(JsonCodec.Serialize(chunk));
-                string url = $"{BaseUrl}/versions?ids={idsParam}";
-                using var doc = await GetDocumentAsync(url, ct).ConfigureAwait(false);
-                if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array)
-                {
-                    return false;
-                }
-
-                foreach (var elem in doc.RootElement.EnumerateArray())
-                {
-                    string? id = elem.GetStringOrNull("id");
-                    string? vn = elem.GetStringOrNull("version_number");
-                    if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(vn))
-                    {
-                        result[id] = vn;
-                    }
-                }
-
-                return true;
-            },
-            Logger,
+            "versions",
             "批次取得專案最新版本失敗",
+            elem =>
+            {
+                string? id = elem.GetStringOrNull("id");
+                string? vn = elem.GetStringOrNull("version_number");
+                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(vn))
+                {
+                    result[id] = vn;
+                }
+            },
             cancellationToken).ConfigureAwait(false);
 
         return result;
@@ -222,38 +209,54 @@ public sealed class ModrinthClient : IModrinthClient
             }
         }
 
-        await ModrinthBatchExecutor.ExecuteAsync(
+        await FetchBatchedJsonArrayAsync(
             pending,
+            "projects",
+            "批次取得專案名稱失敗，改以代碼顯示",
+            project =>
+            {
+                string title = project.GetStringOrEmpty("title");
+                if (title.Length == 0)
+                {
+                    return;
+                }
+
+                // 呼叫端可能傳入 ID 或 slug，兩者皆建立對應
+                CacheTitle(result, project.GetStringOrNull("id"), title);
+                CacheTitle(result, project.GetStringOrNull("slug"), title);
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return result;
+    }
+
+    private Task<int> FetchBatchedJsonArrayAsync(
+        IReadOnlyList<string> ids,
+        string endpoint,
+        string failureMessage,
+        Action<JsonElement> onElement,
+        CancellationToken cancellationToken) =>
+        ModrinthBatchExecutor.ExecuteAsync(
+            ids,
             async (chunk, ct) =>
             {
                 string idsParam = Uri.EscapeDataString(JsonCodec.Serialize(chunk));
-                using var doc = await GetDocumentAsync($"{BaseUrl}/projects?ids={idsParam}", ct).ConfigureAwait(false);
+                using var doc = await GetDocumentAsync($"{BaseUrl}/{endpoint}?ids={idsParam}", ct).ConfigureAwait(false);
                 if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
                     return false;
                 }
 
-                foreach (var project in doc.RootElement.EnumerateArray())
+                foreach (var elem in doc.RootElement.EnumerateArray())
                 {
-                    string title = project.GetStringOrEmpty("title");
-                    if (title.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    // 呼叫端可能傳入 ID 或 slug，兩者皆建立對應
-                    CacheTitle(result, project.GetStringOrNull("id"), title);
-                    CacheTitle(result, project.GetStringOrNull("slug"), title);
+                    onElement(elem);
                 }
 
                 return true;
             },
             Logger,
-            "批次取得專案名稱失敗，改以代碼顯示",
-            cancellationToken).ConfigureAwait(false);
-
-        return result;
-    }
+            failureMessage,
+            cancellationToken);
 
     private void CacheTitle(Dictionary<string, string> result, string? key, string title)
     {
@@ -266,7 +269,7 @@ public sealed class ModrinthClient : IModrinthClient
 
     public async Task<ModrinthHashLookup> LookupVersionsByHashesAsync(
         IReadOnlyList<string> hashes,
-        string algorithm = ModHelpers.PreferredHashAlgorithm,
+        string algorithm = HashAlgorithmNames.Sha512,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

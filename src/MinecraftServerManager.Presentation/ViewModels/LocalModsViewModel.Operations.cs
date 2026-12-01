@@ -69,7 +69,7 @@ public sealed partial class LocalModsViewModel
     [RelayCommand(CanExecute = nameof(CanBatchToggle))]
     public async Task BatchToggleAsync()
     {
-        var targets = LocalMods.Where(static m => m.IsSelected).ToList();
+        var targets = GetCheckedMods();
         if (targets.Count < 2)
         {
             _notifications.Notify($"批次切換功能需選取至少 2 個{_context.ContentTerm}", NotificationType.Warning);
@@ -120,27 +120,17 @@ public sealed partial class LocalModsViewModel
     [RelayCommand]
     public async Task OpenModsFolderAsync()
     {
-        if (_context.Server is not { } server)
+        if (!_context.TryRequireServer(_notifications, out var server))
         {
-            _notifications.Notify("請先選擇伺服器", NotificationType.Warning);
             return;
         }
 
         string term = _context.ContentTerm;
-        string modsDir;
-        try
-        {
-            modsDir = await _modFileService.EnsureModsDirectoryAsync(server.Path, server.LoaderType);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.Error(ex, "建立{Term}資料夾失敗", term);
-            _notifications.Notify($"無法建立{term}資料夾：{ex.Message}", NotificationType.Error);
-            return;
-        }
-
-        Logger.Information("開啟{Term}資料夾：{Path}", term, modsDir);
-        _notifications.OpenFolderOrWarn(_launcher, modsDir);
+        await _notifications.EnsureDirectoryAndOpenFolderOrWarnAsync(
+            _launcher,
+            () => _modFileService.EnsureModsDirectoryAsync(server.Path, server.LoaderType),
+            $"{term}資料夾",
+            Logger);
     }
 
     [RelayCommand]
@@ -170,13 +160,12 @@ public sealed partial class LocalModsViewModel
     [RelayCommand]
     public async Task ImportModsAsync()
     {
-        if (_context.Server is not { } server)
+        string term = _context.ContentTerm;
+        if (!_context.TryRequireServer(_notifications, out var server, $"請先選擇伺服器以匯入{term}"))
         {
-            _notifications.Notify($"請先選擇伺服器以匯入{_context.ContentTerm}", NotificationType.Warning);
             return;
         }
 
-        string term = _context.ContentTerm;
         if (await _pickers.PickFilesAsync($"選取要匯入的 Minecraft {term}檔案（.jar）", FileTypeChoice.Jar, multiselect: true) is not { Count: > 0 } files)
         {
             return;
@@ -211,7 +200,7 @@ public sealed partial class LocalModsViewModel
     public async Task DeleteSelectedModAsync()
     {
         string term = _context.ContentTerm;
-        var targets = LocalMods.Where(static m => m.IsSelected).ToList();
+        var targets = GetCheckedMods();
         if (targets.Count == 0 && SelectedLocalMod is not null)
         {
             targets = [SelectedLocalMod];

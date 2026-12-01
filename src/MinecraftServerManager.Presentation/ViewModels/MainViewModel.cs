@@ -347,18 +347,15 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
         }
 
-        try
-        {
-            await _fileSystem.CreateDirectoryAsync(path);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.Error(ex, "建立伺服器資料夾失敗");
-            _notifications.Notify($"無法建立伺服器資料夾：{ex.Message}", NotificationType.Error);
-            return;
-        }
-
-        _notifications.OpenFolderOrWarn(_launcher, path);
+        await _notifications.EnsureDirectoryAndOpenFolderOrWarnAsync(
+            _launcher,
+            async () =>
+            {
+                await _fileSystem.CreateDirectoryAsync(path);
+                return path;
+            },
+            "伺服器資料夾",
+            Logger);
     }
 
     /// <summary>套用主題（不寫入設定）</summary>

@@ -1,6 +1,7 @@
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Infrastructure.Logging;
 
 namespace MinecraftServerManager.Presentation.Services;
 
@@ -107,5 +108,34 @@ public static class UiServiceExtensions
         }
 
         return config;
+    }
+
+    /// <summary>確保資料夾存在後以檔案總管開啟；建立失敗時記錄錯誤並顯示通知</summary>
+    public static async Task EnsureDirectoryAndOpenFolderOrWarnAsync(
+        this INotificationService ui,
+        IExternalLauncher launcher,
+        Func<Task<string>> ensureDirectoryAsync,
+        string folderLabel,
+        ComponentLogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(ui);
+        ArgumentNullException.ThrowIfNull(launcher);
+        ArgumentNullException.ThrowIfNull(ensureDirectoryAsync);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        string folderPath;
+        try
+        {
+            folderPath = await ensureDirectoryAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.Error(ex, "建立{Label}失敗", folderLabel);
+            ui.Notify($"無法建立{folderLabel}：{ex.Message}", NotificationType.Error);
+            return;
+        }
+
+        logger.Information("開啟{Label}：{Path}", folderLabel, folderPath);
+        ui.OpenFolderOrWarn(launcher, folderPath);
     }
 }

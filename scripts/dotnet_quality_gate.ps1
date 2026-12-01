@@ -36,27 +36,28 @@ function Invoke-DotnetStep
 
 function Test-SecretsAndPrivacy
 {
-    Write-Host "=== 隱私與機密資訊檢查 (Gitleaks) ==="
+    Write-Host "=== 隱私與機密資訊檢查 (Betterleaks) ==="
 
-    # CI 環境由 ci-test.yml 下載固定版本 gitleaks 負責機密掃描，腳本不重複執行
+    # CI 環境由 ci-test.yml 下載固定版本 betterleaks 負責機密掃描，腳本不重複執行
     if ($isCiEnvironment)
     {
-        Write-Host "偵測到 CI 環境，Gitleaks 檢查已由 ci-test.yml 步驟負責，腳本跳過"
+        Write-Host "偵測到 CI 環境，Betterleaks 檢查已由 ci-test.yml 步驟負責，腳本跳過"
         return
     }
 
-    $gitleaksCmd = Get-Command gitleaks -ErrorAction SilentlyContinue
-    if ($null -eq $gitleaksCmd)
+    $betterleaksCmd = Get-Command betterleaks -ErrorAction SilentlyContinue
+    if ($null -eq $betterleaksCmd)
     {
-        throw "C# 門禁失敗：未偵測到 gitleaks 命令，請先安裝 Gitleaks（例如 winget install Gitleaks.Gitleaks）以啟用隱私防護"
+        throw "C# 門禁失敗：未偵測到 betterleaks 命令，請先安裝 Betterleaks（例如 winget install Betterleaks.Betterleaks）以啟用隱私防護"
     }
 
-    Write-Host "偵測到 Gitleaks："
-    & gitleaks version
-    & gitleaks dir $solutionDir --redact --verbose
+    $configPath = Join-Path $solutionDir ".betterleaks.toml"
+    Write-Host "偵測到 Betterleaks："
+    & betterleaks version
+    & betterleaks dir $solutionDir -c $configPath --redact --verbose
     if ($LASTEXITCODE -ne 0)
     {
-        throw "C# 門禁失敗：Gitleaks 偵測到敏感機密或私鑰外洩"
+        throw "C# 門禁失敗：Betterleaks 偵測到敏感機密或私鑰外洩"
     }
 }
 

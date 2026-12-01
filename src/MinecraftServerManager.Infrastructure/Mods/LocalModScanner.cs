@@ -105,15 +105,15 @@ public sealed partial class LocalModScanner : ILocalModScanner
         }
 
         // 索引命中即帶出雜湊；未命中且呼叫端需要時才計算（清單顯示不需雜湊，延後到檢查更新或安裝）
-        string? cachedHash = persistence.GetCachedHash(fileName, ModHelpers.PreferredHashAlgorithm, fileLength, lastWriteTicks);
+        string? cachedHash = persistence.GetCachedHash(fileName, HashAlgorithmNames.Sha512, fileLength, lastWriteTicks);
         if (string.IsNullOrEmpty(cachedHash) && computeMissingHashes)
         {
             try
             {
-                cachedHash = await HashCalculator.ComputeFileHashAsync(filePath, ModHelpers.PreferredHashAlgorithm, cancellationToken: cancellationToken).ConfigureAwait(false);
+                cachedHash = await HashCalculator.ComputeFileHashAsync(filePath, HashAlgorithmNames.Sha512, cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(cachedHash))
                 {
-                    persistence.CacheHash(fileName, ModHelpers.PreferredHashAlgorithm, cachedHash, fileLength, lastWriteTicks);
+                    persistence.CacheHash(fileName, HashAlgorithmNames.Sha512, cachedHash, fileLength, lastWriteTicks);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -215,15 +215,9 @@ public sealed partial class LocalModScanner : ILocalModScanner
 
         if (!string.IsNullOrWhiteSpace(manifest.Title))
         {
-            meta.Name = ModHelpers.StripColorAndFormattingCodes(manifest.Title);
-            if (!string.IsNullOrWhiteSpace(manifest.Vendor))
-            {
-                meta.Author = ModHelpers.StripColorAndFormattingCodes(manifest.Vendor);
-            }
-            if (!string.IsNullOrWhiteSpace(manifestVersion))
-            {
-                meta.Version = ModHelpers.StripColorAndFormattingCodes(manifestVersion);
-            }
+            meta.SetName(manifest.Title);
+            meta.SetAuthor(manifest.Vendor);
+            meta.SetVersion(manifestVersion);
             return true;
         }
 
@@ -490,6 +484,6 @@ public sealed partial class LocalModScanner : ILocalModScanner
                 fileSize: fileSize,
                 fileMtime: fileMtime,
                 currentHash: cachedHash ?? string.Empty,
-                hashAlgorithm: string.IsNullOrEmpty(cachedHash) ? string.Empty : ModHelpers.PreferredHashAlgorithm);
+                hashAlgorithm: string.IsNullOrEmpty(cachedHash) ? string.Empty : HashAlgorithmNames.Sha512);
     }
 }

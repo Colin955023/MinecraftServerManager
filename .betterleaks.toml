@@ -1,0 +1,40 @@
+# Betterleaks 安全掃描設定檔
+# 延伸官方預設規則集，並排除非原始碼之暫存建置輸出、本機資料庫、二進位檔案與已確認測試／歷史誤報
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "排除非原始碼與暫存建置輸出目錄"
+paths = [
+    '''(?i)(^|[/\\])(output|\.codegraph|bin|obj|TestResults)([/\\]|$)''',
+    '''(?i)\.(exe|dll|pdb|db|sqlite|zip|jar|spdx\.json)$'''
+]
+
+[[allowlists]]
+description = "排除單元測試中驗證拒絕 URL userinfo 的測試範例網址"
+matchCondition = "AND"
+paths = [
+    '''(?i)^tests/MinecraftServerManager\.UnitTests/'''
+]
+regexTarget = "match"
+regexes = [
+    '''^https://user:pass@(?:github\.com|cdn\.modrinth\.com)/'''
+]
+
+[[allowlists]]
+description = "排除歷史 commit 中已移除的舊版 Python 屬性說明與 Inno Setup 翻譯誤報"
+matchCondition = "AND"
+commits = [
+    "015b9ea22541a7b8cea1bf75a1ab2fda7b138645",
+    "f583fa59c4421cc7459cb12efd1126ebfdbecdc2",
+    "26699bdc7ecfa1911d734e68a6c12fa1cfd08c68",
+    "7d308029da12260669fbb351938a9253c794e329",
+    "60623fb9981b8a969e761e733e6346e0b221a646"
+]
+paths = [
+    '''^(?:src/(?:core/properties_helper\.py|core/server/server_properties_codec\.py|utils/server(?:_properties)?_utils\.py)|scripts/inno/ChineseTraditional\.isl)$'''
+]
+regexTarget = "line"
+regexes = [
+    '''(?:"(?:rcon\.password|management-server-tls-keystore-password)"\s*:|^(?:Archive)?IncorrectPassword=)'''
+]

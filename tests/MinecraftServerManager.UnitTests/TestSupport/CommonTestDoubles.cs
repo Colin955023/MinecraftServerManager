@@ -240,7 +240,7 @@ internal sealed class StubBackupService(IReadOnlyList<ServerBackupInfo>? backups
     public Task<bool> RestoreBackupAsync(
         string serverName,
         string backupFileName,
-        string? backupDirectory = null,
+        string backupDirectory,
         IProgress<ServerBackupProgressReport>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -249,7 +249,7 @@ internal sealed class StubBackupService(IReadOnlyList<ServerBackupInfo>? backups
         return Task.FromResult(RestoreResult);
     }
 
-    public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, CancellationToken cancellationToken = default) =>
+    public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string backupDirectory, CancellationToken cancellationToken = default) =>
         Task.FromResult(true);
 
     public Task<ServerBackupSummary> GetBackupSummaryAsync(string serverName, string? backupDirectory, CancellationToken cancellationToken = default) =>

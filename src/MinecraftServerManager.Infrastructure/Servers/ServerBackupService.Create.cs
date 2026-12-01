@@ -184,7 +184,7 @@ public sealed partial class ServerBackupService
     public Task<bool> DeleteBackupAsync(
         string serverName,
         string backupFileName,
-        string? backupDirectory = null,
+        string backupDirectory,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);

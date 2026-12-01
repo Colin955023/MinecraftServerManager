@@ -1,10 +1,8 @@
 using System.Collections.Frozen;
 using System.IO.Compression;
 using System.Text.Json;
-using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
-using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
@@ -205,14 +203,8 @@ internal sealed class MrpackImportWorkflow
         {
             // 1. 建立初始 eula.txt 與 server.properties
             progress?.Report(new ServerImportProgressReport(10, "正在建立伺服器環境與初始設定..."));
-            staging.EnsureEula();
-            string propertiesPath = Path.Combine(stableStaging, ServerDefaults.ServerPropertiesFileName);
-            var initialProps = new Dictionary<string, string>(ServerPropertiesMetadata.DefaultProperties)
-            {
-                ["motd"] = string.IsNullOrWhiteSpace(manifest.Name) ? $"A Minecraft Server ({targetName})" : manifest.Name,
-                ["server-port"] = ServerDefaults.DefaultPort,
-            };
-            AtomicFileWriter.WriteTextOrThrow(propertiesPath, PropertiesDocumentCodec.Serialize(initialProps));
+            string motd = string.IsNullOrWhiteSpace(manifest.Name) ? $"A Minecraft Server ({targetName})" : manifest.Name;
+            ServerSetupHelpers.InitializeDefaultConfigFiles(staging, motd);
 
             // 2. 安裝對應載入器核心
             progress?.Report(new ServerImportProgressReport(15, $"正在安裝 {manifest.LoaderType} {manifest.LoaderVersion}..."));
@@ -222,11 +214,11 @@ internal sealed class MrpackImportWorkflow
                 return ServerImportResult.Failed(targetName, $"本機找不到符合 Minecraft {manifest.MinecraftVersion.Value} 官方要求的 Java，請先安裝所需的 Java 版本");
             }
 
-            var loaderProgress = progress is null ? null : new SynchronousProgress<LoaderInstallProgress>(lp =>
-            {
-                int pct = ProgressMapping.Map(lp.PercentCompleted, 100, 15, 45);
-                progress.Report(new ServerImportProgressReport(pct, lp.Message));
-            });
+            var loaderProgress = ServerSetupHelpers.CreateMonotonicLoaderProgress(
+                progress,
+                startPercent: 15,
+                endPercent: 45,
+                static (pct, msg) => new ServerImportProgressReport(pct, msg));
 
             await _loaderInstaller.InstallLoaderAsync(
                 manifest.LoaderType,

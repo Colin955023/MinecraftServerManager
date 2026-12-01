@@ -117,13 +117,12 @@ public sealed partial class CreateServerViewModel
         string customPath = JavaPath.Trim();
         if (!string.IsNullOrWhiteSpace(customPath))
         {
-            var detected = await _javaDetector.DetectAsync(forceRefresh: false, token);
+            var customRuntime = await JavaResolutionHelper.FindByExecutablePathAsync(_javaDetector, customPath, token);
             if (token.IsCancellationRequested)
             {
                 return;
             }
 
-            var customRuntime = detected.FirstOrDefault(j => string.Equals(j.ExecutablePath, customPath, StringComparison.OrdinalIgnoreCase));
             if (customRuntime is not null)
             {
                 if (customRuntime.MajorVersion == major)

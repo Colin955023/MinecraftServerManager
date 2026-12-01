@@ -27,7 +27,7 @@ Windows 11 的 Minecraft 伺服器管理工具，以 C#、.NET 10 與 WinUI 3 �
 
 ### 從原始碼建置
 
-需要 Windows 11、.NET 10 SDK（版本見 [global.json](global.json)）、PowerShell 7（`pwsh`）；本機執行 `scripts\dotnet_quality_gate.ps1` 需預先安裝 `gitleaks`（例如 `winget install Gitleaks.Gitleaks`）。
+需要 Windows 11、.NET 10 SDK（版本見 [global.json](global.json)）、PowerShell 7（`pwsh`）；本機執行 `scripts\dotnet_quality_gate.ps1` 需預先安裝 `betterleaks`（例如 `winget install Betterleaks.Betterleaks`）。
 
 ```powershell
 dotnet run --project src\MinecraftServerManager.App\MinecraftServerManager.App.csproj

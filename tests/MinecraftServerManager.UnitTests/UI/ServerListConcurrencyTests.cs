@@ -109,10 +109,10 @@ public sealed class ServerListConcurrencyTests : IDisposable
         public Task<ServerBackupResult> CreateBackupAsync(string serverName, BackupMode mode, string? destinationPath = null, string? comment = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<bool> RestoreBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
+        public Task<bool> RestoreBackupAsync(string serverName, string backupFileName, string backupDirectory, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, CancellationToken cancellationToken = default) =>
+        public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string backupDirectory, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
         public Task<string?> ValidateBackupDestinationAsync(string destinationPath, CancellationToken cancellationToken = default) =>

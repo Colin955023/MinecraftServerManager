@@ -118,34 +118,52 @@ public sealed record ServerConfig
     }
 
     /// <summary>複製並替換伺服器路徑（經建構子重新驗證）</summary>
-    public ServerConfig WithPath(string path) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, path, JvmArgs, BackupPath, JavaPath, BackupIntervalHours);
+    public ServerConfig WithPath(string path) => CopyWith(path: path);
 
     /// <summary>複製並替換記憶體設定（經建構子重新驗證）</summary>
     public ServerConfig WithMemory(int memoryMaxMb, int? memoryMinMb) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, memoryMaxMb, memoryMinMb, Path, JvmArgs, BackupPath, JavaPath, BackupIntervalHours);
+        CopyWith(memoryMaxMb: memoryMaxMb, memoryMinMb: memoryMinMb, clearMemoryMin: memoryMinMb is null);
 
     /// <summary>複製並替換備份路徑</summary>
-    public ServerConfig WithBackupPath(string backupPath) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, backupPath, JavaPath, BackupIntervalHours);
+    public ServerConfig WithBackupPath(string backupPath) => CopyWith(backupPath: backupPath);
 
     /// <summary>複製並替換排程備份間隔（經建構子驗證）</summary>
-    public ServerConfig WithBackupInterval(int backupIntervalHours) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath, JavaPath, backupIntervalHours);
+    public ServerConfig WithBackupInterval(int backupIntervalHours) => CopyWith(backupIntervalHours: backupIntervalHours);
 
     /// <summary>複製並替換 Minecraft 版本與載入器資訊</summary>
     public ServerConfig WithLoader(MinecraftVersion minecraftVersion, LoaderKind loaderType, string loaderVersion) =>
-        new(Name, minecraftVersion, loaderType, loaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath, JavaPath, BackupIntervalHours);
+        CopyWith(minecraftVersion: minecraftVersion, loaderType: loaderType, loaderVersion: loaderVersion);
 
     /// <summary>複製並替換 Minecraft 版本</summary>
-    public ServerConfig WithMinecraftVersion(MinecraftVersion minecraftVersion) =>
-        new(Name, minecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath, JavaPath, BackupIntervalHours);
+    public ServerConfig WithMinecraftVersion(MinecraftVersion minecraftVersion) => CopyWith(minecraftVersion: minecraftVersion);
 
     /// <summary>複製並替換載入器版本</summary>
-    public ServerConfig WithLoaderVersion(string loaderVersion) =>
-        new(Name, MinecraftVersion, LoaderType, loaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath, JavaPath, BackupIntervalHours);
+    public ServerConfig WithLoaderVersion(string loaderVersion) => CopyWith(loaderVersion: loaderVersion);
 
     /// <summary>複製並替換自訂 Java 執行檔路徑（空字串代表自動偵測）</summary>
-    public ServerConfig WithJavaPath(string javaPath) =>
-        new(Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMaxMb, MemoryMinMb, Path, JvmArgs, BackupPath, javaPath, BackupIntervalHours);
+    public ServerConfig WithJavaPath(string javaPath) => CopyWith(javaPath: javaPath);
+
+    private ServerConfig CopyWith(
+        MinecraftVersion? minecraftVersion = null,
+        LoaderKind? loaderType = null,
+        string? loaderVersion = null,
+        int? memoryMaxMb = null,
+        int? memoryMinMb = null,
+        bool clearMemoryMin = false,
+        string? path = null,
+        string? backupPath = null,
+        string? javaPath = null,
+        int? backupIntervalHours = null) =>
+        new(
+            Name,
+            minecraftVersion ?? MinecraftVersion,
+            loaderType ?? LoaderType,
+            loaderVersion ?? LoaderVersion,
+            memoryMaxMb ?? MemoryMaxMb,
+            clearMemoryMin ? null : (memoryMinMb ?? MemoryMinMb),
+            path ?? Path,
+            JvmArgs,
+            backupPath ?? BackupPath,
+            javaPath ?? JavaPath,
+            backupIntervalHours ?? BackupIntervalHours);
 }

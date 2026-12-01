@@ -60,7 +60,7 @@ public interface IServerBackupService
     public Task<bool> RestoreBackupAsync(
         string serverName,
         string backupFileName,
-        string? backupDirectory = null,
+        string backupDirectory,
         IProgress<ServerBackupProgressReport>? progress = null,
         CancellationToken cancellationToken = default);
 
@@ -68,7 +68,7 @@ public interface IServerBackupService
     public Task<bool> DeleteBackupAsync(
         string serverName,
         string backupFileName,
-        string? backupDirectory = null,
+        string backupDirectory,
         CancellationToken cancellationToken = default);
 
     /// <summary>取得外部備份資料夾內指定伺服器的備份摘要</summary>

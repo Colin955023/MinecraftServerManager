@@ -51,14 +51,14 @@
     },
     {
       "customType": "regex",
-      "description": "ci-test.yml 的 Gitleaks 版本（GITLEAKS_VERSION）",
+      "description": "ci-test.yml 的 Betterleaks 版本（BETTERLEAKS_VERSION）",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci-test\\.yml$/"
       ],
       "matchStrings": [
-        "GITLEAKS_VERSION:\\s*(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        "BETTERLEAKS_VERSION:\\s*(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
-      "depNameTemplate": "gitleaks/gitleaks",
+      "depNameTemplate": "betterleaks/betterleaks",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.*)$"
     }
@@ -164,10 +164,10 @@
     },
     {
       "matchDepNames": [
-        "gitleaks/gitleaks"
+        "betterleaks/betterleaks"
       ],
       "prBodyNotes": [
-        "⚠️ 必須同步更新 `ci-test.yml` 中的 `GITLEAKS_SHA256`（`gitleaks_<版本>_linux_x64.tar.gz` 的 SHA-256），否則 CI 會因雜湊不符而中止。"
+        "⚠️ 必須同步更新 `ci-test.yml` 中的 `BETTERLEAKS_SHA256`（`betterleaks_<版本>_linux_x64.tar.gz` 的 SHA-256），否則 CI 會因雜湊不符而中止。"
       ]
     },
     {

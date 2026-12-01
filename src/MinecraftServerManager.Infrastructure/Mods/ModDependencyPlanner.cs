@@ -62,16 +62,12 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
             environmentErrors.Add("此模組僅支援用戶端，不相容伺服器環境 (server_side: unsupported)");
         }
 
-        if (serverLoader != LoaderKind.Vanilla &&
-            targetVersion.Loaders.Count > 0 &&
-            !IsLoaderCompatible(serverLoader, targetVersion.Loaders, normalizedServerMcVer))
+        if (!IsLoaderMatchingEnvironment(serverLoader, targetVersion.Loaders, normalizedServerMcVer))
         {
             environmentErrors.Add($"此版本不支援目前的伺服器載入器 {serverLoaderId}（僅支援: {string.Join(", ", targetVersion.Loaders)}）");
         }
 
-        if (!string.IsNullOrEmpty(normalizedServerMcVer) &&
-            targetVersion.GameVersions.Count > 0 &&
-            !IsMinecraftVersionCompatible(normalizedServerMcVer, targetVersion.GameVersions))
+        if (!IsMcVersionMatchingEnvironment(normalizedServerMcVer, targetVersion.GameVersions))
         {
             environmentErrors.Add($"此版本不支援目前的 Minecraft 版本 {serverMinecraftVersion}");
         }
@@ -512,18 +508,19 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
         return anyCompatible;
     }
 
-    private static bool IsVersionMatchingEnvironment(OnlineModVersion v, string normMc, string? parsedMc, LoaderKind serverLoader)
-    {
-        bool loaderOk = serverLoader == LoaderKind.Vanilla ||
-                        v.Loaders.Count == 0 ||
-                        IsLoaderCompatible(serverLoader, v.Loaders, normMc);
+    private static bool IsVersionMatchingEnvironment(OnlineModVersion v, string normMc, string? parsedMc, LoaderKind serverLoader) =>
+        IsLoaderMatchingEnvironment(serverLoader, v.Loaders, normMc) &&
+        IsMcVersionMatchingEnvironment(parsedMc, v.GameVersions);
 
-        bool mcOk = parsedMc is null ||
-                    v.GameVersions.Count == 0 ||
-                    IsMinecraftVersionCompatible(parsedMc, v.GameVersions);
+    private static bool IsLoaderMatchingEnvironment(LoaderKind serverLoader, IReadOnlyList<string> targetLoaders, string normMc) =>
+        serverLoader == LoaderKind.Vanilla ||
+        targetLoaders.Count == 0 ||
+        IsLoaderCompatible(serverLoader, targetLoaders, normMc);
 
-        return loaderOk && mcOk;
-    }
+    private static bool IsMcVersionMatchingEnvironment(string? parsedMc, IReadOnlyList<string> gameVersions) =>
+        string.IsNullOrEmpty(parsedMc) ||
+        gameVersions.Count == 0 ||
+        IsMinecraftVersionCompatible(parsedMc, gameVersions);
 
     private static bool IsLoaderCompatible(LoaderKind serverLoader, IReadOnlyList<string> targetLoaders, string minecraftVersion)
     {

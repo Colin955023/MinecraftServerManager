@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Presentation.Collections;
@@ -28,7 +29,7 @@ public sealed class ModVersionDisplayItem
 
     public string? ExpectedHash { get; init; }
 
-    public string HashAlgorithm { get; init; } = ModHelpers.PreferredHashAlgorithm;
+    public string HashAlgorithm { get; init; } = HashAlgorithmNames.Sha512;
 
     public IReadOnlyList<string> Dependencies { get; init; } = [];
 }

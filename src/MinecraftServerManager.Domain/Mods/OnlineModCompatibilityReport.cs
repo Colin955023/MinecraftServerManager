@@ -9,8 +9,4 @@ public sealed record OnlineModCompatibilityReport(
     IReadOnlyList<string> HardErrors,
     IReadOnlyList<string> MissingRequiredDependencies,
     IReadOnlyList<string> IncompatibleInstalled,
-    IReadOnlyList<string> EnvironmentErrors)
-{
-    /// <summary>是否環境不相容（伺服器端、載入器或 Minecraft 版本不符）</summary>
-    public bool HasEnvironmentErrors => EnvironmentErrors.Count > 0;
-}
+    IReadOnlyList<string> EnvironmentErrors);

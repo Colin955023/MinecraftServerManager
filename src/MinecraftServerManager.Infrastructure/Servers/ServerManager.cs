@@ -1,6 +1,4 @@
-using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
-using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -137,18 +135,7 @@ public sealed class ServerManager : IServerManager
             // ── Phase 2: Stage (5% ~ 15%) ──
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Stage, 5, "正在建立暫存目錄與初始設定檔..."));
 
-            staging.EnsureEula();
-
-            // 寫入初始 server.properties（含 MOTD 與 Port）
-            string propertiesPath = Path.Combine(stableStaging, ServerDefaults.ServerPropertiesFileName);
-            var initialProps = new Dictionary<string, string>(ServerPropertiesMetadata.DefaultProperties)
-            {
-                ["motd"] = $"A Minecraft Server ({plan.Config.Name.Value})",
-                ["server-port"] = ServerDefaults.DefaultPort,
-            };
-
-            string propsText = PropertiesDocumentCodec.Serialize(initialProps);
-            AtomicFileWriter.WriteTextOrThrow(propertiesPath, propsText);
+            ServerSetupHelpers.InitializeDefaultConfigFiles(staging, $"A Minecraft Server ({plan.Config.Name.Value})");
 
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Stage, 15, "初始設定檔已建立"));
 
@@ -162,19 +149,11 @@ public sealed class ServerManager : IServerManager
                 return ServerCreationResult.Failed($"本機找不到與 Minecraft {plan.Config.MinecraftVersion.Value} 官方指定 major 完全一致的 Java，已阻擋建立；請先安裝所需的 Java 版本");
             }
 
-            int lastArtifactPct = 15;
-            Lock artifactProgressLock = new();
-            var loaderProgress = progress is null ? null : new SynchronousProgress<LoaderInstallProgress>(lp =>
-            {
-                int clamped = ProgressMapping.Map(lp.PercentCompleted, 100, 15, 85);
-                lock (artifactProgressLock)
-                {
-                    clamped = Math.Max(lastArtifactPct, clamped);
-                    lastArtifactPct = clamped;
-                }
-                progress.Report(new ServerCreationProgressReport(
-                    ServerCreationPhase.Artifact, clamped, lp.Message));
-            });
+            var loaderProgress = ServerSetupHelpers.CreateMonotonicLoaderProgress(
+                progress,
+                startPercent: 15,
+                endPercent: 85,
+                static (pct, msg) => new ServerCreationProgressReport(ServerCreationPhase.Artifact, pct, msg));
 
             await _loaderInstaller.InstallLoaderAsync(
                 loader: plan.Config.LoaderType,
@@ -456,7 +435,7 @@ public sealed class ServerManager : IServerManager
 
         string launchTarget = ServerLaunchTargetResolver.ResolveLaunchTarget(stableDir, config.LoaderType);
         int minMemoryMb = MemoryHelpers.ResolveEffectiveMinMemoryMb(
-            config.MemoryMinMb is > 0 and var min && min <= config.MemoryMaxMb ? min : null,
+            MemoryHelpers.NormalizeOptionalMinMemoryMb(config.MemoryMinMb, config.MemoryMaxMb),
             config.MemoryMaxMb);
         StartScriptWriter.Write(
             stableDir,

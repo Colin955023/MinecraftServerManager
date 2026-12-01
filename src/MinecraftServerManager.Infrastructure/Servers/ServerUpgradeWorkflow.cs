@@ -1,4 +1,3 @@
-using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
@@ -180,19 +179,11 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
 
             // 4. 呼叫 InstallLoaderAsync 安裝新版本
             progress?.Report(new ServerUpgradeProgressReport(45, $"正在安裝 {config.LoaderType} {effectiveLoaderVersion}..."));
-            int lastPct = 45;
-            var progressLock = new Lock();
-            var installProgress = progress is null ? null : new SynchronousProgress<LoaderInstallProgress>(lp =>
-            {
-                int mapped = ProgressMapping.Map(lp.PercentCompleted, 100, 45, 88);
-                lock (progressLock)
-                {
-                    mapped = Math.Max(lastPct, mapped);
-                    lastPct = mapped;
-                }
-
-                progress.Report(new ServerUpgradeProgressReport(mapped, lp.Message));
-            });
+            var installProgress = ServerSetupHelpers.CreateMonotonicLoaderProgress(
+                progress,
+                startPercent: 45,
+                endPercent: 88,
+                static (mapped, msg) => new ServerUpgradeProgressReport(mapped, msg));
 
             await _loaderInstaller.InstallLoaderAsync(
                 config.LoaderType,

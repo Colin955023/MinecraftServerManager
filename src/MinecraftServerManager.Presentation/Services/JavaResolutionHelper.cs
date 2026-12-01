@@ -73,4 +73,21 @@ public static class JavaResolutionHelper
 
         return "無";
     }
+
+    /// <summary>依指定執行檔路徑於本機偵測清單中比對對應的 Java 環境資訊；找不到時回傳 null</summary>
+    public static async Task<JavaRuntimeInfo?> FindByExecutablePathAsync(
+        IJavaRuntimeDetector detector,
+        string? executablePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(detector);
+        string? trimmed = executablePath?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return null;
+        }
+
+        var detected = await detector.DetectAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
+        return detected.FirstOrDefault(j => string.Equals(j.ExecutablePath, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
 }

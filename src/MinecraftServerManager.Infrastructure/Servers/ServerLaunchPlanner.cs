@@ -177,7 +177,6 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
     internal static bool HasNoGuiArg(LoaderKind loader, string target) =>
         loader == LoaderKind.Paper || target.StartsWith(LoaderLayout.For(LoaderKind.Paper).LaunchJarPrefix, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>使用者自訂參數未指定該系統屬性時才加入預設值</summary>
     /// <summary>建立 Java 環境變數（JAVA_HOME 與 PATH）</summary>
     private static Dictionary<string, string?> BuildJavaEnvironment(string javaExecutablePath)
     {

@@ -1,5 +1,5 @@
-using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 
@@ -76,7 +76,7 @@ internal sealed class StubModrinthClient : IModrinthClient
 
     public Task<ModrinthHashLookup> LookupVersionsByHashesAsync(
         IReadOnlyList<string> hashes,
-        string algorithm = ModHelpers.Sha512HashAlgorithm,
+        string algorithm = HashAlgorithmNames.Sha512,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new ModrinthHashLookup(
             HashLookups.Where(kv => hashes.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))

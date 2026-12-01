@@ -9,9 +9,6 @@ namespace MinecraftServerManager.Core.Mods;
 /// <summary>模組檔名與識別字</summary>
 public static partial class ModHelpers
 {
-    public const string Sha512HashAlgorithm = HashAlgorithmNames.Sha512;
-    public const string Sha1HashAlgorithm = HashAlgorithmNames.Sha1;
-    public const string PreferredHashAlgorithm = Sha512HashAlgorithm;
     public const string JarExtension = ".jar";
     public const string DisabledModExtension = ".jar.disabled";
     private static readonly SearchValues<char> FormattingChars = SearchValues.Create("\x1B§");
@@ -57,15 +54,15 @@ public static partial class ModHelpers
     /// <summary>挑選最佳雜湊值（優先 sha512，次選 sha1）與演算法名稱；無可用雜湊時演算法為空字串</summary>
     public static string? ResolveHash(ModFile? file, out string algorithm)
     {
-        if (TryGetHash(file, Sha512HashAlgorithm, out string? sha512))
+        if (TryGetHash(file, HashAlgorithmNames.Sha512, out string? sha512))
         {
-            algorithm = Sha512HashAlgorithm;
+            algorithm = HashAlgorithmNames.Sha512;
             return sha512;
         }
 
-        if (TryGetHash(file, Sha1HashAlgorithm, out string? sha1))
+        if (TryGetHash(file, HashAlgorithmNames.Sha1, out string? sha1))
         {
-            algorithm = Sha1HashAlgorithm;
+            algorithm = HashAlgorithmNames.Sha1;
             return sha1;
         }
 
@@ -76,8 +73,8 @@ public static partial class ModHelpers
     /// <summary>目前雜湊是否與線上檔案的 sha512 或 sha1 任一相符（不分大小寫）</summary>
     public static bool HashMatches(ModFile? file, string? currentHash) =>
         !string.IsNullOrWhiteSpace(currentHash) &&
-        ((TryGetHash(file, Sha512HashAlgorithm, out string? sha512) && string.Equals(currentHash, sha512, StringComparison.OrdinalIgnoreCase)) ||
-         (TryGetHash(file, Sha1HashAlgorithm, out string? sha1) && string.Equals(currentHash, sha1, StringComparison.OrdinalIgnoreCase)));
+        ((TryGetHash(file, HashAlgorithmNames.Sha512, out string? sha512) && string.Equals(currentHash, sha512, StringComparison.OrdinalIgnoreCase)) ||
+         (TryGetHash(file, HashAlgorithmNames.Sha1, out string? sha1) && string.Equals(currentHash, sha1, StringComparison.OrdinalIgnoreCase)));
 
     public static string NormalizeIdentifier(string? value) =>
         (value ?? string.Empty).Trim().ToLowerInvariant();

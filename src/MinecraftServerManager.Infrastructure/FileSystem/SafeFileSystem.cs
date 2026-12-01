@@ -30,8 +30,8 @@ public static partial class SafeFileSystem
     private const int ErrorAccessDenied = 5;
     private static readonly TimeSpan TransientMoveBaseDelay = TimeSpan.FromMilliseconds(150);
 
-    private static readonly Encoding DefaultUtf8Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-    private static readonly byte[] Utf8Preamble = [0xEF, 0xBB, 0xBF];
+    internal static readonly Encoding DefaultUtf8Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    internal static readonly byte[] Utf8Preamble = [0xEF, 0xBB, 0xBF];
 
     // 與 DirectoryInfo 預設列舉一致：含隱藏／系統項目，無法存取時擲出
     private static readonly EnumerationOptions FlatEnumerationOptions = new() { AttributesToSkip = 0, IgnoreInaccessible = false, ReturnSpecialDirectories = false };

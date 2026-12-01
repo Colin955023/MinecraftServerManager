@@ -24,7 +24,6 @@ public sealed partial class ServerListViewModel
         row.MemoryMaxMb = s.MemoryMaxMb;
         row.MemoryMinMb = s.MemoryMinMb;
         row.BackupPath = s.BackupPath;
-        row.BackupIntervalHours = s.BackupIntervalHours;
         row.HasMissingFiles = snapshot.HasMissingFiles;
     }
 

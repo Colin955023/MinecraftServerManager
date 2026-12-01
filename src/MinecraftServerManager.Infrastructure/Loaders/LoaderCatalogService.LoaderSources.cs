@@ -71,8 +71,7 @@ public sealed partial class LoaderCatalogService
             if (isNeoForge)
             {
                 string? mcVer = MinecraftVersionSemantics.DeriveMinecraftVersionFromNeoForge(raw);
-                bool isStable = !raw.Contains("alpha", StringComparison.OrdinalIgnoreCase)
-                             && !raw.Contains("beta", StringComparison.OrdinalIgnoreCase);
+                bool isStable = !ContainsPreReleaseKeyword(raw);
                 list.Add(new LoaderVersion(raw, Stable: isStable, MinecraftVersion: mcVer));
             }
             else

@@ -10,4 +10,15 @@ public static class NumericSegmentComparer
             ? left.Length.CompareTo(right.Length)
             : left.SequenceCompareTo(right);
     }
+
+    /// <summary>去除前導零（全零視為 "0"）後進行無溢位數值比較</summary>
+    public static int CompareTrimmingLeadingZeros(ReadOnlySpan<char> left, ReadOnlySpan<char> right) =>
+        Compare(TrimLeadingZeros(left), TrimLeadingZeros(right));
+
+    /// <summary>去除數字段前導零（全零視為 "0"）</summary>
+    public static ReadOnlySpan<char> TrimLeadingZeros(ReadOnlySpan<char> span)
+    {
+        ReadOnlySpan<char> trimmed = span.TrimStart('0');
+        return trimmed.IsEmpty ? "0" : trimmed;
+    }
 }

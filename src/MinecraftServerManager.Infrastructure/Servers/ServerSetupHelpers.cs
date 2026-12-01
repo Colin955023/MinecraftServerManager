@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
+using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
@@ -89,7 +91,7 @@ internal static class ServerSetupHelpers
             loaderType: loader,
             loaderVersion: inspection.LoaderVersion ?? ServerDefaults.UnknownLoaderVersion,
             memoryMaxMb: memoryMaxMb,
-            memoryMinMb: inspection.MemoryMinMb is > 0 and var min && min <= memoryMaxMb ? min : null,
+            memoryMinMb: MemoryHelpers.NormalizeOptionalMinMemoryMb(inspection.MemoryMinMb, memoryMaxMb),
             path: path);
     }
 
@@ -153,7 +155,7 @@ internal static class ServerSetupHelpers
         int? javaMajorVersion)
     {
         int memoryMinMb = MemoryHelpers.ResolveEffectiveMinMemoryMb(
-            configuredMemoryMinMb is > 0 and var min && min <= memoryMaxMb ? min : null,
+            MemoryHelpers.NormalizeOptionalMinMemoryMb(configuredMemoryMinMb, memoryMaxMb),
             memoryMaxMb);
         StartScriptWriter.Write(targetDirectory, launchTarget, memoryMaxMb, memoryMinMb, javaExecutablePath, jvmArgs, loader, javaMajorVersion);
         if (StartScriptWriter.UsesUserJvmArgsFile(loader, targetDirectory))
@@ -162,6 +164,46 @@ internal static class ServerSetupHelpers
         }
 
         CleanupRedundantStartupScripts(targetDirectory);
+    }
+
+    /// <summary>寫入初始 eula.txt 與預設 server.properties（含 MOTD 與預設連接埠）</summary>
+    internal static void InitializeDefaultConfigFiles(EphemeralStagingScope staging, string motd)
+    {
+        staging.EnsureEula();
+        string propertiesPath = Path.Combine(staging.StableStaging, ServerDefaults.ServerPropertiesFileName);
+        var initialProps = new Dictionary<string, string>(ServerPropertiesMetadata.DefaultProperties)
+        {
+            ["motd"] = motd,
+            ["server-port"] = ServerDefaults.DefaultPort,
+        };
+        AtomicFileWriter.WriteTextOrThrow(propertiesPath, PropertiesDocumentCodec.Serialize(initialProps));
+    }
+
+    /// <summary>建立具執行緒安全與單調遞增保證的載入器安裝進度轉接器</summary>
+    internal static IProgress<LoaderInstallProgress>? CreateMonotonicLoaderProgress<TReport>(
+        IProgress<TReport>? targetProgress,
+        int startPercent,
+        int endPercent,
+        Func<int, string, TReport> factory)
+    {
+        if (targetProgress is null)
+        {
+            return null;
+        }
+
+        int lastPercent = startPercent;
+        Lock gate = new();
+        return new SynchronousProgress<LoaderInstallProgress>(lp =>
+        {
+            int mapped = ProgressMapping.Map(lp.PercentCompleted, 100, startPercent, endPercent);
+            lock (gate)
+            {
+                mapped = Math.Max(lastPercent, mapped);
+                lastPercent = mapped;
+            }
+
+            targetProgress.Report(factory(mapped, lp.Message));
+        });
     }
 
     /// <summary>目標磁碟可用空間是否足夠</summary>

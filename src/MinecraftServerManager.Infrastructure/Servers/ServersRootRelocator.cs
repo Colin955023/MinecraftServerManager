@@ -205,9 +205,11 @@ public static class ServersRootRelocator
         long requiredBytes;
         try
         {
-            requiredBytes = SafeFileSystem.EnumerateBoundedTree(srcRoot, rejectReparse: false)
-                .Where(static e => !e.IsDirectory)
-                .Sum(static e => e.Length);
+            requiredBytes = SafeFileSystem.CalculateBoundedTreeSize(
+                srcRoot,
+                SafeFileSystem.DefaultMaxEntries,
+                SafeFileSystem.DefaultMaxTotalBytes,
+                prunedTopLevelDirectory: null);
         }
         catch (SafeFileSystemException ex) when (ex.IsLimitExceeded)
         {

@@ -44,6 +44,14 @@ internal static class JavaWingetPackageCatalog
             : [];
     }
 
+    /// <summary>取得自動安裝指定 Java 主要版本時優先採用的 winget 套件識別碼</summary>
+    public static string? TryResolveInstallPackageId(int majorVersion) => majorVersion switch
+    {
+        8 => "Oracle.JavaRuntimeEnvironment",
+        > 8 => $"Microsoft.OpenJDK.{majorVersion}",
+        _ => null,
+    };
+
     /// <summary>驗證 winget 套件識別碼是否符合安全白名單格式（僅允許 A-Za-z0-9._-，且不得以 '-' 開頭或含 '..'）</summary>
     public static bool IsValidPackageId(string? packageId)
     {

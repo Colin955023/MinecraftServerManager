@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -12,7 +13,7 @@ namespace MinecraftServerManager.Presentation.ViewModels;
 public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModUpdateViewModel));
-    private static readonly string[] HashAlgorithms = [ModHelpers.Sha512HashAlgorithm, ModHelpers.Sha1HashAlgorithm];
+    private static readonly string[] HashAlgorithms = [HashAlgorithmNames.Sha512, HashAlgorithmNames.Sha1];
     private readonly IDialogService _dialogs;
 
     public ModUpdateViewModel(

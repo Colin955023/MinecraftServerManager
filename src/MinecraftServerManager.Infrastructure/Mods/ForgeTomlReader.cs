@@ -138,13 +138,7 @@ internal static partial class ForgeTomlReader
         string rawVal = eol >= 0 ? content[pos..eol] : content[pos..];
         nextIndex = eol >= 0 ? Math.Max(nextIndex, eol + 1) : content.Length;
 
-        int hashIdx = rawVal.IndexOf('#');
-        if (hashIdx >= 0)
-        {
-            rawVal = rawVal[..hashIdx];
-        }
-
-        return rawVal.Trim();
+        return StripUnquotedInlineComment(rawVal, trackQuotes: false).Trim();
     }
 
     /// <summary>自 <paramref name="start"/> 起尋找未被反斜線跳脫的引號序列</summary>
@@ -216,14 +210,24 @@ internal static partial class ForgeTomlReader
             return string.Empty;
         }
 
-        string val = raw.Trim();
+        string val = StripUnquotedInlineComment(raw.Trim(), trackQuotes: true);
+        return val.Trim('\'', '"', ' ', '\r', '\n', '\t');
+    }
+
+    private static string StripUnquotedInlineComment(string text, bool trackQuotes)
+    {
+        if (!trackQuotes)
+        {
+            int hashIdx = text.IndexOf('#');
+            return hashIdx >= 0 ? text[..hashIdx] : text;
+        }
+
         bool inQuotes = false;
         char quoteChar = '\0';
-        int commentIndex = -1;
-        for (int i = 0; i < val.Length; i++)
+        for (int i = 0; i < text.Length; i++)
         {
-            char c = val[i];
-            if ((c == '"' || c == '\'') && !IsEscaped(val, i, 0))
+            char c = text[i];
+            if ((c == '"' || c == '\'') && !IsEscaped(text, i, 0))
             {
                 if (!inQuotes)
                 {
@@ -237,17 +241,11 @@ internal static partial class ForgeTomlReader
             }
             else if (c == '#' && !inQuotes)
             {
-                commentIndex = i;
-                break;
+                return text[..i];
             }
         }
 
-        if (commentIndex >= 0)
-        {
-            val = val[..commentIndex];
-        }
-
-        return val.Trim('\'', '"', ' ', '\r', '\n', '\t');
+        return text;
     }
 
     [GeneratedRegex(@"(?m)^\s*modId\s*=\s*[""']minecraft[""']\s*\n\s*versionRange\s*=\s*(.+)$", RegexOptions.CultureInvariant)]

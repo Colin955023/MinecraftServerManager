@@ -1,4 +1,4 @@
-using MinecraftServerManager.Core.Mods;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 
@@ -30,7 +30,7 @@ public interface IModrinthClient
     /// <summary>批次以檔案雜湊清單查詢版本資訊；部分批次失敗時 <see cref="ModrinthHashLookup.IsComplete"/> 為 false</summary>
     public Task<ModrinthHashLookup> LookupVersionsByHashesAsync(
         IReadOnlyList<string> hashes,
-        string algorithm = ModHelpers.PreferredHashAlgorithm,
+        string algorithm = HashAlgorithmNames.Sha512,
         CancellationToken cancellationToken = default);
 
     /// <summary>批次取得專案名稱（以輸入的 ID 或 slug 為鍵；查不到者不列入）</summary>

@@ -41,5 +41,5 @@ internal sealed class VersionNameComparer : IComparer<string>
         return segment;
     }
 
-    private static int CompareNumeric(ReadOnlySpan<char> a, ReadOnlySpan<char> b) => NumericSegmentComparer.Compare(a.TrimStart('0'), b.TrimStart('0'));
+    private static int CompareNumeric(ReadOnlySpan<char> a, ReadOnlySpan<char> b) => NumericSegmentComparer.CompareTrimmingLeadingZeros(a, b);
 }

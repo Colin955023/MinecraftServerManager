@@ -101,7 +101,7 @@ public static class JvmOptionPolicy
         if (!trimmed.ContainsAny('"', '\''))
         {
             // @argfile 會由 java 啟動器展開為任意參數
-            return trimmed.StartsWith('@') || StartsWithBlockedPrefix(trimmed);
+            return trimmed.StartsWith('@') || MatchesBlockedPrefix(trimmed, matchSubstring: false);
         }
 
         if (HasUnbalancedQuotes(trimmed))
@@ -110,7 +110,7 @@ public static class JvmOptionPolicy
         }
 
         string unquoted = StripQuotes(trimmed);
-        return unquoted.StartsWith('@') || StartsWithBlockedPrefix(unquoted);
+        return unquoted.StartsWith('@') || MatchesBlockedPrefix(unquoted, matchSubstring: false);
     }
 
     /// <summary>參數是否含換行、NUL 或批次特殊字元，或含空白且以反斜線結尾（加雙引號後變成 \" 會破壞引號邊界）</summary>
@@ -123,7 +123,7 @@ public static class JvmOptionPolicy
 
     /// <summary>命令列文字中是否含有可執行任意外部命令的 JVM 選項（供啟動腳本逐行檢查）</summary>
     public static bool ContainsCommandExecutionOption(ReadOnlySpan<char> commandLine) =>
-        ContainsBlockedPrefix(commandLine.ContainsAny('"', '\'') ? StripQuotes(commandLine) : commandLine);
+        MatchesBlockedPrefix(commandLine.ContainsAny('"', '\'') ? StripQuotes(commandLine) : commandLine, matchSubstring: true);
 
     /// <summary>將自訂 JVM 參數依引號規則切為清單（含空白的引號路徑視為單一參數）；引號未閉合之剩餘內容保留原文為單一參數，由 <see cref="IsCommandExecutionOption"/> 拒絕</summary>
     public static IReadOnlyList<string> NormalizeJvmArgs(string? rawArgs)
@@ -314,24 +314,14 @@ public static class JvmOptionPolicy
         return result;
     }
 
-    private static bool StartsWithBlockedPrefix(ReadOnlySpan<char> argument)
+    private static bool MatchesBlockedPrefix(ReadOnlySpan<char> text, bool matchSubstring)
     {
         foreach (string prefix in CommandExecutionOptionPrefixes)
         {
-            if (argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ContainsBlockedPrefix(ReadOnlySpan<char> text)
-    {
-        foreach (string prefix in CommandExecutionOptionPrefixes)
-        {
-            if (text.Contains(prefix, StringComparison.OrdinalIgnoreCase))
+            bool matched = matchSubstring
+                ? text.Contains(prefix, StringComparison.OrdinalIgnoreCase)
+                : text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+            if (matched)
             {
                 return true;
             }

@@ -137,7 +137,7 @@ tests/
 
 - **原始碼組織**：大型類別拆為 `<類別>.<職責>.cs`；無執行個體狀態的邏輯抽成獨立類別。
 - **`scripts/lib/Common.ps1`**：腳本共用函式，腳本與 workflow 不得重複實作。
-- **`dotnet_quality_gate.ps1`**：編碼、版本一致性（`CHANGELOG.md`、`docs/index.html` 的版本標記與 JSON-LD `softwareVersion`）、Gitleaks、鎖定還原、格式、Release 建置、測試與涵蓋率（行 ≥ 84%、分支 ≥ 75%）。
+- **`dotnet_quality_gate.ps1`**：編碼、版本一致性（`CHANGELOG.md`、`docs/index.html` 的版本標記與 JSON-LD `softwareVersion`）、Betterleaks、鎖定還原、格式、Release 建置、測試與涵蓋率（行 ≥ 84%、分支 ≥ 75%）。
 - **`dotnet_publish.ps1`**：發布、檢查輸出、以 `SmallestSize` 建立 ZIP 並顯示大小與 SHA-256；`-SmokeTest` 解壓縮 ZIP 後跑啟動測試（僅本機）。
 - **`extract_release_notes.ps1`**：擷取目前版本 CHANGELOG 章節。
 - **測試**：共用替身在 `tests/.../TestSupport`；殼層與時鐘（`TimeProvider`）經建構子注入；非同步呼叫傳 `TestContext.Current.CancellationToken`；命名 `方法_情境_結果`；組合根安全設定由 `CompositionRootConfigurationTests` 驗證。
@@ -205,8 +205,8 @@ tests/
 
 共用入口登記（新增時同步更新）：
 
-- Domain：`LoaderLayout`（載入器檔案配置）、`ServerDefaults`（標準檔名）、`LoaderKinds`（解析與 Modrinth 識別字對映）、`NumericSegmentComparer`（版本比較）。
-- Core：`LoaderCompatibility`（載入器相容性）、`RedirectHostPolicy`（重新導向主機白名單）、`ServerUpgradePolicy`（同載入器升級規則）。
-- Infrastructure：`SafeFileSystem.RetryOnTransientIo`（I/O 重試，支援線性與指數退避）、`SafeFileSystem.OpenWriteUnderHandle`／`OpenReadUnderHandle`（控制代碼安全讀寫，採 `ArrayPool` 緩衝池化與預先配置）、`VerifiedDownloadHelper`（受信任來源與重導向白名單驗證下載共用管線）、`ProcessOutputCapture`（短命行程輸出收集，含字元上限）、`PaperPluginYamlReader`（Paper 外掛 YAML 解析）、`SingleFlight<TKey, TValue>`（同鍵共用結果）、`ServerLaunchPlanner.BuildJvmAndTargetArgs`（啟動參數）、`EphemeralStagingScope`（暫存提交與回復）、`HostRateLimitPacer`（回應標頭限流協調）。
-- Presentation：`DialogViewModelBase`、`IDialogCloseRequester`、`IUnsavedChangesPrompt`、`PageKeys`（頁面鍵）、`ProcessControlExceptions.IsExpected`（行程控制預期例外）、`UiServiceExtensions.*OrWarn`（外部開啟失敗警告）、`CollectionSortController`、`AccentColorMath`、`WindowLayoutMath`、`TablePresentationMath`。
+- Domain：`LoaderLayout`（載入器檔案配置）、`ServerDefaults`（標準檔名）、`LoaderKinds`（解析與 Modrinth 識別字對映）、`NumericSegmentComparer`（含 `CompareTrimmingLeadingZeros` 版本比較）。
+- Core：`LoaderCompatibility`（載入器相容性）、`RedirectHostPolicy`（重新導向主機白名單）、`ServerUpgradePolicy`（同載入器升級規則）、`MemoryHelpers`（含 `NormalizeOptionalMinMemoryMb` 夾限輔助）。
+- Infrastructure：`SafeFileSystem.RetryOnTransientIo`（I/O 重試，支援線性與指數退避）、`SafeFileSystem.OpenWriteUnderHandle`／`OpenReadUnderHandle`（控制代碼安全讀寫，採 `ArrayPool` 緩衝池化與預先配置）、`VerifiedDownloadHelper`（受信任來源與重導向白名單驗證下載共用管線）、`ProcessOutputCapture`（短命行程輸出收集，含字元上限）、`PaperPluginYamlReader`（Paper 外掛 YAML 解析）、`SingleFlight<TKey, TValue>`（同鍵共用結果）、`ServerLaunchPlanner.BuildJvmAndTargetArgs`（啟動參數）、`ServerSetupHelpers`（`InitializeDefaultConfigFiles`、`CreateMonotonicLoaderProgress`）與 `EphemeralStagingScope`（暫存提交與回復）、`HostRateLimitPacer`（回應標頭限流協調）。
+- Presentation：`DialogViewModelBase`、`IDialogCloseRequester`、`IUnsavedChangesPrompt`、`PageKeys`（頁面鍵）、`ProcessControlExceptions.IsExpected`（行程控制預期例外）、`UiServiceExtensions.*OrWarn`／`EnsureDirectoryAndOpenFolderOrWarnAsync`（外部開啟與資料夾建立共用）、`JavaResolutionHelper.FindByExecutablePathAsync`、`CollectionSortController`、`AccentColorMath`、`WindowLayoutMath`、`TablePresentationMath`。
 - App 對話框與控制項：`ModalWindowHost.AttachDialog`、`INestableContentDialog`、`ListViewBehaviors`、`VisualTreeHelperExtensions`、`BusyStatusIndicator`、`StatusInfoBar`、`DialogFooterBar`；`ThemeBrush`（載入與主題變更時重套筆刷）；`InfoBarThemeRefresh`（InfoBar 背景隨主題更新，所有 InfoBar 須設定）；`WheelPassthroughComboBox`（收合時滾輪捲動頁面而非切換選項，所有下拉選單須使用）。

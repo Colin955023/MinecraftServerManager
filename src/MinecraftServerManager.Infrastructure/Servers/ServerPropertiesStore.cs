@@ -211,8 +211,7 @@ public sealed class ServerPropertiesStore : IServerPropertiesStore
     {
         foreach (var (key, value) in patches)
         {
-            string defaultVal = ServerPropertiesMetadata.GetDefault(key, string.Empty);
-            var (isValid, error) = ServerPropertiesValidator.ValidateProperty(key, value, defaultVal);
+            var (isValid, error) = ServerPropertiesValidator.ValidateProperty(key, value);
             if (!isValid)
             {
                 return error;

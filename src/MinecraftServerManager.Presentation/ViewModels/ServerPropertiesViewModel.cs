@@ -95,7 +95,7 @@ public sealed partial class PropertyEditItem : ObservableObject
 
     public bool Validate()
     {
-        var (isValid, error) = ServerPropertiesValidator.ValidateProperty(Key, Value, DefaultValue);
+        var (isValid, error) = ServerPropertiesValidator.ValidateProperty(Key, Value);
         ErrorMessage = isValid ? null : error;
         return isValid;
     }

@@ -231,10 +231,7 @@ public sealed partial class LocalModScanner
             return;
         }
 
-        if (target.GetStringOrNull("modid") is { Length: > 0 } modId)
-        {
-            meta.Id = ModHelpers.StripColorAndFormattingCodes(modId);
-        }
+        meta.SetId(target.GetStringOrNull("modid"));
 
         meta.SetName(target.GetStringOrNull("name"));
         meta.SetVersion(target.GetStringOrNull("version"));
