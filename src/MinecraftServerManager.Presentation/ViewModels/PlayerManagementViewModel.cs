@@ -17,7 +17,7 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
     private static readonly TimeSpan SearchDebounce = TimeSpan.FromMilliseconds(180);
     private readonly IServerPlayerConfigStore _configStore;
     private readonly IDialogService _dialogs;
-    private readonly IUiTimer _searchTimer;
+    private readonly UiDebouncer _searchDebouncer;
     private readonly List<ServerUserCacheEntry> _allUserCache = [];
 
     public PlayerManagementViewModel(
@@ -37,11 +37,7 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
         ServerPath = serverPath;
         _configStore = configStore;
         _dialogs = dialogs;
-        _searchTimer = dispatcher.CreateUiTimer(SearchDebounce, () =>
-        {
-            _searchTimer!.StopTimer();
-            ApplyUserCacheFilter();
-        });
+        _searchDebouncer = new(dispatcher, SearchDebounce, ApplyUserCacheFilter);
     }
 
     public string ServerName { get; }
@@ -95,11 +91,7 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
     private bool CanSave => IsLoaded && !IsSaving;
 
     /// <summary>停止輸入 180 ms 後才篩選，避免每個按鍵都重建清單</summary>
-    partial void OnPlayerSearchTextChanged(string value)
-    {
-        _searchTimer.StopTimer();
-        _searchTimer.StartTimer();
-    }
+    partial void OnPlayerSearchTextChanged(string value) => _searchDebouncer.Schedule();
 
     public async Task InitializeAsync()
     {
@@ -170,7 +162,7 @@ public sealed partial class PlayerManagementViewModel : DialogViewModelBase, IUn
         }
     }
 
-    protected override void OnDispose() => _searchTimer.Dispose();
+    protected override void OnDispose() => _searchDebouncer.Dispose();
 
     private void ApplyUserCacheFilter()
     {

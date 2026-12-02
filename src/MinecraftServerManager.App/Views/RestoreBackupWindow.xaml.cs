@@ -14,16 +14,17 @@ public sealed partial class RestoreBackupWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         ViewModel = viewModel;
         InitializeComponent();
-        ModalWindowHost.AttachDialog(this, "備份還原與管理", 720, 520, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
-
         // 還原無法中途取消：作業中攔截關閉鈕，避免視窗關閉後還原仍在背景進行
-        var appWindow = AppWindow;
-        appWindow.Closing += OnWindowClosing;
-        Closed += (_, _) => appWindow.Closing -= OnWindowClosing;
+        ModalWindowHost.AttachDialog(
+            this,
+            "備份還原與管理",
+            720,
+            520,
+            Bindings.StopTracking,
+            ViewModel,
+            cancelClosing: () => ViewModel.IsOperating,
+            sortTargets: HeaderSort);
     }
-
-    private void OnWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args) =>
-        args.Cancel = ViewModel.IsOperating;
 
     public RestoreBackupViewModel ViewModel { get; }
 

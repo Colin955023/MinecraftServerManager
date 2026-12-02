@@ -22,7 +22,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel
     private readonly IUiDispatcher _dispatcher;
     private readonly ISettingsManager _settingsManager;
     private readonly ServerStopCoordinator _stopCoordinator;
-    private readonly IUiTimer _saveTimer;
+    private readonly UiDebouncer _saveDebouncer;
     private readonly IUpdateCheckerService _updateChecker;
     private readonly IAppUpdateService _appUpdateService;
     private readonly IExternalLauncher _launcher;
@@ -74,7 +74,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel
         _onResetWindowSizeRequested = onResetWindowSizeRequested;
         _launcher = launcher;
         _accentColorService = accentColorService;
-        _saveTimer = _dispatcher.CreateUiTimer(SaveDebounce, () => _ = RunSafeAsync(FlushPendingSaveAsync, "儲存偏好設定", Logger));
+        _saveDebouncer = new(_dispatcher, SaveDebounce, () => _ = RunSafeAsync(FlushPendingSaveAsync, "儲存偏好設定", Logger));
 
         _suppressSave = true;
         IsAutoUpdateEnabled = _settingsManager.IsAutoUpdateEnabled();
@@ -283,14 +283,13 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel
         }
 
         _savePending = true;
-        _saveTimer.StopTimer();
-        _saveTimer.StartTimer();
+        _saveDebouncer.Schedule();
     }
 
     /// <summary>立即寫入尚未儲存的變更；關閉應用程式前由頁面處置流程呼叫</summary>
     public async Task FlushPendingSaveAsync()
     {
-        _saveTimer.StopTimer();
+        _saveDebouncer.Stop();
         if (_savePending)
         {
             await SaveNowAsync();
@@ -300,7 +299,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel
     /// <summary>於 UI 執行緒擷取欄位快照，背景執行緒一次寫入全部偏好設定；失敗時記錄並通知</summary>
     private async Task SaveNowAsync()
     {
-        _saveTimer.StopTimer();
+        _saveDebouncer.Stop();
         _savePending = false;
         var preferences = new UserPreferences(
             IsAutoUpdateEnabled,
@@ -328,7 +327,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel
     protected override void OnDispose()
     {
         _accentColorService.AccentColorChanged -= OnAccentColorChanged;
-        _saveTimer.Dispose();
+        _saveDebouncer.Dispose();
     }
 
     /// <summary>更新強調色顯示狀態；hex 為 null 表示使用系統色</summary>

@@ -374,13 +374,12 @@
                     </div>
                     <div class="winui-input-row mt-1">
                       <span class="winui-sub-label">快速設定最大記憶體：</span>
-                      <button type="button" class="winui-btn winui-btn-sm" data-sim-mem-preset="2048">2 GB</button>
-                      <button type="button" class="winui-btn winui-btn-sm" data-sim-mem-preset="4096">4 GB</button>
-                      <button type="button" class="winui-btn winui-btn-sm" data-sim-mem-preset="8192">8 GB</button>
-                      <button type="button" class="winui-btn winui-btn-sm" data-sim-mem-preset="12288">12 GB</button>
+                      <button type="button" class="winui-btn winui-btn-sm" data-sim-mem-preset="4096">4096 MB</button>
+                      <button type="button" class="winui-btn winui-btn-sm" data-sim-mem-preset="8192">8192 MB</button>
+                      <button type="button" class="winui-btn winui-btn-sm" data-sim-mem-preset="12288">12288 MB</button>
                     </div>
                     <div class="winui-sub-label mt-1">最小記憶體選填，若留空由 Java 決定</div>
-                    <div class="winui-sub-label">最大記憶體（必要）建議：2048 MB（預設）／ 4096 MB（一般）／ 8192 MB（多人遊戲）</div>
+                    <div class="winui-sub-label">最大記憶體（必要）：本機系統記憶體約 16384 MB（16 GB），建議不超過系統記憶體的一半</div>
                     <div id="sim-mem-warning" class="winui-form-warning mt-1" hidden></div>
                   </div>
 
@@ -874,9 +873,9 @@
           <li class="spec-item">
             <h3>目錄防護、執行中備份與安全升級</h3>
             <p>所有寫入與解壓縮均強制檢查目錄邊界並攔截符號連結或壓縮炸彈。支援執行中備份（執行 <code>save-off</code>／<code>save-all</code> 暫停自動存檔並於完成後以
-              <code>save-on</code> 恢復）與排程定時備份；還原備份前會先建立快照並刻意暫存 <code>logs/</code> 與
-              <code>crash-reports/</code>，還原完成再合併移回，遇錯即刻從快照回復。核心一鍵升級與 <code>.mrpack</code>
-              模組包匯入皆先驗證官方檔案雜湊與受管檔案清單，避免覆蓋不相容或未追蹤檔案。
+              <code>save-on</code> 恢復）與排程定時備份；備份與還原前均先檢查重要檔案結構，還原另建快照並保留 <code>logs/</code> 與
+              <code>crash-reports/</code>，遇錯即刻回復。核心升級安裝後會驗證結構與啟動就緒才完成，失敗或取消即回復舊核心；<code>.mrpack</code>
+              匯入先驗證雜湊與受管檔案清單，避免覆蓋核心檔。
             </p>
           </li>
           <li class="spec-item">
@@ -900,39 +899,38 @@
               <tr>
                 <th scope="row">Paper</th>
                 <td>可一鍵建立；<code>start_server.bat</code> 執行 <code>paper.jar</code></td>
-                <td>檢查 <code>paper.jar</code>／<code>server.jar</code>／<code>paper*.jar</code></td>
+                <td>檢查 <code>paper.jar</code>／<code>paper*.jar</code>／<code>server.jar</code>、<code>eula.txt</code>（已解包時另檢 <code>libraries/</code>）</td>
                 <td><code>plugins/</code> 外掛（多人生存首選；於模組頁管理並可從 Modrinth 搜尋）</td>
               </tr>
               <tr>
                 <th scope="row">Fabric</th>
                 <td>可一鍵建立；官方 Installer + <code>start_server.bat</code> 執行 <code>fabric-server-launch.jar</code></td>
-                <td><code>fabric-server-launch.jar</code> 與 <code>server.jar</code></td>
+                <td><code>fabric-server-launch.jar</code>、<code>server.jar</code>、<code>libraries/net/fabricmc/fabric-loader</code> 與 <code>eula.txt</code></td>
                 <td>支援 <code>fabric.mod.json</code> 掃描、Modrinth 相依與更新</td>
               </tr>
               <tr>
                 <th scope="row">NeoForge</th>
                 <td>可一鍵建立；官方 Installer + <code>start_server.bat</code> 搭配 <code>user_jvm_args.txt</code> 與參數檔</td>
-                <td><code>start_server.bat</code>／<code>run.bat</code> 與 <code>libraries/.../win_args.txt</code></td>
+                <td><code>start_server.bat</code>／<code>run.bat</code>、<code>user_jvm_args.txt</code>、<code>libraries/net/neoforged/neoforge</code>（JAR 與 <code>win_args.txt</code>）與 <code>eula.txt</code></td>
                 <td>支援 <code>neoforge.mods.toml</code>／<code>mods.toml</code> 解析與管理</td>
               </tr>
               <tr>
                 <th scope="row">Forge</th>
                 <td>可一鍵建立；<code>start_server.bat</code>（搭配參數檔或舊版 <code>forge*.jar</code>）</td>
-                <td><code>forge*.jar</code>（排除 <code>*-installer.jar</code>）或
-                  <code>start_server.bat</code>／<code>run.bat</code> + <code>libraries/.../win_args.txt</code>
+                <td>現代（含 <code>-shim.jar</code>）：<code>start_server.bat</code>／<code>run.bat</code> + <code>user_jvm_args.txt</code> + <code>libraries/net/minecraftforge/forge</code>（JAR 與 <code>win_args.txt</code>）+ <code>eula.txt</code>；舊版：<code>forge*.jar</code> + <code>server.jar</code> + <code>libraries/</code> + <code>eula.txt</code>
                 </td>
                 <td>支援 <code>mods.toml</code>、<code>neoforge.mods.toml</code> 與舊版 <code>mcmod.info</code></td>
               </tr>
               <tr>
                 <th scope="row">Quilt</th>
                 <td>可一鍵建立；官方 Installer + <code>start_server.bat</code> 執行 <code>quilt-server-launch.jar</code></td>
-                <td><code>quilt-server-launch.jar</code> 與 <code>server.jar</code></td>
+                <td><code>quilt-server-launch.jar</code>、<code>server.jar</code>、<code>libraries/org/quiltmc/quilt-loader</code> 與 <code>eula.txt</code></td>
                 <td>支援 <code>quilt.mod.json</code> 與 <code>fabric.mod.json</code> 相容管理</td>
               </tr>
               <tr>
                 <th scope="row">Vanilla（僅匯入）</th>
                 <td>僅支援匯入與掃描既有伺服器（不列於建立頁面）；執行 <code>server.jar</code></td>
-                <td><code>server.jar</code> 或 <code>minecraft_server*.jar</code></td>
+                <td><code>server.jar</code>／<code>minecraft_server*.jar</code>、<code>eula.txt</code>（已解包時另檢 <code>libraries/</code>）</td>
                 <td>官方純淨伺服器（無模組，不列入模組頁）</td>
               </tr>
             </tbody>
@@ -980,7 +978,7 @@
 pwsh -NoProfile -File scripts\dotnet_quality_gate.ps1
 pwsh -NoProfile -File scripts\dotnet_publish.ps1</code></pre>
             <p class="code-foot">
-              專案採 <code>App → Presentation → Core / Infrastructure</code>、<code>Infrastructure → Core → Domain</code>
+              專案採 <code>App → Presentation / Core / Infrastructure</code>、<code>Presentation → Core / Infrastructure</code>、<code>Infrastructure → Core → Domain</code>
               五個專案分層並附
               A1～A45
               自動架構測試；開發分工詳見 <a

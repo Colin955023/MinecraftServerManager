@@ -229,27 +229,24 @@
             <TextBlock Style="{StaticResource SecondaryCaptionTextStyle}"
               VerticalAlignment="Center"
               Text="快速設定最大記憶體：" />
-            <Button Content="2 GB"
+            <Button Content="{x:Bind ViewModel.QuarterMemoryPresetLabel}"
               Padding="10,4"
               Command="{x:Bind ViewModel.ApplyMaxMemoryPresetCommand}"
-              CommandParameter="2048" />
-            <Button Content="4 GB"
+              CommandParameter="1/4" />
+            <Button Content="{x:Bind ViewModel.HalfMemoryPresetLabel}"
               Padding="10,4"
               Command="{x:Bind ViewModel.ApplyMaxMemoryPresetCommand}"
-              CommandParameter="4096" />
-            <Button Content="8 GB"
+              CommandParameter="1/2" />
+            <Button Content="{x:Bind ViewModel.ThreeQuarterMemoryPresetLabel}"
               Padding="10,4"
               Command="{x:Bind ViewModel.ApplyMaxMemoryPresetCommand}"
-              CommandParameter="8192" />
-            <Button Content="12 GB"
-              Padding="10,4"
-              Command="{x:Bind ViewModel.ApplyMaxMemoryPresetCommand}"
-              CommandParameter="12288" />
+              CommandParameter="3/4" />
           </controls:WrapPanel>
           <TextBlock Style="{StaticResource SecondaryCaptionTextStyle}"
             Text="最小記憶體選填，若留空由 Java 決定" />
           <TextBlock Style="{StaticResource SecondaryCaptionTextStyle}"
-            Text="最大記憶體（必要）建議：2048 MB（預設）／ 4096 MB（一般）／ 8192 MB（多人遊戲）" />
+            TextWrapping="Wrap"
+            Text="{x:Bind ViewModel.MemoryRecommendationText}" />
           <TextBlock Margin="0,2,0,0"
             Text="{x:Bind ViewModel.MemoryWarningText, Mode=OneWay}"
             FontSize="{StaticResource CaptionTextBlockFontSize}"

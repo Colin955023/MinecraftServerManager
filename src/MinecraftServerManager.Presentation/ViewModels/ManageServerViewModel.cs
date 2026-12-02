@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.Presentation.ViewModels;
@@ -29,6 +30,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
     private readonly IJavaRuntimeDetector _javaDetector;
     private readonly IMinecraftJavaRequirementService _javaRequirementService;
     private readonly IJavaInstaller _javaInstaller;
+    private readonly Func<IServerRuntime, ServerInitializationWorkflow> _createInitializationWorkflow;
     private readonly Action<string> _navigateCallback;
 
     public ManageServerViewModel(
@@ -54,6 +56,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
         IJavaRuntimeDetector javaDetector,
         IMinecraftJavaRequirementService javaRequirementService,
         IJavaInstaller javaInstaller,
+        Func<IServerRuntime, ServerInitializationWorkflow> createInitializationWorkflow,
         Action<string> navigateCallback)
         : base("管理現有伺服器")
     {
@@ -79,6 +82,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
         ArgumentNullException.ThrowIfNull(javaDetector);
         ArgumentNullException.ThrowIfNull(javaRequirementService);
         ArgumentNullException.ThrowIfNull(javaInstaller);
+        ArgumentNullException.ThrowIfNull(createInitializationWorkflow);
         ArgumentNullException.ThrowIfNull(navigateCallback);
 
         List = list;
@@ -103,6 +107,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
         _javaDetector = javaDetector;
         _javaRequirementService = javaRequirementService;
         _javaInstaller = javaInstaller;
+        _createInitializationWorkflow = createInitializationWorkflow;
         _navigateCallback = navigateCallback;
 
         List.RegisterDependentCommands(
@@ -331,6 +336,8 @@ public sealed partial class ManageServerViewModel : PageViewModel
             _loaderCatalog,
             _javaRequirementService,
             _javaDetector,
+            _runtimeHost,
+            _createInitializationWorkflow,
             _dialogs,
             _notifications,
             _progress,

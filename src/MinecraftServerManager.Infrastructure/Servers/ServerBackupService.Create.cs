@@ -1,3 +1,4 @@
+using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -95,7 +96,21 @@ public sealed partial class ServerBackupService
             }
 
             var progressThrottle = new ProgressThrottle(ProgressReportInterval, _timeProvider);
-            return WriteBackupArchive(backupFilePath, serverRoot, filesToBackup, totalBytes, mode, comment, progress, progressThrottle, cancellationToken);
+            List<string> skipped = WriteBackupArchive(backupFilePath, serverRoot, filesToBackup, totalBytes, mode, comment, progress, progressThrottle, cancellationToken);
+            if (skipped.Count > 0)
+            {
+                List<string> criticalSkipped = [.. skipped.Where(IsCriticalBackupRelativePath)];
+                if (criticalSkipped.Count > 0)
+                {
+                    Logger.Warning(
+                        "伺服器「{Server}」執行中備份略過 {Count} 個重要檔案：{Files}",
+                        serverName,
+                        criticalSkipped.Count,
+                        string.Join(", ", criticalSkipped));
+                }
+            }
+
+            return skipped;
         }, cancellationToken).ConfigureAwait(false);
 
         FileSystemMetadata fileInfo = SafeFileSystem.GetFileMetadata(backupFilePath);
@@ -218,6 +233,25 @@ public sealed partial class ServerBackupService
 
         SafeFileSystem.DeleteFile(targetPath);
         return true;
+    }
+
+    /// <summary>判斷執行中備份略過的相對路徑是否屬於重要核心、函式庫或關鍵設定檔案</summary>
+    private static bool IsCriticalBackupRelativePath(string relativePath)
+    {
+        string normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        if (normalized.StartsWith(ServerDefaults.LibrariesDirectoryName + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string fileName = Path.GetFileName(normalized);
+        return ModHelpers.IsJarFileName(fileName)
+            || string.Equals(fileName, ServerDefaults.EulaFileName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, ServerDefaults.ServerPropertiesFileName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, ServerDefaults.StartServerBatFileName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, ServerDefaults.RunBatFileName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, ServerDefaults.UserJvmArgsFileName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, ServerDefaults.WinArgsFileName, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task PruneOldBackupsAsync(

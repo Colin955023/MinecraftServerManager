@@ -80,6 +80,7 @@ public sealed class PageViewModelFactory
             services.LiveBackup,
             services.ScheduledBackup,
             services.RuntimeHost,
+            services.IntegrityService,
             services.FileSystem,
             list,
             services.Dialogs,
@@ -123,6 +124,7 @@ public sealed class PageViewModelFactory
             services.JavaDetector,
             services.JavaRequirementService,
             services.JavaInstaller,
+            runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, services.LaunchPlanner),
             navigate);
     }
 

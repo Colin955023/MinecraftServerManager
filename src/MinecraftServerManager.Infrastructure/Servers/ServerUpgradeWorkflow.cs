@@ -28,6 +28,7 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
     private readonly IJavaRuntimeDetector _javaDetector;
     private readonly IMinecraftJavaRequirementService _javaRequirementService;
     private readonly IServerRuntimeHost _runtimeHost;
+    private readonly IServerIntegrityService _integrityService;
     private readonly KeyedAsyncLock _upgradeLocks = new(StringComparer.OrdinalIgnoreCase);
 
     public ServerUpgradeWorkflow(
@@ -36,7 +37,8 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
         ILoaderInstallerService loaderInstaller,
         IJavaRuntimeDetector javaDetector,
         IMinecraftJavaRequirementService javaRequirementService,
-        IServerRuntimeHost runtimeHost)
+        IServerRuntimeHost runtimeHost,
+        IServerIntegrityService integrityService)
     {
         ArgumentNullException.ThrowIfNull(serverManager);
         ArgumentNullException.ThrowIfNull(backupService);
@@ -44,6 +46,7 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
         ArgumentNullException.ThrowIfNull(javaDetector);
         ArgumentNullException.ThrowIfNull(javaRequirementService);
         ArgumentNullException.ThrowIfNull(runtimeHost);
+        ArgumentNullException.ThrowIfNull(integrityService);
 
         _serverManager = serverManager;
         _backupService = backupService;
@@ -51,16 +54,19 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
         _javaDetector = javaDetector;
         _javaRequirementService = javaRequirementService;
         _runtimeHost = runtimeHost;
+        _integrityService = integrityService;
     }
 
     public async Task<ServerUpgradeResult> UpgradeServerAsync(
         string serverName,
         MinecraftVersion targetMinecraftVersion,
         string targetLoaderVersion,
+        Func<ServerConfig, string, CancellationToken, Task<bool>> verifyStartupAsync,
         IProgress<ServerUpgradeProgressReport>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
+        ArgumentNullException.ThrowIfNull(verifyStartupAsync);
         if (!targetMinecraftVersion.IsValid)
         {
             return new ServerUpgradeResult(false, "目標 Minecraft 版本無效");
@@ -230,8 +236,24 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
                 throw new InvalidOperationException($"寫回伺服器設定失敗：{updateResult.Message}");
             }
 
-            // 6. 成功後刪除 .upgrade-old/
-            progress?.Report(new ServerUpgradeProgressReport(96, "正在清理舊核心暫存檔案..."));
+            // 5.5 檢查新版核心與函式庫結構完整
+            progress?.Report(new ServerUpgradeProgressReport(92, "正在檢查新版核心結構完整性..."));
+            ServerIntegrityResult integrity = await _integrityService.CheckImportantFilesAsync(stableServerDir, updatedConfig.LoaderType, cancellationToken).ConfigureAwait(false);
+            if (integrity.HasMissing)
+            {
+                throw new InvalidOperationException($"新版核心結構不完整，缺少重要檔案：{string.Join("、", integrity.MissingFiles)}");
+            }
+
+            // 6. 比照初始化流程實際啟動伺服器驗證，確認就緒且正常結束才算升級完成
+            progress?.Report(new ServerUpgradeProgressReport(94, "正在啟動伺服器驗證新版核心..."));
+            bool startupVerified = await verifyStartupAsync(updatedConfig, resolvedJava.ExecutablePath, cancellationToken).ConfigureAwait(false);
+            if (!startupVerified)
+            {
+                throw new InvalidOperationException("升級後伺服器啟動驗證未通過（啟動失敗或已中斷）");
+            }
+
+            // 7. 成功後刪除 .upgrade-old/
+            progress?.Report(new ServerUpgradeProgressReport(97, "正在清理舊核心暫存檔案..."));
             if (!SafeFileSystem.DeleteWithin(stableServerDir, oldCoreDir))
             {
                 Logger.Warning("伺服器「{Name}」升級完成，但無法移除舊核心暫存目錄 {OldCoreDir}，請手動移除", serverName, oldCoreDir);
@@ -244,17 +266,37 @@ public sealed class ServerUpgradeWorkflow : IServerUpgradeService
         catch (OperationCanceledException)
         {
             Logger.Warning("伺服器「{Name}」核心升級已取消，正在回復舊核心", serverName);
+            await EnsureStoppedBeforeRollbackAsync(serverName).ConfigureAwait(false);
             await RollbackAsync(serverName, stableServerDir, oldCoreDir, config, originalCoreNames).ConfigureAwait(false);
             throw;
         }
         catch (Exception ex)
         {
             Logger.Error(ex, "伺服器「{Name}」核心升級失敗，正在回復舊核心", serverName);
+            await EnsureStoppedBeforeRollbackAsync(serverName).ConfigureAwait(false);
             bool restored = await RollbackAsync(serverName, stableServerDir, oldCoreDir, config, originalCoreNames).ConfigureAwait(false);
             string message = restored
                 ? $"核心升級失敗，已回復舊核心檔案：{ex.Message}"
                 : $"核心升級失敗且無法完整回復，舊核心保留於「{UpgradeBackupDirName}」，請從升級前備份還原：{ex.Message}";
             return new ServerUpgradeResult(false, message, PreUpgradeBackup: preUpgradeBackup);
+        }
+    }
+
+    /// <summary>驗證失敗或取消前確認伺服器已停止，避免執行中行程鎖定檔案影響回復</summary>
+    private async Task EnsureStoppedBeforeRollbackAsync(string serverName)
+    {
+        if (!_runtimeHost.IsRunning(serverName))
+        {
+            return;
+        }
+
+        try
+        {
+            await _runtimeHost.GetRuntime(serverName).StopAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "升級失敗回復前停止伺服器「{Name}」時發生例外", serverName);
         }
     }
 

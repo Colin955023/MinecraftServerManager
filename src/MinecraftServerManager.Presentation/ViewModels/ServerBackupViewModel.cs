@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Presentation.Services;
 
@@ -19,6 +20,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
     private readonly LiveBackupCoordinator _liveBackup;
     private readonly IScheduledBackupService _scheduledBackup;
     private readonly IServerRuntimeHost _runtimeHost;
+    private readonly IServerIntegrityService _integrityService;
     private readonly ILocalFileSystem _fileSystem;
     private readonly IExternalLauncher _launcher;
     private readonly ServerListViewModel _list;
@@ -29,6 +31,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         LiveBackupCoordinator liveBackup,
         IScheduledBackupService scheduledBackup,
         IServerRuntimeHost runtimeHost,
+        IServerIntegrityService integrityService,
         ILocalFileSystem fileSystem,
         ServerListViewModel list,
         IDialogService dialogs,
@@ -47,6 +50,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         ArgumentNullException.ThrowIfNull(liveBackup);
         ArgumentNullException.ThrowIfNull(scheduledBackup);
         ArgumentNullException.ThrowIfNull(runtimeHost);
+        ArgumentNullException.ThrowIfNull(integrityService);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(list);
 
@@ -59,6 +63,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         _liveBackup = liveBackup;
         _scheduledBackup = scheduledBackup;
         _runtimeHost = runtimeHost;
+        _integrityService = integrityService;
         _fileSystem = fileSystem;
         _launcher = launcher;
         _list = list;
@@ -128,6 +133,20 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
             return;
         }
 
+        LoaderKind loader = LoaderKinds.ParseOrDefault(selected.Loader);
+        if (!string.IsNullOrWhiteSpace(selected.Path))
+        {
+            ServerIntegrityResult sourceIntegrity = await _integrityService.CheckImportantFilesAsync(selected.Path, loader);
+            if (sourceIntegrity.HasMissing &&
+                !await _dialogs.ConfirmAsync(
+                    $"目前伺服器「{serverName}」缺少以下重要檔案或結構：\n{string.Join("、", sourceIntegrity.MissingFiles)}\n\n建立的備份也將不完整，是否仍要繼續建立備份？",
+                    "伺服器結構不完整",
+                    UiMessageLevel.Warning))
+            {
+                return;
+            }
+        }
+
         try
         {
             ServerBackupResult result;
@@ -145,7 +164,19 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
             else
             {
                 Logger.Warning("伺服器「{Name}」備份略過 {Count} 個使用中的檔案：{Files}", serverName, result.SkippedFiles.Count, string.Join(", ", result.SkippedFiles));
-                _notifications.Notify($"已建立伺服器「{serverName}」備份：{backup.FileName}，已略過 {result.SkippedFiles.Count} 個使用中的檔案（清單見日誌）", NotificationType.Warning);
+                ServerIntegrityResult archiveIntegrity = await _integrityService.CheckArchiveImportantFilesAsync(backup.FullPath, loader);
+                if (archiveIntegrity.HasMissing)
+                {
+                    Logger.Warning("伺服器「{Name}」備份檔 {File} 缺少重要結構或檔案：{Missing}", serverName, backup.FileName, string.Join("、", archiveIntegrity.MissingFiles));
+                    _notifications.Notify(
+                        $"已建立伺服器「{serverName}」備份：{backup.FileName}，但有 {result.SkippedFiles.Count} 個使用中的檔案被略過，且備份缺少重要檔案：{string.Join("、", archiveIntegrity.MissingFiles)}",
+                        "備份可能不完整",
+                        NotificationType.Warning);
+                }
+                else
+                {
+                    _notifications.Notify($"已建立伺服器「{serverName}」備份：{backup.FileName}，已略過 {result.SkippedFiles.Count} 個使用中的檔案（清單見日誌）", NotificationType.Warning);
+                }
             }
 
             await _list.RefreshServersAsync();
@@ -182,7 +213,9 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
 
         using var vm = new RestoreBackupViewModel(
             _backupService,
+            _integrityService,
             serverName,
+            LoaderKinds.ParseOrDefault(selected.Loader),
             _dialogs,
             _notifications,
             _progress,

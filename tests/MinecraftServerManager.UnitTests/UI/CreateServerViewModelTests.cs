@@ -275,13 +275,43 @@ public sealed class CreateServerViewModelTests
     {
         var vm = Create(systemMemoryMb: 16384);
 
-        vm.ApplyMaxMemoryPresetCommand.Execute("8192");
+        Assert.Equal("4096 MB", vm.QuarterMemoryPresetLabel);
+        Assert.Equal("8192 MB", vm.HalfMemoryPresetLabel);
+        Assert.Equal("12288 MB", vm.ThreeQuarterMemoryPresetLabel);
+        Assert.Contains("16384 MB", vm.MemoryRecommendationText);
+        Assert.True(vm.ApplyMaxMemoryPresetCommand.CanExecute("1/4"));
+
+        vm.ApplyMaxMemoryPresetCommand.Execute("1/4");
+        Assert.Equal("4096", vm.MaxMemoryMb);
+        Assert.False(vm.IsMemoryError);
+        Assert.Empty(vm.MemoryWarningText);
+
+        vm.ApplyMaxMemoryPresetCommand.Execute("1/2");
         Assert.Equal("8192", vm.MaxMemoryMb);
         Assert.False(vm.IsMemoryError);
+        Assert.Empty(vm.MemoryWarningText);
 
-        vm.ApplyMaxMemoryPresetCommand.Execute("12288");
+        vm.ApplyMaxMemoryPresetCommand.Execute("3/4");
         Assert.Equal("12288", vm.MaxMemoryMb);
+        Assert.False(vm.IsMemoryError);
         Assert.Contains("超過系統記憶體的一半", vm.MemoryWarningText);
+    }
+
+    [Fact]
+    public void ApplyMaxMemoryPreset_DifferentOrUnknownSystemMemory_ScalesOrDisablesPresets()
+    {
+        var vm8G = Create(systemMemoryMb: 8192);
+        Assert.Equal("2048 MB", vm8G.QuarterMemoryPresetLabel);
+        Assert.Equal("4096 MB", vm8G.HalfMemoryPresetLabel);
+        Assert.Equal("6144 MB", vm8G.ThreeQuarterMemoryPresetLabel);
+        vm8G.ApplyMaxMemoryPresetCommand.Execute("3/4");
+        Assert.Equal("6144", vm8G.MaxMemoryMb);
+
+        var vmUnknown = Create(systemMemoryMb: 0);
+        Assert.Equal("1/4", vmUnknown.QuarterMemoryPresetLabel);
+        Assert.Equal("1/2", vmUnknown.HalfMemoryPresetLabel);
+        Assert.Equal("3/4", vmUnknown.ThreeQuarterMemoryPresetLabel);
+        Assert.False(vmUnknown.ApplyMaxMemoryPresetCommand.CanExecute("1/2"));
     }
 
     [Fact]

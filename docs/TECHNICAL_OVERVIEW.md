@@ -60,12 +60,12 @@ tests/
 
 ### 3. 伺服器管理
 
-- **`ServerIntegrityService`**：依載入器檢查核心檔案，缺少即停用啟動。
+- **`ServerIntegrityService`**：依載入器全項檢查關鍵檔案與 `libraries/`（含 Forge `-shim.jar`／舊版差異、解包後 `libraries/` 與 `eula.txt`），並共用探測支援備份 ZIP 檢查；缺漏即停用啟動並於備份／還原前提示。
 - **`ServerDirectorySizeService`**：背景計算，僅排除根層 `backups/`，同路徑並行共用結果；大小顯示用 `UnitFormatter.FormatBytes`。
 - **`ServersRootRelocator`**：根目錄為「所選資料夾\servers」，目標須為空，失敗自動回復；原位置刪不掉的項目回報殘留路徑。
 - **設定檔**：無法解析時以 `SafeFileSystem.TryPreserveCorruptFile` 另存 `.bad`；`ISettingsManager.Set*Async` 於背景執行緒依序寫入，呼叫端不自行 `Task.Run`。`server.properties` 用 `PropertiesDocumentCodec`、`ServerPropertiesMetadata`、`ServerPropertiesValidator`；RCON 弱密碼與 `online-mode=false` 顯示非阻斷警示。
 - **`ServerManager`**：建立、刪除、更新、委派掃描；清單檔由 `ServerRegistryStore`、掃描由 `ServerScanWorkflow`（平行度上限 4）、匯入由 `ServerImportWorkflow` 與 `MrpackImportWorkflow`、核心升級由 `ServerUpgradeWorkflow` 負責。首次存取清理未完成暫存目錄；刪除時先移成 tombstone，清單移除失敗即以 `ServerTombstoneManager.RestoreTombstone` 移回；變更 Java 路徑與更新設定都先寫啟動腳本再寫清單；鍵控互斥用 `KeyedAsyncLock`；目錄經 `ServerSetupHelpers.ResolveServerDirectory` 解析。
-- **核心一鍵升級**：`IServerUpgradeService`／`ServerUpgradeWorkflow` 與 `ServerUpgradePolicy` 僅允許相同載入器升級至較新 Minecraft 或載入器版本；升級前先驗證已停止並自動建立備份，將舊核心移至 `.upgrade-old`、受管腳本（`start_server.bat`、`user_jvm_args.txt`）複製至 `.upgrade-old/.scripts`（已存在 `.upgrade-old` 則拒絕），再於目標伺服器目錄原地安裝新核心（不覆蓋世界與模組）；失敗或取消時依實際暫存項目還原核心、腳本與設定，完整還原後才刪除 `.upgrade-old`，失敗時另提供備份還原；自訂 Java 不符需求時清除 `JavaPath` 改自動偵測；版本無法比較時拒絕。
+- **核心一鍵升級**：`IServerUpgradeService`／`ServerUpgradeWorkflow` 與 `ServerUpgradePolicy` 僅允許同載入器升級至較新 Minecraft 或載入器版本；升級前停機並備份，舊核心移至 `.upgrade-old`（腳本備份至 `.scripts`，已存在 `.upgrade-old` 則拒絕）後原地安裝，經 `ServerIntegrityService` 結構檢查、更新腳本／設定並啟動 `ServerInitializationViewModel` 驗證就緒與正常結束才清除 `.upgrade-old`；失敗、驗證未過或取消則回復舊核心、腳本與設定（必要時清除不符自訂 Java）。
 - **單服 Java**：`ServerConfig.JavaPath` 選填，經 `UpdateServerJavaPathAsync` 更新並重寫 `start_server.bat`；留空即自動偵測。
 - **版本辨識**：`ServerInspector` 依 `version.json`、`MANIFEST.MF` 與載入器函式庫目錄判斷，語意統一用 `MinecraftVersionSemantics`；辨識不出即匯入失敗、掃描略過。
 - **匯入**：資料夾／ZIP 拒絕同名非空資料夾、磁碟根目錄、存放根目錄或其上層，遷移模式全部成功後才移除來源；`.mrpack` 由 `MrpackImportWorkflow` 解析 `modrinth.index.json`、安裝對應載入器核心、依主機白名單平行下載（同時 4 個）並僅驗證 SHA-512 與檔案大小（缺少有效 SHA-512 即拒絕；支援勾選可選項目），再以 `SafeZipArchive.ExtractSubtree` 套用 `overrides`／`server-overrides`；來源先複製為私有暫存檔再解析與解壓縮，`files[]` 與覆寫內容不得寫入受管頂層項目（啟動腳本、`server.jar`、`libraries/`），啟動腳本於最後產生，取消時清除暫存並重新擲出。
@@ -94,11 +94,11 @@ tests/
 - **下載與限流**：須為官方 Modrinth CDN 且有雜湊；官方來源統一經 `TrustedHostPolicy`，`IHttpPort.DownloadAsync` 須傳入 `RedirectHostPolicy` 逐跳驗證重新導向主機。`HttpDownloadClient` 逾時為閒置逾時，無雜湊與 ETag 時不續傳，並接上 `HostRateLimitPacer`（`X-Ratelimit-Remaining < 5` 時依 `X-Ratelimit-Reset` 延後下筆同主機請求，上限 5 秒）。
 - **`ModListExporter`**：TXT／HTML／JSON／XLSX；JSON 不寫 BOM，XLSX 經 `SanitizeSpreadsheetFormula`。
 - **版本清單**：Manifest 快取旁存 ETag，304 時延長快取期限；抓取失敗或為空時用過期快取，且不回寫快取檔。
-- **`LoaderInstallerService`**：下載前以 `ValidateVersionToken` 檢驗 Minecraft 與載入器版號（限版號字元、不得以 `-` 開頭）；Fabric／Quilt 查官方 Meta（快取 1 小時）並驗證網域與雜湊，取不到即拒絕；失敗時用本機已驗證快取。舊安裝器保留 Fabric／Quilt 1 份、Forge／NeoForge 5 份。進度節流用 `ProgressThrottle` 與 `ProgressMapping`。
+- **`LoaderInstallerService`**：`ValidateVersionToken` 檢驗版號；Fabric／Quilt 查官方 Meta（快取 1 小時）並驗證網域與雜湊，取不到改用本機已驗證快取。Quilt 傳入 `--install-dir=.` 避開空白路徑缺陷，並於結束後確認啟動 JAR 確實產生。舊安裝器保留 Fabric／Quilt 1 份、Forge／NeoForge 5 份。進度用 `ProgressThrottle` 與 `ProgressMapping`。
 
 ### 6. 視窗與主題
 
-- **對話框與大型視窗**：`ContentDialog` 經 `DialogStackCoordinator` 排隊（巢狀讓位實作 `INestableContentDialog`）。大型視窗 ViewModel 繼承 `DialogViewModelBase`（需未儲存提示者實作 `IUnsavedChangesPrompt`），標題、尺寸、關閉結果、提示與排序退訂由 `ModalWindowHost.AttachDialog` 處理；命令內關閉用 `CloseDeferred`，延遲初始化用 `RunOnLoadedOnce`（A7、A14、A16、A40）。`TabViewItem` 內容停用 `x:Load`（不會實體化，且 `Window.Close` 擲 E_POINTER 異常結束）。
+- **對話框與大型視窗**：`ContentDialog` 經 `DialogStackCoordinator` 排隊（巢狀讓位實作 `INestableContentDialog`）。大型視窗 ViewModel 繼承 `DialogViewModelBase`（需未儲存提示者實作 `IUnsavedChangesPrompt`），標題、尺寸、關閉結果、未儲存提示、忙碌關閉攔截與排序退訂由 `ModalWindowHost.AttachDialog` 處理；命令內關閉用 `CloseDeferred`，延遲初始化用 `RunOnLoadedOnce`（A7、A14、A16、A40）。`TabViewItem` 內容停用 `x:Load`（不會實體化，且 `Window.Close` 擲 E_POINTER 異常結束）。
 - **導覽**：`NavigationView` 依寬度收合，執行中台數用 `InfoBadge`。
 - **表格**：虛擬化 `ListView`（`TableListViewStyle`）＋ `TableFrame`、`TableCell`、`SortableTableHeader`（A25）。
   - 列範本不宣告欄位，由 `TableFrame` 依表頭補齊；晚到的 `Unloaded` 以 `IsLoaded` 略過；`TableFrame.SortTarget` 指定 `TableSortTarget<T>`，重整後重套排序。
@@ -109,7 +109,7 @@ tests/
 - **外觀**：Mica、系統標題列、主題資源與字階 token（A16、A32、A34、A35）。`AccentColorService`（純色彩運算與系統色後備位於 `Presentation/Services/AccentColorMath`、`AccentPaletteResolver`）更新 App 強調色鍵與常用控制項輕量樣式鍵，文字以 `EnsureTextContrast` 確保 4.5:1。最小尺寸用 `WindowLayoutHelper.SetMinimumSizeDip`（對話視窗為預設尺寸 2/3，純換算位於 `Presentation/Services/WindowLayoutMath`），邊界用 `GetBounds`（A30）；重疊式展示器一律經 `WindowLayoutHelper.GetOverlappedPresenter` 取得（`Presenter is OverlappedPresenter` 在 NativeAOT 下恆為 false）；主控台固定深色。
 - **通知與診斷**：ViewModel 僅注入所需細粒度 UI 介面（`IDialogService`、`INotificationService`、`IPickerService`、`IProgressService`、`IUiDispatcher`），通知一律呼叫 `UiServiceExtensions.Notify`（擴充 `INotificationService`；InfoBar：資訊／成功／警告；對話框：錯誤）；外部開啟用 `UiServiceExtensions.*OrWarn`，停止前檢查用 `EnsureServerStopped`，進度用 `CreateProgress`。音效開關由 `AboutPreferencesViewModel.IsSoundEffectsEnabled` 控制 `AudioFeedback`；`AudioFeedback` 由 `App.OnLaunched` 建立單一執行個體並注入 `MainWindow` 與 `WinUiService`。`CrashDiagnostics` 以 `session.marker` 偵測異常結束；記錄管線與當機診斷於啟動時在背景執行緒初始化，不佔 UI 執行緒。
 - **ViewModel 組裝**：頁面 ViewModel 由 `PageViewModelFactory` 建立；短命對話視窗 ViewModel 由擁有者建立，持有取消權杖者須 `using`。
-- **執行緒與取消**：UI 執行緒不做檔案 I/O；設定於 UI 執行緒擷取快照後以 `Task.Run` 寫檔（防抖，關閉前先寫入）。被 await 者以 `when (ex is not OperationCanceledException)` 讓取消上傳，最上層另記錄取消。命令以 `CanExecute` 防重入，確認對話框後重新檢查狀態。
+- **執行緒與取消**：UI 執行緒不做檔案 I/O；設定於 UI 執行緒擷取快照後以 `Task.Run` 寫檔（防抖透過 `UiDebouncer`，關閉前先寫入）。被 await 者以 `when (ex is not OperationCanceledException)` 讓取消上傳，最上層另記錄取消。命令以 `CanExecute` 防重入，確認對話框後重新檢查狀態。
 
 ### 7. 名單管理
 
@@ -208,5 +208,5 @@ tests/
 - Domain：`LoaderLayout`（載入器檔案配置）、`ServerDefaults`（標準檔名）、`LoaderKinds`（解析與 Modrinth 識別字對映）、`NumericSegmentComparer`（含 `CompareTrimmingLeadingZeros` 版本比較）。
 - Core：`LoaderCompatibility`（載入器相容性）、`RedirectHostPolicy`（重新導向主機白名單）、`ServerUpgradePolicy`（同載入器升級規則）、`MemoryHelpers`（含 `NormalizeOptionalMinMemoryMb` 夾限輔助）。
 - Infrastructure：`SafeFileSystem.RetryOnTransientIo`（I/O 重試，支援線性與指數退避）、`SafeFileSystem.OpenWriteUnderHandle`／`OpenReadUnderHandle`（控制代碼安全讀寫，採 `ArrayPool` 緩衝池化與預先配置）、`VerifiedDownloadHelper`（受信任來源與重導向白名單驗證下載共用管線）、`ProcessOutputCapture`（短命行程輸出收集，含字元上限）、`PaperPluginYamlReader`（Paper 外掛 YAML 解析）、`SingleFlight<TKey, TValue>`（同鍵共用結果）、`ServerLaunchPlanner.BuildJvmAndTargetArgs`（啟動參數）、`ServerSetupHelpers`（`InitializeDefaultConfigFiles`、`CreateMonotonicLoaderProgress`）與 `EphemeralStagingScope`（暫存提交與回復）、`HostRateLimitPacer`（回應標頭限流協調）。
-- Presentation：`DialogViewModelBase`、`IDialogCloseRequester`、`IUnsavedChangesPrompt`、`PageKeys`（頁面鍵）、`ProcessControlExceptions.IsExpected`（行程控制預期例外）、`UiServiceExtensions.*OrWarn`／`EnsureDirectoryAndOpenFolderOrWarnAsync`（外部開啟與資料夾建立共用）、`JavaResolutionHelper.FindByExecutablePathAsync`、`CollectionSortController`、`AccentColorMath`、`WindowLayoutMath`、`TablePresentationMath`。
+- Presentation：`DialogViewModelBase`、`IDialogCloseRequester`、`IUnsavedChangesPrompt`、`PageKeys`（頁面鍵）、`ProcessControlExceptions.IsExpected`（行程控制預期例外）、`UiServiceExtensions.*OrWarn`／`EnsureDirectoryAndOpenFolderOrWarnAsync`（外部開啟與資料夾建立共用）、`UiDebouncer`（單次 UI 防彈跳計時器）、`JavaResolutionHelper.FindByExecutablePathAsync`、`CollectionSortController`、`AccentColorMath`、`WindowLayoutMath`、`TablePresentationMath`。
 - App 對話框與控制項：`ModalWindowHost.AttachDialog`、`INestableContentDialog`、`ListViewBehaviors`、`VisualTreeHelperExtensions`、`BusyStatusIndicator`、`StatusInfoBar`、`DialogFooterBar`；`ThemeBrush`（載入與主題變更時重套筆刷）；`InfoBarThemeRefresh`（InfoBar 背景隨主題更新，所有 InfoBar 須設定）；`WheelPassthroughComboBox`（收合時滾輪捲動頁面而非切換選項，所有下拉選單須使用）。

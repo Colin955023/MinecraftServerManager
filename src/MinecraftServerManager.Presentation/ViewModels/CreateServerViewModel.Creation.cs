@@ -132,7 +132,7 @@ public sealed partial class CreateServerViewModel
 
         bool initSuccess;
         IServerRuntime runtime = _runtimeHost.GetRuntime(name);
-        using (var initVm = new ServerInitializationViewModel(runtime, _createInitializationWorkflow(runtime), config, javaPath, _dispatcher))
+        using (var initVm = new ServerInitializationViewModel(runtime, _createInitializationWorkflow(runtime), config, javaPath, _dispatcher, InitializationPurpose.InitialSetup))
         {
             initSuccess = await _dialogs.ShowServerInitializationAsync(initVm);
         }

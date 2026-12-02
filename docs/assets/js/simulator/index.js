@@ -545,22 +545,28 @@ export function initWinUiSimulator() {
     if (!minMemEl || !maxMemEl || !memWarnEl) return true;
     const minRaw = minMemEl.value.trim();
     const maxRaw = maxMemEl.value.trim();
-    const maxVal = Number.parseInt(maxRaw, 10);
-    const minVal = minRaw === "" ? null : Number.parseInt(minRaw, 10);
+    const isIntMax = /^\d+$/.test(maxRaw);
+    const maxVal = isIntMax ? Number.parseInt(maxRaw, 10) : NaN;
+    const isIntMin = minRaw === "" || /^\d+$/.test(minRaw);
+    const minVal = minRaw === "" ? null : (isIntMin ? Number.parseInt(minRaw, 10) : NaN);
+    const halfSystemMb = Math.floor(SYSTEM_MEMORY_MB / 2);
 
     let msg = "";
     let isError = false;
-    if (!maxRaw || Number.isNaN(maxVal) || maxVal < 512) {
-      msg = "最大記憶體 (-Xmx) 至少需為 512 MB";
+    if (!isIntMax || maxVal <= 0) {
+      msg = "警告：最大記憶體必須為大於 0 的整數 (MB)";
       isError = true;
-    } else if (minVal !== null && (Number.isNaN(minVal) || minVal <= 0)) {
-      msg = "最小記憶體若不留空，必須大於 0 MB";
+    } else if (minVal !== null && (!isIntMin || minVal <= 0)) {
+      msg = "警告：最小記憶體必須為大於 0 的整數 (MB)";
       isError = true;
     } else if (minVal !== null && minVal > maxVal) {
-      msg = "最小記憶體不可大於最大記憶體";
+      msg = "警告：最小記憶體不可大於最大記憶體";
       isError = true;
-    } else if (maxVal > SYSTEM_MEMORY_MB * 0.85) {
-      msg = `提醒：設定的 ${maxVal} MB 接近本機偵測總記憶體 (${SYSTEM_MEMORY_MB} MB)，建議保留餘裕給作業系統`;
+    } else if (SYSTEM_MEMORY_MB > 0 && maxVal > SYSTEM_MEMORY_MB) {
+      msg = `警告：設定記憶體超過系統總記憶體 (${SYSTEM_MEMORY_MB} MB)`;
+      isError = true;
+    } else if (SYSTEM_MEMORY_MB > 0 && maxVal > halfSystemMb) {
+      msg = `警告：設定記憶體超過系統記憶體的一半 (${halfSystemMb} MB)`;
       isError = false;
     }
 
@@ -1191,7 +1197,7 @@ export function initWinUiSimulator() {
             startBtn.disabled = true;
             const ok = await showInlineConfirm(confirmEl, {
               title: "確認核心升級",
-              message: `即將把伺服器「${srv.name}」從 ${srv.version}（${srv.loader} ${srv.loaderVersion}）升級至 ${targetMc}（${srv.loader} ${targetLoader}）。\n\n升級前會先自動建立備份，世界、${getModTermInfo(srv).term}與設定檔不會被清除。\n\n是否繼續？`
+              message: `即將把伺服器「${srv.name}」從 ${srv.version}（${srv.loader} ${srv.loaderVersion}）升級至 ${targetMc}（${srv.loader} ${targetLoader}）。\n\n升級前會先自動建立備份，安裝新版核心後將自動啟動伺服器驗證可正常運作，世界、${getModTermInfo(srv).term}與設定檔不會被清除。\n\n是否繼續？`
             });
             if (!ok) {
               startBtn.disabled = false;
@@ -1210,7 +1216,9 @@ export function initWinUiSimulator() {
               [45, `正在安裝 ${srv.loader} ${targetLoader}...`],
               [70, `正在下載 ${srv.loader} ${targetLoader} 伺服器核心...`],
               [90, "正在更新伺服器設定與啟動腳本..."],
-              [96, "正在清理舊核心暫存檔案..."],
+              [92, "正在檢查新版核心結構完整性..."],
+              [94, "正在啟動伺服器驗證新版核心..."],
+              [97, "正在清理舊核心暫存檔案..."],
               [100, "核心升級完成！"]
             ];
             report(0, "正在準備核心升級...");

@@ -41,7 +41,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     private readonly IUiTimer _inactiveFlushTimer;
     private readonly IUiTimer _activeStatsTimer;
     private readonly IUiTimer _inactiveStatsTimer;
-    private readonly IUiTimer _searchDebounceTimer;
+    private readonly UiDebouncer _searchDebouncer;
 
     // 超過高水位即修剪至低水位，緩衝只需比高水位多一行即可觸發修剪；項目於背景執行緒解析完成
     private readonly LogLineBuffer<ConsoleLogEntry> _logBuffer = new(DisplayedLogsHighWatermark + 1);
@@ -134,7 +134,13 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _activeStatsTimer = _dispatcher.CreateUiTimer(TimeSpan.FromSeconds(1), OnStatsTimerTick);
         _inactiveStatsTimer = _dispatcher.CreateUiTimer(TimeSpan.FromSeconds(5), OnStatsTimerTick);
         _inactiveFlushTimer = _dispatcher.CreateUiTimer(InactiveFlushInterval, OnFlushTimerTick);
-        _searchDebounceTimer = _dispatcher.CreateUiTimer(SearchDebounceInterval, OnSearchDebounceTick);
+        _searchDebouncer = new(_dispatcher, SearchDebounceInterval, () =>
+        {
+            if (!_disposed)
+            {
+                RebuildFilteredLogs();
+            }
+        });
         if (IsServerRunning)
         {
             StartTimers();
@@ -229,21 +235,9 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     /// <summary>搜尋輸入防彈跳：停止輸入 200 ms 後才重建篩選</summary>
     partial void OnLogSearchTextChanged(string value)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _searchDebounceTimer.StopTimer();
-        _searchDebounceTimer.StartTimer();
-    }
-
-    private void OnSearchDebounceTick()
-    {
-        _searchDebounceTimer.StopTimer();
         if (!_disposed)
         {
-            RebuildFilteredLogs();
+            _searchDebouncer.Schedule();
         }
     }
 
@@ -601,7 +595,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _inactiveFlushTimer.Dispose();
         _activeStatsTimer.Dispose();
         _inactiveStatsTimer.Dispose();
-        _searchDebounceTimer.Dispose();
+        _searchDebouncer.Dispose();
         _serverRuntime.OutputLineReceived -= OnOutputLineReceived;
         _serverRuntime.ServerStarted -= OnServerStarted;
         _serverRuntime.ServerExited -= OnServerExited;

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Servers;
 
 namespace MinecraftServerManager.UnitTests.Servers;
@@ -445,5 +446,44 @@ public sealed class ServerBackupServiceTests : IDisposable
         await service.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Single(await service.ListBackupsAsync("TestServer", _externalBackupsDir, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task CreateAndRestoreBackup_FullModdedStructureWithLibraries_PreservesAllImportantFiles()
+    {
+        string quiltLib = Path.Combine(_serverDir, "libraries", "org", "quiltmc", "quilt-loader", "0.29.2");
+        string modsDir = Path.Combine(_serverDir, "mods");
+        string worldDir = Path.Combine(_serverDir, "world");
+        Directory.CreateDirectory(quiltLib);
+        Directory.CreateDirectory(modsDir);
+        Directory.CreateDirectory(worldDir);
+
+        File.WriteAllText(Path.Combine(_serverDir, "quilt-server-launch.jar"), "launch-jar");
+        File.WriteAllText(Path.Combine(_serverDir, "server.jar"), "vanilla-jar");
+        File.WriteAllText(Path.Combine(_serverDir, "eula.txt"), "eula=true");
+        File.WriteAllText(Path.Combine(_serverDir, "start_server.bat"), "@echo off");
+        File.WriteAllText(Path.Combine(quiltLib, "quilt-loader-0.29.2.jar"), "loader-jar");
+        File.WriteAllText(Path.Combine(modsDir, "qsl.jar"), "mod-jar");
+        File.WriteAllText(Path.Combine(worldDir, "level.dat"), "world-data");
+
+        var integrity = new ServerIntegrityService();
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
+
+        var archiveCheck = await integrity.CheckArchiveImportantFilesAsync(backup.FullPath, LoaderKind.Quilt, TestContext.Current.CancellationToken);
+        Assert.False(archiveCheck.HasMissing);
+
+        // 破壞伺服器目錄重要檔案（移除 libraries 與啟動 JAR）後還原
+        Directory.Delete(Path.Combine(_serverDir, "libraries"), recursive: true);
+        File.Delete(Path.Combine(_serverDir, "quilt-server-launch.jar"));
+        File.Delete(Path.Combine(_serverDir, "eula.txt"));
+
+        Assert.True(await _backupService.RestoreBackupAsync("TestServer", backup.FileName, _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        var diskCheck = await integrity.CheckImportantFilesAsync(_serverDir, LoaderKind.Quilt, TestContext.Current.CancellationToken);
+        Assert.False(diskCheck.HasMissing);
+        Assert.Equal("loader-jar", File.ReadAllText(Path.Combine(quiltLib, "quilt-loader-0.29.2.jar")));
+        Assert.Equal("mod-jar", File.ReadAllText(Path.Combine(modsDir, "qsl.jar")));
+        Assert.Equal("world-data", File.ReadAllText(Path.Combine(worldDir, "level.dat")));
+        Assert.Equal("@echo off", File.ReadAllText(Path.Combine(_serverDir, "start_server.bat")));
     }
 }

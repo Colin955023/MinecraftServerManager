@@ -178,10 +178,21 @@ public sealed partial class CreateServerViewModel : PageViewModel
 
     public BulkObservableCollection<string> LoaderVersions { get; }
 
+    public string QuarterMemoryPresetLabel => FormatMemoryPresetLabel("1/4", 1);
+
+    public string HalfMemoryPresetLabel => FormatMemoryPresetLabel("1/2", 2);
+
+    public string ThreeQuarterMemoryPresetLabel => FormatMemoryPresetLabel("3/4", 3);
+
+    public string MemoryRecommendationText => _systemMemoryMb > 0
+        ? $"最大記憶體（必要）：本機系統記憶體約 {_systemMemoryMb} MB（{Math.Round(_systemMemoryMb / 1024d, MidpointRounding.AwayFromZero)} GB），建議不超過系統記憶體的一半"
+        : "最大記憶體（必要）：建議不超過系統記憶體的一半";
+
     private bool CanCreateServer => !IsCreating;
     private bool CanResetForm => !IsCreating;
     private bool CanReloadMinecraftVersions => IsMinecraftVersionReloadEnabled && !IsLoadingVersions;
     private bool CanReloadLoaderVersions => !IsLoadingVersions;
+    private bool CanApplyMaxMemoryPreset => _systemMemoryMb > 0;
 
     private LoaderKind CurrentLoaderKind => LoaderKinds.ParseOrDefault(SelectedLoader);
 
@@ -358,14 +369,27 @@ public sealed partial class CreateServerViewModel : PageViewModel
     [RelayCommand]
     public void OpenEula() => _notifications.OpenUrlOrWarn(_launcher, EulaUrl);
 
-    [RelayCommand]
-    public void ApplyMaxMemoryPreset(string? memoryMbText)
+    [RelayCommand(CanExecute = nameof(CanApplyMaxMemoryPreset))]
+    public void ApplyMaxMemoryPreset(string? ratioKey)
     {
-        if (!string.IsNullOrWhiteSpace(memoryMbText))
+        int quarterCount = ratioKey?.Trim() switch
         {
-            MaxMemoryMb = memoryMbText.Trim();
+            "1/4" => 1,
+            "1/2" => 2,
+            "3/4" => 3,
+            _ => 0,
+        };
+
+        if (quarterCount > 0 && Core.Utilities.MemoryHelpers.CalculateMemoryFractionMb(_systemMemoryMb, quarterCount, 4) is { } mb)
+        {
+            MaxMemoryMb = mb.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
     }
+
+    private string FormatMemoryPresetLabel(string ratioText, int quarterCount) =>
+        Core.Utilities.MemoryHelpers.CalculateMemoryFractionMb(_systemMemoryMb, quarterCount, 4) is { } mb
+            ? $"{mb} MB"
+            : ratioText;
 
     [RelayCommand]
     public async Task OpenManageJavaAsync()

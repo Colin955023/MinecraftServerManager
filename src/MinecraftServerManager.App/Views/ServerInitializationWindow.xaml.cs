@@ -14,7 +14,6 @@ public sealed partial class ServerInitializationWindow : Window, IDisposable
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerInitializationWindow));
 
     private readonly LogListAutoScroller<string> _autoScroller;
-    private readonly Microsoft.UI.Windowing.AppWindow _appWindow;
 
     public ServerInitializationWindow(ServerInitializationViewModel viewModel, IUiDispatcher dispatcher)
     {
@@ -24,11 +23,17 @@ public sealed partial class ServerInitializationWindow : Window, IDisposable
         InitializeComponent();
         _autoScroller = new LogListAutoScroller<string>(ConsoleListView, viewModel.ConsoleLines, dispatcher);
         // 初始化期間不可由 Escape 中斷
-        ModalWindowHost.AttachDialog(this, viewModel.TitleText, 780, 540, Bindings.StopTracking, ViewModel, closeOnEscape: false);
+        ModalWindowHost.AttachDialog(
+            this,
+            viewModel.TitleText,
+            780,
+            540,
+            Bindings.StopTracking,
+            ViewModel,
+            logger: Logger,
+            closeOnEscape: false,
+            cancelClosing: ViewModel.HandleClosing);
         ModalWindowHost.RunOnLoadedOnce(this, ViewModel.StartAsync, Logger, "初始化視窗啟動流程");
-
-        _appWindow = AppWindow;
-        _appWindow.Closing += OnWindowClosing;
         Closed += (_, _) => Dispose();
     }
 
@@ -41,7 +46,7 @@ public sealed partial class ServerInitializationWindow : Window, IDisposable
     public static string CountdownBrushKey(InitializationCountdownState state) =>
         state == InitializationCountdownState.Success ? TablePresentationMath.SuccessTextBrushKey : TablePresentationMath.WarningTextBrushKey;
 
-    /// <summary>解除與事件及自動捲動之連結（ViewModel 由建立者負責釋放）</summary>
+    /// <summary>解除與自動捲動之連結（ViewModel 由建立者負責釋放）</summary>
     public void Dispose()
     {
         if (_disposed)
@@ -50,19 +55,6 @@ public sealed partial class ServerInitializationWindow : Window, IDisposable
         }
 
         _disposed = true;
-        _appWindow.Closing -= OnWindowClosing;
         _autoScroller.Dispose();
-    }
-
-    private void OnWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
-    {
-        try
-        {
-            args.Cancel = ViewModel.HandleClosing();
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning(ex, "OnWindowClosing 失敗");
-        }
     }
 }

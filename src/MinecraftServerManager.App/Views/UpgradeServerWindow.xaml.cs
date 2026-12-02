@@ -16,24 +16,27 @@ public sealed partial class UpgradeServerWindow : Window
         ViewModel = viewModel;
         InitializeComponent();
         // 升級中不可由 Escape 或關閉鈕中斷；關閉鈕改為要求取消升級
-        ModalWindowHost.AttachDialog(this, "升級伺服器核心", 540, 440, Bindings.StopTracking, ViewModel, closeOnEscape: false);
-        ModalWindowHost.RunOnLoadedOnce(this, ViewModel.InitializeAsync, Logger, "載入核心升級版本清單");
+        ModalWindowHost.AttachDialog(
+            this,
+            "升級伺服器核心",
+            540,
+            440,
+            Bindings.StopTracking,
+            ViewModel,
+            logger: Logger,
+            closeOnEscape: false,
+            cancelClosing: () =>
+            {
+                if (!ViewModel.IsUpgrading)
+                {
+                    return false;
+                }
 
-        var appWindow = AppWindow;
-        appWindow.Closing += OnWindowClosing;
-        Closed += (_, _) => appWindow.Closing -= OnWindowClosing;
+                ViewModel.Cancel();
+                return true;
+            });
+        ModalWindowHost.RunOnLoadedOnce(this, ViewModel.InitializeAsync, Logger, "載入核心升級版本清單");
     }
 
     public UpgradeServerViewModel ViewModel { get; }
-
-    private void OnWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
-    {
-        if (!ViewModel.IsUpgrading)
-        {
-            return;
-        }
-
-        args.Cancel = true;
-        ViewModel.Cancel();
-    }
 }

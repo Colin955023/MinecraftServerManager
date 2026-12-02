@@ -26,6 +26,7 @@ internal class ManualUiService : NoOpUiService
     public List<ModInstallQueueItem> ShownModInstallQueue { get; } = [];
     public bool? ModInstallQueueResult { get; set; }
     public Func<ModVersionPickerViewModel, Task<bool?>>? OnShowModVersionPickerAsync { get; set; }
+    public Func<ServerInitializationViewModel, Task<bool>>? OnShowServerInitializationAsync { get; set; }
     public List<ModUpdateCandidateItem> ShownModUpdateCandidates { get; } = [];
     /// <summary><see cref="ShowModUpdatesAsync"/> 的回傳值（預設 null 代表使用者取消）</summary>
     public IReadOnlyList<ModUpdateCandidateItem>? ModUpdatesResult { get; set; }
@@ -133,6 +134,11 @@ internal class ManualUiService : NoOpUiService
 
     public override Task<ModListExportFormat?> ShowExportModListAsync(string contentTerm) =>
         Task.FromResult(ExportModListFormats.Count > 0 ? ExportModListFormats.Dequeue() : null);
+
+    public override Task<bool> ShowServerInitializationAsync(ServerInitializationViewModel viewModel) =>
+        OnShowServerInitializationAsync is not null
+            ? OnShowServerInitializationAsync(viewModel)
+            : base.ShowServerInitializationAsync(viewModel);
 
     public override void ActivateMainWindow() => ActivateMainWindowCount++;
 

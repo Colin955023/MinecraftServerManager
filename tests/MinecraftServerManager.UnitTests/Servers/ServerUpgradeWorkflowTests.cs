@@ -43,9 +43,13 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         IServerBackupService effectiveBackup = backupOverride ?? (failBackup
             ? new StubBackupService { CreateBackupException = new IOException("模擬備份磁碟空間不足"), RestoreResult = false }
             : backups);
-        var workflow = new ServerUpgradeWorkflow(wrapManager?.Invoke(manager) ?? manager, effectiveBackup, installer, javaDetector, javaReq, _host);
+        var workflow = new ServerUpgradeWorkflow(wrapManager?.Invoke(manager) ?? manager, effectiveBackup, installer, javaDetector, javaReq, _host, new ServerIntegrityService());
         return (workflow, manager, backups, installer);
     }
+
+    private static Task<bool> AlwaysPassStartupAsync(ServerConfig _, string __, CancellationToken ___) => Task.FromResult(true);
+
+    private static Task<bool> AlwaysFailStartupAsync(ServerConfig _, string __, CancellationToken ___) => Task.FromResult(false);
 
     private async Task<ServerConfig> CreateFabricServerAsync(ServerManager manager, string name, string mcVersion, string loaderVersion, string backupPath)
     {
@@ -74,9 +78,9 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         var (workflow, manager, _, installer) = CreateWorkflow();
         var config = await CreateFabricServerAsync(manager, "NoDown", "1.21.4", "0.16.10", _backupTemp.FullName);
 
-        var mcDown = await workflow.UpgradeServerAsync("NoDown", MinecraftVersion.Parse("1.20.4"), "0.16.10", cancellationToken: TestContext.Current.CancellationToken);
-        var loaderDown = await workflow.UpgradeServerAsync("NoDown", MinecraftVersion.Parse("1.21.4"), "0.15.0", cancellationToken: TestContext.Current.CancellationToken);
-        var same = await workflow.UpgradeServerAsync("NoDown", MinecraftVersion.Parse("1.21.4"), "0.16.10", cancellationToken: TestContext.Current.CancellationToken);
+        var mcDown = await workflow.UpgradeServerAsync("NoDown", MinecraftVersion.Parse("1.20.4"), "0.16.10", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
+        var loaderDown = await workflow.UpgradeServerAsync("NoDown", MinecraftVersion.Parse("1.21.4"), "0.15.0", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
+        var same = await workflow.UpgradeServerAsync("NoDown", MinecraftVersion.Parse("1.21.4"), "0.16.10", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(mcDown.Success);
         Assert.Contains("降版", mcDown.Message, StringComparison.Ordinal);
@@ -94,7 +98,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         var (workflow, manager, _, installer) = CreateWorkflow(failBackup: true);
         var config = await CreateFabricServerAsync(manager, "BakFail", "1.21.4", "0.16.10", _backupTemp.FullName);
 
-        var result = await workflow.UpgradeServerAsync("BakFail", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("BakFail", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("備份失敗", result.Message, StringComparison.Ordinal);
@@ -110,7 +114,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         var (workflow, manager, _, installer) = CreateWorkflow();
         var config = await CreateFabricServerAsync(manager, "UpOk", "1.21.4", "0.16.10", _backupTemp.FullName);
 
-        var result = await workflow.UpgradeServerAsync("UpOk", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("UpOk", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
         Assert.NotNull(result.PreUpgradeBackup);
@@ -138,7 +142,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         string oldContent = await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken);
         installer.FailNext = true;
 
-        var result = await workflow.UpgradeServerAsync("Rollback", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("Rollback", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.NotNull(result.PreUpgradeBackup);
@@ -155,7 +159,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         await CreateFabricServerAsync(manager, "Running", "1.21.4", "0.16.10", _backupTemp.FullName);
         _host.GetFake("Running").IsRunning = true;
 
-        var result = await workflow.UpgradeServerAsync("Running", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("Running", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("正在執行中", result.Message, StringComparison.Ordinal);
@@ -177,7 +181,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
             }
         });
 
-        var result = await workflow.UpgradeServerAsync("LateStart", MinecraftVersion.Parse("1.21.5"), "0.16.12", progress, TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("LateStart", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, progress, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("備份期間已啟動", result.Message, StringComparison.Ordinal);
@@ -194,8 +198,8 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         await CreateFabricServerAsync(manager, "Twice", "1.21.4", "0.16.10", _backupTemp.FullName);
 
         var results = await Task.WhenAll(
-            workflow.UpgradeServerAsync("Twice", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken),
-            workflow.UpgradeServerAsync("Twice", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken));
+            workflow.UpgradeServerAsync("Twice", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken),
+            workflow.UpgradeServerAsync("Twice", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Single(results, static r => r.Success);
         Assert.Equal(2, installer.InstallCount);
@@ -211,7 +215,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         Directory.CreateDirectory(leftover);
         await File.WriteAllTextAsync(Path.Combine(leftover, "server.jar"), "kept", TestContext.Current.CancellationToken);
 
-        var result = await workflow.UpgradeServerAsync("Leftover", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("Leftover", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains(".upgrade-old", result.Message, StringComparison.Ordinal);
@@ -233,7 +237,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         ServerUpgradeResult result;
         using (new FileStream(libraryJar, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            result = await workflow.UpgradeServerAsync("StageFail", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+            result = await workflow.UpgradeServerAsync("StageFail", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         Assert.False(result.Success);
@@ -256,7 +260,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         string oldLaunch = await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken);
         wrapper!.FailNextUpdate = true;
 
-        var result = await workflow.UpgradeServerAsync("WriteFail", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("WriteFail", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("已回復舊核心", result.Message, StringComparison.Ordinal);
@@ -275,7 +279,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         var config = await CreateFabricServerAsync(manager, "JavaSwap", "1.21.4", "0.16.10", _backupTemp.FullName);
         Assert.True((await manager.UpdateServerAsync(config.WithJavaPath(java17), TestContext.Current.CancellationToken)).Success);
 
-        var result = await workflow.UpgradeServerAsync("JavaSwap", MinecraftVersion.Parse("1.21.5"), "0.16.12", cancellationToken: TestContext.Current.CancellationToken);
+        var result = await workflow.UpgradeServerAsync("JavaSwap", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(string.Empty, (await manager.GetServerAsync("JavaSwap", TestContext.Current.CancellationToken))!.JavaPath);
@@ -297,6 +301,8 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
             new StubLoaderCatalog(["1.21.5", "1.21.4"], ["0.16.12", "0.16.10"]),
             new FixedJavaRequirementService(21),
             new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_javaPath, 21)]),
+            _host,
+            static runtime => new ServerInitializationWorkflow(runtime, new ServerLaunchPlanner()),
             ui, ui, ui, ui);
         await vm.InitializeAsync();
         vm.SelectedMinecraftVersion = "1.21.5";
@@ -335,6 +341,8 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
             catalog,
             new FixedJavaRequirementService(21),
             new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_javaPath, 21)]),
+            _host,
+            static runtime => new ServerInitializationWorkflow(runtime, new ServerLaunchPlanner()),
             ui,
             ui,
             ui,
@@ -368,6 +376,8 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
             catalog,
             new FixedJavaRequirementService(21),
             new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_javaPath, 21)]),
+            _host,
+            static runtime => new ServerInitializationWorkflow(runtime, new ServerLaunchPlanner()),
             ui,
             ui,
             ui,
@@ -408,6 +418,8 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
             vanilla, workflow, backups, catalog,
             new FixedJavaRequirementService(21),
             new FixedJavaRuntimeDetector([]),
+            _host,
+            static runtime => new ServerInitializationWorkflow(runtime, new ServerLaunchPlanner()),
             ui, ui, ui, ui);
         Assert.False(noJavaVm.HasLoaderVersionSelector);
         await noJavaVm.InitializeAsync();
@@ -417,9 +429,98 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
             vanilla, workflow, backups, catalog,
             new FixedJavaRequirementService(21),
             new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_javaPath, 21)]),
+            _host,
+            static runtime => new ServerInitializationWorkflow(runtime, new ServerLaunchPlanner()),
             ui, ui, ui, ui);
         await customMismatchVm.InitializeAsync();
         await TestWait.UntilAsync(() => customMismatchVm.HasJavaMismatchHint && customMismatchVm.JavaRequirementHint.Contains("其他 Java", StringComparison.Ordinal), "自訂 Java 不符提示");
+    }
+
+    [Fact]
+    public async Task UpgradeServer_MissingLibrariesAfterInstall_RollsBackOldCore()
+    {
+        var (workflow, manager, _, installer) = CreateWorkflow();
+        var config = await CreateFabricServerAsync(manager, "MissingLibs", "1.21.4", "0.16.10", _backupTemp.FullName);
+        string oldContent = await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken);
+        installer.SkipLibrariesNext = true;
+
+        var result = await workflow.UpgradeServerAsync("MissingLibs", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysPassStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Contains("結構不完整", result.Message, StringComparison.Ordinal);
+        Assert.Contains("libraries", result.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(config.Path, ".upgrade-old")));
+        Assert.Equal(oldContent, await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken));
+        Assert.Equal("1.21.4", (await manager.GetServerAsync("MissingLibs", TestContext.Current.CancellationToken))!.MinecraftVersion.Value);
+    }
+
+    [Fact]
+    public async Task UpgradeServer_StartupVerificationFails_RollsBackOldCoreAndConfig()
+    {
+        var (workflow, manager, _, _) = CreateWorkflow();
+        var config = await CreateFabricServerAsync(manager, "VerifyFail", "1.21.4", "0.16.10", _backupTemp.FullName);
+        string oldContent = await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken);
+        string oldBat = await File.ReadAllTextAsync(Path.Combine(config.Path, ServerDefaults.StartServerBatFileName), TestContext.Current.CancellationToken);
+
+        var result = await workflow.UpgradeServerAsync("VerifyFail", MinecraftVersion.Parse("1.21.5"), "0.16.12", AlwaysFailStartupAsync, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Contains("啟動驗證未通過", result.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(config.Path, ".upgrade-old")));
+        Assert.Equal(oldContent, await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken));
+        Assert.Equal(oldBat, await File.ReadAllTextAsync(Path.Combine(config.Path, ServerDefaults.StartServerBatFileName), TestContext.Current.CancellationToken));
+        Assert.Equal("1.21.4", (await manager.GetServerAsync("VerifyFail", TestContext.Current.CancellationToken))!.MinecraftVersion.Value);
+    }
+
+    [Fact]
+    public async Task UpgradeServerViewModel_StartupVerificationViaInitDialogFails_RollsBackAndOffersRestore()
+    {
+        var (workflow, manager, backups, _) = CreateWorkflow();
+        var config = await CreateFabricServerAsync(manager, "VmVerifyFail", "1.21.4", "0.16.10", _backupTemp.FullName);
+        string oldContent = await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken);
+
+        var ui = new ManualUiService
+        {
+            ConfirmResult = false,
+            OnShowServerInitializationAsync = async initVm =>
+            {
+                await initVm.StartAsync();
+                _host.GetFake("VmVerifyFail").RaiseExited(1);
+                return initVm.IsSuccess;
+            }
+        };
+        var catalog = new StubLoaderCatalog(["1.21.5", "1.21.4"], ["0.16.12", "0.16.10"]);
+        using var vm = new UpgradeServerViewModel(
+            config,
+            workflow,
+            backups,
+            catalog,
+            new FixedJavaRequirementService(21),
+            new FixedJavaRuntimeDetector([new JavaRuntimeInfo(_javaPath, 21)]),
+            _host,
+            static runtime => new ServerInitializationWorkflow(runtime, new ServerLaunchPlanner()),
+            ui,
+            ui,
+            ui,
+            ui);
+
+        await vm.InitializeAsync();
+        vm.SelectedMinecraftVersion = "1.21.5";
+        vm.SelectedLoaderVersion = "0.16.12";
+        ui.ConfirmResult = true;
+        ui.OnConfirm = () =>
+        {
+            if (ui.ConfirmMessages.Count >= 2)
+            {
+                ui.ConfirmResult = false;
+            }
+        };
+
+        await vm.StartUpgradeCommand.ExecuteAsync(null);
+
+        Assert.False(vm.UpgradeSucceeded);
+        Assert.Equal(oldContent, await File.ReadAllTextAsync(Path.Combine(config.Path, "fabric-server-launch.jar"), TestContext.Current.CancellationToken));
+        Assert.False(Directory.Exists(Path.Combine(config.Path, ".upgrade-old")));
     }
 
     private sealed class FakeLoaderInstaller : ILoaderInstallerService
@@ -427,6 +528,7 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
         public int InstallCount { get; private set; }
         public bool FailNext { get; set; }
         public bool CancelNext { get; set; }
+        public bool SkipLibrariesNext { get; set; }
 
         public Task<string> InstallLoaderAsync(
             LoaderKind loader,
@@ -454,6 +556,17 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
 
             File.WriteAllText(Path.Combine(serverDirectory, ServerDefaults.ServerJarFileName), $"vanilla-{minecraftVersion}");
             File.WriteAllText(Path.Combine(serverDirectory, "fabric-server-launch.jar"), $"new-{minecraftVersion}-{loaderVersion}");
+            if (SkipLibrariesNext)
+            {
+                SkipLibrariesNext = false;
+            }
+            else
+            {
+                string libDir = Path.Combine(serverDirectory, ServerDefaults.LibrariesDirectoryName, "net", "fabricmc", "fabric-loader", loaderVersion);
+                Directory.CreateDirectory(libDir);
+                File.WriteAllText(Path.Combine(libDir, $"fabric-loader-{loaderVersion}.jar"), $"loader-{loaderVersion}");
+            }
+
             return Task.FromResult("fabric-server-launch.jar");
         }
     }

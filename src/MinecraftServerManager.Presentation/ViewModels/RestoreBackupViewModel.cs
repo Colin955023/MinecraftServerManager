@@ -2,6 +2,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Presentation.Collections;
 using MinecraftServerManager.Presentation.Services;
@@ -27,13 +28,17 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
     private readonly INotificationService _notifications;
     private readonly IProgressService _progress;
     private readonly IServerBackupService _backupService;
+    private readonly IServerIntegrityService _integrityService;
     private readonly string _serverName;
+    private readonly LoaderKind _loaderType;
     private readonly string _backupDirectory;
     private readonly Func<bool> _isServerRunningCheck;
 
     public RestoreBackupViewModel(
         IServerBackupService backupService,
+        IServerIntegrityService integrityService,
         string serverName,
+        LoaderKind loaderType,
         IDialogService dialogs,
         INotificationService notifications,
         IProgressService progress,
@@ -41,6 +46,7 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
         Func<bool> isServerRunningCheck)
     {
         ArgumentNullException.ThrowIfNull(backupService);
+        ArgumentNullException.ThrowIfNull(integrityService);
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
         ArgumentNullException.ThrowIfNull(dialogs);
         ArgumentNullException.ThrowIfNull(notifications);
@@ -50,7 +56,9 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
         _notifications = notifications;
         _progress = progress;
         _backupService = backupService;
+        _integrityService = integrityService;
         _serverName = serverName;
+        _loaderType = loaderType;
         _backupDirectory = backupDirectory ?? string.Empty;
         _isServerRunningCheck = isServerRunningCheck;
         Backups = [];
@@ -123,9 +131,16 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
         IsOperating = true;
         try
         {
+            string archivePath = Path.Combine(_backupDirectory, target.FileName);
+            ServerIntegrityResult archiveIntegrity = await _integrityService.CheckArchiveImportantFilesAsync(archivePath, _loaderType);
+            string confirmMessage = archiveIntegrity.HasMissing
+                ? $"警告：備份檔案「{target.FileName}」缺少以下重要伺服器結構或檔案：\n{string.Join("、", archiveIntegrity.MissingFiles)}\n\n還原此備份後伺服器可能無法啟動！仍確定要覆蓋現有伺服器檔案並還原嗎？"
+                : $"確定要將備份「{target.FileName}」還原至伺服器「{_serverName}」嗎？\n\n此操作將以備份內容覆蓋現有伺服器檔案，且無法復原。";
+            string confirmTitle = archiveIntegrity.HasMissing ? "備份可能缺少重要檔案" : "確認還原備份";
+
             if (!await _dialogs.ConfirmAsync(
-                $"確定要將備份「{target.FileName}」還原至伺服器「{_serverName}」嗎？\n\n此操作將以備份內容覆蓋現有伺服器檔案，且無法復原。",
-                "確認還原備份",
+                confirmMessage,
+                confirmTitle,
                 UiMessageLevel.Warning))
             {
                 return;

@@ -281,6 +281,19 @@ public sealed class LoaderInstallerServiceTests : IDisposable
 
         Assert.Equal(mavenHash, httpMavenFallback.LastDownloadExpectedHash);
         Assert.True(httpMavenFallback.RequestCount >= 2);
+        Assert.Contains("--install-dir=.", runner.LastSpecification!.Arguments);
+    }
+
+    [Fact]
+    public async Task InstallLoader_QuiltExitsZeroWithoutLaunchJar_Throws()
+    {
+        await SeedVanillaJarAsync();
+        var runner = new StubProcessRunner(0);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            InstallAsync(CreateHttpPort(), runner, LoaderKind.Quilt, "0.29.2"));
+
+        Assert.Contains("quilt-server-launch.jar", ex.Message, StringComparison.Ordinal);
     }
 
     [Theory]

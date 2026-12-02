@@ -27,7 +27,7 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
     private readonly HashSet<string> _togglingMods = new(StringComparer.OrdinalIgnoreCase);
 
     // 搜尋輸入停止 200 ms 後才篩選，免逐鍵重建清單
-    private readonly IUiTimer _searchDebounceTimer;
+    private readonly UiDebouncer _searchDebouncer;
     private int _loadGeneration;
 
     public LocalModsViewModel(
@@ -60,7 +60,7 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
         _modListExporter = modListExporter;
         _modManager = modManager;
         _launcher = launcher;
-        _searchDebounceTimer = _dispatcher.CreateUiTimer(TimeSpan.FromMilliseconds(200), OnSearchDebounceTick);
+        _searchDebouncer = new(_dispatcher, TimeSpan.FromMilliseconds(200), ApplyLocalFilter);
         _context.RegisterModsChangedHandler(LoadLocalModsAsync);
     }
 
@@ -92,17 +92,7 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
 
     public string[] LocalFilterOptions { get; } = LocalFilterOptionsValues;
 
-    partial void OnLocalSearchTextChanged(string value)
-    {
-        _searchDebounceTimer.StopTimer();
-        _searchDebounceTimer.StartTimer();
-    }
-
-    private void OnSearchDebounceTick()
-    {
-        _searchDebounceTimer.StopTimer();
-        ApplyLocalFilter();
-    }
+    partial void OnLocalSearchTextChanged(string value) => _searchDebouncer.Schedule();
 
     partial void OnSelectedLocalFilterChanged(string value) => ApplyLocalFilter();
 
@@ -232,7 +222,7 @@ public sealed partial class LocalModsViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
-        _searchDebounceTimer.Dispose();
+        _searchDebouncer.Dispose();
         _loadCancellation.Dispose();
     }
 }

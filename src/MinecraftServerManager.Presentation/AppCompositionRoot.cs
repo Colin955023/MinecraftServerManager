@@ -102,11 +102,11 @@ public sealed class AppCompositionRoot : IAsyncDisposable
             javaRequirementService: javaRequirements,
             httpPort: httpPort);
         var backupService = new ServerBackupService(serversRoot, _settingsManager.GetBackupRetentionCount, TimeProvider.System);
-        var upgradeService = new ServerUpgradeWorkflow(_serverManager, backupService, loaderInstaller, _javaDetector, javaRequirements, _runtimeHost);
+        var integrityService = new ServerIntegrityService();
+        var upgradeService = new ServerUpgradeWorkflow(_serverManager, backupService, loaderInstaller, _javaDetector, javaRequirements, _runtimeHost, integrityService);
         var liveBackup = new LiveBackupCoordinator(notifications, backupService, _runtimeHost, runningServerRegistry, TimeProvider.System);
         _scheduledBackup = new ScheduledBackupService(TimeProvider.System, _runtimeHost, liveBackup, _serverManager, backupService, notifications);
         _stopCoordinator = new ServerStopCoordinator(dialogs, notifications, progress, dispatcher, _runtimeHost, liveBackup);
-        var integrityService = new ServerIntegrityService();
         var launchPlanner = new ServerLaunchPlanner();
         var playerConfigStore = new ServerPlayerConfigStore();
         var propertiesStore = new ServerPropertiesStore(serversRoot);

@@ -207,7 +207,17 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             }
         }
 
-        // 探索主要啟動檔案
+        // 探索主要啟動檔案（並確認 Fabric／Quilt 安裝器確實產生啟動 JAR，避免安裝器內部例外仍回傳 0）
+        if (loader is LoaderKind.Fabric or LoaderKind.Quilt)
+        {
+            string expectedLauncherJar = LoaderLayout.For(loader).LauncherJarFileName;
+            string expectedLauncherPath = Path.Combine(stableServerDir, expectedLauncherJar);
+            if (SafeFileSystem.TryGetFileMetadata(expectedLauncherPath) is not { Length: > 0 })
+            {
+                throw new InvalidOperationException($"{loader} 安裝器未產生啟動檔案「{expectedLauncherJar}」，安裝未成功完成");
+            }
+        }
+
         SafeReport(LoaderInstallPhase.Finalizing, "正在確認伺服器啟動檔案...", 96);
         string launchTarget = ServerLaunchTargetResolver.ResolveLaunchTarget(stableServerDir, loader);
 
@@ -410,7 +420,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
                 {
                     args.Add(loaderVersion);
                 }
-                args.Add($"--install-dir={serverDirectory}");
+                // WorkingDirectory 已設為 serverDirectory；使用 "." 可避開 quilt-installer 以空白切割參數導致含空白路徑失敗
+                args.Add("--install-dir=.");
                 break;
             case LoaderKind.Forge:
             case LoaderKind.NeoForge:

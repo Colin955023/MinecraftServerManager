@@ -80,6 +80,7 @@ public static partial class ModalWindowHost
         ComponentLogger? logger = null,
         bool closeOnEscape = true,
         Action? beforeClose = null,
+        Func<bool>? cancelClosing = null,
         params ITableSortTarget?[] sortTargets)
     {
         ArgumentNullException.ThrowIfNull(requester);
@@ -95,6 +96,25 @@ public static partial class ModalWindowHost
                 prompt.ConfirmDiscardAsync,
                 () => SetDialogResult(window, false),
                 logger);
+        }
+
+        if (cancelClosing is not null)
+        {
+            var appWindow = window.AppWindow;
+            appWindow.Closing += OnCancelClosing;
+            window.Closed += (_, _) => appWindow.Closing -= OnCancelClosing;
+
+            void OnCancelClosing(AppWindow _, AppWindowClosingEventArgs args)
+            {
+                try
+                {
+                    args.Cancel = cancelClosing();
+                }
+                catch (Exception ex)
+                {
+                    logger?.Warning(ex, "視窗關閉攔截檢查失敗");
+                }
+            }
         }
 
         if (sortTargets.Length > 0)

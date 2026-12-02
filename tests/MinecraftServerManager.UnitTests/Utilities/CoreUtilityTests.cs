@@ -137,6 +137,12 @@ public sealed class CoreUtilityTests
         Assert.Equal(256, MemoryHelpers.ResolveEffectiveMinMemoryMb(null, 256));
         Assert.Equal(ServerDefaults.DefaultMemoryMinMb, MemoryHelpers.ResolveEffectiveMinMemoryMb(null, 65536));
         Assert.Equal(777, MemoryHelpers.ResolveEffectiveMinMemoryMb(777, 65536));
+
+        Assert.Equal(4096, MemoryHelpers.CalculateMemoryFractionMb(16384, 1, 4));
+        Assert.Equal(8192, MemoryHelpers.CalculateMemoryFractionMb(16384, 2, 4));
+        Assert.Equal(12288, MemoryHelpers.CalculateMemoryFractionMb(16384, 3, 4));
+        Assert.Null(MemoryHelpers.CalculateMemoryFractionMb(0, 1, 4));
+        Assert.Equal(1, MemoryHelpers.CalculateMemoryFractionMb(2, 1, 4));
     }
 
     [Theory]

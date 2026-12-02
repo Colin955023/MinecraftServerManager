@@ -100,6 +100,9 @@ public static class ServerDefaults
     /// <summary>載入器函式庫目錄名稱（位於伺服器根目錄）</summary>
     public const string LibrariesDirectoryName = "libraries";
 
+    /// <summary>Paper／原版伺服器解包版本目錄名稱（位於伺服器根目錄）</summary>
+    public const string VersionsDirectoryName = "versions";
+
     /// <summary>未指定 Java 路徑時使用之執行檔指令名稱</summary>
     public const string DefaultJavaCommand = "java";
 }

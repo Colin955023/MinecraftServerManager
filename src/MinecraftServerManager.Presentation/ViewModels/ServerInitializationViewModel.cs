@@ -9,6 +9,13 @@ using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.Presentation.ViewModels;
 
+/// <summary>伺服器初始化視窗用途</summary>
+public enum InitializationPurpose
+{
+    InitialSetup,
+    UpgradeVerification,
+}
+
 /// <summary>初始化倒數計時顯示狀態</summary>
 public enum InitializationCountdownState
 {
@@ -36,6 +43,7 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
     private readonly ServerInitializationWorkflow _workflow;
     private readonly ServerConfig _config;
     private readonly string _javaExecutablePath;
+    private readonly InitializationPurpose _purpose;
     private readonly LogLineBuffer<string> _pendingLines = new(MaxPendingLines);
     private readonly List<string> _flushBatch = [];
 
@@ -52,7 +60,8 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
         ServerInitializationWorkflow workflow,
         ServerConfig config,
         string javaExecutablePath,
-        IUiDispatcher dispatcher)
+        IUiDispatcher dispatcher,
+        InitializationPurpose purpose = InitializationPurpose.InitialSetup)
     {
         ArgumentNullException.ThrowIfNull(serverRuntime);
         ArgumentNullException.ThrowIfNull(workflow);
@@ -65,13 +74,19 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
         _config = config;
         _javaExecutablePath = javaExecutablePath;
         _workflow = workflow;
-        TitleText = $"正在初始化伺服器「{config.Name.Value}」";
+        _purpose = purpose;
+        TitleText = purpose == InitializationPurpose.UpgradeVerification
+            ? $"正在驗證升級後伺服器「{config.Name.Value}」"
+            : $"正在初始化伺服器「{config.Name.Value}」";
+        StatusText = purpose == InitializationPurpose.UpgradeVerification
+            ? "狀態：正在準備啟動伺服器驗證新版核心能否正常運作..."
+            : "狀態：正在準備啟動伺服器執行初次世界生成與設定...";
     }
 
     public string TitleText { get; }
 
     [ObservableProperty]
-    public partial string StatusText { get; set; } = "狀態：正在準備啟動伺服器執行初次世界生成與設定...";
+    public partial string StatusText { get; set; }
 
     [ObservableProperty]
     public partial bool IsProgressVisible { get; set; } = true;
@@ -227,19 +242,26 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
         FlushPendingLines();
         IsProgressVisible = false;
         EnableClose();
-        if (_workflow.ReadyDetected)
+        if (_workflow.ReadyDetected && exitCode == 0)
         {
             IsSuccess = true;
-            StatusText = "狀態：伺服器初次啟動初始化完成！";
-            AppendLog($"[系統] 伺服器行程已安全結束（結束代碼：{exitCode}），初次初始化完成！");
-            CompleteButtonText = "完成初始化";
+            bool isUpgrade = _purpose == InitializationPurpose.UpgradeVerification;
+            StatusText = isUpgrade ? "狀態：升級後伺服器啟動驗證完成！" : "狀態：伺服器初次啟動初始化完成！";
+            AppendLog(isUpgrade
+                ? $"[系統] 伺服器行程已安全結束（結束代碼：{exitCode}），升級啟動驗證通過！"
+                : $"[系統] 伺服器行程已安全結束（結束代碼：{exitCode}），初次初始化完成！");
+            CompleteButtonText = isUpgrade ? "完成驗證" : "完成初始化";
             StartSuccessCountdown(2);
         }
         else
         {
             IsSuccess = false;
-            StatusText = $"狀態：伺服器未完成初始化即結束（代碼：{exitCode}）";
-            AppendLog($"[警告] 伺服器行程已結束（結束代碼：{exitCode}），未收到就緒標記。");
+            StatusText = _workflow.ReadyDetected
+                ? $"狀態：伺服器就緒後異常結束（代碼：{exitCode}）"
+                : $"狀態：伺服器未完成初始化即結束（代碼：{exitCode}）";
+            AppendLog(_workflow.ReadyDetected
+                ? $"[警告] 伺服器已就緒但關閉時發生異常結束（結束代碼：{exitCode}）。"
+                : $"[警告] 伺服器行程已結束（結束代碼：{exitCode}），未收到就緒標記。");
             ShowFailureNotice();
         }
     }
@@ -289,7 +311,9 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
     }
 
     private void UpdateCountdownText() =>
-        CountdownText = $"初始化完成！倒數 {CountdownSeconds} 秒後自動進入管理頁面...";
+        CountdownText = _purpose == InitializationPurpose.UpgradeVerification
+            ? $"啟動驗證通過！倒數 {CountdownSeconds} 秒後自動完成升級..."
+            : $"初始化完成！倒數 {CountdownSeconds} 秒後自動進入管理頁面...";
 
     private void AppendLog(string line)
     {
