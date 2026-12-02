@@ -14,10 +14,10 @@ internal static class VerifiedDownloadHelper
         public static VerifiedDownloadResult Fail(string error) => new(false, error);
     }
 
-    /// <summary>下載並驗證；<paramref name="trustedUri"/> 須已由 <see cref="TrustedHostPolicy.TryCreate"/> 驗證，失敗時刪除目的檔</summary>
+    /// <summary>下載並驗證；<paramref name="downloadUri"/> 須已由 <see cref="TrustedHostPolicy.TryCreate"/> 驗證，失敗時刪除目的檔</summary>
     public static async Task<VerifiedDownloadResult> DownloadAsync(
         IHttpPort httpPort,
-        Uri trustedUri,
+        Uri downloadUri,
         RedirectHostPolicy redirectPolicy,
         string destinationPath,
         string expectedHash,
@@ -27,14 +27,14 @@ internal static class VerifiedDownloadHelper
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpPort);
-        ArgumentNullException.ThrowIfNull(trustedUri);
+        ArgumentNullException.ThrowIfNull(downloadUri);
         ArgumentNullException.ThrowIfNull(redirectPolicy);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedHash);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedHashAlgorithm);
 
         HttpResult download = await httpPort.DownloadAsync(
-            trustedUri,
+            downloadUri,
             destinationPath,
             redirectPolicy,
             progress: progress,

@@ -185,7 +185,7 @@ public sealed partial class HttpDownloadClient
                         {
                             if (hashMismatch && isResume && attempt < options.MaxAttempts)
                             {
-                                Logger.Warning("續傳下載雜湊不符，改為完整重新下載: {Uri}", uri);
+                                Logger.Warning("續傳下載雜湊不符，改為完整重新下載: {Uri}", FormatUriForLog(uri));
                                 knownETag = null;
                                 return AttemptCycle<HttpResult>.Retry();
                             }

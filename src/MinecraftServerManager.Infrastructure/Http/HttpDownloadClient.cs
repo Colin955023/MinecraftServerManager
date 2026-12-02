@@ -102,6 +102,12 @@ public sealed partial class HttpDownloadClient : IHttpPort
         CancellationToken cancellationToken) =>
         DownloadAsync(uri, targetPath, redirectHostPolicy, options: null, progress, expectedHash, expectedHashAlgorithm, cancellationToken);
 
+    /// <summary>僅輸出協定、主機、連接埠與路徑，略過使用者資訊與查詢字串以供安全記錄</summary>
+    private static string FormatUriForLog(Uri uri) =>
+        uri.IsAbsoluteUri
+            ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)
+            : uri.ToString();
+
     /// <summary>執行通用重試與逾時迴圈，集中處理傳輸與安全例外</summary>
     private async Task<TResult> ExecuteAttemptLoopAsync<TResult>(
         Uri uri,
@@ -114,9 +120,10 @@ public sealed partial class HttpDownloadClient : IHttpPort
         CancellationToken cancellationToken)
     {
         string host = uri.Host;
+        string logUri = FormatUriForLog(uri);
         if (_breaker.IsOpen(host))
         {
-            Logger.Warning("{Operation}略過：主機連續連線失敗，暫停 {Seconds} 秒: {Uri}", operationName, HostCircuitBreaker.OpenDuration.TotalSeconds, uri);
+            Logger.Warning("{Operation}略過：主機連續連線失敗，暫停 {Seconds} 秒: {Uri}", operationName, HostCircuitBreaker.OpenDuration.TotalSeconds, logUri);
             return failureFactory(AttemptFailureKind.Transport, "主機暫時無法連線");
         }
 
@@ -144,43 +151,43 @@ public sealed partial class HttpDownloadClient : IHttpPort
             }
             catch (HttpSecurityException exception)
             {
-                Logger.Warning(exception, "{Operation}遭安全原則拒絕: {Uri}", operationName, uri);
+                Logger.Warning(exception, "{Operation}遭安全原則拒絕: {Uri}", operationName, logUri);
                 return failureFactory(AttemptFailureKind.Security, exception.Message);
             }
             catch (HttpRequestException exception) when (exception.InnerException is HttpSecurityException security)
             {
-                Logger.Warning(exception, "{Operation}連線遭安全原則拒絕: {Uri}", operationName, uri);
+                Logger.Warning(exception, "{Operation}連線遭安全原則拒絕: {Uri}", operationName, logUri);
                 return failureFactory(AttemptFailureKind.Security, security.Message);
             }
             catch (LocalFileIoException exception)
             {
-                Logger.Warning(exception.InnerException ?? exception, "{Operation}本機檔案操作失敗: {Uri}", operationName, uri);
+                Logger.Warning(exception.InnerException ?? exception, "{Operation}本機檔案操作失敗: {Uri}", operationName, logUri);
                 return failureFactory(AttemptFailureKind.LocalIo, exception.InnerException?.Message ?? exception.Message);
             }
             catch (SafeFileSystemException exception)
             {
-                Logger.Warning(exception, "{Operation}本機檔案系統安全檢查失敗: {Uri}", operationName, uri);
+                Logger.Warning(exception, "{Operation}本機檔案系統安全檢查失敗: {Uri}", operationName, logUri);
                 return failureFactory(AttemptFailureKind.LocalIo, exception.Message);
             }
             catch (Exception exception) when (IsRetryableTransportException(exception) && attempt < maxAttempts)
             {
-                Logger.Warning(exception, "{Operation}中斷，準備進行第 {Attempt} 次重試: {Uri}", operationName, attempt + 1, uri);
+                Logger.Warning(exception, "{Operation}中斷，準備進行第 {Attempt} 次重試: {Uri}", operationName, attempt + 1, logUri);
                 await Task.Delay(ScaleDelay(retryDelay, attempt), _timeProvider, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (IsRetryableTransportException(exception))
             {
-                Logger.Warning(exception, "{Operation}重試後仍失敗: {Uri}", operationName, uri);
+                Logger.Warning(exception, "{Operation}重試後仍失敗: {Uri}", operationName, logUri);
                 _breaker.RecordFailure(host);
                 return failureFactory(AttemptFailureKind.Transport, exception.Message);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < maxAttempts)
             {
-                Logger.Information("{Operation}逾時，準備進行第 {Attempt} 次重試: {Uri}", operationName, attempt + 1, uri);
+                Logger.Information("{Operation}逾時，準備進行第 {Attempt} 次重試: {Uri}", operationName, attempt + 1, logUri);
                 await Task.Delay(ScaleDelay(retryDelay, attempt), _timeProvider, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
             {
-                Logger.Warning(exception, "{Operation}逾時: {Uri}", operationName, uri);
+                Logger.Warning(exception, "{Operation}逾時: {Uri}", operationName, logUri);
                 _breaker.RecordFailure(host);
                 return failureFactory(AttemptFailureKind.Timeout, "HTTP 請求逾時");
             }
@@ -290,7 +297,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
                 catch (HttpSecurityException exception)
                 {
                     // 回應超過大小上限屬回應內容問題，不是請求本身無效
-                    Logger.Warning(exception, "HTTP JSON 回應超過大小上限: {Uri}", uri);
+                    Logger.Warning(exception, "HTTP JSON 回應超過大小上限: {Uri}", FormatUriForLog(uri));
                     return new HttpJsonResponse<T>(statusCode, default, "invalid_response");
                 }
 
@@ -305,7 +312,7 @@ public sealed partial class HttpDownloadClient : IHttpPort
                     }
                     catch (JsonException exception)
                     {
-                        Logger.Warning(exception, "HTTP JSON 回應格式無效: {Uri}", uri);
+                        Logger.Warning(exception, "HTTP JSON 回應格式無效: {Uri}", FormatUriForLog(uri));
                         return new HttpJsonResponse<T>(statusCode, default, "invalid_response");
                     }
                 }
