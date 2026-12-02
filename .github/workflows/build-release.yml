@@ -177,11 +177,11 @@ jobs:
 
               Push-Location -LiteralPath $tempDir
               try {
+                  # 不用 --limit 1：gh 會先依 per_page=1 抓最新一筆（SBOM）再篩選 --predicate-type，會漏掉 SLSA provenance
                   Invoke-WithRetry -Description "下載 $($asset.Name) 的 SLSA provenance" -Action {
                       gh attestation download $asset.FullName `
                         --repo $env:GITHUB_REPOSITORY `
-                        --predicate-type 'https://slsa.dev/provenance/v1' `
-                        --limit 1
+                        --predicate-type 'https://slsa.dev/provenance/v1'
                   }
 
                   $bundles = @(Get-ChildItem -LiteralPath $tempDir -Filter '*.jsonl' -File)
