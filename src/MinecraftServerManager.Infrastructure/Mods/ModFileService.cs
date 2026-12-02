@@ -4,65 +4,82 @@ using MinecraftServerManager.Infrastructure.FileSystem;
 
 namespace MinecraftServerManager.Infrastructure.Mods;
 
-/// <summary>呈現層模組檔案輔助服務：路徑解析、暫存清理與官方來源判定</summary>
+/// <summary>呈現層模組／外掛檔案輔助服務：路徑解析、暫存清理與官方來源判定</summary>
 public sealed class ModFileService : IModFileService
 {
     public bool IsOfficialModrinthSource(string? url) => ModFileInstaller.IsOfficialModrinthSource(url);
 
-    public Task CleanupStagingDirectoryAsync(string serverPath, CancellationToken cancellationToken = default)
+    public Task CleanupStagingDirectoryAsync(
+        string serverPath,
+        LoaderKind loader = LoaderKind.Unknown,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(serverPath))
         {
             return Task.CompletedTask;
         }
 
-        return Task.Run(() => ModFileInstaller.CleanupStagingDirectory(Path.Combine(serverPath, ServerDefaults.ModsDirectoryName)), cancellationToken);
+        return Task.Run(() => ModFileInstaller.CleanupStagingDirectory(ResolveTargetDirectory(serverPath, loader)), cancellationToken);
     }
 
-    public Task<string> EnsureModsDirectoryAsync(string serverPath, CancellationToken cancellationToken = default)
+    public Task<string> EnsureModsDirectoryAsync(
+        string serverPath,
+        LoaderKind loader = LoaderKind.Unknown,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverPath);
-        return Task.Run(() => SafeFileSystem.CreateDirectory(Path.Combine(serverPath, ServerDefaults.ModsDirectoryName)), cancellationToken);
+        return Task.Run(() => SafeFileSystem.CreateDirectory(ResolveTargetDirectory(serverPath, loader)), cancellationToken);
     }
 
-    public Task<string> ResolveModFilePathAsync(string serverPath, string fileName, CancellationToken cancellationToken = default)
+    public Task<string> ResolveModFilePathAsync(
+        string serverPath,
+        string fileName,
+        LoaderKind loader = LoaderKind.Unknown,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverPath);
-        return Task.Run(() => ResolveModFilePath(serverPath, fileName), cancellationToken);
+        return Task.Run(() => ResolveModFilePath(serverPath, fileName, loader), cancellationToken);
     }
 
-    public Task DeleteModFileVariantsAsync(string serverPath, string fileName, CancellationToken cancellationToken = default)
+    public Task DeleteModFileVariantsAsync(
+        string serverPath,
+        string fileName,
+        LoaderKind loader = LoaderKind.Unknown,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
-        return Task.Run(() => DeleteModFileVariants(serverPath, fileName), cancellationToken);
+        return Task.Run(() => DeleteModFileVariants(serverPath, fileName, loader), cancellationToken);
     }
 
-    private static string ResolveModFilePath(string serverPath, string fileName)
+    private static string ResolveTargetDirectory(string serverPath, LoaderKind loader) =>
+        Path.Combine(serverPath, ServerDefaults.GetModsOrPluginsDirectoryName(loader));
+
+    private static string ResolveModFilePath(string serverPath, string fileName, LoaderKind loader)
     {
-        string modsDir = Path.Combine(serverPath, ServerDefaults.ModsDirectoryName);
-        if (!ModFileVariants.TryGetPaths(modsDir, fileName, out string? enabledPath, out string? disabledPath))
+        string targetDir = ResolveTargetDirectory(serverPath, loader);
+        if (!ModFileVariants.TryGetPaths(targetDir, fileName, out string? enabledPath, out string? disabledPath))
         {
-            return modsDir;
+            return targetDir;
         }
 
         return SafeFileSystem.FileExists(enabledPath) ? enabledPath
             : SafeFileSystem.FileExists(disabledPath) ? disabledPath
-            : modsDir;
+            : targetDir;
     }
 
-    private static void DeleteModFileVariants(string serverPath, string fileName)
+    private static void DeleteModFileVariants(string serverPath, string fileName, LoaderKind loader)
     {
-        string modsPath = Path.Combine(serverPath, ServerDefaults.ModsDirectoryName);
-        if (!SafeFileSystem.DirectoryExists(modsPath))
+        string targetPath = ResolveTargetDirectory(serverPath, loader);
+        if (!SafeFileSystem.DirectoryExists(targetPath))
         {
             return;
         }
 
-        string modsDir = SafeFileSystem.ResolveStableDirectory(modsPath);
-        if (ModFileVariants.TryGetPaths(modsDir, fileName, out string? enabledPath, out string? disabledPath))
+        string stableDir = SafeFileSystem.ResolveStableDirectory(targetPath);
+        if (ModFileVariants.TryGetPaths(stableDir, fileName, out string? enabledPath, out string? disabledPath))
         {
-            ModFileVariants.DeleteVariants(modsDir, enabledPath, disabledPath);
+            ModFileVariants.DeleteVariants(stableDir, enabledPath, disabledPath);
         }
     }
 }

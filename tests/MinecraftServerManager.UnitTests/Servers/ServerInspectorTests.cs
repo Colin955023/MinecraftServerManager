@@ -146,4 +146,55 @@ public sealed class ServerInspectorTests : IDisposable
 
         Assert.Equal("0.16.10", inspection.LoaderVersion);
     }
+
+    [Theory]
+    [InlineData("[12:00:00] [Server thread/INFO]: Starting minecraft server version 1.21.4\n", "1.21.4", LoaderKind.Vanilla, "1.21.4")]
+    [InlineData("[12:00:00] [main/INFO]: Server version: 1.20.6\n", "1.20.6", LoaderKind.Vanilla, "1.20.6")]
+    [InlineData("[12:00:00] [main/INFO]: Starting minecraft server version 1.20.1\n[12:00:01] [main/INFO]: MinecraftForge v47.2.0 initialized\n", "1.20.1", LoaderKind.Forge, "47.2.0")]
+    [InlineData("[12:00:00] [main/INFO]: Starting minecraft server version 1.20.4\n[12:00:01] [main/INFO]: fml.forgeVersion, 49.0.30\n", "1.20.4", LoaderKind.Forge, "49.0.30")]
+    [InlineData("[12:00:00] [main/INFO]: Starting minecraft server version 1.21.1\n[12:00:01] [main/INFO]: NeoForge version 21.1.77 initialized\n", "1.21.1", LoaderKind.NeoForge, "21.1.77")]
+    public async Task Inspect_LatestLogStartupLines_DetectsVersionAndLoader(
+        string logContent,
+        string expectedMcVersion,
+        LoaderKind expectedLoader,
+        string expectedLoaderVersion)
+    {
+        string serverDir = Path.Combine(_testRoot, $"log-detect-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(serverDir, "logs"));
+        string markerFile = expectedLoader == LoaderKind.Vanilla ? "server.jar" : "server.properties";
+        File.WriteAllText(Path.Combine(serverDir, markerFile), "dummy");
+        File.WriteAllText(Path.Combine(serverDir, "logs", "latest.log"), logContent);
+
+        var inspection = await new ServerInspector().InspectAsync(serverDir, TestContext.Current.CancellationToken);
+
+        Assert.Equal(expectedMcVersion, inspection.MinecraftVersion?.Value);
+        Assert.Equal(expectedLoader, inspection.LoaderType);
+        Assert.Equal(expectedLoaderVersion, inspection.LoaderVersion);
+    }
+
+    [Fact]
+    public async Task Inspect_LatestLogBeyond2000LinesOrInvalidVersion_IgnoresGracefully()
+    {
+        string serverDir = Path.Combine(_testRoot, "log-boundary");
+        Directory.CreateDirectory(Path.Combine(serverDir, "logs"));
+        File.WriteAllText(Path.Combine(serverDir, "server.jar"), "dummy");
+
+        var lines = new List<string>(2005)
+        {
+            "[12:00:00] [main/INFO]: Starting minecraft server version invalid",
+            "[12:00:00] [main/INFO]: NeoForge version invalid",
+        };
+        for (int i = 0; i < 2000; i++)
+        {
+            lines.Add($"[12:00:00] [main/INFO]: padding line {i}");
+        }
+
+        lines.Add("[12:00:01] [main/INFO]: Starting minecraft server version 1.21.4");
+        File.WriteAllLines(Path.Combine(serverDir, "logs", "latest.log"), lines);
+
+        var inspection = await new ServerInspector().InspectAsync(serverDir, TestContext.Current.CancellationToken);
+
+        Assert.Null(inspection.MinecraftVersion);
+        Assert.Equal(LoaderKind.Vanilla, inspection.LoaderType);
+    }
 }

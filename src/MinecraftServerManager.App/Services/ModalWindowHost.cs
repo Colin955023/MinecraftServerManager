@@ -4,8 +4,8 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using MinecraftServerManager.App.Controls;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Presentation.ViewModels;
 using Windows.Graphics;
 using Windows.System;
 using WinRT.Interop;
@@ -35,13 +35,13 @@ public static partial class ModalWindowHost
     private static partial bool SetForegroundWindow(IntPtr hWnd);
 
     /// <summary>設定對話視窗標題、外框與尺寸，註冊 Escape 關閉，關閉時解除 x:Bind 追蹤</summary>
-    public static void ConfigureDialogWindow(
+    private static void ConfigureDialogWindow(
         Window window,
         string title,
         int widthDip,
         int heightDip,
         Action stopBindings,
-        bool closeOnEscape = true)
+        bool closeOnEscape)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(stopBindings);
@@ -80,6 +80,7 @@ public static partial class ModalWindowHost
         ComponentLogger? logger = null,
         bool closeOnEscape = true,
         Action? beforeClose = null,
+        Func<bool>? cancelClosing = null,
         params ITableSortTarget?[] sortTargets)
     {
         ArgumentNullException.ThrowIfNull(requester);
@@ -95,6 +96,25 @@ public static partial class ModalWindowHost
                 prompt.ConfirmDiscardAsync,
                 () => SetDialogResult(window, false),
                 logger);
+        }
+
+        if (cancelClosing is not null)
+        {
+            var appWindow = window.AppWindow;
+            appWindow.Closing += OnCancelClosing;
+            window.Closed += (_, _) => appWindow.Closing -= OnCancelClosing;
+
+            void OnCancelClosing(AppWindow _, AppWindowClosingEventArgs args)
+            {
+                try
+                {
+                    args.Cancel = cancelClosing();
+                }
+                catch (Exception ex)
+                {
+                    logger?.Warning(ex, "視窗關閉攔截檢查失敗");
+                }
+            }
         }
 
         if (sortTargets.Length > 0)
@@ -139,6 +159,7 @@ public static partial class ModalWindowHost
     private static void ApplyDialogSize(Window window, DialogWindowState state, double scale)
     {
         WindowLayoutHelper.ResizeToDip(window, state.WidthDip, state.HeightDip, scale);
+        state.AppliedScale = scale;
         WindowLayoutHelper.SetMinimumSizeDip(window, Math.Max(480, state.WidthDip * 2 / 3), Math.Max(360, state.HeightDip * 2 / 3), scale);
     }
 
@@ -146,6 +167,13 @@ public static partial class ModalWindowHost
     public static void CloseDeferred(Window window, Action? beforeClose = null)
     {
         ArgumentNullException.ThrowIfNull(window);
+
+        // 同一視窗只排程一次關閉，避免重複呼叫 Close
+        if (States.TryGetValue(window, out var scheduled) && Interlocked.Exchange(ref scheduled.CloseScheduled, 1) != 0)
+        {
+            return;
+        }
+
         void CloseNow()
         {
             beforeClose?.Invoke();
@@ -163,18 +191,18 @@ public static partial class ModalWindowHost
     }
 
     /// <summary>訂閱 ViewModel 的 RequestClose：先記錄結果（若有）再延後關閉視窗，視窗關閉後自動退訂</summary>
-    public static void BindRequestClose(
+    private static void BindRequestClose(
         Window window,
         IDialogCloseRequester requester,
-        Action<bool>? setResult = null,
-        Action? beforeClose = null)
+        Action<bool> setResult,
+        Action? beforeClose)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(requester);
 
         void OnRequestClose(bool success)
         {
-            setResult?.Invoke(success);
+            setResult(success);
             CloseDeferred(window, beforeClose);
         }
 
@@ -355,10 +383,14 @@ public static partial class ModalWindowHost
         IntPtr childHwnd = WindowNative.GetWindowHandle(childWindow);
         IntPtr parentHwnd = parentWindow is not null ? WindowNative.GetWindowHandle(parentWindow) : IntPtr.Zero;
 
-        // 子視窗尚未顯示前 DPI 取自預設螢幕；改依父視窗所在螢幕 DPI 重算尺寸
+        // 子視窗尚未顯示前 DPI 取自預設螢幕；父視窗所在螢幕縮放不同時才重算尺寸
         if (parentWindow is not null && States.TryGetValue(childWindow, out var state) && state.WidthDip > 0)
         {
-            ApplyDialogSize(childWindow, state, WindowLayoutHelper.GetScale(parentWindow));
+            double parentScale = WindowLayoutHelper.GetScale(parentWindow);
+            if (parentScale != state.AppliedScale)
+            {
+                ApplyDialogSize(childWindow, state, parentScale);
+            }
         }
 
         if (parentHwnd != IntPtr.Zero)
@@ -366,7 +398,7 @@ public static partial class ModalWindowHost
             SetWindowLongPtr64(childHwnd, GWLP_HWNDPARENT, parentHwnd);
         }
 
-        if (childWindow.AppWindow.Presenter is OverlappedPresenter presenter)
+        if (WindowLayoutHelper.GetOverlappedPresenter(childWindow.AppWindow) is { } presenter)
         {
             presenter.IsMinimizable = true;
             presenter.IsMaximizable = true;
@@ -433,17 +465,22 @@ public static partial class ModalWindowHost
     {
         public int WidthDip;
         public int HeightDip;
+        public double AppliedScale;
         public int PromptActive;
+        public int CloseScheduled;
         public bool? DialogResult;
         public Action? CloseRequestHandler;
         public Action? StopBindings;
         private int _cleanupExecuted;
 
+        /// <summary>解除 x:Bind 追蹤並釋放捕獲視窗與 ViewModel 的委派；DialogResult 保留供關閉後讀取</summary>
         public void ExecuteCleanup()
         {
             if (Interlocked.Exchange(ref _cleanupExecuted, 1) == 0)
             {
                 StopBindings?.Invoke();
+                StopBindings = null;
+                CloseRequestHandler = null;
             }
         }
     }

@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -13,27 +12,41 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ProcessRunner));
 
-    public DateTimeOffset? GetStartTimeUtc(int pid) => QueryStartTimeUtc(pid);
+    public ProcessStartTime QueryStartTime(int pid) => QueryStartTimeCore(pid);
 
-    /// <summary>查詢存活行程的啟動時間（UTC）；行程不存在、已結束或無權限時回傳 null</summary>
-    internal static DateTimeOffset? QueryStartTimeUtc(int pid)
+    /// <summary>查詢存活行程的啟動時間（UTC）；行程不存在或已結束回傳 NotFound，無權限回傳 AccessDenied</summary>
+    internal static ProcessStartTime QueryStartTimeCore(int pid)
     {
         try
         {
             using var process = System.Diagnostics.Process.GetProcessById(pid);
-            return process.HasExited ? null : new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
+            return process.HasExited
+                ? ProcessStartTime.NotFound
+                : ProcessStartTime.Found(new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero));
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
-            return null;
+            return ProcessStartTime.NotFound;
+        }
+        catch (Win32Exception)
+        {
+            return ProcessStartTime.AccessDenied;
         }
     }
 
-    public bool KillProcessTree(int pid)
+    public bool KillProcessTree(int pid, DateTimeOffset expectedStartUtc, TimeSpan tolerance)
     {
         try
         {
+            // 同一控制代碼內比對啟動時間後才終止，避免查詢與終止之間 PID 被其他行程重用
             using var process = System.Diagnostics.Process.GetProcessById(pid);
+            var actualStartUtc = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
+            if ((actualStartUtc - expectedStartUtc).Duration() > tolerance)
+            {
+                Logger.Information("PID {Pid} 已被其他行程重用，略過終止", pid);
+                return true;
+            }
+
             process.Kill(entireProcessTree: true);
             Logger.Information("已強制終止行程樹 (PID: {Pid})", pid);
             return true;
@@ -49,6 +62,7 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
         }
     }
 
+    /// <summary>於執行緒集區解析執行檔並啟動行程，避免 <c>Process.Start</c> 阻塞呼叫端執行緒</summary>
     public Task<IManagedProcess> StartAsync(
         ProcessStartSpec specification,
         Action<ProcessOutput>? outputLineObserved = null,
@@ -56,6 +70,11 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
     {
         ArgumentNullException.ThrowIfNull(specification);
         cancellationToken.ThrowIfCancellationRequested();
+        return Task.Run<IManagedProcess>(() => StartCore(specification, outputLineObserved), cancellationToken);
+    }
+
+    private static ManagedProcess StartCore(ProcessStartSpec specification, Action<ProcessOutput>? outputLineObserved)
+    {
         string resolvedFileName = ResolveAndValidateExecutable(specification);
 
         Logger.Information("準備啟動子行程: {FileName} (工作目錄: {WorkingDirectory})", resolvedFileName, specification.WorkingDirectory);
@@ -69,9 +88,9 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
             RedirectStandardInput = redirect,
             RedirectStandardOutput = redirect,
             RedirectStandardError = redirect,
-            StandardInputEncoding = redirect ? Utf8NoBom : null,
-            StandardOutputEncoding = redirect ? Utf8NoBom : null,
-            StandardErrorEncoding = redirect ? Utf8NoBom : null,
+            StandardInputEncoding = redirect ? SafeFileSystem.DefaultUtf8Encoding : null,
+            StandardOutputEncoding = redirect ? SafeFileSystem.DefaultUtf8Encoding : null,
+            StandardErrorEncoding = redirect ? SafeFileSystem.DefaultUtf8Encoding : null,
         };
 
         if (redirect)
@@ -96,7 +115,7 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
             }
 
             Logger.Information("子行程啟動成功，PID: {Pid} ({FileName})", process.Id, resolvedFileName);
-            return Task.FromResult<IManagedProcess>(new ManagedProcess(process, outputLineObserved));
+            return new ManagedProcess(process, outputLineObserved);
         }
         catch (Exception ex)
         {
@@ -198,7 +217,10 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
         Logger.Information("已啟動脫離管理的子行程，PID: {Pid} ({FileName})", process.Id, executable);
     }
 
-    private static string ResolveAndValidateExecutable(ProcessStartSpec specification)
+    private static string ResolveAndValidateExecutable(ProcessStartSpec specification) =>
+        ResolveAndValidateExecutableCore(specification, RuntimePaths.GetLocalAppDataDir());
+
+    internal static string ResolveAndValidateExecutableCore(ProcessStartSpec specification, string localAppData)
     {
         if (string.IsNullOrWhiteSpace(specification.FileName))
         {
@@ -221,7 +243,7 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
             fileName.Contains(Path.AltDirectorySeparatorChar))
         {
             // winget 別名本身是 reparse point，須先判斷
-            if (IsTrustedWindowsAppAliasFile(candidatePath))
+            if (IsTrustedWindowsAppAliasFile(candidatePath, localAppData))
             {
                 return candidatePath;
             }
@@ -235,32 +257,34 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
             return candidatePath;
         }
 
-        // 純檔名搜尋，若為 winget 則額外檢查 WindowsApps 目錄
+        // 純檔名搜尋，若為 winget 僅信任 WindowsApps 受信任別名，不再退回 PATH
         if (string.Equals(fileName, "winget", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(fileName, "winget.exe", StringComparison.OrdinalIgnoreCase))
         {
-            string localAppData = RuntimePaths.GetLocalAppDataDir();
             if (!string.IsNullOrEmpty(localAppData))
             {
                 string wingetDefault = Path.Combine(localAppData, "Microsoft", "WindowsApps", "winget.exe");
-                if (IsTrustedWindowsAppAliasFile(wingetDefault))
+                if (IsTrustedWindowsAppAliasFile(wingetDefault, localAppData))
                 {
                     return wingetDefault;
                 }
             }
+
+            Logger.Warning("找不到受信任的 winget 執行檔別名，已拒絕從系統 PATH 搜尋：{FileName}", fileName);
+            throw new FileNotFoundException("找不到受信任的 winget 執行檔，請確認已安裝「應用程式安裝程式 (App Installer)」", fileName);
         }
 
         return fileName;
     }
 
     /// <summary>是否為 WindowsApps 下的 winget.exe 別名</summary>
-    private static bool IsTrustedWindowsAppAliasFile(string filePath) =>
-        IsTrustedWindowsAppAlias(filePath) &&
+    private static bool IsTrustedWindowsAppAliasFile(string filePath, string localAppData) =>
+        IsTrustedWindowsAppAlias(filePath, localAppData) &&
         SafeFileSystem.DirectoryExists(Path.GetDirectoryName(filePath)!) &&
         // 讀取失敗不得視為可信別名，故不使用失敗即視為 reparse 的 IsReparsePoint
         SafeFileSystem.IsConfirmedReparsePoint(filePath);
 
-    private static bool IsTrustedWindowsAppAlias(string filePath)
+    private static bool IsTrustedWindowsAppAlias(string filePath, string localAppData)
     {
         string name = Path.GetFileName(filePath);
         if (!string.Equals(name, "winget.exe", StringComparison.OrdinalIgnoreCase))
@@ -268,7 +292,6 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
             return false;
         }
 
-        string localAppData = RuntimePaths.GetLocalAppDataDir();
         if (string.IsNullOrEmpty(localAppData))
         {
             return false;
@@ -280,6 +303,5 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
     }
 
     private static readonly SearchValues<char> CmdMetaChars = SearchValues.Create("&|<>^%!()\"\r\n\0");
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly string CmdPath = Path.Combine(RuntimePaths.GetSystemDir(), "cmd.exe");
 }

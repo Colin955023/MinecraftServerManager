@@ -3,7 +3,7 @@ using MinecraftServerManager.Domain.ValueObjects;
 namespace MinecraftServerManager.Core.Utilities;
 
 /// <summary>數字版號（最多四段）與 SemVer 預發布／建置中繼資料</summary>
-public readonly partial record struct VersionValue(
+public readonly record struct VersionValue(
     int Major,
     int Minor,
     int Patch,
@@ -117,7 +117,7 @@ public readonly partial record struct VersionValue(
             ReadOnlySpan<char> identifier = PreRelease.AsSpan()[range];
             if (IsNumericIdentifier(identifier))
             {
-                hash.Add(string.GetHashCode(TrimLeadingZeros(identifier), StringComparison.Ordinal));
+                hash.Add(string.GetHashCode(NumericSegmentComparer.TrimLeadingZeros(identifier), StringComparison.Ordinal));
             }
             else
             {
@@ -190,7 +190,7 @@ public readonly partial record struct VersionValue(
         if (leftNumeric && rightNumeric)
         {
             // 去前導零後以長度再逐字比較，避免大數溢位
-            return NumericSegmentComparer.Compare(TrimLeadingZeros(left), TrimLeadingZeros(right));
+            return NumericSegmentComparer.CompareTrimmingLeadingZeros(left, right);
         }
 
         if (leftNumeric != rightNumeric)
@@ -203,10 +203,4 @@ public readonly partial record struct VersionValue(
 
     private static bool IsNumericIdentifier(ReadOnlySpan<char> identifier) =>
         !identifier.IsEmpty && !identifier.ContainsAnyExceptInRange('0', '9');
-
-    private static ReadOnlySpan<char> TrimLeadingZeros(ReadOnlySpan<char> identifier)
-    {
-        ReadOnlySpan<char> trimmed = identifier.TrimStart('0');
-        return trimmed.IsEmpty ? "0" : trimmed;
-    }
 }

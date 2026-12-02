@@ -1,10 +1,11 @@
 using Microsoft.UI.Xaml.Controls;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.App.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 
 /// <summary>匯入伺服器對話方塊</summary>
-public sealed partial class ImportServerDialog : ContentDialog
+public sealed partial class ImportServerDialog : ContentDialog, IBindingTrackingDialog
 {
     public ImportServerDialog(ImportServerViewModel viewModel)
     {
@@ -12,6 +13,8 @@ public sealed partial class ImportServerDialog : ContentDialog
         ViewModel = viewModel;
         InitializeComponent();
     }
+
+    public void StopBindingTracking() => Bindings.StopTracking();
 
     public ImportServerViewModel ViewModel { get; }
 

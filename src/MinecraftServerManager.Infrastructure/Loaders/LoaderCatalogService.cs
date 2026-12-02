@@ -79,7 +79,25 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
             }
         }
 
-        var parsed = await MojangVersionCatalog.FetchManifestAsync(_httpPort, cancellationToken).ConfigureAwait(false);
+        // 快取檔存在時帶 ETag 條件請求；304 即延長快取期限，不重新下載整份清單
+        string etagFile = MojangVersionCatalog.GetManifestETagPath(cacheFile);
+        string? etag = !includeSnapshots && SafeFileSystem.FileExists(cacheFile) ? MojangVersionCatalog.TryReadETag(etagFile) : null;
+        var fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag, cancellationToken).ConfigureAwait(false);
+        if (fetch.NotModified)
+        {
+            var unchanged = LoadValidatedCache(cacheFile, IsStableOfficialRelease);
+            if (unchanged.Count > 0)
+            {
+                ExtendCacheLifetime(cacheFile);
+                var filtered = FilterMinecraftVersions(unchanged, includeSnapshots: false);
+                _memoryMinecraftVersions = CreateMemoryEntry(filtered);
+                return filtered;
+            }
+
+            fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        var parsed = fetch.Versions;
         if (parsed is { Count: > 0 })
         {
             // 寫回時保留快取既有的 JavaMajor，避免每次重抓清單都需重新查詢
@@ -100,15 +118,16 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
                     : v)];
                 return [.. withJavaMajor.Where(IsStableOfficialRelease)];
             });
+            MojangVersionCatalog.SaveETag(etagFile, fetch.ETag);
 
             var stable = FilterMinecraftVersions(withJavaMajor, includeSnapshots: false);
             _memoryMinecraftVersions = CreateMemoryEntry(stable);
             return includeSnapshots ? withJavaMajor : stable;
         }
 
-        // 遠端失敗時嘗試過期快取；降級結果不寫入記憶體快取
+        // 遠端失敗時嘗試過期快取；降級結果不寫入記憶體快取，也不回寫快取檔以保留其過期時間
         Logger.Warning("抓取 Mojang 版本清單失敗，改用過期快取");
-        var validStale = LoadValidatedCache(cacheFile, IsStableOfficialRelease);
+        List<LoaderVersion> validStale = [.. MojangVersionCatalog.LoadCachedVersions(cacheFile).Where(IsStableOfficialRelease)];
         return validStale.Count == 0 ? [] : FilterMinecraftVersions(validStale, includeSnapshots);
     }
 
@@ -283,12 +302,9 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
             return null;
         }
 
+        // 空結果同樣快取（受記憶體 TTL 限制），避免無對應版本時每次重讀
         var filtered = FilterLoaderByMcVersion(cached, loader, minecraftVersion);
-        if (filtered.Count > 0)
-        {
-            _memoryLoaderCache[memoryKey] = CreateMemoryEntry(filtered);
-        }
-
+        _memoryLoaderCache[memoryKey] = CreateMemoryEntry(filtered);
         return filtered;
     }
 
@@ -465,14 +481,32 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
         ? versions
         : [.. versions.Where(static v => v.Stable && MinecraftVersionSemantics.IsOfficialReleaseVersion(v.Version))];
 
+    /// <summary>304 時把快取檔修改時間推進到現在，重新起算 TTL</summary>
+    private void ExtendCacheLifetime(string cachePath)
+    {
+        try
+        {
+            SafeFileSystem.SetFileLastWriteTimeUtc(cachePath, _timeProvider.GetUtcNow().UtcDateTime);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(ex, "延長版本快取期限失敗: {Path}", cachePath);
+        }
+    }
+
     private bool IsCacheFresh(string cachePath)
     {
-        if (!SafeFileSystem.FileExists(cachePath))
+        FileSystemMetadata? metadata;
+        try
         {
+            metadata = SafeFileSystem.TryGetFileMetadata(cachePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Logger.Warning(ex, "讀取快取資訊失敗: {Path}", cachePath);
             return false;
         }
 
-        var writeTime = SafeFileSystem.GetFileLastWriteTimeUtc(cachePath);
-        return _timeProvider.GetUtcNow().UtcDateTime - writeTime < CacheTtl;
+        return metadata is not null && _timeProvider.GetUtcNow().UtcDateTime - metadata.LastWriteTimeUtc < CacheTtl;
     }
 }

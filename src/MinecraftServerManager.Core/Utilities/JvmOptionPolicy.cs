@@ -8,7 +8,7 @@ namespace MinecraftServerManager.Core.Utilities;
 /// <summary>集中產生 Minecraft 伺服器 JVM 啟動參數建議</summary>
 public static class JvmOptionPolicy
 {
-    // 可執行外部命令、載入原生程式庫／代理或間接讀入其他選項檔的選項
+    // 可執行外部命令、載入原生程式庫／代理、間接讀入其他選項檔或寫入任意路徑的選項
     private static readonly string[] CommandExecutionOptionPrefixes =
     [
         "-XX:OnError",
@@ -21,6 +21,8 @@ public static class JvmOptionPolicy
         "-javaagent:",
         "-Xrun",
         "-Xbootclasspath",
+        "-XX:ErrorFile=",
+        "-Djava.system.class.loader=",
     ];
 
     private static readonly FrozenSet<string> KnownGcOptions = FrozenSet.Create(
@@ -34,6 +36,62 @@ public static class JvmOptionPolicy
         "-XX:+UseConcMarkSweepGC",
         "-XX:+UseEpsilonGC");
 
+    // Java 18+ 屬性與 Java 8～17 使用的 sun.* 屬性；舊版 JVM 會忽略未知系統屬性
+    private static readonly string[] ConsoleUtf8PropertyPrefixes =
+    [
+        "-Dstdout.encoding=",
+        "-Dstderr.encoding=",
+        "-Dsun.stdout.encoding=",
+        "-Dsun.stderr.encoding=",
+    ];
+
+    /// <summary>加入主控台 UTF-8 輸出參數；<paramref name="customArgs"/> 已指定的屬性略過</summary>
+    public static void AddUtf8EncodingArgs(List<string> args, IReadOnlyList<string> customArgs)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(customArgs);
+        foreach (string prefix in ConsoleUtf8PropertyPrefixes)
+        {
+            bool specified = false;
+            foreach (string custom in customArgs)
+            {
+                if (custom.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    specified = true;
+                    break;
+                }
+            }
+
+            if (!specified)
+            {
+                args.Add(prefix + "UTF-8");
+            }
+        }
+    }
+
+    /// <summary>java 啟動器會自動讀入的選項環境變數；啟動伺服器與安裝器時一律清除，避免繞過 JVM 參數檢查</summary>
+    private static readonly string[] InjectedJavaOptionVariables = ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"];
+
+    /// <summary>建立清除選項環境變數的 java 行程環境；<paramref name="overrides"/> 指定的變數優先</summary>
+    public static IReadOnlyDictionary<string, string?> CreateJavaProcessEnvironment(IReadOnlyDictionary<string, string?>? overrides = null)
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (string key in InjectedJavaOptionVariables)
+        {
+            environment[key] = null;
+        }
+
+        if (overrides is not null)
+        {
+            foreach (var (key, value) in overrides)
+            {
+                environment[key] = value;
+            }
+        }
+
+        return environment;
+    }
+
     private static readonly SearchValues<char> ScriptUnsafeChars = SearchValues.Create("\r\n\0&|<>^%\"");
 
     /// <summary>參數是否為可執行任意外部命令、載入原生程式庫或引用參數檔的 JVM 選項；引號未閉合亦視為無效輸入</summary>
@@ -43,7 +101,7 @@ public static class JvmOptionPolicy
         if (!trimmed.ContainsAny('"', '\''))
         {
             // @argfile 會由 java 啟動器展開為任意參數
-            return trimmed.StartsWith('@') || StartsWithBlockedPrefix(trimmed);
+            return trimmed.StartsWith('@') || MatchesBlockedPrefix(trimmed, matchSubstring: false);
         }
 
         if (HasUnbalancedQuotes(trimmed))
@@ -52,11 +110,12 @@ public static class JvmOptionPolicy
         }
 
         string unquoted = StripQuotes(trimmed);
-        return unquoted.StartsWith('@') || StartsWithBlockedPrefix(unquoted);
+        return unquoted.StartsWith('@') || MatchesBlockedPrefix(unquoted, matchSubstring: false);
     }
 
-    /// <summary>參數是否含換行、NUL 或批次特殊字元（寫入啟動腳本時會被 cmd 解析或展開）</summary>
-    public static bool ContainsScriptUnsafeChars(ReadOnlySpan<char> argument) => argument.ContainsAny(ScriptUnsafeChars);
+    /// <summary>參數是否含換行、NUL 或批次特殊字元，或含空白且以反斜線結尾（加雙引號後變成 \" 會破壞引號邊界）</summary>
+    public static bool ContainsScriptUnsafeChars(ReadOnlySpan<char> argument) =>
+        argument.ContainsAny(ScriptUnsafeChars) || (argument.ContainsAny(' ', '\t') && argument.EndsWith('\\'));
 
     /// <summary>參數是否不得寫入啟動腳本或引數檔（可執行外部命令或含批次特殊字元）</summary>
     public static bool IsRejectedCustomArgument(ReadOnlySpan<char> argument) =>
@@ -64,7 +123,7 @@ public static class JvmOptionPolicy
 
     /// <summary>命令列文字中是否含有可執行任意外部命令的 JVM 選項（供啟動腳本逐行檢查）</summary>
     public static bool ContainsCommandExecutionOption(ReadOnlySpan<char> commandLine) =>
-        ContainsBlockedPrefix(commandLine.ContainsAny('"', '\'') ? StripQuotes(commandLine) : commandLine);
+        MatchesBlockedPrefix(commandLine.ContainsAny('"', '\'') ? StripQuotes(commandLine) : commandLine, matchSubstring: true);
 
     /// <summary>將自訂 JVM 參數依引號規則切為清單（含空白的引號路徑視為單一參數）；引號未閉合之剩餘內容保留原文為單一參數，由 <see cref="IsCommandExecutionOption"/> 拒絕</summary>
     public static IReadOnlyList<string> NormalizeJvmArgs(string? rawArgs)
@@ -255,24 +314,14 @@ public static class JvmOptionPolicy
         return result;
     }
 
-    private static bool StartsWithBlockedPrefix(ReadOnlySpan<char> argument)
+    private static bool MatchesBlockedPrefix(ReadOnlySpan<char> text, bool matchSubstring)
     {
         foreach (string prefix in CommandExecutionOptionPrefixes)
         {
-            if (argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ContainsBlockedPrefix(ReadOnlySpan<char> text)
-    {
-        foreach (string prefix in CommandExecutionOptionPrefixes)
-        {
-            if (text.Contains(prefix, StringComparison.OrdinalIgnoreCase))
+            bool matched = matchSubstring
+                ? text.Contains(prefix, StringComparison.OrdinalIgnoreCase)
+                : text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+            if (matched)
             {
                 return true;
             }

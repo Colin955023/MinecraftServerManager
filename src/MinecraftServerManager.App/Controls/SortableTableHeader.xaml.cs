@@ -3,14 +3,15 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using MinecraftServerManager.Presentation.Formatting;
 
 namespace MinecraftServerManager.App.Controls;
 
 /// <summary>表頭控制項：排序、方向指示、拖曳或 Alt+方向鍵調欄寬、按兩下分隔線自動對齊</summary>
 public sealed partial class SortableTableHeader : UserControl
 {
-    public const double DefaultMinColumnWidth = 48.0;
-    public const double DefaultMaxColumnWidth = 1200.0;
+    public const double DefaultMinColumnWidth = TablePresentationMath.DefaultMinColumnWidth;
+    public const double DefaultMaxColumnWidth = TablePresentationMath.DefaultMaxColumnWidth;
     private const double KeyboardResizeStep = 16.0;
 
     public static readonly DependencyProperty TextProperty =
@@ -56,10 +57,14 @@ public sealed partial class SortableTableHeader : UserControl
     private double _dragStartWidth;
     private double? _initialPixelWidth;
 
+    // 載入時快取所屬表格，拖曳欄寬時不必每次 PointerMoved 都走訪視覺樹
+    private TableFrame? _tableFrame;
+
     public SortableTableHeader()
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        Unloaded += (_, _) => _tableFrame = null;
     }
 
     public string Text
@@ -112,6 +117,7 @@ public sealed partial class SortableTableHeader : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _tableFrame = this.FindAncestor<TableFrame>();
         UpdateHitTestState();
         int col = Grid.GetColumn(this);
         if (Parent is Grid parentGrid && col >= 0 && col < parentGrid.ColumnDefinitions.Count)
@@ -133,36 +139,8 @@ public sealed partial class SortableTableHeader : UserControl
         double minOrDefaultWidth,
         IEnumerable<string?> values,
         Func<string, double> measureText,
-        string? headerText = null)
-    {
-        ArgumentNullException.ThrowIfNull(measureText);
-        double maxEstimatedWidth = Math.Max(DefaultMinColumnWidth, minOrDefaultWidth);
-
-        if (!string.IsNullOrWhiteSpace(headerText))
-        {
-            double headerWidth = measureText(headerText) + 40.0;
-            if (headerWidth > maxEstimatedWidth)
-            {
-                maxEstimatedWidth = headerWidth;
-            }
-        }
-
-        foreach (string? val in values)
-        {
-            if (string.IsNullOrWhiteSpace(val))
-            {
-                continue;
-            }
-
-            double estimated = measureText(val) + 32.0;
-            if (estimated > maxEstimatedWidth)
-            {
-                maxEstimatedWidth = estimated;
-            }
-        }
-
-        return Math.Min(maxEstimatedWidth, DefaultMaxColumnWidth);
-    }
+        string? headerText = null) =>
+        TablePresentationMath.CalculateAutoFitWidth(minOrDefaultWidth, values, measureText, headerText);
 
     /// <summary>依實際量測之顯示文字寬度自動對齊欄寬（不小於初始寬度）</summary>
     public void FitToContent(IEnumerable<string?> values)
@@ -207,7 +185,7 @@ public sealed partial class SortableTableHeader : UserControl
     {
         ColumnWidth = width;
         int col = Grid.GetColumn(this);
-        this.FindAncestor<TableFrame>()?.SyncColumnWidth(col, width);
+        (_tableFrame ??= this.FindAncestor<TableFrame>())?.SyncColumnWidth(col, width);
     }
 
     /// <summary>僅記錄載入前（XAML 宣告）的初始寬度，拖曳或自動對齊後的寬度不得成為下限</summary>
@@ -246,7 +224,7 @@ public sealed partial class SortableTableHeader : UserControl
         FindSortTarget()?.Sort(SortPropertyName, nextDirection);
     }
 
-    private ITableSortTarget? FindSortTarget() => this.FindAncestor<TableFrame>()?.SortTarget;
+    private ITableSortTarget? FindSortTarget() => (_tableFrame ??= this.FindAncestor<TableFrame>())?.SortTarget;
 
     private void EndDrag(bool releaseCapture)
     {

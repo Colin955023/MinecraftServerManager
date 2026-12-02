@@ -43,9 +43,9 @@ public static class ServerPropertiesValidator
     /// <summary>驗證單一設定屬性值是否合法</summary>
     /// <param name="key">設定屬性索引鍵</param>
     /// <param name="value">欲驗證之數值</param>
-    /// <param name="defaultValue">該屬性之預設值（用於推導型別）</param>
+    /// <param name="defaultValue">該屬性之預設值（選填，未傳入時自動查詢中繼資料）</param>
     /// <returns>若合法回傳 (true, null)；若非法回傳 (false, 錯誤描述)</returns>
-    public static (bool IsValid, string? Error) ValidateProperty(string key, string value, string defaultValue)
+    public static (bool IsValid, string? Error) ValidateProperty(string key, string value, string? defaultValue = null)
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(value);
@@ -66,7 +66,7 @@ public static class ServerPropertiesValidator
 
         return Rules.TryGetValue(key, out var rule)
             ? rule(key, val)
-            : ValidateByDefaultType(key, val, defaultValue);
+            : ValidateByDefaultType(key, val, defaultValue ?? string.Empty);
     }
 
     private static (bool, string?) PortRule(string key, ReadOnlySpan<char> v) =>

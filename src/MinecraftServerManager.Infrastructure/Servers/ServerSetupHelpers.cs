@@ -1,4 +1,7 @@
 using System.Collections.Frozen;
+using MinecraftServerManager.Core.Loaders;
+using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
@@ -88,12 +91,12 @@ internal static class ServerSetupHelpers
             loaderType: loader,
             loaderVersion: inspection.LoaderVersion ?? ServerDefaults.UnknownLoaderVersion,
             memoryMaxMb: memoryMaxMb,
-            memoryMinMb: inspection.MemoryMinMb is > 0 and var min && min <= memoryMaxMb ? min : null,
+            memoryMinMb: MemoryHelpers.NormalizeOptionalMinMemoryMb(inspection.MemoryMinMb, memoryMaxMb),
             path: path);
     }
 
-    /// <summary>解析伺服器目錄；名稱須為單一路徑片段且結果須位於根目錄內</summary>
-    internal static string ResolveServerDirectory(string stableServersRoot, string serverName)
+    /// <summary>解析伺服器目錄；名稱須為單一路徑片段且結果須位於根目錄內。<paramref name="create"/> 為 true 時不存在即建立</summary>
+    internal static string ResolveServerDirectory(string stableServersRoot, string serverName, bool create = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
         if (serverName is "." or ".."
@@ -102,7 +105,7 @@ internal static class ServerSetupHelpers
             throw new ArgumentException($"伺服器名稱無效：{serverName}", nameof(serverName));
         }
 
-        string serverDir = SafeFileSystem.ResolveStableDirectory(Path.Combine(stableServersRoot, serverName));
+        string serverDir = SafeFileSystem.ResolveStableDirectory(Path.Combine(stableServersRoot, serverName), create);
         if (!SafeFileSystem.IsPathWithin(stableServersRoot, serverDir, strict: true))
         {
             throw new ArgumentException($"伺服器目錄超出根目錄：{serverName}", nameof(serverName));
@@ -111,7 +114,36 @@ internal static class ServerSetupHelpers
         return serverDir;
     }
 
-    /// <summary>整合記憶體計算、產生啟動腳本與清理多餘腳本</summary>
+    /// <summary>
+    /// 依 Minecraft 版本取得官方要求的 Java major，優先採用主版本相符且存在的自訂 Java，否則改用偵測到的最佳相符版本；
+    /// 找不到相符 Java 時 <c>Runtime</c> 為 null，需求查詢失敗時擲出例外
+    /// </summary>
+    internal static async Task<(ResolvedJavaRuntime? Runtime, int RequiredMajor)> ResolveRequiredJavaAsync(
+        IJavaRuntimeDetector javaDetector,
+        IMinecraftJavaRequirementService javaRequirementService,
+        string? configuredJava,
+        string minecraftVersion,
+        CancellationToken cancellationToken)
+    {
+        int requiredMajor = await javaRequirementService.GetRequiredJavaMajorAsync(minecraftVersion, cancellationToken).ConfigureAwait(false);
+        string? trimmed = configuredJava?.Trim();
+        if (!string.IsNullOrEmpty(trimmed) && !string.Equals(trimmed, ServerDefaults.DefaultJavaCommand, StringComparison.OrdinalIgnoreCase))
+        {
+            var detected = await javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (detected.Any(j => j.MajorVersion == requiredMajor && string.Equals(j.ExecutablePath, trimmed, StringComparison.OrdinalIgnoreCase)) &&
+                SafeFileSystem.FileExists(trimmed))
+            {
+                return (new ResolvedJavaRuntime(trimmed, requiredMajor), requiredMajor);
+            }
+        }
+
+        var match = await javaDetector.FindBestMatchAsync(requiredMajor, cancellationToken).ConfigureAwait(false);
+        return match is not null && match.MajorVersion == requiredMajor && SafeFileSystem.FileExists(match.ExecutablePath)
+            ? (new ResolvedJavaRuntime(match.ExecutablePath, requiredMajor), requiredMajor)
+            : (null, requiredMajor);
+    }
+
+    /// <summary>整合記憶體計算、產生啟動腳本、同步 Forge／NeoForge 的 user_jvm_args.txt 與清理多餘腳本</summary>
     internal static void FinalizeLaunchScripts(
         string targetDirectory,
         string launchTarget,
@@ -120,13 +152,58 @@ internal static class ServerSetupHelpers
         string? javaExecutablePath,
         IReadOnlyList<string>? jvmArgs,
         LoaderKind loader,
-        int? javaMajorVersion = null)
+        int? javaMajorVersion)
     {
         int memoryMinMb = MemoryHelpers.ResolveEffectiveMinMemoryMb(
-            configuredMemoryMinMb is > 0 and var min && min <= memoryMaxMb ? min : null,
+            MemoryHelpers.NormalizeOptionalMinMemoryMb(configuredMemoryMinMb, memoryMaxMb),
             memoryMaxMb);
         StartScriptWriter.Write(targetDirectory, launchTarget, memoryMaxMb, memoryMinMb, javaExecutablePath, jvmArgs, loader, javaMajorVersion);
+        if (StartScriptWriter.UsesUserJvmArgsFile(loader, targetDirectory))
+        {
+            StartScriptWriter.UpdateUserJvmArgs(targetDirectory, memoryMaxMb, configuredMemoryMinMb, jvmArgs, loader, javaMajorVersion);
+        }
+
         CleanupRedundantStartupScripts(targetDirectory);
+    }
+
+    /// <summary>寫入初始 eula.txt 與預設 server.properties（含 MOTD 與預設連接埠）</summary>
+    internal static void InitializeDefaultConfigFiles(EphemeralStagingScope staging, string motd)
+    {
+        staging.EnsureEula();
+        string propertiesPath = Path.Combine(staging.StableStaging, ServerDefaults.ServerPropertiesFileName);
+        var initialProps = new Dictionary<string, string>(ServerPropertiesMetadata.DefaultProperties)
+        {
+            ["motd"] = motd,
+            ["server-port"] = ServerDefaults.DefaultPort,
+        };
+        AtomicFileWriter.WriteTextOrThrow(propertiesPath, PropertiesDocumentCodec.Serialize(initialProps));
+    }
+
+    /// <summary>建立具執行緒安全與單調遞增保證的載入器安裝進度轉接器</summary>
+    internal static IProgress<LoaderInstallProgress>? CreateMonotonicLoaderProgress<TReport>(
+        IProgress<TReport>? targetProgress,
+        int startPercent,
+        int endPercent,
+        Func<int, string, TReport> factory)
+    {
+        if (targetProgress is null)
+        {
+            return null;
+        }
+
+        int lastPercent = startPercent;
+        Lock gate = new();
+        return new SynchronousProgress<LoaderInstallProgress>(lp =>
+        {
+            int mapped = ProgressMapping.Map(lp.PercentCompleted, 100, startPercent, endPercent);
+            lock (gate)
+            {
+                mapped = Math.Max(lastPercent, mapped);
+                lastPercent = mapped;
+            }
+
+            targetProgress.Report(factory(mapped, lp.Message));
+        });
     }
 
     /// <summary>目標磁碟可用空間是否足夠</summary>
@@ -169,13 +246,16 @@ internal static class ServerSetupHelpers
     }
 }
 
-/// <summary>建立與匯入伺服器共用的暫存提交生命週期：管理暫存目錄、EULA、原子移動與失敗自動回滾</summary>
+/// <summary>建立與匯入伺服器共用的暫存提交生命週期：管理暫存目錄、EULA、原子移動與失敗自動回復</summary>
 internal sealed class EphemeralStagingScope : IDisposable
 {
+    private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(EphemeralStagingScope));
+
     private readonly string _serversRoot;
     private readonly string _targetDir;
     private readonly bool _targetExisted;
-    private bool _commitTouchedTarget;
+    private bool _removedEmptyTarget;
+    private bool _movedToTarget;
     private bool _completed;
 
     public string StagingDir { get; }
@@ -201,22 +281,42 @@ internal sealed class EphemeralStagingScope : IDisposable
 
     public bool TryCommitToTarget()
     {
-        _commitTouchedTarget = true;
         if (_targetExisted)
         {
             SafeFileSystem.DeleteDirectory(_targetDir, recursive: false);
+            _removedEmptyTarget = true;
         }
 
-        return SafeFileSystem.MoveWithin(_serversRoot, StableStaging, _targetDir);
+        bool moved = SafeFileSystem.MoveWithin(_serversRoot, StableStaging, _targetDir);
+        if (moved)
+        {
+            _movedToTarget = true;
+        }
+
+        return moved;
     }
 
     public void Complete() => _completed = true;
 
     public void Dispose()
     {
-        if (!_completed && _commitTouchedTarget)
+        if (!_completed)
         {
-            ServerSetupHelpers.CleanupFailedServerDirectory(_serversRoot, _targetDir, _targetExisted);
+            if (_movedToTarget)
+            {
+                ServerSetupHelpers.CleanupFailedServerDirectory(_serversRoot, _targetDir, _targetExisted);
+            }
+            else if (_removedEmptyTarget && !SafeFileSystem.DirectoryExists(_targetDir))
+            {
+                try
+                {
+                    SafeFileSystem.CreateDirectory(_targetDir);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Logger.Warning(ex, "重建原空伺服器目錄失敗: {Path}", _targetDir);
+                }
+            }
         }
 
         SafeFileSystem.DeleteWithin(_serversRoot, StagingDir);

@@ -1,7 +1,7 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.Servers;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -103,8 +103,25 @@ public sealed class ServerInitializationViewModelTests : IDisposable
         Assert.False(vm.IsSuccess);
         Assert.Equal("關閉", vm.CompleteButtonText);
         Assert.Equal(InitializationCountdownState.Warning, vm.CountdownState);
-        Assert.Equal(60, vm.CountdownSeconds);
+        Assert.Equal("初始化未完成，請檢視日誌後關閉", vm.CountdownText);
         Assert.Contains("未收到就緒標記", string.Join('\n', vm.ConsoleLines), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ServerExit_BeforeReady_DoesNotAutoClose()
+    {
+        using var vm = CreateViewModel();
+        int closeRequests = 0;
+        vm.RequestClose += _ => closeRequests++;
+        await vm.StartAsync();
+
+        _runtime.RaiseExited(1);
+        for (int i = 0; i < 70; i++)
+        {
+            _ui.TickRunningTimers();
+        }
+
+        Assert.Equal(0, closeRequests);
     }
 
     [Fact]

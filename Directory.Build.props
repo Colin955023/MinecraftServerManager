@@ -6,14 +6,15 @@
     <PlatformTarget>x64</PlatformTarget>
     <AppendPlatformToOutputPath>false</AppendPlatformToOutputPath>
     <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
-    <!-- .NET SDK 內建的預設投影套件 10.0.26100.57 會在裁剪時產生 IL2104 警告，指定較新的投影套件版本 -->
+    <!-- .NET SDK 內建的預設投影套件 10.0.26100.57 會在 NativeAOT 裁剪時產生 IL2104 警告，指定較新的投影套件版本 -->
     <WindowsSdkPackageVersion>10.0.26100.87</WindowsSdkPackageVersion>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- 還原時稽核直接與遞移相依套件的已知弱點 -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
-    <Version>2.2.1</Version>
-    <IsTrimmable Condition="!$(MSBuildProjectName.EndsWith('Tests'))">true</IsTrimmable>
+    <Version>2.3.0</Version>
+    <!-- 主程式以 NativeAOT 發布：非測試專案一律開啟裁剪與 AOT 相容性分析器 -->
+    <IsAotCompatible Condition="!$(MSBuildProjectName.EndsWith('Tests'))">true</IsAotCompatible>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -26,8 +27,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PublishDocumentationFiles>false</PublishDocumentationFiles>
     <NoWarn>$(NoWarn);1591</NoWarn>
-    <!-- NU1900：弱點資料來源無法連線時不使建置失敗 -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900</WarningsNotAsErrors>
+    <!-- NU1900：弱點資料來源無法連線；NU1901／NU1902：低、中度弱點僅警告，高度以上仍使建置失敗 -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900;NU1901;NU1902</WarningsNotAsErrors>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- AnyCPU 相依組件參考至 x64 專案時不視為架構不符 -->
     <ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>None</ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>

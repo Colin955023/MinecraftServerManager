@@ -46,7 +46,7 @@ public sealed class JavaRuntimeDetectorTests
 
         // 第一次強制偵測應呼叫外部行程並寫入快取
         var first = await detector.DetectAsync(forceRefresh: true, cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Contains(first, j => string.Equals(j.ExecutablePath, javaExe, StringComparison.OrdinalIgnoreCase) && j.MajorVersion == 21);
+        Assert.Contains(first, j => string.Equals(j.ExecutablePath, javaExe, StringComparison.OrdinalIgnoreCase) && j.MajorVersion == 21 && j.DetailedVersion == "21.0.4");
         Assert.True(processStartCount >= 1);
         Assert.True(File.Exists(Path.Combine(cacheDir, "java_candidates_cache.json")));
 
@@ -64,7 +64,7 @@ public sealed class JavaRuntimeDetectorTests
         var cachedDetector = new JavaRuntimeDetector(secondRunner, sources);
         var second = await cachedDetector.DetectAsync(forceRefresh: false, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Contains(second, j => string.Equals(j.ExecutablePath, javaExe, StringComparison.OrdinalIgnoreCase) && j.MajorVersion == 21);
+        Assert.Contains(second, j => string.Equals(j.ExecutablePath, javaExe, StringComparison.OrdinalIgnoreCase) && j.MajorVersion == 21 && j.DetailedVersion == "21.0.4");
         Assert.Equal(0, targetExeCalls);
     }
 
@@ -218,7 +218,127 @@ public sealed class JavaRuntimeDetectorTests
         var cachedAgain = await thirdDetector.DetectAsync(forceRefresh: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(0, thirdProbeCount);
-        Assert.Contains(cachedAgain, j => j.ExecutablePath.Equals(javaExe, StringComparison.OrdinalIgnoreCase) && j.MajorVersion == 22);
+        Assert.Contains(cachedAgain, j => j.ExecutablePath.Equals(javaExe, StringComparison.OrdinalIgnoreCase) && j.MajorVersion == 22 && j.DetailedVersion == "22.0.1");
+    }
+
+    [Fact]
+    public async Task DetectAsync_LegacyCacheMissingDetailedVersion_ReprobesAndBackfillsCache()
+    {
+        using var tempDir = new TempDirectory("msm-java-legacy-cache-");
+        string javaBinDir = Path.Combine(tempDir.FullName, "jdk-21", "bin");
+        Directory.CreateDirectory(javaBinDir);
+        string javaExe = Path.Combine(javaBinDir, "java.exe");
+        string javawExe = Path.Combine(javaBinDir, "javaw.exe");
+        File.WriteAllText(javaExe, "java-v21");
+        File.WriteAllText(javawExe, "javaw-v21");
+        var fi = new FileInfo(javaExe);
+
+        string cacheDir = tempDir.CreateSubdirectory("cache");
+        string cachePath = Path.Combine(cacheDir, "java_candidates_cache.json");
+        string escapedJava = javaExe.Replace("\\", "\\\\", StringComparison.Ordinal);
+        string escapedJavaw = javawExe.Replace("\\", "\\\\", StringComparison.Ordinal);
+        File.WriteAllText(
+            cachePath,
+            $$"""
+            {
+              "candidates": [
+                {
+                  "path": "{{escapedJava}}",
+                  "major": 21,
+                  "is64Bit": true,
+                  "javawPath": "{{escapedJavaw}}",
+                  "vendor": "Microsoft",
+                  "lastWriteTicks": {{fi.LastWriteTimeUtc.Ticks}},
+                  "fileSize": {{fi.Length}}
+                }
+              ]
+            }
+            """);
+
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["JAVA_HOME"] = Path.Combine(tempDir.FullName, "jdk-21"),
+        };
+        var sources = new JavaSearchSources(
+            name => env.GetValueOrDefault(name),
+            InstallRoots: [],
+            UserProfileDirectory: null,
+            CacheDirectory: cacheDir);
+
+        int reprobeCount = 0;
+        var detector = new JavaRuntimeDetector(
+            new StubProcessRunner(_ =>
+            {
+                Interlocked.Increment(ref reprobeCount);
+                return CreateJavaVersionProcess(21, is64Bit: true);
+            }),
+            sources);
+
+        var runtimes = await detector.DetectAsync(forceRefresh: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, reprobeCount);
+        var runtime = Assert.Single(runtimes);
+        Assert.Equal("21.0.1", runtime.DetailedVersion);
+
+        // 確認已回寫 detailedVersion，下一輪直接命中快取不再重探
+        int cachedProbeCount = 0;
+        var cachedDetector = new JavaRuntimeDetector(
+            new StubProcessRunner(_ =>
+            {
+                Interlocked.Increment(ref cachedProbeCount);
+                return new StubManagedProcess(1);
+            }),
+            sources);
+
+        var cachedRuntimes = await cachedDetector.DetectAsync(forceRefresh: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, cachedProbeCount);
+        Assert.Equal("21.0.1", Assert.Single(cachedRuntimes).DetailedVersion);
+    }
+
+    [Fact]
+    public async Task DetectAsync_NewJdkInstalledAfterCache_DetectsOnlyNewPath()
+    {
+        using var tempDir = new TempDirectory("msm-java-new-jdk-");
+        string installRoot = tempDir.CreateSubdirectory("Program Files");
+        string vendorDir = Path.Combine(installRoot, "Java");
+        string java17 = CreateFakeJdk(vendorDir, "jdk-17");
+        Directory.SetLastWriteTimeUtc(vendorDir, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var sources = new JavaSearchSources(
+            _ => null,
+            InstallRoots: [installRoot],
+            UserProfileDirectory: null,
+            CacheDirectory: Path.Combine(tempDir.FullName, "cache"));
+
+        var initial = await new JavaRuntimeDetector(new StubProcessRunner(_ => CreateJavaVersionProcess(17, is64Bit: true)), sources)
+            .DetectAsync(forceRefresh: true, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(java17, Assert.Single(initial).ExecutablePath, StringComparer.OrdinalIgnoreCase);
+
+        // 快取建立後新增 JDK：廠牌目錄修改時間改變，應重新列舉並只探測新路徑
+        string java21 = CreateFakeJdk(vendorDir, "jdk-21");
+        var probed = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var detector = new JavaRuntimeDetector(
+            new StubProcessRunner(spec =>
+            {
+                probed.Add(spec.FileName);
+                return CreateJavaVersionProcess(21, is64Bit: true);
+            }),
+            sources);
+
+        var runtimes = await detector.DetectAsync(forceRefresh: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([17, 21], runtimes.Select(static r => r.MajorVersion));
+        Assert.Equal(java21, Assert.Single(probed), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string CreateFakeJdk(string vendorDir, string name)
+    {
+        string binDir = Path.Combine(vendorDir, name, "bin");
+        Directory.CreateDirectory(binDir);
+        string javaExe = Path.Combine(binDir, "java.exe");
+        File.WriteAllText(javaExe, name);
+        return javaExe;
     }
 
     private static StubManagedProcess CreateJavaVersionProcess(int major, bool is64Bit) =>

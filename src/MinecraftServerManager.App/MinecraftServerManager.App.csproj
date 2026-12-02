@@ -15,33 +15,48 @@
     <SelfContained>true</SelfContained>
     <CsWinRTAotWarningLevel>2</CsWinRTAotWarningLevel>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- NativeAOT 發布：資料夾形式（exe＋Windows App SDK 原生元件），不分組態以維持分析器與功能開關一致 -->
+    <PublishAot>true</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <!-- 以執行速度優先：記憶體用量與介面反應較佳 -->
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <StackTraceSupport>true</StackTraceSupport>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <UseSharedCompilation>false</UseSharedCompilation>
     <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <PublishTrimmed>true</PublishTrimmed>
     <DebugType>none</DebugType>
     <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
     <MetricsSupport>false</MetricsSupport>
     <DebuggerSupport>false</DebuggerSupport>
     <EventSourceSupport>false</EventSourceSupport>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+    <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+    <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <Http3Support>false</Http3Support>
+    <UseSizeOptimizedLinq>true</UseSizeOptimizedLinq>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" />
-    <PackageReference Include="Microsoft.Windows.CsWinRT" />
-    <PackageReference Include="CommunityToolkit.Mvvm" />
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="MinecraftServerManager.UnitTests" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
+    <PackageReference Include="Microsoft.Windows.CsWinRT" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MinecraftServerManager.Core\MinecraftServerManager.Core.csproj" />
     <ProjectReference
       Include="..\MinecraftServerManager.Infrastructure\MinecraftServerManager.Infrastructure.csproj" />
+    <ProjectReference
+      Include="..\MinecraftServerManager.Presentation\MinecraftServerManager.Presentation.csproj" />
   </ItemGroup>
   <!-- XAML 編譯器重複加入 .g.cs，僅對其去重以免 MSBuildWorkspace 警告並保留其他項目中繼資料 -->
   <Target Name="DeduplicateXamlGeneratedCompileItems"
@@ -61,8 +76,46 @@
       <_UniqueXamlGeneratedCompile Remove="@(_UniqueXamlGeneratedCompile)" />
     </ItemGroup>
   </Target>
-  <!-- 單檔打包前移除實測從未載入的檔案 -->
-  <Target Name="PruneUnusedSingleFilePayload" BeforeTargets="_ComputeFilesToBundle">
+  <!-- Release 裁剪 PRI 內未使用的多語系資源，僅保留 XBF、en-US 與 zh-TW -->
+  <Target Name="PrunePriUnusedLanguages"
+    AfterTargets="_GenerateProjectPriFileCore"
+    Condition="'$(Configuration)' == 'Release' and '$(MakePriExeFullPath)' != '' and Exists('$(ProjectPriFullPath)')">
+    <PropertyGroup>
+      <_PriPruneDir>$(IntermediateOutputPath)pri_prune\</_PriPruneDir>
+      <_PriSplitResfiles>$(_PriPruneDir)split.resfiles</_PriSplitResfiles>
+      <_PriSplitCfg>$(_PriPruneDir)split.xml</_PriSplitCfg>
+      <_PriSplitOut>$(_PriPruneDir)split.pri</_PriSplitOut>
+      <_PriSplitZhHant>$(_PriPruneDir)split.language-zh-hant.pri</_PriSplitZhHant>
+      <_PriMergeResfiles>$(_PriPruneDir)merge.resfiles</_PriMergeResfiles>
+      <_PriMergeCfg>$(_PriPruneDir)merge.xml</_PriMergeCfg>
+      <_PriProjectRoot>$([System.String]::Copy('$(ProjectDir)').TrimEnd('\'))</_PriProjectRoot>
+      <_PriSourceFull>$([System.IO.Path]::GetFullPath('$(ProjectPriFullPath)'))</_PriSourceFull>
+      <_PriSplitFull>$([System.IO.Path]::GetFullPath('$(_PriSplitOut)'))</_PriSplitFull>
+      <_PriSplitZhHantFull>$([System.IO.Path]::GetFullPath('$(_PriSplitZhHant)'))</_PriSplitZhHantFull>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_PriPruneDir)" />
+    <MakeDir Directories="$(_PriPruneDir)" />
+    <WriteLinesToFile File="$(_PriSplitResfiles)" Lines="$(_PriSourceFull)" Overwrite="true"
+      Encoding="UTF-8" />
+    <WriteLinesToFile File="$(_PriSplitCfg)" Overwrite="true" Encoding="UTF-8"
+      Lines='&lt;?xml version="1.0" encoding="utf-8"?&gt;;&lt;resources targetOsVersion="10.0.0" majorVersion="1"&gt;;  &lt;packaging&gt;&lt;autoResourcePackage qualifier="Language" /&gt;&lt;/packaging&gt;;  &lt;index root="\" startIndexAt="$(_PriSplitResfiles)"&gt;;    &lt;default&gt;&lt;qualifier name="Language" value="en-US" /&gt;&lt;qualifier name="Contrast" value="standard" /&gt;&lt;qualifier name="Scale" value="200" /&gt;&lt;qualifier name="HomeRegion" value="001" /&gt;&lt;qualifier name="TargetSize" value="256" /&gt;&lt;qualifier name="LayoutDirection" value="LTR" /&gt;&lt;qualifier name="DXFeatureLevel" value="DX9" /&gt;&lt;qualifier name="Configuration" value="" /&gt;&lt;qualifier name="AlternateForm" value="" /&gt;&lt;qualifier name="Platform" value="UAP" /&gt;&lt;/default&gt;;    &lt;indexer-config type="PRI" /&gt;;    &lt;indexer-config type="RESFILES" qualifierDelimiter="." /&gt;;  &lt;/index&gt;;&lt;/resources&gt;' />
+    <Exec
+      Command='"$(MakePriExeFullPath)" new /pr "$(_PriProjectRoot)" /cf "$(_PriSplitCfg)" /in "$(ProjectPriIndexName)" /of "$(_PriSplitOut)" /o'
+      StandardOutputImportance="Low" />
+    <ItemGroup>
+      <_PriKept Include="$(_PriSplitFull)" Condition="Exists('$(_PriSplitOut)')" />
+      <_PriKept Include="$(_PriSplitZhHantFull)" Condition="Exists('$(_PriSplitZhHant)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_PriMergeResfiles)" Lines="@(_PriKept)" Overwrite="true"
+      Encoding="UTF-8" />
+    <WriteLinesToFile File="$(_PriMergeCfg)" Overwrite="true" Encoding="UTF-8"
+      Lines='&lt;?xml version="1.0" encoding="utf-8"?&gt;;&lt;resources targetOsVersion="10.0.0" majorVersion="1"&gt;;  &lt;index root="\" startIndexAt="$(_PriMergeResfiles)"&gt;;    &lt;default&gt;&lt;qualifier name="Language" value="zh-TW" /&gt;&lt;qualifier name="Contrast" value="standard" /&gt;&lt;qualifier name="Scale" value="200" /&gt;&lt;qualifier name="HomeRegion" value="001" /&gt;&lt;qualifier name="TargetSize" value="256" /&gt;&lt;qualifier name="LayoutDirection" value="LTR" /&gt;&lt;qualifier name="DXFeatureLevel" value="DX9" /&gt;&lt;qualifier name="Configuration" value="" /&gt;&lt;qualifier name="AlternateForm" value="" /&gt;&lt;qualifier name="Platform" value="UAP" /&gt;&lt;/default&gt;;    &lt;indexer-config type="PRI" /&gt;;    &lt;indexer-config type="RESFILES" qualifierDelimiter="." /&gt;;  &lt;/index&gt;;&lt;/resources&gt;' />
+    <Exec
+      Command='"$(MakePriExeFullPath)" new /pr "$(_PriProjectRoot)" /cf "$(_PriMergeCfg)" /in "$(ProjectPriIndexName)" /of "$(ProjectPriFullPath)" /o'
+      StandardOutputImportance="Low" Condition="Exists('$(_PriSplitOut)')" />
+  </Target>
+  <!-- 發布前移除不會載入的檔案 -->
+  <Target Name="PruneUnusedPublishPayload" AfterTargets="ComputeResolvedFilesToPublishList">
     <PropertyGroup>
       <_UnusedPayload>
         ;WebView2Loader.dll
@@ -87,9 +140,9 @@
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
         Condition="$(_UnusedPayload.Contains(';%(Filename)%(Extension);', StringComparison.OrdinalIgnoreCase))" />
-      <!-- 型別中繼資料已編入組件、XAML 已編為 .pri 內的 XBF -->
+      <!-- 型別中繼資料已編入原生執行檔、XAML 已編為 .pri 內的 XBF；不散布除錯符號 -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-        Condition="$([System.String]::Copy('%(Extension)').Equals('.winmd', StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(Extension)').Equals('.xaml', StringComparison.OrdinalIgnoreCase))" />
+        Condition="$([System.String]::Copy('%(Extension)').Equals('.winmd', StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(Extension)').Equals('.xaml', StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(Extension)').Equals('.pdb', StringComparison.OrdinalIgnoreCase))" />
       <!-- 只留 zh-TW 語系資源 -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
         Condition="$([System.String]::Copy('%(Extension)').Equals('.mui', StringComparison.OrdinalIgnoreCase)) and !$([System.String]::Copy('%(RelativePath)').Replace('/', '\').StartsWith('zh-TW\', StringComparison.OrdinalIgnoreCase))" />

@@ -9,6 +9,13 @@ public static class ServerDefaults
     /// <summary>伺服器目錄下存放模組的子資料夾名稱</summary>
     public const string ModsDirectoryName = "mods";
 
+    /// <summary>伺服器目錄下存放外掛的子資料夾名稱（Paper 系列）</summary>
+    public const string PluginsDirectoryName = "plugins";
+
+    /// <summary>依伺服器載入器決定模組或外掛子資料夾名稱（Paper 使用 plugins，其餘使用 mods）</summary>
+    public static string GetModsOrPluginsDirectoryName(LoaderKind loader) =>
+        loader == LoaderKind.Paper ? PluginsDirectoryName : ModsDirectoryName;
+
     /// <summary>伺服器預設最大記憶體配置 (MB)</summary>
     public const int DefaultMemoryMaxMb = 2048;
 
@@ -72,6 +79,9 @@ public static class ServerDefaults
     /// <summary>Forge／NeoForge 官方產生之 Windows 啟動腳本檔名</summary>
     public const string RunBatFileName = "run.bat";
 
+    /// <summary>Forge／NeoForge 官方產生之 Unix 啟動腳本檔名</summary>
+    public const string RunShFileName = "run.sh";
+
     /// <summary>Forge／NeoForge 函式庫內之 JVM 引數檔檔名</summary>
     public const string WinArgsFileName = "win_args.txt";
 
@@ -89,6 +99,9 @@ public static class ServerDefaults
 
     /// <summary>載入器函式庫目錄名稱（位於伺服器根目錄）</summary>
     public const string LibrariesDirectoryName = "libraries";
+
+    /// <summary>Paper／原版伺服器解包版本目錄名稱（位於伺服器根目錄）</summary>
+    public const string VersionsDirectoryName = "versions";
 
     /// <summary>未指定 Java 路徑時使用之執行檔指令名稱</summary>
     public const string DefaultJavaCommand = "java";

@@ -15,6 +15,8 @@ public sealed class LaunchArgumentListTests
         Assert.Equal("-Xmx2048M", args[1]);
         Assert.Contains("-Dstdout.encoding=UTF-8", args);
         Assert.Contains("-Dstderr.encoding=UTF-8", args);
+        Assert.Contains("-Dsun.stdout.encoding=UTF-8", args);
+        Assert.Contains("-Dsun.stderr.encoding=UTF-8", args);
         Assert.True(JvmOptionPolicy.HasGcOption(args));
         string[] expectedTail = ["-jar", "server.jar", "nogui"];
         Assert.Equal(expectedTail, args.TakeLast(3));
@@ -28,6 +30,7 @@ public sealed class LaunchArgumentListTests
         Assert.Contains("-Dstdout.encoding=GBK", args);
         Assert.DoesNotContain("-Dstdout.encoding=UTF-8", args);
         Assert.Contains("-Dstderr.encoding=UTF-8", args);
+        Assert.Contains("-Dsun.stdout.encoding=UTF-8", args);
     }
 
     [Fact]
@@ -101,6 +104,32 @@ public sealed class LaunchArgumentListTests
         string script = File.ReadAllText(Path.Combine(dir.FullName, "start_server.bat"));
         Assert.Contains("-XX:+UseZGC", script);
         Assert.DoesNotContain("-XX:+UseG1GC", script);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Java%PATH%\bin\java.exe", "server.jar")]
+    [InlineData("C:\\Java\"\\bin\\java.exe", "server.jar")]
+    [InlineData(@"C:\Java\bin\java.exe", "server%TEMP%.jar")]
+    [InlineData(@"C:\Java\bin\java.exe", "server\n.jar")]
+    [InlineData(@"C:\Java\bin\", "server.jar")]
+    [InlineData(@"C:\Java\bin\java.exe", @"libs\")]
+    public void Write_UnsafeJavaPathOrTarget_ThrowsWithoutWriting(string javaPath, string target)
+    {
+        using var dir = new TempDirectory("msm-script-unsafe-");
+
+        Assert.Throws<InvalidOperationException>(() =>
+            StartScriptWriter.Write(dir.FullName, target, 2048, 1024, javaPath, null, LoaderKind.Vanilla));
+
+        Assert.False(File.Exists(Path.Combine(dir.FullName, "start_server.bat")));
+    }
+
+    [Fact]
+    public void Write_JavaPathWithAmpersand_QuotesPath()
+    {
+        using var dir = new TempDirectory("msm-script-amp-");
+        StartScriptWriter.Write(dir.FullName, "server.jar", 2048, 1024, @"C:\A&B\bin\java.exe", null, LoaderKind.Vanilla);
+
+        Assert.Contains("\"C:\\A&B\\bin\\java.exe\" ", File.ReadAllText(Path.Combine(dir.FullName, "start_server.bat")));
     }
 
     [Fact]

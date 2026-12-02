@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using MinecraftServerManager.Presentation.Formatting;
 
 namespace MinecraftServerManager.App.Controls;
 
@@ -65,7 +66,7 @@ public sealed partial class BusyStatusIndicator : UserControl
         MessageTextBlock.Visibility = HideMessageWhenIdle && !IsBusy ? Visibility.Collapsed : Visibility.Visible;
         if (UseAccentForeground)
         {
-            ThemeBrush.SetForegroundKey(MessageTextBlock, UiBindHelpers.AccentTextBrushKey);
+            ThemeBrush.SetForegroundKey(MessageTextBlock, TablePresentationMath.AccentTextBrushKey);
         }
         else
         {

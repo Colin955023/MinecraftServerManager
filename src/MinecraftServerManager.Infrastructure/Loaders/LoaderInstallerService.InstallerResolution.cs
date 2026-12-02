@@ -98,11 +98,12 @@ public sealed partial class LoaderInstallerService
         }
     }
 
-    /// <summary>Maven 路徑片段只允許版號字元，避免組出非預期網址</summary>
+    /// <summary>版號只允許版號字元且不得以 '-' 開頭，避免組出非預期網址或被安裝器當成選項</summary>
     private static string ValidateVersionToken(string value, string paramName)
     {
         string trimmed = value?.Trim() ?? string.Empty;
         if (trimmed.Length == 0
+            || trimmed[0] == '-'
             || trimmed.AsSpan().IndexOfAnyExcept(VersionTokenChars) >= 0
             || trimmed.Contains("..", StringComparison.Ordinal))
         {

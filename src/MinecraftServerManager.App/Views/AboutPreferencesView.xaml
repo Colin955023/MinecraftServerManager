@@ -3,7 +3,7 @@
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-  xmlns:vm="using:MinecraftServerManager.App.ViewModels"
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
   xmlns:views="using:MinecraftServerManager.App.Views"
   mc:Ignorable="d">
@@ -49,11 +49,11 @@
             <TextBlock
               Text="{x:Bind views:AboutPreferencesView.FormatFramework(vm:AboutPreferencesViewModel.AppTargetFramework)}"
               Style="{StaticResource BulletTextStyle}" />
-            <TextBlock Text="• Java 管理：自動偵測 Java，支援 Windows 登錄檔與環境變數"
+            <TextBlock Text="• Java 管理：自動偵測本機 Java（環境變數與常見安裝路徑），支援 winget 安裝與更新"
               Style="{StaticResource BulletTextStyle}" />
             <TextBlock Text="• 架構：分層模組化設計、MVVM"
               Style="{StaticResource BulletTextStyle}" />
-            <TextBlock Text="• 參考專案：PrismLauncher"
+            <TextBlock Text="• 參考專案：Prism Launcher"
               Style="{StaticResource BulletTextStyle}" />
           </StackPanel>
         </Border>
@@ -97,7 +97,7 @@
         <TextBlock Text="更新設定"
           Style="{StaticResource SectionHeaderTextStyle}"
           Margin="0,0,0,6" />
-        <TextBlock Text="更新檔僅接受 GitHub Release 提供的 SHA-256 digest 驗證"
+        <TextBlock Text="更新檔僅接受 GitHub Release 提供的 SHA-256 雜湊驗證"
           Style="{StaticResource SecondaryCaptionTextStyle}"
           TextWrapping="Wrap"
           Margin="0,0,0,8" />
@@ -231,6 +231,13 @@
             </controls:WrapPanel>
           </StackPanel>
         </Border>
+
+        <TextBlock Text="音效"
+          Style="{StaticResource SectionHeaderTextStyle}"
+          Margin="0,0,0,10" />
+        <ToggleSwitch Header="對話框與通知播放提示音效"
+          IsOn="{x:Bind ViewModel.IsSoundEffectsEnabled, Mode=TwoWay}"
+          Margin="0,0,0,16" />
 
         <TextBlock Text="備份設定"
           Style="{StaticResource SectionHeaderTextStyle}"

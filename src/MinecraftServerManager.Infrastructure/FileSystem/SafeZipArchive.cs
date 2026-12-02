@@ -37,7 +37,48 @@ public static partial class SafeZipArchive
     public static ZipArchive OpenRead(
         string archivePath,
         int maxMembers = DefaultMaxMembers,
-        long maxArchiveBytes = DefaultMaxArchiveBytes)
+        long maxArchiveBytes = DefaultMaxArchiveBytes) =>
+        OpenReadCore(archivePath, maxMembers, maxArchiveBytes, validateNames: true, out _);
+
+    /// <summary>僅供讀取中繼資料：檢查成員數與大小，略過成員名稱清理與碰撞檢查；不可用於解壓縮</summary>
+    public static ZipArchive OpenReadForMetadata(string archivePath) =>
+        OpenReadCore(archivePath, DefaultMaxMembers, DefaultMaxArchiveBytes, validateNames: false, out _);
+
+    /// <summary>於已驗證目錄下開啟壓縮檔僅供讀取中繼資料；<paramref name="canonicalRoot"/> 由 <see cref="SafeFileSystem.ResolveCanonicalReadRoot"/> 預先解析，批次開檔免重複解析</summary>
+    internal static ZipArchive OpenReadForMetadataUnder(string validatedRoot, string canonicalRoot, string relativePath)
+    {
+        var stream = SafeFileSystem.OpenReadUnderHandle(validatedRoot, canonicalRoot, relativePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 4096);
+        try
+        {
+            if (stream.Length > DefaultMaxArchiveBytes)
+            {
+                throw new SafeArchiveException("壓縮檔大小超過安全上限");
+            }
+
+            return ValidateOrDispose(new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false), DefaultMaxMembers, validateNames: false, out _);
+        }
+        catch (InvalidDataException exception)
+        {
+            stream.Dispose();
+            throw new SafeArchiveException("ZIP 檔案格式無效", exception);
+        }
+        catch (Exception)
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <inheritdoc cref="OpenReadForMetadata(string)"/>
+    public static ZipArchive OpenReadForMetadata(Stream stream, bool leaveOpen, long maxArchiveBytes) =>
+        OpenStreamCore(stream, leaveOpen, DefaultMaxMembers, maxArchiveBytes, validateNames: false);
+
+    private static ZipArchive OpenReadCore(
+        string archivePath,
+        int maxMembers,
+        long maxArchiveBytes,
+        bool validateNames,
+        out ArchiveManifest manifest)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
         ArgumentOutOfRangeException.ThrowIfNegative(maxMembers);
@@ -51,7 +92,7 @@ public static partial class SafeZipArchive
                 throw new SafeArchiveException("壓縮檔大小超過安全上限");
             }
 
-            return ValidateOrDispose(new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false), maxMembers);
+            return ValidateOrDispose(new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false), maxMembers, validateNames, out manifest);
         }
         catch (InvalidDataException exception)
         {
@@ -69,7 +110,10 @@ public static partial class SafeZipArchive
         Stream stream,
         bool leaveOpen = false,
         int maxMembers = DefaultMaxMembers,
-        long maxArchiveBytes = DefaultMaxArchiveBytes)
+        long maxArchiveBytes = DefaultMaxArchiveBytes) =>
+        OpenStreamCore(stream, leaveOpen, maxMembers, maxArchiveBytes, validateNames: true);
+
+    private static ZipArchive OpenStreamCore(Stream stream, bool leaveOpen, int maxMembers, long maxArchiveBytes, bool validateNames)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentOutOfRangeException.ThrowIfNegative(maxMembers);
@@ -81,7 +125,7 @@ public static partial class SafeZipArchive
 
         try
         {
-            return ValidateOrDispose(new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen), maxMembers);
+            return ValidateOrDispose(new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen), maxMembers, validateNames, out _);
         }
         catch (InvalidDataException exception)
         {
@@ -90,11 +134,11 @@ public static partial class SafeZipArchive
     }
 
     /// <summary>驗證已開啟之壓縮檔；驗證失敗時先釋放再重新擲出，避免洩漏檔案控制代碼</summary>
-    private static ZipArchive ValidateOrDispose(ZipArchive archive, int maxMembers)
+    private static ZipArchive ValidateOrDispose(ZipArchive archive, int maxMembers, bool validateNames, out ArchiveManifest manifest)
     {
         try
         {
-            ValidateArchive(archive, maxMembers, DefaultMaxTotalBytes);
+            manifest = ValidateArchive(archive, maxMembers, DefaultMaxTotalBytes, validateNames);
             return archive;
         }
         catch (Exception)
@@ -116,7 +160,7 @@ public static partial class SafeZipArchive
             return null;
         }
 
-        // 依宣告長度精確讀取；實際解壓量不符一律拒絕
+        // 依宣告長度精確讀取；實際解壓縮量不符一律拒絕
         int targetLength = (int)declaredLength;
         byte[] buffer = targetLength == 0 ? [] : new byte[targetLength];
         using var stream = entry.Open();
@@ -124,11 +168,26 @@ public static partial class SafeZipArchive
         return read == targetLength && stream.ReadByte() == -1 ? buffer : null;
     }
 
+    /// <summary>讀取壓縮檔成員為去除 UTF-8 BOM 的位元組；超過 <paramref name="maxBytes"/> 回傳 null</summary>
+    public static ReadOnlyMemory<byte>? ReadEntryUtf8Bounded(ZipArchiveEntry entry, int maxBytes)
+    {
+        if (ReadEntryBytesBounded(entry, maxBytes) is not { } bytes)
+        {
+            return null;
+        }
+
+        ReadOnlyMemory<byte> memory = bytes;
+        return memory.Span.StartsWith(SafeFileSystem.Utf8Preamble) ? memory[SafeFileSystem.Utf8Preamble.Length..] : memory;
+    }
+
     /// <summary>讀取壓縮檔成員為 UTF-8 文字；超過 <paramref name="maxBytes"/> 回傳 null</summary>
     public static string? ReadEntryTextBounded(ZipArchiveEntry entry, int maxBytes) =>
         ReadEntryBytesBounded(entry, maxBytes) is { } bytes ? SafeFileSystem.DecodeUtf8WithoutBom(bytes) : null;
 
-    private static void ValidateArchive(ZipArchive archive, int maxMembers, long maxTotalBytes)
+    /// <summary>驗證結果：<paramref name="Members"/> 為清理後的成員（略過名稱驗證時為空），<paramref name="TotalBytes"/> 為宣告的解壓縮總大小</summary>
+    private sealed record ArchiveManifest(List<PreparedMember> Members, long TotalBytes);
+
+    private static ArchiveManifest ValidateArchive(ZipArchive archive, int maxMembers, long maxTotalBytes, bool validateNames)
     {
         if (archive.Entries.Count > maxMembers)
         {
@@ -137,12 +196,18 @@ public static partial class SafeZipArchive
 
         long totalBytes = 0;
         long totalCompressedBytes = 0;
-        var collisions = new PathCollisionTracker();
+        var collisions = validateNames ? new PathCollisionTracker() : null;
+        var members = new List<PreparedMember>(validateNames ? archive.Entries.Count : 0);
         foreach (ZipArchiveEntry entry in archive.Entries)
         {
             ValidateEntry(entry);
-            string relativePath = SanitizeMemberName(entry.FullName);
-            collisions.Add(relativePath, IsDirectoryEntry(entry), entry.FullName);
+            if (collisions is not null)
+            {
+                string relativePath = SanitizeMemberName(entry.FullName);
+                collisions.Add(relativePath, IsDirectoryEntry(entry), entry.FullName);
+                members.Add(new PreparedMember(entry, relativePath));
+            }
+
             totalBytes = AddChecked(totalBytes, entry.Length);
             totalCompressedBytes = AddChecked(totalCompressedBytes, entry.CompressedLength);
             if (totalBytes > maxTotalBytes)
@@ -157,6 +222,8 @@ public static partial class SafeZipArchive
         {
             throw new SafeArchiveException("壓縮檔整體壓縮比例過高");
         }
+
+        return new ArchiveManifest(members, totalBytes);
     }
 
     private static long AddChecked(long total, long value)
@@ -185,31 +252,89 @@ public static partial class SafeZipArchive
         cancellationToken.ThrowIfCancellationRequested();
 
         string destination = SafeFileSystem.ResolveStableDirectory(destinationDirectory, create: true);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(destination);
 
-        // OpenRead 已完成驗證，這裡只正規化成員路徑
-        using var archive = OpenRead(archivePath);
-        var members = new List<PreparedMember>(archive.Entries.Count);
-        foreach (ZipArchiveEntry entry in archive.Entries)
-        {
-            members.Add(new PreparedMember(entry, SanitizeMemberName(entry.FullName)));
-        }
-
-        long totalBytes = members.Aggregate(0L, static (sum, member) => AddChecked(sum, member.Entry.Length));
+        // 驗證階段已清理成員路徑並加總大小，直接沿用
+        using var archive = OpenReadCore(archivePath, DefaultMaxMembers, DefaultMaxArchiveBytes, validateNames: true, out ArchiveManifest manifest);
+        long totalBytes = manifest.TotalBytes;
         EnsureSufficientDiskSpace(destination, totalBytes);
         progress?.Invoke(0, totalBytes);
+        long extractedBytes = ExtractMembers(manifest.Members, destination, canonicalRoot, totalBytes, progress, cancellationToken);
+        progress?.Invoke(totalBytes > 0 ? totalBytes : extractedBytes, totalBytes);
+    }
+
+    /// <summary>僅解壓縮指定根前綴目錄（如 overrides/ 或 server-overrides/）下的項目至目標目錄，並套用成員數、路徑穿越與大小上限</summary>
+    public static void ExtractSubtree(
+        string archivePath,
+        string directoryPrefix,
+        string destinationDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPrefix);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string normalizedPrefix = directoryPrefix.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar).Trim(Path.DirectorySeparatorChar);
+        if (normalizedPrefix.Length == 0)
+        {
+            throw new ArgumentException("目錄前綴不可為空", nameof(directoryPrefix));
+        }
+
+        string prefixWithSep = normalizedPrefix + Path.DirectorySeparatorChar;
+        string destination = SafeFileSystem.ResolveStableDirectory(destinationDirectory, create: true);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(destination);
+        using var archive = OpenReadCore(archivePath, DefaultMaxMembers, DefaultMaxArchiveBytes, validateNames: true, out ArchiveManifest manifest);
+
+        var matched = new List<PreparedMember>();
+        long totalBytes = 0;
+        foreach (var member in manifest.Members)
+        {
+            if (!member.RelativePath.StartsWith(prefixWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string subRelative = member.RelativePath[prefixWithSep.Length..];
+            if (subRelative.Length == 0)
+            {
+                continue;
+            }
+
+            matched.Add(new PreparedMember(member.Entry, subRelative));
+            totalBytes = AddChecked(totalBytes, member.Entry.Length);
+        }
+
+        if (matched.Count == 0)
+        {
+            return;
+        }
+
+        EnsureSufficientDiskSpace(destination, totalBytes);
+        ExtractMembers(matched, destination, canonicalRoot, totalBytes, progress: null, cancellationToken);
+    }
+
+    /// <summary>逐一寫出已驗證成員：再次檢查路徑穿越、reparse point 與實際大小上限，回傳已解壓縮位元組數</summary>
+    private static long ExtractMembers(
+        List<PreparedMember> members,
+        string destination,
+        string canonicalRoot,
+        long totalBytes,
+        Action<long, long>? progress,
+        CancellationToken cancellationToken)
+    {
         long extractedBytes = 0;
         var progressThrottle = new ProgressThrottle(TimeSpan.FromMilliseconds(100), TimeProvider.System);
         byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
 
         string destinationRoot = Path.GetFullPath(destination + Path.DirectorySeparatorChar);
         var validatedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { destination };
+        var realParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             foreach (var member in members)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string target = Path.Combine(destination, member.RelativePath);
-                string resolvedTarget = Path.GetFullPath(target);
+                string resolvedTarget = Path.GetFullPath(Path.Combine(destination, member.RelativePath));
                 if (!resolvedTarget.StartsWith(destinationRoot, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new SafeArchiveException($"壓縮檔嘗試路徑穿越： {member.Entry.FullName}");
@@ -231,20 +356,18 @@ public static partial class SafeZipArchive
                     SafeFileSystem.ResolveStableDirectory(parentDir, create: true);
                 }
 
-                SafeFileSystem.EnsureNotReparsePoint(resolvedTarget);
-                string safeTarget = resolvedTarget;
+                // 每個父目錄只以控制代碼驗證一次；檔案本身的 reparse point 與邊界由開啟後的控制代碼檢查攔截
+                if (realParents.Add(parentDir))
+                {
+                    SafeFileSystem.EnsureWriteParentWithinRoot(canonicalRoot, parentDir);
+                }
+
                 long declaredBytes = member.Entry.Length;
                 long memberBytes = 0L;
                 try
                 {
                     using var source = member.Entry.Open();
-                    using var output = new FileStream(
-                        safeTarget,
-                        FileMode.Create,
-                        FileAccess.Write,
-                        FileShare.None,
-                        0,
-                        FileOptions.SequentialScan);
+                    using var output = SafeFileSystem.OpenWriteUnderValidatedParent(canonicalRoot, resolvedTarget, declaredBytes);
 
                     int read;
                     while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
@@ -264,6 +387,11 @@ public static partial class SafeZipArchive
                             progress.Invoke(extractedBytes, totalBytes);
                         }
                     }
+
+                    if (memberBytes != declaredBytes)
+                    {
+                        output.SetLength(memberBytes);
+                    }
                 }
                 catch (IOException exception) when (exception is not SafeArchiveException)
                 {
@@ -276,7 +404,7 @@ public static partial class SafeZipArchive
             ArrayPool<byte>.Shared.Return(buffer);
         }
 
-        progress?.Invoke(totalBytes > 0 ? totalBytes : extractedBytes, totalBytes);
+        return extractedBytes;
     }
 
     private static bool ShouldReportExtractProgress(ProgressThrottle progressThrottle, long extractedBytes, long totalBytes)

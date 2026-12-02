@@ -1,8 +1,8 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Servers;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -33,11 +33,14 @@ public sealed class ServerListConcurrencyTests : IDisposable
             settings,
             serverManager,
             backupService,
+            NoOp.Create<IScheduledBackupService>(),
             runtimeHost,
-            new ServerStopCoordinator(ui, runtimeHost),
+            TestStopCoordinators.Create(ui, runtimeHost),
             new ServerIntegrityService(),
             new ServerDirectorySizeService(TimeSpan.FromSeconds(60), TimeProvider.System),
             new LocalFileSystem(),
+            TimeProvider.System,
+            ui,
             ui,
             static _ => { });
 
@@ -103,13 +106,13 @@ public sealed class ServerListConcurrencyTests : IDisposable
         public Task<IReadOnlyList<ServerBackupInfo>> ListBackupsAsync(string serverName, string? backupDirectory = null, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ServerBackupInfo>>([]);
 
-        public Task<ServerBackupInfo> CreateBackupAsync(string serverName, string? destinationPath = null, string? comment = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
+        public Task<ServerBackupResult> CreateBackupAsync(string serverName, BackupMode mode, string? destinationPath = null, string? comment = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<bool> RestoreBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
+        public Task<bool> RestoreBackupAsync(string serverName, string backupFileName, string backupDirectory, IProgress<ServerBackupProgressReport>? progress = null, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string? backupDirectory = null, CancellationToken cancellationToken = default) =>
+        public Task<bool> DeleteBackupAsync(string serverName, string backupFileName, string backupDirectory, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
         public Task<string?> ValidateBackupDestinationAsync(string destinationPath, CancellationToken cancellationToken = default) =>

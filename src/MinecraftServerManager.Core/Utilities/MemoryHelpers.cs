@@ -59,6 +59,25 @@ public static partial class MemoryHelpers
         return memoryBytes > 0 ? memoryBytes / (1024L * 1024L) : 0;
     }
 
+    /// <summary>依系統總記憶體與比例計算建議記憶體（MB）；系統記憶體未知時回傳 null</summary>
+    public static int? CalculateMemoryFractionMb(long systemMemoryMb, int numerator, int denominator)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(numerator);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(denominator);
+        if (systemMemoryMb <= 0)
+        {
+            return null;
+        }
+
+        Int128 mb = (Int128)systemMemoryMb * numerator / denominator;
+        if (mb <= 1)
+        {
+            return 1;
+        }
+
+        return mb >= int.MaxValue ? int.MaxValue : (int)mb;
+    }
+
     /// <summary>解析 -Xmx 或 -Xms（無單位為位元組）；出現多次時以最後一個有效值為準，換算後小於 1 MB 或溢位者忽略</summary>
     public static int? ParseMemorySetting(string? text, string settingType = "Xmx")
     {
@@ -109,6 +128,10 @@ public static partial class MemoryHelpers
 
         return Math.Min(ServerDefaults.DefaultMemoryMinMb, memoryMaxMb);
     }
+
+    /// <summary>將選填最小記憶體夾限為有效值（大於 0 且不超過最大記憶體，否則回傳 null）</summary>
+    public static int? NormalizeOptionalMinMemoryMb(int? configuredMinMb, int memoryMaxMb) =>
+        configuredMinMb is > 0 and var min && min <= memoryMaxMb ? min : null;
 
     /// <summary>改寫啟動腳本的 -Xmx／-Xms；缺少 -Xms 時插入於第一個 -Xmx 前</summary>
     public static string ApplyMemoryFlags(string content, int minMb, int maxMb)

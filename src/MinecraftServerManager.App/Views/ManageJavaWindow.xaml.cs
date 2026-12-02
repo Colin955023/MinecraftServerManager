@@ -1,7 +1,8 @@
 using Microsoft.UI.Xaml;
 using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.Sorting;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 
@@ -13,7 +14,7 @@ public sealed partial class ManageJavaWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         ViewModel = viewModel;
         InitializeComponent();
-        ModalWindowHost.AttachDialog(this, "管理 Java 環境", 820, 620, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
+        ModalWindowHost.AttachDialog(this, "管理 Java 環境", 1020, 640, Bindings.StopTracking, ViewModel, sortTargets: HeaderSort);
     }
 
     public ManageJavaViewModel ViewModel { get; }

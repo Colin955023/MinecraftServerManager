@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -20,20 +20,7 @@ public sealed class ModBatchOperationsTests
         }
     }
 
-    private static IModFileService ModFileService() => new StubModFileService();
-
-    private sealed class StubModFileService : IModFileService
-    {
-        public bool IsOfficialModrinthSource(string? url) => url == Official;
-
-        public Task CleanupStagingDirectoryAsync(string serverPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string> EnsureModsDirectoryAsync(string serverPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string> ResolveModFilePathAsync(string serverPath, string fileName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task DeleteModFileVariantsAsync(string serverPath, string fileName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
+    private static IModFileService ModFileService() => new StubModFileService(static url => url == Official);
 
     [Fact]
     public void ExcludeUnofficialSources_MixedSources_ReturnsOfficialAndWarnsOnce()

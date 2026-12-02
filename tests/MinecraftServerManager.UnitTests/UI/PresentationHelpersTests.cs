@@ -2,11 +2,11 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using Microsoft.UI.Xaml.Controls;
-using MinecraftServerManager.App.Collections;
-using MinecraftServerManager.App.Controls;
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.Collections;
+using MinecraftServerManager.Presentation.Formatting;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.Sorting;
+using MinecraftServerManager.Presentation.ViewModels;
 using MinecraftServerManager.UnitTests.Architecture;
 
 namespace MinecraftServerManager.UnitTests.UI;
@@ -20,7 +20,7 @@ public sealed partial class PresentationHelpersTests
     [Fact]
     public void LogLineBuffer_Full_DropsOldest()
     {
-        var buffer = new LogLineBuffer(3);
+        var buffer = new LogLineBuffer<string>(3);
         foreach (string line in (string[])["a", "b", "c", "d", "e"])
         {
             buffer.Post(line);
@@ -35,7 +35,7 @@ public sealed partial class PresentationHelpersTests
     [Fact]
     public void LogLineBuffer_DrainWithLimit_RespectsMaxLines()
     {
-        var buffer = new LogLineBuffer(10);
+        var buffer = new LogLineBuffer<string>(10);
         for (int i = 0; i < 5; i++)
         {
             buffer.Post($"L{i}");
@@ -48,42 +48,41 @@ public sealed partial class PresentationHelpersTests
     }
 
     [Fact]
-    public void LogLineBuffer_FlushOverHighWatermark_TrimsToLowWatermark()
+    public void LogLineBuffer_DrainLatestOverHighWatermark_KeepsNewestLowWatermark()
     {
-        var buffer = new LogLineBuffer(100);
-        var target = new BulkObservableCollection<string>();
+        var buffer = new LogLineBuffer<string>(100);
+        var target = new List<string>();
         for (int i = 0; i < 30; i++)
         {
             buffer.Post($"L{i}");
         }
 
-        Assert.True(buffer.FlushTo(target, highWatermark: 20, lowWatermark: 10));
-        Assert.Equal(10, target.Count);
+        Assert.Equal(10, buffer.DrainLatest(target, highWatermark: 20, lowWatermark: 10));
         Assert.Equal("L20", target[0]);
         Assert.Equal("L29", target[^1]);
-        Assert.False(buffer.FlushTo(target, 20, 10));
+        Assert.Equal(0, buffer.DrainLatest(target, 20, 10));
     }
 
     [Fact]
     public void LogLineBuffer_Clear_DiscardsPending()
     {
-        var buffer = new LogLineBuffer(10);
+        var buffer = new LogLineBuffer<string>(10);
         buffer.Post("x");
         buffer.Clear();
 
         Assert.Equal(0, buffer.Count);
-        Assert.Throws<ArgumentOutOfRangeException>(static () => new LogLineBuffer(0));
+        Assert.Throws<ArgumentOutOfRangeException>(static () => new LogLineBuffer<string>(0));
     }
 
     [Theory]
-    [InlineData(NotificationType.Info, false, InfoBarSeverity.Informational, 3)]
-    [InlineData(NotificationType.Success, false, InfoBarSeverity.Success, 3)]
-    [InlineData(NotificationType.Warning, false, InfoBarSeverity.Warning, 8)]
-    [InlineData(NotificationType.Error, true, InfoBarSeverity.Informational, 3)]
-    public void NotificationPresentation_Type_ChoosesDialogOrInfoBar(NotificationType type, bool usesDialog, InfoBarSeverity severity, int seconds)
+    [InlineData(NotificationType.Info, false, InfoBarLevel.Informational, 3)]
+    [InlineData(NotificationType.Success, false, InfoBarLevel.Success, 3)]
+    [InlineData(NotificationType.Warning, false, InfoBarLevel.Warning, 8)]
+    [InlineData(NotificationType.Error, true, InfoBarLevel.Informational, 3)]
+    public void NotificationPresentation_Type_ChoosesDialogOrInfoBar(NotificationType type, bool usesDialog, InfoBarLevel level, int seconds)
     {
         Assert.Equal(usesDialog, NotificationPresentation.UsesDialog(type));
-        Assert.Equal(severity, NotificationPresentation.ToSeverity(type));
+        Assert.Equal(level, NotificationPresentation.GetInfoBarLevel(type));
         Assert.Equal(seconds, NotificationPresentation.GetDisplaySeconds(type));
     }
 
@@ -96,12 +95,12 @@ public sealed partial class PresentationHelpersTests
         Assert.Equal(title, NotificationPresentation.GetDefaultTitle(type));
 
     [Fact]
-    public void UiBindHelpers_States_ReturnThemeResourceKeys()
+    public void TablePresentationMath_States_ReturnThemeResourceKeys()
     {
-        Assert.Equal(UiBindHelpers.DangerTextBrushKey, UiBindHelpers.ErrorBrushKey(true));
-        Assert.Equal(UiBindHelpers.MutedTextBrushKey, UiBindHelpers.ErrorBrushKey(false));
-        Assert.Equal(UiBindHelpers.SuccessTextBrushKey, UiBindHelpers.FormatStatusBrushKey(true));
-        Assert.Equal(UiBindHelpers.MutedTextBrushKey, UiBindHelpers.FormatStatusBrushKey(false));
+        Assert.Equal(TablePresentationMath.DangerTextBrushKey, TablePresentationMath.ErrorBrushKey(true));
+        Assert.Equal(TablePresentationMath.MutedTextBrushKey, TablePresentationMath.ErrorBrushKey(false));
+        Assert.Equal(TablePresentationMath.SuccessTextBrushKey, TablePresentationMath.FormatStatusBrushKey(true));
+        Assert.Equal(TablePresentationMath.MutedTextBrushKey, TablePresentationMath.FormatStatusBrushKey(false));
     }
 
     [Fact]
@@ -118,7 +117,7 @@ public sealed partial class PresentationHelpersTests
         Assert.NotNull(defaultDict);
         Assert.NotNull(lightDict);
 
-        string[] requiredKeys = [UiBindHelpers.SuccessTextBrushKey, UiBindHelpers.DangerTextBrushKey, UiBindHelpers.WarningTextBrushKey, UiBindHelpers.MutedTextBrushKey, "NotificationBackgroundBrush"];
+        string[] requiredKeys = [TablePresentationMath.SuccessTextBrushKey, TablePresentationMath.DangerTextBrushKey, TablePresentationMath.WarningTextBrushKey, TablePresentationMath.MutedTextBrushKey, "NotificationBackgroundBrush"];
         foreach (string key in requiredKeys)
         {
             bool inDefault = defaultDict.Descendants().Any(e => (string?)e.Attribute(xNs + "Key") == key);
@@ -280,19 +279,19 @@ public sealed partial class PresentationHelpersTests
     [InlineData("0123456789", 132.0)]
     [InlineData("短", 100.0)]
     public void CalculateAutoFitWidth_Items_UsesWidestMeasurement(string value, double expected) =>
-        Assert.Equal(expected, SortableTableHeader.CalculateAutoFitWidth(100.0, [value], MeasureTenPerChar));
+        Assert.Equal(expected, TablePresentationMath.CalculateAutoFitWidth(100.0, [value], MeasureTenPerChar));
 
     [Fact]
     public void CalculateAutoFitWidth_WideHeader_IncludesHeaderText() =>
-        Assert.Equal(160.0, SortableTableHeader.CalculateAutoFitWidth(100.0, ["a"], MeasureTenPerChar, new string('h', 12)));
+        Assert.Equal(160.0, TablePresentationMath.CalculateAutoFitWidth(100.0, ["a"], MeasureTenPerChar, new string('h', 12)));
 
     [Fact]
     public void CalculateAutoFitWidth_WithEmptyOrNullValues_KeepsDefaultWidth() =>
-        Assert.Equal(100.0, SortableTableHeader.CalculateAutoFitWidth(100.0, [null, string.Empty, "   "], MeasureTenPerChar));
+        Assert.Equal(100.0, TablePresentationMath.CalculateAutoFitWidth(100.0, [null, string.Empty, "   "], MeasureTenPerChar));
 
     [Fact]
     public void CalculateAutoFitWidth_WhenWidthExceedsMaxCap_ClampsToMaxColumnWidth() =>
-        Assert.Equal(SortableTableHeader.DefaultMaxColumnWidth, SortableTableHeader.CalculateAutoFitWidth(100.0, [new string('伺', 200)], MeasureTenPerChar));
+        Assert.Equal(TablePresentationMath.DefaultMaxColumnWidth, TablePresentationMath.CalculateAutoFitWidth(100.0, [new string('伺', 200)], MeasureTenPerChar));
 
     [Fact]
     public void GetDisplayTexts_OverrideAndSortKey_PrefersOverride()
@@ -307,16 +306,16 @@ public sealed partial class PresentationHelpersTests
     }
 
     [Fact]
-    public void LogLineBuffer_FlushBelowHighWatermark_KeepsExisting()
+    public void LogLineBuffer_DrainLatestBelowHighWatermark_DrainsAll()
     {
-        var buffer = new LogLineBuffer(100);
-        var target = new BulkObservableCollection<string>(["A", "B"]);
+        var buffer = new LogLineBuffer<string>(100);
+        var target = new List<string> { "A", "B" };
         for (int i = 0; i < 5; i++)
         {
             buffer.Post($"L{i}");
         }
 
-        Assert.True(buffer.FlushTo(target, highWatermark: 20, lowWatermark: 10));
+        Assert.Equal(5, buffer.DrainLatest(target, highWatermark: 20, lowWatermark: 10));
         Assert.Equal(["A", "B", "L0", "L1", "L2", "L3", "L4"], target);
         Assert.Equal(0, buffer.Count);
     }

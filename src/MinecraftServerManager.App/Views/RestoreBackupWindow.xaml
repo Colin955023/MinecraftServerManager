@@ -3,7 +3,7 @@
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
-  xmlns:vm="using:MinecraftServerManager.App.ViewModels">
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels">
 
   <Grid Style="{StaticResource DialogRootGridStyle}">
     <Grid.RowDefinitions>
@@ -16,7 +16,7 @@
     <!-- 說明 -->
     <TextBlock Grid.Row="0"
       Style="{StaticResource SecondaryCaptionTextStyle}"
-      Text="選擇備份存檔進行還原（具備 Staging 交易安全防護與自動復原機制）" />
+      Text="選擇備份存檔進行還原（還原前會驗證並保留目前狀態快照，失敗時自動復原，並保留現有日誌與崩潰報告）" />
 
     <controls:TableFrame Grid.Row="1"
       SortTarget="{x:Bind HeaderSort}"

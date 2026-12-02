@@ -1,4 +1,5 @@
 using MinecraftServerManager.App.Views;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App.Services;
 
@@ -21,6 +22,7 @@ public sealed partial class WinUiService
             window.Closed += (_, _) =>
             {
                 _isOpen = false;
+                _window = null;
                 Closed?.Invoke();
             };
             if (_closeRequested)

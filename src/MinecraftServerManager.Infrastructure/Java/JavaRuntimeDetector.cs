@@ -1,9 +1,9 @@
 using System.ComponentModel;
-using System.Text;
 using System.Text.Json.Serialization;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Infrastructure.Process;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Java;
@@ -59,31 +59,47 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
             cancellationToken);
     }
 
+    /// <summary>探測 java 執行檔的平行度設定，完整列舉與快取重新偵測共用</summary>
+    private static ParallelOptions CreateProbeOptions(CancellationToken cancellationToken) => new()
+    {
+        CancellationToken = cancellationToken,
+        MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 6)
+    };
+
     private async Task<IReadOnlyList<JavaRuntimeInfo>> DetectInternalAsync(
         bool forceRefresh,
         long generation,
         CancellationToken cancellationToken)
     {
+        // 先取指紋再列舉，列舉期間的變動留待下一輪偵測
+        string fingerprint = ComputeCandidateFingerprint();
+        Dictionary<string, JavaRuntimeInfo> reusable = new(StringComparer.OrdinalIgnoreCase);
         if (!forceRefresh)
         {
-            var cached = await TryLoadFromCacheAsync(generation, cancellationToken).ConfigureAwait(false);
-            if (cached is not null && cached.Length > 0)
+            var cached = await TryLoadFromCacheAsync(fingerprint, generation, cancellationToken).ConfigureAwait(false);
+            if (cached is { FingerprintMatched: true, Runtimes.Length: > 0 })
             {
-                return cached;
+                return cached.Runtimes;
+            }
+
+            foreach (var runtime in cached?.Runtimes ?? [])
+            {
+                reusable[runtime.ExecutablePath] = runtime;
             }
         }
 
         var candidates = EnumerateCandidates();
 
         var detectedBag = new System.Collections.Concurrent.ConcurrentBag<JavaRuntimeInfo>();
-        var parallelOptions = new ParallelOptions
+        await Parallel.ForEachAsync(candidates, CreateProbeOptions(cancellationToken), async (candidate, ct) =>
         {
-            CancellationToken = cancellationToken,
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 6)
-        };
+            // 來源有變動時，檔案未變的快取項目沿用，只探測新路徑
+            if (reusable.TryGetValue(candidate, out var known))
+            {
+                detectedBag.Add(known);
+                return;
+            }
 
-        await Parallel.ForEachAsync(candidates, parallelOptions, async (candidate, ct) =>
-        {
             var runtime = await TryReadRuntimeAsync(candidate, ct).ConfigureAwait(false);
             if (runtime is not null)
             {
@@ -92,7 +108,7 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
         }).ConfigureAwait(false);
 
         var sorted = Normalize(detectedBag);
-        SaveToCache(sorted, generation);
+        SaveToCache(sorted, fingerprint, generation);
         return sorted;
     }
 
@@ -173,30 +189,9 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
                 new ProcessStartSpec(probeExecutable, VersionArgs),
                 cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
-            var output = new StringBuilder();
-            var outputLock = new Lock();
-            ProcessExitResult result;
-            await using (process.ConfigureAwait(false))
-            {
-                // 標準輸出與錯誤可能並行回呼；版本資訊只在前幾行，超過上限即捨棄
-                process.OutputReceived += item =>
-                {
-                    lock (outputLock)
-                    {
-                        if (output.Length < MaxProbeOutputChars)
-                        {
-                            output.AppendLine(item.Text);
-                        }
-                    }
-                };
-                result = await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
-
-            string text;
-            lock (outputLock)
-            {
-                text = output.ToString();
-            }
+            // 版本資訊只在前幾行，超過上限即捨棄
+            var (result, text) = await ProcessOutputCapture.WaitForExitWithOutputAsync(
+                process, MaxProbeOutputChars, timeoutCts.Token).ConfigureAwait(false);
 
             var details = JavaVersionParser.ParseDetails(text);
             return result.ExitCode == 0 && details is { MajorVersion: > 0 } parsed
@@ -208,7 +203,8 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
                         ? PortableExecutableInspector.Is64Bit(machine)
                         : parsed.Is64Bit,
                     JavawPath: javawPath ?? probeExecutable,
-                    Vendor: parsed.Vendor)
+                    Vendor: parsed.Vendor,
+                    DetailedVersion: parsed.DetailedVersion)
                 : null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -231,7 +227,9 @@ internal sealed record JavaCacheEntry(
     [property: JsonPropertyName("javawPath")] string? JavawPath = null,
     [property: JsonPropertyName("vendor")] string? Vendor = null,
     [property: JsonPropertyName("lastWriteTicks")] long LastWriteTimeUtcTicks = 0,
-    [property: JsonPropertyName("fileSize")] long FileSizeBytes = 0);
+    [property: JsonPropertyName("fileSize")] long FileSizeBytes = 0,
+    [property: JsonPropertyName("detailedVersion")] string? DetailedVersion = null);
 
 internal sealed record JavaCachePayload(
-    [property: JsonPropertyName("candidates")] IReadOnlyList<JavaCacheEntry> Candidates);
+    [property: JsonPropertyName("candidates")] IReadOnlyList<JavaCacheEntry> Candidates,
+    [property: JsonPropertyName("sourceFingerprint")] string? SourceFingerprint = null);

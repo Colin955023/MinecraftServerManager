@@ -1,10 +1,23 @@
 using MinecraftServerManager.Core.Servers;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.Servers;
 
 namespace MinecraftServerManager.UnitTests.Servers;
 
 public sealed class ServerRuntimeTests : IAsyncLifetime
 {
+    [Theory]
+    [InlineData("[Server thread/INFO]: Done (3.2s)! For help, type \"help\"", true)]
+    [InlineData("[INFO] done in 1.5s", true)]
+    [InlineData("DONE (1s)", true)]
+    [InlineData("Done loading mods; Done (2s)", true)]
+    [InlineData("Done preparing level", false)]
+    [InlineData("Undone", false)]
+    [InlineData("Done", false)]
+    [InlineData("", false)]
+    public void ContainsReadyMarker_MatchesDoneParenOrDoneIn(string line, bool expected) =>
+        Assert.Equal(expected, ServerRuntime.ContainsReadyMarker(line));
+
     private readonly TempDirectory _temp = new("msm-runtime-tests-");
     private readonly string _testDir;
 
@@ -86,6 +99,32 @@ public sealed class ServerRuntimeTests : IAsyncLifetime
         Assert.Equal(Path.Combine(_testDir, "custom-jdk"), spec.Environment["JAVA_HOME"]);
         Assert.True(spec.Environment.ContainsKey("PATH"));
         Assert.StartsWith(Path.Combine(_testDir, "custom-jdk", "bin"), spec.Environment["PATH"]!);
+    }
+
+    [Fact]
+    public async Task StartAsync_Always_ClearsInjectedJavaOptionVariables()
+    {
+        var runner = new StubProcessRunner(interactive: true);
+        await using var runtime = new ServerRuntime(runner);
+
+        await runtime.StartAsync(CreatePlan("server.jar", "java.exe", 2048), TestContext.Current.CancellationToken);
+
+        var environment = runner.LastSpecification?.Environment;
+        Assert.NotNull(environment);
+        foreach (string key in new[] { "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS" })
+        {
+            Assert.True(environment.ContainsKey(key));
+            Assert.Null(environment[key]);
+        }
+    }
+
+    [Fact]
+    public void CreateJavaProcessEnvironment_Overrides_TakePrecedence()
+    {
+        var environment = JvmOptionPolicy.CreateJavaProcessEnvironment(new Dictionary<string, string?> { ["JAVA_HOME"] = "C:\\jdk" });
+
+        Assert.Equal("C:\\jdk", environment["JAVA_HOME"]);
+        Assert.Null(environment["java_tool_options"]);
     }
 
     [Fact]
@@ -181,6 +220,36 @@ public sealed class ServerRuntimeTests : IAsyncLifetime
 
         Assert.True(runtime.IsReady);
         Assert.Equal(1, readyCount);
+    }
+
+    [Fact]
+    public async Task StartAsync_ProcessExitsImmediately_RaisesStartedBeforeExited()
+    {
+        var runner = new StubProcessRunner(exitCode: 1);
+        await using var runtime = new ServerRuntime(runner);
+        var events = new List<string>();
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.ServerStarted += _ => { lock (events) { events.Add("started"); } };
+        runtime.ServerExited += _ => { lock (events) { events.Add("exited"); } exited.TrySetResult(); };
+
+        await runtime.StartAsync(CreatePlan("server.jar", "java.exe", 1024), TestContext.Current.CancellationToken);
+        await exited.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["started", "exited"], events);
+        Assert.False(runtime.IsRunning);
+    }
+
+    [Fact]
+    public async Task StopAsync_StopCommandNotSent_ForceStopsWithoutWaiting()
+    {
+        var runner = new StubProcessRunner(interactive: true);
+        await using var runtime = new ServerRuntime(runner);
+        await runtime.StartAsync(CreatePlan("server.jar", "java.exe", 1024), TestContext.Current.CancellationToken);
+        runner.LastCreatedProcess!.FailWrites = true;
+
+        var result = await runtime.StopAsync(TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.True(result.WasForceStopped);
     }
 
     [Fact]

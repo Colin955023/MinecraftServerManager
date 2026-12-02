@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Frozen;
 using System.IO.Compression;
 using MinecraftServerManager.Infrastructure.Utilities;
 
@@ -8,6 +9,12 @@ public static partial class SafeZipArchive
 {
     public sealed class BoundedZipWriter : IDisposable
     {
+        private static readonly FrozenSet<string> AlreadyCompressedExtensions = FrozenSet.Create(
+            StringComparer.OrdinalIgnoreCase,
+            ".jar", ".zip", ".gz", ".tgz",
+            ".png", ".jpg", ".jpeg", ".webp", ".ogg", ".mp3",
+            ".xz", ".7z", ".zst", ".bz2", ".rar");
+
         private readonly string _targetPath;
         private readonly string _temporaryPath;
         private readonly FileStream _stream;
@@ -16,6 +23,9 @@ public static partial class SafeZipArchive
         private readonly long _maxTotalBytes;
         private readonly long _maxMemberBytes;
         private readonly PathCollisionTracker _collisions = new();
+        private readonly byte[] _buffer = ArrayPool<byte>.Shared.Rent(81920);
+        private string? _readRoot;
+        private string? _canonicalReadRoot;
         private long _totalBytes;
         private bool _archiveClosed;
         private bool _completed;
@@ -37,7 +47,8 @@ public static partial class SafeZipArchive
                     FileMode.CreateNew,
                     FileAccess.ReadWrite,
                     FileShare.None,
-                    1024 * 1024,
+                    // 低於 85 KB，避免配置到大型物件堆積
+                    64 * 1024,
                     FileOptions.None);
                 _archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
                 _stream = stream;
@@ -62,50 +73,167 @@ public static partial class SafeZipArchive
             ObjectDisposedException.ThrowIf(_disposed, this);
             ThrowIfCompleted();
             // 單次開啟：以同一串流取得長度並讀取，避免檢查後檔案被替換
-            using var input = SafeFileSystem.OpenRead(sourcePath, FileShare.Read);
-            string source = input.Name;
-            long fileLength = input.Length;
-            string normalized = PrepareMember(memberName, fileLength);
-            // ZIP 規範要求成員名稱以 '/' 分隔，其他解壓工具才能正確還原目錄結構
-            var entry = _archive.CreateEntry(normalized.Replace(Path.DirectorySeparatorChar, '/'), CompressionLevel.Fastest);
-            using var output = entry.Open();
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
-            long copied = 0L;
+            // 外層已使用 80 KB 緩衝，停用 FileStream 內部緩衝避免重複複製
+            using var input = SafeFileSystem.OpenRead(sourcePath, FileShare.Read, bufferSize: 0);
+            return WriteMember(memberName, input, live: false)!.Value;
+        }
+
+        /// <summary>於已驗證的根目錄下寫入來源檔（免去每個檔案重複驗證上層目錄）</summary>
+        public long WriteFileUnder(string validatedRoot, string relativePath)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfCompleted();
+            using var input = SafeFileSystem.OpenReadUnderHandle(
+                validatedRoot, GetCanonicalReadRoot(validatedRoot), relativePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 0);
+            return WriteMember(relativePath, input, live: false)!.Value;
+        }
+
+        /// <summary>執行中伺服器的來源檔：允許同時寫入、只複製開檔當下的長度；被其他行程鎖定或已不存在時略過並回傳 null</summary>
+        public long? TryWriteLiveFile(string memberName, string sourcePath)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfCompleted();
+            using var input = TryOpenShared(sourcePath);
+            return input is null ? null : WriteMember(memberName, input, live: true);
+        }
+
+        /// <summary>於已驗證的根目錄下寫入執行中伺服器來源檔；被其他行程鎖定或已不存在時略過並回傳 null</summary>
+        public long? TryWriteLiveFileUnder(string validatedRoot, string relativePath)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfCompleted();
+            using var input = TryOpenSharedUnder(validatedRoot, relativePath);
+            return input is null ? null : WriteMember(relativePath, input, live: true);
+        }
+
+        private static FileStream? TryOpenShared(string sourcePath)
+        {
             try
             {
-                while (copied < fileLength)
+                return SafeFileSystem.OpenRead(sourcePath, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+            }
+            catch (IOException ex) when (SafeFileSystem.IsTransientFileLock(ex) || ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        private FileStream? TryOpenSharedUnder(string validatedRoot, string relativePath)
+        {
+            try
+            {
+                return SafeFileSystem.OpenReadUnderHandle(
+                    validatedRoot,
+                    GetCanonicalReadRoot(validatedRoot),
+                    relativePath,
+                    FileShare.ReadWrite | FileShare.Delete,
+                    FileOptions.SequentialScan,
+                    bufferSize: 0);
+            }
+            catch (IOException ex) when (SafeFileSystem.IsTransientFileLock(ex) || ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>同一根目錄只解析一次真實路徑，避免每個檔案重複開啟目錄控制代碼</summary>
+        private string GetCanonicalReadRoot(string validatedRoot)
+        {
+            if (_canonicalReadRoot is null || !string.Equals(_readRoot, validatedRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                _canonicalReadRoot = SafeFileSystem.ResolveCanonicalReadRoot(validatedRoot);
+                _readRoot = validatedRoot;
+            }
+
+            return _canonicalReadRoot;
+        }
+
+        internal long? WriteMember(string memberName, FileStream input, bool live)
+        {
+            string source = input.Name;
+            long fileLength = input.Length;
+            byte[] buffer = _buffer;
+            // 執行中模式先讀第一段再建立成員：成員一旦建立就無法移除，被鎖定的檔案須在此之前略過
+            int pending = 0;
+            if (live && fileLength > 0)
+            {
+                try
                 {
-                    long remaining = fileLength - copied;
-                    int requested = (int)Math.Min(buffer.Length, remaining + 1);
-                    int read = input.Read(buffer, 0, requested);
-                    if (read == 0)
-                    {
-                        break;
-                    }
-
-                    copied += read;
-                    if (copied > fileLength)
-                    {
-                        throw new SafeArchiveException($"壓縮來源檔案在讀取期間成長： {source}");
-                    }
-
-                    output.Write(buffer, 0, read);
+                    pending = input.Read(buffer, 0, (int)Math.Min(buffer.Length, fileLength));
+                }
+                catch (IOException ex) when (SafeFileSystem.IsTransientFileLock(ex))
+                {
+                    return null;
                 }
 
-                if (copied != fileLength)
+                if (pending == 0)
+                {
+                    // 尚未建立成員：檔案已被清空，視同略過
+                    return null;
+                }
+            }
+
+            string normalized = PrepareMember(memberName, fileLength);
+            ReadOnlySpan<char> extension = Path.GetExtension(normalized.AsSpan());
+            CompressionLevel compressionLevel = !extension.IsEmpty &&
+                AlreadyCompressedExtensions.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extension)
+                ? CompressionLevel.NoCompression
+                : CompressionLevel.Fastest;
+            // ZIP 規範要求成員名稱以 '/' 分隔，其他解壓縮工具才能正確還原目錄結構
+            var entry = _archive.CreateEntry(normalized.Replace(Path.DirectorySeparatorChar, '/'), compressionLevel);
+            using var output = entry.Open();
+            output.Write(buffer, 0, pending);
+            long copied = pending;
+            bool probedEof = false;
+            while (copied < fileLength)
+            {
+                long remaining = fileLength - copied;
+                // 離線模式多讀一個位元組以偵測成長；執行中模式只複製到開檔時的長度
+                int requested = (int)Math.Min(buffer.Length, live ? remaining : remaining + 1);
+                int read;
+                try
+                {
+                    read = input.Read(buffer, 0, requested);
+                }
+                catch (IOException ex) when (live && SafeFileSystem.IsTransientFileLock(ex))
+                {
+                    // 執行中伺服器鎖定了檔案的後段；成員已建立無法移除，保留已讀內容並繼續備份其他檔案
+                    Logger.Warning(ex, "執行中備份時檔案在讀取期間被鎖定，僅保留已讀取的內容: {Path} ({Copied}/{Length} bytes)", source, copied, fileLength);
+                    return copied;
+                }
+
+                if (read == 0)
+                {
+                    break;
+                }
+
+                // 多讀一個位元組卻未讀滿，代表已達 EOF，可省略結尾的 ReadByte
+                probedEof = !live && requested > remaining && read < requested;
+
+                copied += read;
+                if (copied > fileLength)
+                {
+                    throw new SafeArchiveException($"壓縮來源檔案在讀取期間成長： {source}");
+                }
+
+                output.Write(buffer, 0, read);
+            }
+
+            if (copied != fileLength)
+            {
+                if (!live)
                 {
                     throw new SafeArchiveException($"壓縮來源檔案在讀取期間縮短： {source}");
                 }
 
-                // 確認已達 EOF（涵蓋 0 位元組檔案於讀取期間成長）
-                if (input.ReadByte() != -1)
-                {
-                    throw new SafeArchiveException($"壓縮來源檔案在讀取期間成長： {source}");
-                }
+                // 執行中伺服器可能正在改寫檔案；成員已建立無法移除，保留已讀內容並繼續備份其他檔案
+                Logger.Warning("執行中備份時檔案在讀取期間縮短，僅保留已讀取的內容: {Path} ({Copied}/{Length} bytes)", source, copied, fileLength);
             }
-            finally
+
+            // 確認已達 EOF（涵蓋 0 位元組檔案於讀取期間成長）
+            if (!live && !probedEof && input.ReadByte() != -1)
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                throw new SafeArchiveException($"壓縮來源檔案在讀取期間成長： {source}");
             }
 
             return copied;
@@ -121,6 +249,7 @@ public static partial class SafeZipArchive
             }
 
             CloseArchive(flushToDisk: true);
+            VerifyMemberCount();
             if (!AtomicFileWriter.ReplaceFile(_temporaryPath, _targetPath))
             {
                 throw new SafeArchiveException($"無法完成 ZIP 原子替換： {_targetPath}");
@@ -137,10 +266,52 @@ public static partial class SafeZipArchive
             }
 
             _disposed = true;
-            if (!_completed)
+            try
+            {
+                if (!_completed)
+                {
+                    AbandonTemporaryArchive();
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(_buffer);
+            }
+        }
+
+        /// <summary>未完成即處置：關閉失敗（如磁碟已滿）只記錄，不得蓋掉原本的例外，暫存檔一律刪除</summary>
+        private void AbandonTemporaryArchive()
+        {
+            try
             {
                 CloseArchive(flushToDisk: false);
+            }
+            catch (Exception ex)
+            {
+                // 處置路徑不得擲出：通常是在處理其他例外時被 using 呼叫，擲出會蓋掉原本的例外
+                Logger.Warning(ex, "關閉未完成的 ZIP 暫存檔失敗: {Path}", _temporaryPath);
+            }
+            finally
+            {
                 SafeFileSystem.TryDeleteFile(_temporaryPath);
+            }
+        }
+
+        /// <summary>替換前重新開啟暫存檔核對成員數，確保中央目錄完整</summary>
+        private void VerifyMemberCount()
+        {
+            int actual;
+            using (var verify = new ZipArchive(
+                new FileStream(_temporaryPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.None),
+                ZipArchiveMode.Read,
+                leaveOpen: false))
+            {
+                actual = verify.Entries.Count;
+            }
+
+            if (actual != _collisions.Count)
+            {
+                throw new SafeArchiveException($"ZIP 成員數驗證失敗（預期 {_collisions.Count}，實際 {actual}）： {_targetPath}");
             }
         }
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
@@ -20,7 +21,10 @@ public sealed partial class LocalModScanner : ILocalModScanner
     // 同目錄掃描共用 .modcache 索引檔，須序列化避免互相覆寫
     private readonly KeyedAsyncLock _directoryGates = new();
 
-    public async Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, CancellationToken cancellationToken = default)
+    // 每個穩定目錄共用一份索引執行個體，於 _directoryGates 範圍內使用，免去每次掃描重讀索引檔
+    private readonly ConcurrentDictionary<string, ModIndexPersistence> _indexes = new(StringComparer.OrdinalIgnoreCase);
+
+    public async Task<IReadOnlyList<LocalModInfo>> ScanModsAsync(string modsDirectory, bool computeMissingHashes = true, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modsDirectory);
         cancellationToken.ThrowIfCancellationRequested();
@@ -31,24 +35,40 @@ public sealed partial class LocalModScanner : ILocalModScanner
             .Where(static e => !e.IsDirectory && ModHelpers.IsModFileName(e.FullPath))
             .ToList();
 
-        var persistence = new ModIndexPersistence(stableModsDir);
+        PruneRemovedDirectories(stableModsDir);
+        var persistence = _indexes.GetOrAdd(stableModsDir, static dir => new ModIndexPersistence(dir));
         persistence.CleanupStaleEntries(entries.Select(static e => Path.GetFileName(e.FullPath)));
+
+        // 根目錄的真實路徑只解析一次，供每個 JAR 開檔時比對邊界
+        string canonicalModsDir = SafeFileSystem.ResolveCanonicalReadRoot(stableModsDir);
 
         // 平行掃描上限設為 4，避免磁碟 I/O 與 CPU 爭搶；各項結果依索引寫入陣列，免去並行集合
         var scanned = new LocalModInfo?[entries.Count];
         await Parallel.ForAsync(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken }, async (i, ct) =>
-            scanned[i] = await ScanSingleModAsync(entries[i], persistence, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            scanned[i] = await ScanSingleModAsync(stableModsDir, canonicalModsDir, entries[i], persistence, computeMissingHashes, ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         persistence.Flush();
         return [.. scanned.OfType<LocalModInfo>().OrderBy(static m => m.FileName, StringComparer.OrdinalIgnoreCase)];
     }
 
+    /// <summary>伺服器刪除或遷移後其模組目錄不再存在，釋放對應索引執行個體避免長期累積</summary>
+    private void PruneRemovedDirectories(string currentDirectory)
+    {
+        foreach (string directory in _indexes.Keys)
+        {
+            if (!string.Equals(directory, currentDirectory, StringComparison.OrdinalIgnoreCase) && !SafeFileSystem.DirectoryExists(directory))
+            {
+                _indexes.TryRemove(directory, out _);
+            }
+        }
+    }
+
     /// <summary>單一模組失敗只略過該筆，不中斷整體掃描</summary>
-    private static async Task<LocalModInfo?> ScanSingleModAsync(FileSystemEntry entry, ModIndexPersistence persistence, CancellationToken cancellationToken)
+    private static async Task<LocalModInfo?> ScanSingleModAsync(string stableModsDir, string canonicalModsDir, FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
     {
         try
         {
-            return await ScanSingleModCoreAsync(entry, persistence, cancellationToken).ConfigureAwait(false);
+            return await ScanSingleModCoreAsync(stableModsDir, canonicalModsDir, entry, persistence, computeMissingHashes, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -57,7 +77,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
         }
     }
 
-    private static async Task<LocalModInfo?> ScanSingleModCoreAsync(FileSystemEntry entry, ModIndexPersistence persistence, CancellationToken cancellationToken)
+    private static async Task<LocalModInfo?> ScanSingleModCoreAsync(string stableModsDir, string canonicalModsDir, FileSystemEntry entry, ModIndexPersistence persistence, bool computeMissingHashes, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -79,21 +99,21 @@ public sealed partial class LocalModScanner : ILocalModScanner
         }
         else
         {
-            metadata = ExtractMetadataFromJar(filePath, baseStem);
+            metadata = ExtractMetadataFromJar(stableModsDir, canonicalModsDir, fileName, baseStem);
             ApplyFallbackLogic(baseStem, metadata);
             persistence.CacheMetadata(fileName, metadata.ToDictionary(), fileLength, lastWriteTicks);
         }
 
-        // 計算或取得雜湊
-        string? cachedHash = persistence.GetCachedHash(fileName, ModHelpers.PreferredHashAlgorithm);
-        if (string.IsNullOrEmpty(cachedHash))
+        // 索引命中即帶出雜湊；未命中且呼叫端需要時才計算（清單顯示不需雜湊，延後到檢查更新或安裝）
+        string? cachedHash = persistence.GetCachedHash(fileName, HashAlgorithmNames.Sha512, fileLength, lastWriteTicks);
+        if (string.IsNullOrEmpty(cachedHash) && computeMissingHashes)
         {
             try
             {
-                cachedHash = await HashCalculator.ComputeFileHashAsync(filePath, ModHelpers.PreferredHashAlgorithm, cancellationToken: cancellationToken).ConfigureAwait(false);
+                cachedHash = await HashCalculator.ComputeFileHashAsync(filePath, HashAlgorithmNames.Sha512, cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(cachedHash))
                 {
-                    persistence.CacheHash(fileName, ModHelpers.PreferredHashAlgorithm, cachedHash);
+                    persistence.CacheHash(fileName, HashAlgorithmNames.Sha512, cachedHash, fileLength, lastWriteTicks);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -115,13 +135,13 @@ public sealed partial class LocalModScanner : ILocalModScanner
         return modInfo;
     }
 
-    private static LocalModMetadataBuilder ExtractMetadataFromJar(string filePath, string fallbackName)
+    private static LocalModMetadataBuilder ExtractMetadataFromJar(string stableModsDir, string canonicalModsDir, string fileName, string fallbackName)
     {
         var meta = new LocalModMetadataBuilder { Name = fallbackName };
 
         try
         {
-            using var archive = SafeZipArchive.OpenRead(filePath);
+            using var archive = SafeZipArchive.OpenReadForMetadataUnder(stableModsDir, canonicalModsDir, fileName);
 
             // 1~2. fabric.mod.json / quilt.mod.json / mods.toml / neoforge.mods.toml
             if (TryParseModDescriptor(archive, meta))
@@ -175,7 +195,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
             try
             {
                 using var ms = new MemoryStream(innerJarBytes, writable: false);
-                using var innerZip = SafeZipArchive.OpenRead(ms, leaveOpen: true, maxArchiveBytes: MaxEmbeddedJarBytes);
+                using var innerZip = SafeZipArchive.OpenReadForMetadata(ms, leaveOpen: true, maxArchiveBytes: MaxEmbeddedJarBytes);
 
                 if (TryParseModDescriptor(innerZip, meta))
                 {
@@ -195,32 +215,27 @@ public sealed partial class LocalModScanner : ILocalModScanner
 
         if (!string.IsNullOrWhiteSpace(manifest.Title))
         {
-            meta.Name = ModHelpers.StripColorAndFormattingCodes(manifest.Title);
-            if (!string.IsNullOrWhiteSpace(manifest.Vendor))
-            {
-                meta.Author = ModHelpers.StripColorAndFormattingCodes(manifest.Vendor);
-            }
-            if (!string.IsNullOrWhiteSpace(manifestVersion))
-            {
-                meta.Version = ModHelpers.StripColorAndFormattingCodes(manifestVersion);
-            }
+            meta.SetName(manifest.Title);
+            meta.SetAuthor(manifest.Vendor);
+            meta.SetVersion(manifestVersion);
             return true;
         }
 
         return false;
     }
 
-    /// <summary>依序解析 fabric.mod.json、quilt.mod.json、mods.toml、neoforge.mods.toml；成功解析任一者回傳 true</summary>
+    /// <summary>依序解析 fabric.mod.json、quilt.mod.json、neoforge.mods.toml、mods.toml、paper-plugin.yml、plugin.yml；成功解析任一者回傳 true</summary>
     private static bool TryParseModDescriptor(ZipArchive archive, LocalModMetadataBuilder meta)
     {
-        if (archive.GetEntry("fabric.mod.json") is { } fabricEntry && SafeZipArchive.ReadEntryTextBounded(fabricEntry, MaxMetadataEntryBytes) is { } fabricJson)
+        // JSON 描述檔直接以 UTF-8 位元組解析，省去字串轉換
+        if (archive.GetEntry("fabric.mod.json") is { } fabricEntry && SafeZipArchive.ReadEntryUtf8Bounded(fabricEntry, MaxMetadataEntryBytes) is { } fabricJson)
         {
             using var doc = JsonCodec.ParseDocument(fabricJson);
             ParseFabricJson(doc.RootElement, meta, archive);
             return true;
         }
 
-        if (archive.GetEntry("quilt.mod.json") is { } quiltEntry && SafeZipArchive.ReadEntryTextBounded(quiltEntry, MaxMetadataEntryBytes) is { } quiltJson)
+        if (archive.GetEntry("quilt.mod.json") is { } quiltEntry && SafeZipArchive.ReadEntryUtf8Bounded(quiltEntry, MaxMetadataEntryBytes) is { } quiltJson)
         {
             using var doc = JsonCodec.ParseDocument(quiltJson);
             ParseQuiltJson(doc.RootElement, meta, archive);
@@ -239,6 +254,18 @@ public sealed partial class LocalModScanner : ILocalModScanner
             return true;
         }
 
+        if (archive.GetEntry("paper-plugin.yml") is { } paperEntry && SafeZipArchive.ReadEntryTextBounded(paperEntry, MaxMetadataEntryBytes) is { } paperYaml)
+        {
+            ParsePaperPluginYaml(paperYaml, meta);
+            return true;
+        }
+
+        if (archive.GetEntry("plugin.yml") is { } pluginEntry && SafeZipArchive.ReadEntryTextBounded(pluginEntry, MaxMetadataEntryBytes) is { } pluginYaml)
+        {
+            ParsePaperPluginYaml(pluginYaml, meta);
+            return true;
+        }
+
         return false;
     }
 
@@ -247,8 +274,9 @@ public sealed partial class LocalModScanner : ILocalModScanner
     private const string LoaderQuilt = "Quilt";
     private const string LoaderForge = "Forge";
     private const string LoaderNeoForge = "NeoForge";
+    private const string LoaderPaper = "Paper";
 
-    private static readonly string[] KnownLoaderDisplayNames = [LoaderNeoForge, LoaderFabric, LoaderQuilt, LoaderForge];
+    private static readonly string[] KnownLoaderDisplayNames = [LoaderNeoForge, LoaderFabric, LoaderQuilt, LoaderForge, LoaderPaper];
 
     /// <summary>將載入器名稱正規化為統一大小寫的顯示名稱；未知名稱原樣回傳</summary>
     private static string NormalizeLoaderDisplayName(string loader)
@@ -456,6 +484,6 @@ public sealed partial class LocalModScanner : ILocalModScanner
                 fileSize: fileSize,
                 fileMtime: fileMtime,
                 currentHash: cachedHash ?? string.Empty,
-                hashAlgorithm: string.IsNullOrEmpty(cachedHash) ? string.Empty : ModHelpers.PreferredHashAlgorithm);
+                hashAlgorithm: string.IsNullOrEmpty(cachedHash) ? string.Empty : HashAlgorithmNames.Sha512);
     }
 }

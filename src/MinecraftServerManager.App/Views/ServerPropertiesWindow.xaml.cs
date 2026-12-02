@@ -1,8 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Infrastructure.Logging;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.App.Views;
 

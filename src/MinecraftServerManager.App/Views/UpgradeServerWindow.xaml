@@ -1,0 +1,101 @@
+<Window
+  x:Class="MinecraftServerManager.App.Views.UpgradeServerWindow"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:controls="using:MinecraftServerManager.App.Controls"
+  xmlns:formatting="using:MinecraftServerManager.Presentation.Formatting">
+
+  <Grid Style="{StaticResource DialogRootGridStyle}">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <TextBlock Grid.Row="0"
+      Text="{x:Bind ViewModel.CurrentVersionSummary}"
+      FontSize="{StaticResource BodyTextBlockFontSize}"
+      FontWeight="SemiBold"
+      Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+      TextWrapping="Wrap" />
+
+    <Border Grid.Row="1"
+      Style="{StaticResource CardBorderStyle}"
+      Padding="16">
+      <StackPanel Spacing="12">
+        <StackPanel Spacing="6">
+          <TextBlock Text="目標 Minecraft 版本（僅列出大於或等於目前版本）："
+            FontSize="{StaticResource BodyTextBlockFontSize}"
+            FontWeight="SemiBold"
+            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+          <controls:WheelPassthroughComboBox
+            AutomationProperties.Name="目標 Minecraft 版本"
+            HorizontalAlignment="Stretch"
+            IsEnabled="{x:Bind controls:UiBindHelpers.Not(ViewModel.IsUpgrading), Mode=OneWay}"
+            ItemsSource="{x:Bind ViewModel.MinecraftVersions}"
+            SelectedItem="{x:Bind ViewModel.SelectedMinecraftVersion, Mode=TwoWay}" />
+        </StackPanel>
+
+        <StackPanel Spacing="6"
+          Visibility="{x:Bind ViewModel.HasLoaderVersionSelector, Mode=OneWay}">
+          <TextBlock Text="目標載入器版本："
+            FontSize="{StaticResource BodyTextBlockFontSize}"
+            FontWeight="SemiBold"
+            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+          <controls:WheelPassthroughComboBox
+            AutomationProperties.Name="目標載入器版本"
+            HorizontalAlignment="Stretch"
+            IsEnabled="{x:Bind controls:UiBindHelpers.Not(ViewModel.IsUpgrading), Mode=OneWay}"
+            ItemsSource="{x:Bind ViewModel.LoaderVersions}"
+            SelectedItem="{x:Bind ViewModel.SelectedLoaderVersion, Mode=TwoWay}" />
+        </StackPanel>
+
+        <TextBlock Text="{x:Bind ViewModel.JavaRequirementHint, Mode=OneWay}"
+          Style="{StaticResource SecondaryCaptionTextStyle}"
+          controls:ThemeBrush.ForegroundKey="{x:Bind formatting:TablePresentationMath.WarningBrushKey(ViewModel.HasJavaMismatchHint), Mode=OneWay}"
+          TextWrapping="Wrap"
+          Visibility="{x:Bind controls:UiBindHelpers.NullOrWhitespaceToVis(ViewModel.JavaRequirementHint), Mode=OneWay}" />
+      </StackPanel>
+    </Border>
+
+    <StackPanel Grid.Row="2"
+      Spacing="6"
+      Visibility="{x:Bind ViewModel.IsUpgrading, Mode=OneWay}">
+      <ProgressBar Value="{x:Bind ViewModel.UpgradeProgressPercent, Mode=OneWay}"
+        Minimum="0"
+        Maximum="100"
+        AutomationProperties.Name="核心升級進度" />
+      <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+        Style="{StaticResource SecondaryCaptionTextStyle}"
+        AutomationProperties.LiveSetting="Polite" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="3"
+      Spacing="8"
+      VerticalAlignment="Top">
+      <controls:BusyStatusIndicator
+        IsBusy="{x:Bind ViewModel.IsLoadingVersions, Mode=OneWay}"
+        Message="正在讀取版本清單..."
+        BusyName="載入版本清單" />
+
+      <controls:StatusInfoBar MessageText="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="4"
+      HorizontalAlignment="Right"
+      Orientation="Horizontal"
+      Spacing="10">
+      <Button Style="{StaticResource PrimaryButtonStyle}"
+        MinWidth="110"
+        Command="{x:Bind ViewModel.StartUpgradeCommand}">
+        <controls:IconLabel Icon="{StaticResource IconUpgrade}"
+          Text="開始升級" />
+      </Button>
+      <Button MinWidth="80"
+        Content="取消"
+        Command="{x:Bind ViewModel.CancelCommand}" />
+    </StackPanel>
+  </Grid>
+</Window>

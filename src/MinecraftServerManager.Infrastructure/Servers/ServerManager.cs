@@ -1,9 +1,6 @@
-using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
-using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
-using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -17,6 +14,8 @@ public sealed class ServerManager : IServerManager
     private readonly string _serversRoot;
     private readonly ServerRegistryStore _registry;
     private readonly ServerImportWorkflow _importWorkflow;
+    private readonly MrpackImportWorkflow _mrpackImportWorkflow;
+    private readonly ServerScanWorkflow _scanWorkflow;
     private readonly Lock _recoveryLock = new();
     private Task? _recovery;
     private readonly KeyedAsyncLock _nameGates = new();
@@ -30,13 +29,15 @@ public sealed class ServerManager : IServerManager
         IServerInspector inspector,
         ILoaderInstallerService loaderInstaller,
         IJavaRuntimeDetector javaDetector,
-        IMinecraftJavaRequirementService javaRequirementService)
+        IMinecraftJavaRequirementService javaRequirementService,
+        IHttpPort httpPort)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serversRoot);
         ArgumentNullException.ThrowIfNull(inspector);
         ArgumentNullException.ThrowIfNull(loaderInstaller);
         ArgumentNullException.ThrowIfNull(javaDetector);
         ArgumentNullException.ThrowIfNull(javaRequirementService);
+        ArgumentNullException.ThrowIfNull(httpPort);
         _serversRoot = SafeFileSystem.ResolveStableDirectory(serversRoot, create: true);
         _registry = new ServerRegistryStore(_serversRoot);
         _inspector = inspector;
@@ -45,7 +46,8 @@ public sealed class ServerManager : IServerManager
         _javaRequirementService = javaRequirementService;
 
         _importWorkflow = new ServerImportWorkflow(_serversRoot, _registry, _inspector, ResolveJavaExecutableAsync);
-
+        _mrpackImportWorkflow = new MrpackImportWorkflow(_serversRoot, _registry, _loaderInstaller, httpPort, ResolveJavaExecutableAsync);
+        _scanWorkflow = new ServerScanWorkflow(_serversRoot, _registry, _inspector);
     }
 
     /// <summary>墓碑復原延後至首次存取時於背景執行，避免阻塞建構（UI 執行緒）；失敗時下次存取重試</summary>
@@ -133,43 +135,25 @@ public sealed class ServerManager : IServerManager
             // ── Phase 2: Stage (5% ~ 15%) ──
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Stage, 5, "正在建立暫存目錄與初始設定檔..."));
 
-            staging.EnsureEula();
-
-            // 寫入初始 server.properties（含 MOTD 與 Port）
-            string propertiesPath = Path.Combine(stableStaging, ServerDefaults.ServerPropertiesFileName);
-            var initialProps = new Dictionary<string, string>(ServerPropertiesMetadata.DefaultProperties)
-            {
-                ["motd"] = $"A Minecraft Server ({plan.Config.Name.Value})",
-                ["server-port"] = ServerDefaults.DefaultPort,
-            };
-
-            string propsText = PropertiesDocumentCodec.Serialize(initialProps);
-            AtomicFileWriter.WriteTextOrThrow(propertiesPath, propsText);
+            ServerSetupHelpers.InitializeDefaultConfigFiles(staging, $"A Minecraft Server ({plan.Config.Name.Value})");
 
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Stage, 15, "初始設定檔已建立"));
 
             // ── Phase 3: Artifact (15% ~ 85%) ──
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Artifact, 15, "正在下載伺服器核心..."));
 
-            ResolvedJavaRuntime? resolvedJava = await ResolveJavaExecutableAsync(plan.UserJavaPath, plan.Config.MinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
+            string? requestedJava = !string.IsNullOrWhiteSpace(plan.UserJavaPath) ? plan.UserJavaPath : plan.Config.JavaPath;
+            ResolvedJavaRuntime? resolvedJava = await ResolveJavaExecutableAsync(requestedJava, plan.Config.MinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
             if (resolvedJava is null)
             {
                 return ServerCreationResult.Failed($"本機找不到與 Minecraft {plan.Config.MinecraftVersion.Value} 官方指定 major 完全一致的 Java，已阻擋建立；請先安裝所需的 Java 版本");
             }
 
-            int lastArtifactPct = 15;
-            Lock artifactProgressLock = new();
-            var loaderProgress = progress is null ? null : new SynchronousProgress<LoaderInstallProgress>(lp =>
-            {
-                int clamped = ProgressMapping.Map(lp.PercentCompleted, 100, 15, 85);
-                lock (artifactProgressLock)
-                {
-                    clamped = Math.Max(lastArtifactPct, clamped);
-                    lastArtifactPct = clamped;
-                }
-                progress.Report(new ServerCreationProgressReport(
-                    ServerCreationPhase.Artifact, clamped, lp.Message));
-            });
+            var loaderProgress = ServerSetupHelpers.CreateMonotonicLoaderProgress(
+                progress,
+                startPercent: 15,
+                endPercent: 85,
+                static (pct, msg) => new ServerCreationProgressReport(ServerCreationPhase.Artifact, pct, msg));
 
             await _loaderInstaller.InstallLoaderAsync(
                 loader: plan.Config.LoaderType,
@@ -197,12 +181,6 @@ public sealed class ServerManager : IServerManager
             // ── Phase 5: Commit (95% ~ 100%) ──
             progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Commit, 95, "正在登錄伺服器設定..."));
 
-            var configForStaging = plan.Config.WithPath(stableStaging);
-            if (StartScriptWriter.UsesUserJvmArgsFile(plan.Config.LoaderType, stableStaging))
-            {
-                StartScriptWriter.UpdateUserJvmArgs(stableStaging, configForStaging);
-            }
-
             if (!staging.TryCommitToTarget())
             {
                 return ServerCreationResult.Failed("原子移動暫存目錄至正式伺服器目錄失敗");
@@ -219,7 +197,7 @@ public sealed class ServerManager : IServerManager
         catch (OperationCanceledException)
         {
             Logger.Information("使用者已取消建立伺服器「{Name}」", plan.Config.Name.Value);
-            return ServerCreationResult.Failed("已取消建立伺服器");
+            throw;
         }
         catch (Exception ex)
         {
@@ -236,25 +214,8 @@ public sealed class ServerManager : IServerManager
     {
         try
         {
-            int targetMajor = await _javaRequirementService.GetRequiredJavaMajorAsync(minecraftVersion, cancellationToken).ConfigureAwait(false);
-
-            if (!string.IsNullOrWhiteSpace(configuredJava) && !string.Equals(configuredJava.Trim(), ServerDefaults.DefaultJavaCommand, StringComparison.OrdinalIgnoreCase))
-            {
-                string trimmed = configuredJava.Trim();
-                var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-                if (detected.Any(j => j.MajorVersion == targetMajor &&
-                                      string.Equals(j.ExecutablePath, trimmed, StringComparison.OrdinalIgnoreCase)) &&
-                    SafeFileSystem.FileExists(trimmed))
-                {
-                    return new ResolvedJavaRuntime(trimmed, targetMajor);
-                }
-            }
-
-            var match = await _javaDetector.FindBestMatchAsync(targetMajor, cancellationToken).ConfigureAwait(false);
-            if (match is not null && match.MajorVersion == targetMajor && SafeFileSystem.FileExists(match.ExecutablePath))
-            {
-                return new ResolvedJavaRuntime(match.ExecutablePath, targetMajor);
-            }
+            var (runtime, _) = await ServerSetupHelpers.ResolveRequiredJavaAsync(_javaDetector, _javaRequirementService, configuredJava, minecraftVersion, cancellationToken).ConfigureAwait(false);
+            return runtime;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -293,7 +254,16 @@ public sealed class ServerManager : IServerManager
                 (tombstonePath, journalPath) = ServerTombstoneManager.PrepareDeleteTombstone(_serversRoot, name, serverDir);
             }
 
-            _registry.Remove(name);
+            try
+            {
+                _registry.Remove(name);
+            }
+            catch (Exception) when (tombstonePath is not null && journalPath is not null)
+            {
+                // 清單未移除：立即把目錄移回，避免清單仍有伺服器但資料夾已不見
+                ServerTombstoneManager.RestoreTombstone(_serversRoot, tombstonePath, journalPath, serverDir);
+                throw;
+            }
 
             if (tombstonePath is not null && journalPath is not null)
             {
@@ -324,19 +294,18 @@ public sealed class ServerManager : IServerManager
             return ServerOperationResult.Fail($"找不到要更新的伺服器：{config.Name.Value}");
         }
 
-        // 先驗證再寫入清單，避免設定與啟動腳本不一致
+        // 先驗證參數，避免設定與啟動腳本不一致
         if (StartScriptWriter.DescribeRejectedJvmArgument(config.JvmArgs) is { } rejectedReason)
         {
             return ServerOperationResult.Fail(rejectedReason);
         }
 
-        _registry.Set(config.Name.Value, config);
-
+        // 啟動腳本寫入成功後才更新清單，寫入失敗時清單維持舊設定
         if (SafeFileSystem.DirectoryExists(config.Path))
         {
             if (StartScriptWriter.UsesUserJvmArgsFile(config.LoaderType, config.Path))
             {
-                StartScriptWriter.UpdateUserJvmArgs(config.Path, config);
+                StartScriptWriter.UpdateUserJvmArgs(config.Path, config, javaMajor: null);
             }
             else
             {
@@ -346,9 +315,138 @@ public sealed class ServerManager : IServerManager
             StartScriptWriter.UpdateMemory(config.Path, config);
         }
 
+        _registry.Set(config.Name.Value, config);
+
         string jvmText = config.JvmArgs is { Count: > 0 } ? string.Join(" ", config.JvmArgs) : "無";
         Logger.Information("伺服器「{Name}」設定更新成功 (記憶體: {Min}M-{Max}M, JVM參數: {Jvm})", config.Name.Value, config.MemoryMinMb, config.MemoryMaxMb, jvmText);
         return ServerOperationResult.Ok("更新伺服器設定成功");
+    }
+
+    public Task<ServerOperationResult> UpdateServerJavaPathAsync(
+        string serverName,
+        string? javaPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
+        return RunWithServerGateAsync(serverName, ct => UpdateServerJavaPathCoreAsync(serverName, javaPath, ct), cancellationToken);
+    }
+
+    private async Task<ServerOperationResult> UpdateServerJavaPathCoreAsync(
+        string serverName,
+        string? javaPath,
+        CancellationToken cancellationToken)
+    {
+        var existing = await GetServerAsync(serverName, cancellationToken).ConfigureAwait(false);
+        if (existing is null)
+        {
+            return ServerOperationResult.Fail($"找不到要更新的伺服器：{serverName}");
+        }
+
+        string normalizedJavaPath = string.IsNullOrWhiteSpace(javaPath) ? string.Empty : javaPath.Trim();
+        if (!string.IsNullOrEmpty(normalizedJavaPath))
+        {
+            if (!Path.IsPathFullyQualified(normalizedJavaPath))
+            {
+                return ServerOperationResult.Fail("Java 執行檔路徑必須為完整路徑");
+            }
+
+            try
+            {
+                normalizedJavaPath = Path.GetFullPath(normalizedJavaPath);
+                SafeScriptValidator.ValidateJavaPath(normalizedJavaPath);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or InvalidOperationException)
+            {
+                Logger.Warning(ex, "伺服器「{Name}」變更 Java 路徑未通過檢驗: {Path}", existing.Name.Value, normalizedJavaPath);
+                return ServerOperationResult.Fail(ex.Message);
+            }
+        }
+
+        var updatedConfig = existing.WithJavaPath(normalizedJavaPath);
+
+        // 先寫啟動腳本再寫清單：腳本失敗時清單維持舊設定，兩者不會不一致
+        await RefreshManagedStartScriptForJavaPathAsync(updatedConfig, normalizedJavaPath, cancellationToken).ConfigureAwait(false);
+        _registry.Set(existing.Name.Value, updatedConfig);
+
+        if (string.IsNullOrEmpty(normalizedJavaPath))
+        {
+            Logger.Information("伺服器「{Name}」已還原為自動偵測 Java 環境", existing.Name.Value);
+            return ServerOperationResult.Ok("已還原為自動偵測 Java 環境");
+        }
+
+        Logger.Information("伺服器「{Name}」Java 路徑更新成功: {JavaPath}", existing.Name.Value, normalizedJavaPath);
+        return ServerOperationResult.Ok("更新伺服器 Java 路徑成功");
+    }
+
+    private async Task RefreshManagedStartScriptForJavaPathAsync(
+        ServerConfig config,
+        string normalizedJavaPath,
+        CancellationToken cancellationToken)
+    {
+        if (!SafeFileSystem.DirectoryExists(config.Path))
+        {
+            return;
+        }
+
+        string stableDir = SafeFileSystem.ResolveStableDirectory(config.Path);
+        string scriptPath = Path.Combine(stableDir, ServerDefaults.StartServerBatFileName);
+        if (!SafeFileSystem.FileExists(scriptPath))
+        {
+            return;
+        }
+
+        string scriptContent = await SafeFileSystem.ReadAllTextAsync(scriptPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!StartScriptWriter.IsManagedStartScript(scriptContent))
+        {
+            return;
+        }
+
+        string? effectiveJavaPath = null;
+        int? effectiveJavaMajor = null;
+        if (!string.IsNullOrEmpty(normalizedJavaPath))
+        {
+            effectiveJavaPath = normalizedJavaPath;
+            try
+            {
+                var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+                effectiveJavaMajor = detected
+                    .FirstOrDefault(j => string.Equals(j.ExecutablePath, normalizedJavaPath, StringComparison.OrdinalIgnoreCase))
+                    ?.MajorVersion;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.Warning(ex, "查詢自訂 Java 版本資訊失敗，仍以指定路徑更新啟動腳本: {Path}", normalizedJavaPath);
+            }
+        }
+        else
+        {
+            var resolved = await ResolveJavaExecutableAsync(null, config.MinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
+            if (resolved is not null && Path.IsPathFullyQualified(resolved.ExecutablePath))
+            {
+                effectiveJavaPath = resolved.ExecutablePath;
+                effectiveJavaMajor = resolved.MajorVersion;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(effectiveJavaPath) || !Path.IsPathFullyQualified(effectiveJavaPath))
+        {
+            return;
+        }
+
+        string launchTarget = ServerLaunchTargetResolver.ResolveLaunchTarget(stableDir, config.LoaderType);
+        int minMemoryMb = MemoryHelpers.ResolveEffectiveMinMemoryMb(
+            MemoryHelpers.NormalizeOptionalMinMemoryMb(config.MemoryMinMb, config.MemoryMaxMb),
+            config.MemoryMaxMb);
+        StartScriptWriter.Write(
+            stableDir,
+            launchTarget,
+            config.MemoryMaxMb,
+            minMemoryMb,
+            effectiveJavaPath,
+            config.JvmArgs,
+            config.LoaderType,
+            effectiveJavaMajor);
+        Logger.Information("已同步更新受管啟動腳本 Java 路徑: {Path}", scriptPath);
     }
 
     public Task<ServerImportResult> ImportServerAsync(
@@ -363,103 +461,30 @@ public sealed class ServerManager : IServerManager
         return RunWithServerGateAsync(targetName, ct => _importWorkflow.ImportAsync(sourceDirectory, targetName, mode, progress, ct), cancellationToken);
     }
 
+    public Task<MrpackInspectResult> InspectMrpackAsync(
+        string mrpackPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mrpackPath);
+        return MrpackImportWorkflow.InspectAsync(mrpackPath, cancellationToken);
+    }
+
+    public Task<ServerImportResult> ImportMrpackAsync(
+        string mrpackPath,
+        string targetName,
+        IReadOnlySet<string>? selectedOptionalPaths = null,
+        IProgress<ServerImportProgressReport>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mrpackPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetName);
+        return RunWithServerGateAsync(targetName, ct => _mrpackImportWorkflow.ImportAsync(mrpackPath, targetName, selectedOptionalPaths, progress, ct), cancellationToken);
+    }
+
     public async Task<ServerScanReport> ScanAndRegisterAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
-        int alreadyManaged = 0;
-        int newlyAdded = 0;
-        int skipped = 0;
-        var newConfigs = new List<(string Name, ServerConfig Config)>();
-
         await EnsureRecoveredAsync().ConfigureAwait(false);
-        var snapshot = await Task.Run(_registry.Snapshot, cancellationToken).ConfigureAwait(false);
-
-        var registeredPaths = snapshot.Values
-            .Select(static p => p.Path)
-            .Where(static p => !string.IsNullOrWhiteSpace(p))
-            .Select(static p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p)))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (string directory in SafeFileSystem.EnumerateDirectories(_serversRoot))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            string folderName = Path.GetFileName(directory);
-
-            // 略過暫存、墓碑與隱藏目錄
-            if (folderName.StartsWith('.'))
-            {
-                continue;
-            }
-
-            string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-            if (registeredPaths.Contains(fullPath) || snapshot.ContainsKey(folderName))
-            {
-                alreadyManaged++;
-                continue;
-            }
-
-            ServerInspection inspection;
-            try
-            {
-                inspection = await _inspector.InspectAsync(directory, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                Logger.Warning(exception, "偵測目錄「{Path}」失敗，已跳過", directory);
-                skipped++;
-                continue;
-            }
-
-            if (!inspection.IsCandidate)
-            {
-                skipped++;
-                continue;
-            }
-
-            if (!ServerName.TryParse(folderName, out var serverName))
-            {
-                Logger.Warning("目錄名稱「{Name}」不符伺服器命名規則，已跳過", folderName);
-                skipped++;
-                continue;
-            }
-
-            if (inspection.MinecraftVersion is null)
-            {
-                Logger.Warning("目錄「{Name}」無法辨識 Minecraft 版本，已跳過", folderName);
-                skipped++;
-                continue;
-            }
-
-            var loaderKind = inspection.LoaderType is LoaderKind.Unknown ? LoaderKind.Vanilla : inspection.LoaderType;
-            var config = ServerSetupHelpers.CreateConfigFromInspection(serverName, loaderKind, inspection, directory);
-
-            newConfigs.Add((folderName, config));
-            Logger.Information("偵測並預備註冊新伺服器「{Name}」：MC {MC} / {Loader}", folderName, config.MinecraftVersion.Value, loaderKind);
-        }
-
-        if (newConfigs.Count > 0)
-        {
-            // 掃描期間可能有同名伺服器被建立或匯入，不覆寫既有條目
-            newlyAdded = _registry.Update(registry =>
-            {
-                int added = 0;
-                foreach (var (folderName, config) in newConfigs)
-                {
-                    if (registry.TryAdd(folderName, ServerConfigPayload.FromDomain(config)))
-                    {
-                        added++;
-                    }
-                }
-
-                return added;
-            });
-            alreadyManaged += newConfigs.Count - newlyAdded;
-        }
-
-        Logger.Information("伺服器偵測完成：已管理 {Managed}，新增 {Added}，跳過 {Skipped}", alreadyManaged, newlyAdded, skipped);
-        return new ServerScanReport(alreadyManaged, newlyAdded, skipped);
+        return await _scanWorkflow.ScanAndRegisterAsync(cancellationToken).ConfigureAwait(false);
     }
-
 }

@@ -8,7 +8,8 @@ public sealed record FileSystemEntry(
     bool IsDirectory,
     long Length,
     DateTime LastWriteTimeUtc = default,
-    DateTime CreationTimeUtc = default);
+    DateTime CreationTimeUtc = default,
+    bool IsReparsePoint = false);
 
 public sealed record FileSystemMetadata(
     string FullPath,
@@ -23,14 +24,14 @@ public static partial class SafeFileSystem
     public const int DefaultMaxEntries = 100_000;
     public const long DefaultMaxTotalBytes = 128L * 1024 * 1024 * 1024;
 
-    // 剛解壓或寫入的檔案常被防毒或索引短暫開啟，稍候重試即可成功；存取遭拒多半為永久 ACL，只短暫重試
+    // 剛解壓縮或寫入的檔案常被防毒或索引短暫開啟，稍候重試即可成功；存取遭拒多半為永久 ACL，只短暫重試
     private const int TransientMoveMaxAttempts = 8;
     private const int AccessDeniedMoveMaxAttempts = 3;
     private const int ErrorAccessDenied = 5;
     private static readonly TimeSpan TransientMoveBaseDelay = TimeSpan.FromMilliseconds(150);
 
-    private static readonly Encoding DefaultUtf8Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-    private static readonly byte[] Utf8Preamble = [0xEF, 0xBB, 0xBF];
+    internal static readonly Encoding DefaultUtf8Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    internal static readonly byte[] Utf8Preamble = [0xEF, 0xBB, 0xBF];
 
     // 與 DirectoryInfo 預設列舉一致：含隱藏／系統項目，無法存取時擲出
     private static readonly EnumerationOptions FlatEnumerationOptions = new() { AttributesToSkip = 0, IgnoreInaccessible = false, ReturnSpecialDirectories = false };

@@ -1,11 +1,12 @@
 using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
+using MinecraftServerManager.Infrastructure.Http;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Loaders;
 
-/// <summary>受信任構件下載器：統一網域白名單驗證、強雜湊格式驗證與進度回報</summary>
+/// <summary>載入器構件下載：經 <see cref="VerifiedDownloadHelper"/> 驗證雜湊並轉為安裝進度，失敗擲出例外</summary>
 internal static class TrustedArtifactDownloader
 {
     public static async Task DownloadVerifiedAsync(
@@ -20,23 +21,20 @@ internal static class TrustedArtifactDownloader
         string artifactDisplayName,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(httpPort);
-        ArgumentNullException.ThrowIfNull(downloadUri);
-        ArgumentException.ThrowIfNullOrWhiteSpace(destinationFilePath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(expectedHash);
-
         progress?.Report(new LoaderInstallProgress(LoaderInstallPhase.Downloading, $"正在下載 {artifactDisplayName}...", minProgressPct));
 
-        var downloadResult = await httpPort.DownloadAsync(
+        var downloadResult = await VerifiedDownloadHelper.DownloadAsync(
+            httpPort,
             downloadUri,
+            RedirectHostPolicy.PublicOnly,
             destinationFilePath,
-            new SynchronousProgress<HttpProgress>(p =>
+            expectedHash,
+            hashAlgorithm,
+            progress: progress is null ? null : new SynchronousProgress<HttpProgress>(p =>
             {
                 int pct = ProgressMapping.Map(p.BytesDownloaded, p.TotalBytes, minProgressPct, maxProgressPct);
-                progress?.Report(new LoaderInstallProgress(LoaderInstallPhase.Downloading, $"正在下載 {artifactDisplayName} ({UnitFormatter.FormatBytes(p.BytesDownloaded)})...", pct));
+                progress.Report(new LoaderInstallProgress(LoaderInstallPhase.Downloading, $"正在下載 {artifactDisplayName} ({UnitFormatter.FormatBytes(p.BytesDownloaded)})...", pct));
             }),
-            expectedHash: expectedHash,
-            expectedHashAlgorithm: hashAlgorithm,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (!downloadResult.Success)

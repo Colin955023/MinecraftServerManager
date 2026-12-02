@@ -1,3 +1,4 @@
+using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Loaders;
@@ -51,6 +52,45 @@ public sealed class LoaderCatalogServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetMinecraftVersionsAsync_StaleCacheWithETag_NotModifiedExtendsCache()
+    {
+        string cacheFile = MojangVersionCatalog.GetVersionsCachePath(_cacheDir);
+        MojangVersionCatalog.SaveCachedVersions(cacheFile, [new LoaderVersion("1.20.4", Stable: true, JavaMajor: 17)]);
+        MojangVersionCatalog.SaveETag(MojangVersionCatalog.GetManifestETagPath(cacheFile), "\"v1\"");
+        var staleTime = DateTime.UtcNow.AddDays(-30);
+        File.SetLastWriteTimeUtc(cacheFile, staleTime);
+        var http = new StubHttpPort((string?)null)
+        {
+            ConditionalHandler = (_, etag) => etag == "\"v1\"" ? new HttpJsonResponse<System.Text.Json.JsonDocument>(304, null, "not_modified", etag) : null,
+        };
+
+        var versions = await CreateService(http).GetMinecraftVersionsAsync(includeSnapshots: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("1.20.4", Assert.Single(versions).Version);
+        Assert.Equal("\"v1\"", http.LastIfNoneMatch);
+        Assert.True(File.GetLastWriteTimeUtc(cacheFile) > staleTime.AddDays(29));
+    }
+
+    [Fact]
+    public async Task GetMinecraftVersionsAsync_ManifestWithETag_SavesETagBesideCache()
+    {
+        var http = new StubHttpPort((string?)null)
+        {
+            ConditionalHandler = (_, _) => new HttpJsonResponse<System.Text.Json.JsonDocument>(
+                200,
+                System.Text.Json.JsonDocument.Parse("""{"versions":[{"id":"1.21","type":"release","url":"https://piston-meta.mojang.com/v1/packages/test/1.21.json"}]}"""),
+                string.Empty,
+                "\"v9\""),
+        };
+
+        var versions = await CreateService(http).GetMinecraftVersionsAsync(includeSnapshots: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("1.21", Assert.Single(versions).Version);
+        string etagFile = MojangVersionCatalog.GetManifestETagPath(MojangVersionCatalog.GetVersionsCachePath(_cacheDir));
+        Assert.Equal("\"v9\"", MojangVersionCatalog.TryReadETag(etagFile));
+    }
+
+    [Fact]
     public async Task GetMinecraftVersionsAsync_Manifest_ParsesReleasesAndSnapshots()
     {
         string manifestJson = """
@@ -87,6 +127,25 @@ public sealed class LoaderCatalogServiceTests : IDisposable
         var versions = await offline.GetLoaderVersionsAsync(LoaderKind.Fabric, "1.20.4", TestContext.Current.CancellationToken);
 
         Assert.Equal("0.15.7", Assert.Single(versions).Version);
+    }
+
+    [Fact]
+    public async Task GetMinecraftVersionsAsync_RemoteFailsWithStaleCache_DoesNotRewriteCacheFile()
+    {
+        string cacheFile = MojangVersionCatalog.GetVersionsCachePath(_cacheDir);
+        MojangVersionCatalog.SaveCachedVersions(cacheFile,
+        [
+            new LoaderVersion("1.20.4", Stable: true, JavaMajor: 17),
+            new LoaderVersion("24w05a", Stable: false)
+        ]);
+        var staleTime = DateTime.UtcNow.AddDays(-30);
+        File.SetLastWriteTimeUtc(cacheFile, staleTime);
+
+        var offline = CreateService(new StubHttpPort((string?)null));
+        var versions = await offline.GetMinecraftVersionsAsync(includeSnapshots: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("1.20.4", Assert.Single(versions).Version);
+        Assert.Equal(staleTime, File.GetLastWriteTimeUtc(cacheFile));
     }
 
     [Fact]
@@ -439,7 +498,7 @@ public sealed class LoaderCatalogServiceTests : IDisposable
         string mcCache = Path.Combine(_cacheDir, "mc_versions_cache.json");
         Assert.True(File.Exists(mcCache));
         string mcContent = await File.ReadAllTextAsync(mcCache, TestContext.Current.CancellationToken);
-        Assert.Contains("\"JavaMajor\": 21", mcContent);
+        Assert.Contains("\"JavaMajor\":21", mcContent);
     }
 
     [Fact]

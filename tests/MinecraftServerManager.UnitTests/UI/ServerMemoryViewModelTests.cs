@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -31,7 +31,7 @@ public sealed class ServerMemoryViewModelTests
                 return Task.FromResult(true);
             },
             systemMemoryMb: 16384,
-            uiService: NoOpUiService.Instance)
+            notifications: NoOpUiService.Instance)
         {
             MaxMemoryMb = maxMb,
             MinMemoryMb = minMb
@@ -59,7 +59,7 @@ public sealed class ServerMemoryViewModelTests
                 return Task.FromResult(true);
             },
             systemMemoryMb: 16384,
-            uiService: NoOpUiService.Instance)
+            notifications: NoOpUiService.Instance)
         {
             MaxMemoryMb = "4096",
             MinMemoryMb = "2048"
@@ -80,7 +80,7 @@ public sealed class ServerMemoryViewModelTests
             CreateSampleConfig(),
             static (_, _) => Task.FromResult(false),
             systemMemoryMb: 16384,
-            uiService: NoOpUiService.Instance)
+            notifications: NoOpUiService.Instance)
         {
             MaxMemoryMb = "4096",
         };

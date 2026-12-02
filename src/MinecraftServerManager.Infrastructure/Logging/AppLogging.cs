@@ -19,6 +19,18 @@ public static class AppLogging
         }
     }
 
+    /// <summary>於背景清除舊記錄檔；記錄管線未初始化或已關閉時略過</summary>
+    public static void PruneArchivedLogs()
+    {
+        RotatingFileLoggerProvider? provider;
+        lock (SyncRoot)
+        {
+            provider = s_fileLoggerProvider;
+        }
+
+        provider?.PruneArchivedLogs();
+    }
+
     /// <summary>排清並關閉記錄管線，釋放記錄檔鎖定；之後的記錄一律略過</summary>
     public static void Shutdown()
     {

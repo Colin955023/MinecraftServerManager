@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -10,7 +12,7 @@ namespace MinecraftServerManager.App.Controls;
 public sealed partial class TableFrame : UserControl
 {
     public static readonly DependencyProperty HeaderProperty =
-        DependencyProperty.Register(nameof(Header), typeof(UIElement), typeof(TableFrame), new PropertyMetadata(null));
+        DependencyProperty.Register(nameof(Header), typeof(UIElement), typeof(TableFrame), new PropertyMetadata(null, OnHeaderChanged));
 
     public static readonly DependencyProperty BodyProperty =
         DependencyProperty.Register(nameof(Body), typeof(UIElement), typeof(TableFrame), new PropertyMetadata(null));
@@ -27,8 +29,11 @@ public sealed partial class TableFrame : UserControl
     public static readonly DependencyProperty ShowCardProperty =
         DependencyProperty.Register(nameof(ShowCard), typeof(bool), typeof(TableFrame), new PropertyMetadata(true, OnShowCardChanged));
 
-    private readonly List<WeakReference<Grid>> _rowGrids = [];
+    // 已同步欄寬的列 Grid；容器回收後自動釋放，註冊為 O(1)
+
+    private readonly ConditionalWeakTable<Grid, object?> _rowGrids = [];
     private ListViewBase? _listView;
+    private Grid? _headerGrid;
 
     public TableFrame()
     {
@@ -44,7 +49,7 @@ public sealed partial class TableFrame : UserControl
         set => SetValue(HeaderProperty, value);
     }
 
-    /// <summary>表頭排序與自動欄寬的對象</summary>
+    /// <summary>表頭排序與自動欄寬的目標</summary>
     public ITableSortTarget? SortTarget
     {
         get => (ITableSortTarget?)GetValue(SortTargetProperty);
@@ -102,7 +107,10 @@ public sealed partial class TableFrame : UserControl
         }
     }
 
-    public Grid? GetHeaderGrid() => Header as Grid ?? Header.FindDescendant<Grid>();
+    public Grid? GetHeaderGrid() => _headerGrid ??= Header as Grid ?? Header.FindDescendant<Grid>();
+
+    private static void OnHeaderChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+        ((TableFrame)d)._headerGrid = null;
 
     public void SyncColumnWidth(int columnIndex, GridLength width)
     {
@@ -111,18 +119,16 @@ public sealed partial class TableFrame : UserControl
             headerGrid.ColumnDefinitions[columnIndex].Width = width;
         }
 
-        for (int i = _rowGrids.Count - 1; i >= 0; i--)
+        if (columnIndex < 0)
         {
-            if (_rowGrids[i].TryGetTarget(out var rowGrid))
+            return;
+        }
+
+        foreach (var (rowGrid, _) in _rowGrids)
+        {
+            if (columnIndex < rowGrid.ColumnDefinitions.Count)
             {
-                if (columnIndex >= 0 && columnIndex < rowGrid.ColumnDefinitions.Count)
-                {
-                    rowGrid.ColumnDefinitions[columnIndex].Width = width;
-                }
-            }
-            else
-            {
-                _rowGrids.RemoveAt(i);
+                SetWidthIfChanged(rowGrid.ColumnDefinitions[columnIndex], width);
             }
         }
     }
@@ -133,10 +139,9 @@ public sealed partial class TableFrame : UserControl
 
         if (GetHeaderGrid() is { } headerGrid)
         {
-            var headers = headerGrid.Children.OfType<SortableTableHeader>().OrderBy(Grid.GetColumn).ToList();
-            if (headers.Count > 0)
+            if (headerGrid.Children.OfType<SortableTableHeader>().MaxBy(Grid.GetColumn) is { } lastHeader)
             {
-                headers[^1].ShowSplitter = false;
+                lastHeader.ShowSplitter = false;
             }
         }
 
@@ -149,10 +154,13 @@ public sealed partial class TableFrame : UserControl
 
         _listView.ContainerContentChanging += OnContainerContentChanging;
 
-        // 補同步掛鉤解除期間已產生的列
-        for (int i = 0; i < _listView.Items.Count; i++)
+        // 補同步掛鉤解除期間已產生的列：虛擬化下僅已建立的可見列有容器
+        if (_listView.ItemsPanelRoot is { } panel)
         {
-            SyncRow(_listView.ContainerFromIndex(i) as SelectorItem);
+            foreach (var child in panel.Children)
+            {
+                SyncRow(child as SelectorItem);
+            }
         }
     }
 
@@ -167,11 +175,20 @@ public sealed partial class TableFrame : UserControl
         SortTarget?.Detach();
         _listView?.ContainerContentChanging -= OnContainerContentChanging;
         _listView = null;
+        _headerGrid = null;
 
         _rowGrids.Clear();
     }
 
-    private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args) => SyncRow(args.ItemContainer);
+    private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue)
+        {
+            return;
+        }
+
+        SyncRow(args.ItemContainer);
+    }
 
     private void SyncRow(SelectorItem? container)
     {
@@ -202,24 +219,18 @@ public sealed partial class TableFrame : UserControl
 
         for (int i = 0; i < headerCount; i++)
         {
-            rowGrid.ColumnDefinitions[i].Width = headerGrid.ColumnDefinitions[i].Width;
+            SetWidthIfChanged(rowGrid.ColumnDefinitions[i], headerGrid.ColumnDefinitions[i].Width);
         }
     }
 
-    private void RegisterRowGrid(Grid rowGrid)
-    {
-        for (int i = _rowGrids.Count - 1; i >= 0; i--)
-        {
-            if (!_rowGrids[i].TryGetTarget(out var target))
-            {
-                _rowGrids.RemoveAt(i);
-            }
-            else if (ReferenceEquals(target, rowGrid))
-            {
-                return;
-            }
-        }
+    private void RegisterRowGrid(Grid rowGrid) => _rowGrids.TryAdd(rowGrid, null);
 
-        _rowGrids.Add(new WeakReference<Grid>(rowGrid));
+    // 欄寬相同時不寫入，避免回收容器時觸發多餘的版面配置
+    private static void SetWidthIfChanged(ColumnDefinition column, GridLength width)
+    {
+        if (column.Width != width)
+        {
+            column.Width = width;
+        }
     }
 }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.Http;
 
 namespace MinecraftServerManager.UnitTests.Http;
@@ -115,7 +116,7 @@ public sealed class HttpRequestTests
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("完成", Encoding.UTF8, "text/plain") });
         var (handler, http) = fixture;
 
-        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), TestContext.Current.CancellationToken);
+        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), RedirectHostPolicy.PublicOnly, TestContext.Current.CancellationToken);
 
         Assert.Equal("完成", text);
         Assert.Equal(2, handler.RequestCount);
@@ -130,7 +131,7 @@ public sealed class HttpRequestTests
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new IoFailingContent() });
         var (handler, http) = fixture;
 
-        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), TestContext.Current.CancellationToken);
+        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), RedirectHostPolicy.PublicOnly, TestContext.Current.CancellationToken);
 
         Assert.Null(text);
         Assert.Equal(3, handler.RequestCount);
@@ -180,7 +181,7 @@ public sealed class HttpRequestTests
         });
         var (_, http) = fixture;
 
-        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), TestContext.Current.CancellationToken);
+        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), RedirectHostPolicy.PublicOnly, TestContext.Current.CancellationToken);
 
         Assert.Equal("純文字內容", text);
     }
@@ -196,7 +197,7 @@ public sealed class HttpRequestTests
         using var fixture = new DownloadFixture(response);
         var (_, http) = fixture;
 
-        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), TestContext.Current.CancellationToken);
+        string? text = await http.GetTextAsync(new Uri("https://example.com/text"), RedirectHostPolicy.PublicOnly, TestContext.Current.CancellationToken);
 
         Assert.Null(text);
     }
@@ -307,7 +308,7 @@ public sealed class HttpRequestTests
             retry,
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") });
 
-        string? text = await fixture.Client.GetTextAsync(new Uri("https://example.com/a.txt"), TestContext.Current.CancellationToken)
+        string? text = await fixture.Client.GetTextAsync(new Uri("https://example.com/a.txt"), RedirectHostPolicy.PublicOnly, TestContext.Current.CancellationToken)
             .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.Equal("ok", text);

@@ -15,6 +15,9 @@ internal sealed class FakeServerRuntimeHost : IServerRuntimeHost
 
     public event Action<string>? ServerStateChanged;
 
+    /// <summary>手動觸發伺服器狀態變更事件，供測試模擬就緒與結束</summary>
+    public void RaiseStateChanged(string serverName) => ServerStateChanged?.Invoke(serverName);
+
     public FakeServerRuntime GetFake(string name)
     {
         if (!_runtimes.TryGetValue(name, out var runtime))

@@ -108,7 +108,8 @@ public sealed class FlexVersion : IComparable<FlexVersion>
             }
         }
 
-        return span.ToString();
+        // 未裁切時直接沿用原字串，免配置
+        return span.Length == raw.Length ? raw : span.ToString();
     }
 
     /// <summary>判斷是否為 Minecraft 正式版號：1.x（x ≥ 2）或 26.x 以後之年份版號，最多三段純數字</summary>

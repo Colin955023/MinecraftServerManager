@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -12,20 +13,13 @@ public sealed partial class LocalModScanner
     {
         meta.LoaderType = LoaderFabric;
         meta.SetId(root.GetStringOrNull("id"));
-
         meta.SetName(root.GetStringOrNull("name"));
-
         meta.SetVersion(ResolveJarVersion(root.GetStringOrNull("version"), archive));
-
         meta.SetDescription(root.GetStringOrNull("description"));
 
         if (root.TryGetProperty("authors", JsonValueKind.Array, out var authorsElem))
         {
-            var authors = authorsElem.EnumerateArray()
-                .Select(static a => a.GetStringValue() ?? a.GetStringOrNull("name"))
-                .Where(static a => !string.IsNullOrWhiteSpace(a))
-                .Select(ModHelpers.StripColorAndFormattingCodes);
-            meta.Author = string.Join(", ", authors);
+            meta.Author = JoinJsonAuthors(authorsElem, readObjectName: true);
         }
         else if (root.GetStringOrNull("authors") is { } author)
         {
@@ -49,21 +43,23 @@ public sealed partial class LocalModScanner
         }
 
         meta.SetId(loader.GetStringOrNull("id"));
-
         meta.SetVersion(ResolveJarVersion(loader.GetStringOrNull("version"), archive));
 
         if (loader.TryGetProperty("metadata", JsonValueKind.Object, out var metadata))
         {
             meta.SetName(metadata.GetStringOrNull("name"));
-
             meta.SetDescription(metadata.GetStringOrNull("description"));
 
             // contributors 為「名稱: 角色」物件
             if (metadata.TryGetProperty("contributors", JsonValueKind.Object, out var contributors))
             {
-                meta.Author = string.Join(", ", contributors.EnumerateObject()
-                    .Select(static p => ModHelpers.StripColorAndFormattingCodes(p.Name))
-                    .Where(static n => !string.IsNullOrWhiteSpace(n)));
+                var sb = new StringBuilder();
+                foreach (var prop in contributors.EnumerateObject())
+                {
+                    AppendCleanedAuthor(sb, prop.Name);
+                }
+
+                meta.Author = sb.ToString();
             }
         }
 
@@ -80,6 +76,39 @@ public sealed partial class LocalModScanner
                 }
             }
         }
+    }
+
+    private static string JoinJsonAuthors(JsonElement arrayElement, bool readObjectName)
+    {
+        var sb = new StringBuilder();
+        foreach (var item in arrayElement.EnumerateArray())
+        {
+            string? raw = item.GetStringValue() ?? (readObjectName ? item.GetStringOrNull("name") : null);
+            AppendCleanedAuthor(sb, raw);
+        }
+
+        return sb.ToString();
+    }
+
+    private static void AppendCleanedAuthor(StringBuilder sb, string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        string cleaned = ModHelpers.StripColorAndFormattingCodes(raw);
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            return;
+        }
+
+        if (sb.Length > 0)
+        {
+            sb.Append(", ");
+        }
+
+        sb.Append(cleaned);
     }
 
     /// <summary>字串值或字串陣列中第一個非空白者</summary>
@@ -107,7 +136,6 @@ public sealed partial class LocalModScanner
     private static void ParseForgeToml(string content, LocalModMetadataBuilder meta, ZipArchive archive, string loaderType)
     {
         meta.LoaderType = loaderType;
-
         content = ForgeTomlReader.StripCommentLines(content);
         int depIdx = ForgeTomlReader.FindTableHeader(content, ForgeTomlReader.DependenciesHeader, 0);
         string modSection = depIdx >= 0 ? content[..depIdx] : content;
@@ -121,28 +149,18 @@ public sealed partial class LocalModScanner
         int idx = 0;
         while (idx < modSection.Length)
         {
-            int lineStart = idx;
             int nextNewline = modSection.IndexOf('\n', idx);
             int lineEnd = nextNewline >= 0 ? nextNewline : modSection.Length;
-
-            int pos = lineStart;
+            int pos = idx;
             while (pos < lineEnd && (modSection[pos] == ' ' || modSection[pos] == '\t'))
             {
                 pos++;
             }
 
-            int eqIdx = -1;
-            for (int i = pos; i < lineEnd; i++)
+            int eqIdx = modSection.AsSpan(pos, lineEnd - pos).IndexOf('=');
+            if (eqIdx > 0)
             {
-                if (modSection[i] == '=')
-                {
-                    eqIdx = i;
-                    break;
-                }
-            }
-
-            if (eqIdx > pos)
-            {
+                eqIdx += pos;
                 ReadOnlySpan<char> keySpan = modSection.AsSpan(pos, eqIdx - pos).Trim();
                 int nextIdx = lineEnd + (nextNewline >= 0 ? 1 : 0);
                 string? parsedValue = ForgeTomlReader.ExtractValueAt(modSection, eqIdx + 1, ref nextIdx);
@@ -191,35 +209,39 @@ public sealed partial class LocalModScanner
 
         // v1 為陣列；v2 為 {"modListVersion":2,"modList":[...]}
         JsonElement list = root.TryGetProperty("modList", JsonValueKind.Array, out var modList) ? modList : root;
-        JsonElement target = list.ValueKind == JsonValueKind.Array
-            ? list.EnumerateArray().FirstOrDefault(static e => e.ValueKind == JsonValueKind.Object)
-            : list;
+        JsonElement target = default;
+        if (list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var elem in list.EnumerateArray())
+            {
+                if (elem.ValueKind == JsonValueKind.Object)
+                {
+                    target = elem;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            target = list;
+        }
+
         if (target.ValueKind != JsonValueKind.Object)
         {
             return;
         }
 
-        if (target.GetStringOrNull("modid") is { Length: > 0 } modId)
-        {
-            meta.Id = ModHelpers.StripColorAndFormattingCodes(modId);
-        }
+        meta.SetId(target.GetStringOrNull("modid"));
 
         meta.SetName(target.GetStringOrNull("name"));
-
         meta.SetVersion(target.GetStringOrNull("version"));
-
         meta.SetMinecraftVersionIfValid(target.GetStringOrNull("mcversion"));
-
         meta.SetDescription(target.GetStringOrNull("description"));
 
         if (target.TryGetProperty("authorList", JsonValueKind.Array, out var authorListElem)
             || target.TryGetProperty("authors", JsonValueKind.Array, out authorListElem))
         {
-            var authors = authorListElem.EnumerateArray()
-                .Select(static a => a.GetStringValue())
-                .Where(static a => !string.IsNullOrWhiteSpace(a))
-                .Select(ModHelpers.StripColorAndFormattingCodes);
-            meta.Author = string.Join(", ", authors);
+            meta.Author = JoinJsonAuthors(authorListElem, readObjectName: false);
         }
     }
 
@@ -287,7 +309,7 @@ public sealed partial class LocalModScanner
         {
             if (line.StartsWith(' ') && lines.Count > 0)
             {
-                lines[^1] += line[1..].ToString();
+                lines[^1] = string.Concat(lines[^1], line[1..]);
             }
             else if (!line.IsEmpty)
             {
@@ -296,6 +318,22 @@ public sealed partial class LocalModScanner
         }
 
         return lines;
+    }
+
+    private static void ParsePaperPluginYaml(string content, LocalModMetadataBuilder meta)
+    {
+        meta.LoaderType = LoaderPaper;
+        PaperPluginYamlReader.PluginMetadata parsed = PaperPluginYamlReader.Parse(content);
+        if (!string.IsNullOrWhiteSpace(parsed.Name))
+        {
+            meta.SetId(parsed.Name);
+            meta.SetName(parsed.Name);
+        }
+
+        meta.SetVersion(parsed.Version);
+        meta.SetDescription(parsed.Description);
+        meta.SetAuthor(parsed.Authors);
+        meta.SetMinecraftVersionIfValid(parsed.MinecraftVersion);
     }
 
     private static string? DetectLoaderDisplayNameFromText(string text)

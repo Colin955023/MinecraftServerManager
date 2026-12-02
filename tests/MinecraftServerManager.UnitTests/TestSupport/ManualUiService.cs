@@ -1,6 +1,6 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.TestSupport;
 
@@ -25,6 +25,8 @@ internal class ManualUiService : NoOpUiService
     public bool? ImportServerResult { get; set; }
     public List<ModInstallQueueItem> ShownModInstallQueue { get; } = [];
     public bool? ModInstallQueueResult { get; set; }
+    public Func<ModVersionPickerViewModel, Task<bool?>>? OnShowModVersionPickerAsync { get; set; }
+    public Func<ServerInitializationViewModel, Task<bool>>? OnShowServerInitializationAsync { get; set; }
     public List<ModUpdateCandidateItem> ShownModUpdateCandidates { get; } = [];
     /// <summary><see cref="ShowModUpdatesAsync"/> 的回傳值（預設 null 代表使用者取消）</summary>
     public IReadOnlyList<ModUpdateCandidateItem>? ModUpdatesResult { get; set; }
@@ -96,8 +98,14 @@ internal class ManualUiService : NoOpUiService
     public override Task<string?> PickFolderAsync(string title, string? initialDirectory = null) =>
         Task.FromResult(FolderToPick);
 
-    public override Task<string?> PickSaveFileAsync(string title, string defaultFileName, FileTypeChoice fileType) =>
-        Task.FromResult(SaveFileResult);
+    /// <summary>最後一次存檔對話框的標題與預設檔名</summary>
+    public (string Title, string FileName)? LastSaveFilePrompt { get; private set; }
+
+    public override Task<string?> PickSaveFileAsync(string title, string defaultFileName, FileTypeChoice fileType)
+    {
+        LastSaveFilePrompt = (title, defaultFileName);
+        return Task.FromResult(SaveFileResult);
+    }
 
     public override Task<bool?> ShowImportServerAsync(ImportServerViewModel viewModel) =>
         Task.FromResult(ImportServerResult);
@@ -109,6 +117,14 @@ internal class ManualUiService : NoOpUiService
         return Task.FromResult(ModInstallQueueResult);
     }
 
+    public override Task<bool?> ShowModVersionPickerAsync(ModVersionPickerViewModel viewModel)
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        return OnShowModVersionPickerAsync is not null
+            ? OnShowModVersionPickerAsync(viewModel)
+            : Task.FromResult<bool?>(null);
+    }
+
     public override Task<IReadOnlyList<ModUpdateCandidateItem>?> ShowModUpdatesAsync(ModUpdateSelectionViewModel viewModel)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
@@ -116,8 +132,13 @@ internal class ManualUiService : NoOpUiService
         return Task.FromResult(ModUpdatesResult);
     }
 
-    public override Task<ModListExportFormat?> ShowExportModListAsync() =>
+    public override Task<ModListExportFormat?> ShowExportModListAsync(string contentTerm) =>
         Task.FromResult(ExportModListFormats.Count > 0 ? ExportModListFormats.Dequeue() : null);
+
+    public override Task<bool> ShowServerInitializationAsync(ServerInitializationViewModel viewModel) =>
+        OnShowServerInitializationAsync is not null
+            ? OnShowServerInitializationAsync(viewModel)
+            : base.ShowServerInitializationAsync(viewModel);
 
     public override void ActivateMainWindow() => ActivateMainWindowCount++;
 

@@ -205,9 +205,11 @@ public static class ServersRootRelocator
         long requiredBytes;
         try
         {
-            requiredBytes = SafeFileSystem.EnumerateBoundedTree(srcRoot, rejectReparse: false)
-                .Where(static e => !e.IsDirectory)
-                .Sum(static e => e.Length);
+            requiredBytes = SafeFileSystem.CalculateBoundedTreeSize(
+                srcRoot,
+                SafeFileSystem.DefaultMaxEntries,
+                SafeFileSystem.DefaultMaxTotalBytes,
+                prunedTopLevelDirectory: null);
         }
         catch (SafeFileSystemException ex) when (ex.IsLimitExceeded)
         {
@@ -343,7 +345,7 @@ public static class ServersRootRelocator
 
         try
         {
-            // 無法解析時擲錯觸發回滾，避免新根目錄留下仍指向舊位置的清單
+            // 無法解析時擲錯觸發回復，避免新根目錄留下仍指向舊位置的清單
             var loaded = JsonCodec.ReadFile<Dictionary<string, ServerConfigPayload>>(registryPath)
                 ?? throw new InvalidDataException($"無法解析伺服器清單檔：{registryPath}");
             if (loaded.Count == 0)
@@ -354,16 +356,10 @@ public static class ServersRootRelocator
             var updated = new Dictionary<string, ServerConfigPayload>(loaded.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (key, payload) in loaded)
             {
-                string updatedServerPath = RelocatePathPrefix(payload.Path, oldRoot, newRoot, Path.Combine(newRoot, payload.Name));
-                string updatedBackupPath = !string.IsNullOrWhiteSpace(payload.BackupPath) &&
-                                           SafeFileSystem.IsPathWithin(oldRoot, payload.BackupPath, strict: false)
-                    ? RelocatePathPrefix(payload.BackupPath, oldRoot, newRoot, payload.BackupPath)
-                    : payload.BackupPath;
-
+                // 備份資料夾不得位於伺服器根目錄內，搬移根目錄只需改寫伺服器路徑
                 updated[key] = payload with
                 {
-                    Path = updatedServerPath,
-                    BackupPath = updatedBackupPath,
+                    Path = RelocatePathPrefix(payload.Path, oldRoot, newRoot, Path.Combine(newRoot, payload.Name)),
                 };
             }
 

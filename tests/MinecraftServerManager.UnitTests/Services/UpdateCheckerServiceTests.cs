@@ -7,10 +7,13 @@ namespace MinecraftServerManager.UnitTests.Services;
 public sealed class UpdateCheckerServiceTests
 {
     private static readonly string RepoUrl = AppInfo.RepositoryUrl;
-    private const string SingleExeName = "MinecraftServerManager.exe";
-    private const string SingleShaName = "MinecraftServerManager.exe.sha256";
+    private const string ZipName = GitHubReleaseTrustPolicy.ReleaseZipName;
+    private const string ZipShaName = ZipName + ".sha256";
 
-    private static string BuildReleasePayload(string tagName, params (string Name, string Url)[] assets)
+    private static string BuildReleasePayload(string tagName, params (string Name, string Url)[] assets) =>
+        BuildReleasePayload(tagName, immutable: true, assets);
+
+    private static string BuildReleasePayload(string tagName, bool? immutable, params (string Name, string Url)[] assets)
     {
         var root = new JsonObject
         {
@@ -19,6 +22,10 @@ public sealed class UpdateCheckerServiceTests
             ["body"] = "更新說明與修復內容",
             ["html_url"] = $"{RepoUrl}/releases/tag/{tagName}",
         };
+        if (immutable is { } value)
+        {
+            root["immutable"] = value;
+        }
 
         var assetArray = new JsonArray();
         foreach (var (name, url) in assets)
@@ -35,12 +42,12 @@ public sealed class UpdateCheckerServiceTests
     }
 
     [Fact]
-    public async Task CheckForUpdateAsync_ReleaseAssets_SelectsExeAndSha256()
+    public async Task CheckForUpdateAsync_ReleaseAssets_SelectsZipAndSha256()
     {
         string json = BuildReleasePayload(
             "99.0.0",
-            (SingleExeName, $"{RepoUrl}/releases/download/v99.0.0/{SingleExeName}"),
-            (SingleShaName, $"{RepoUrl}/releases/download/v99.0.0/{SingleShaName}"));
+            (ZipName, $"{RepoUrl}/releases/download/v99.0.0/{ZipName}"),
+            (ZipShaName, $"{RepoUrl}/releases/download/v99.0.0/{ZipShaName}"));
 
         var http = new StubHttpPort(json);
         var checker = new UpdateCheckerService(http);
@@ -48,8 +55,8 @@ public sealed class UpdateCheckerServiceTests
         var result = await checker.CheckForUpdateAsync(TestContext.Current.CancellationToken);
 
         Assert.True(result.HasUpdate);
-        Assert.Equal($"{RepoUrl}/releases/download/v99.0.0/{SingleExeName}", result.DownloadUrl);
-        Assert.Equal($"{RepoUrl}/releases/download/v99.0.0/{SingleShaName}", result.Sha256ChecksumUrl);
+        Assert.Equal($"{RepoUrl}/releases/download/v99.0.0/{ZipName}", result.DownloadUrl);
+        Assert.Equal($"{RepoUrl}/releases/download/v99.0.0/{ZipShaName}", result.Sha256ChecksumUrl);
     }
 
     [Fact]
@@ -82,7 +89,7 @@ public sealed class UpdateCheckerServiceTests
     [Fact]
     public async Task CheckForUpdateAsync_MissingOptionalFields_UsesFallbacks()
     {
-        string json = """{"tag_name": "v99.0.0", "unknown_field": {"nested": [1, 2]}}""";
+        string json = """{"tag_name": "v99.0.0", "immutable": true, "unknown_field": {"nested": [1, 2]}}""";
         var checker = new UpdateCheckerService(new StubHttpPort(json));
 
         var result = await checker.CheckForUpdateAsync(TestContext.Current.CancellationToken);
@@ -95,17 +102,50 @@ public sealed class UpdateCheckerServiceTests
         Assert.Null(result.DownloadUrl);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task CheckForUpdateAsync_ReleaseNotImmutable_ReturnsNoUpdate(bool? immutable)
+    {
+        string json = BuildReleasePayload(
+            "99.0.0",
+            immutable,
+            (ZipName, $"{RepoUrl}/releases/download/v99.0.0/{ZipName}"),
+            (ZipShaName, $"{RepoUrl}/releases/download/v99.0.0/{ZipShaName}"));
+
+        var result = await new UpdateCheckerService(new StubHttpPort(json)).CheckForUpdateAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(result.HasUpdate);
+        Assert.Null(result.DownloadUrl);
+        Assert.Null(result.Sha256ChecksumUrl);
+    }
+
     [Fact]
     public async Task CheckForUpdateAsync_UntrustedAssetPath_Ignores()
     {
         string json = BuildReleasePayload(
             "99.0.0",
-            (SingleExeName, "https://evil.example.com/sc.exe"),
-            (SingleShaName, "https://github.com/Other/Repo/releases/download/99.0.0/sc.sha256"));
+            (ZipName, "https://evil.example.com/sc.zip"),
+            (ZipShaName, "https://github.com/Other/Repo/releases/download/99.0.0/sc.sha256"));
 
         var checker = new UpdateCheckerService(new StubHttpPort(json));
 
         var result = await checker.CheckForUpdateAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(result.HasUpdate);
+        Assert.Null(result.DownloadUrl);
+        Assert.Null(result.Sha256ChecksumUrl);
+    }
+
+    [Fact]
+    public async Task CheckForUpdateAsync_OnlyLegacyExeAsset_ReturnsUpdateWithoutDownload()
+    {
+        string json = BuildReleasePayload(
+            "99.0.0",
+            ("MinecraftServerManager.exe", $"{RepoUrl}/releases/download/v99.0.0/MinecraftServerManager.exe"),
+            ("MinecraftServerManager.exe.sha256", $"{RepoUrl}/releases/download/v99.0.0/MinecraftServerManager.exe.sha256"));
+
+        var result = await new UpdateCheckerService(new StubHttpPort(json)).CheckForUpdateAsync(TestContext.Current.CancellationToken);
 
         Assert.True(result.HasUpdate);
         Assert.Null(result.DownloadUrl);

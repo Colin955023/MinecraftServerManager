@@ -4,10 +4,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.App.Views;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Settings;
+using MinecraftServerManager.Presentation;
+using MinecraftServerManager.Presentation.ViewModels;
 using Windows.Graphics;
 
 namespace MinecraftServerManager.App;
@@ -24,6 +25,7 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
     private readonly Dictionary<string, UIElement> _viewCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly TaskCompletionSource _loadedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _closingCts = new();
+    private readonly AudioFeedback _audio;
     private AppCompositionRoot? _compositionRoot;
     private MainViewModel? _viewModel;
     private ISettingsManager? _settings;
@@ -33,8 +35,10 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
     private bool _shutdownCompleted;
     private int _disposed;
 
-    public MainWindow()
+    public MainWindow(AudioFeedback audio)
     {
+        ArgumentNullException.ThrowIfNull(audio);
+        _audio = audio;
         InitializeComponent();
         Title = "Minecraft 伺服器管理器";
 
@@ -42,7 +46,6 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         WindowIconHelper.SetIcon(AppWindow);
 
         AppWindow.Closing += OnAppWindowClosing;
-        Closed += (_, _) => AppLogging.Shutdown();
         RootGrid.Loaded += OnMainWindowLoaded;
     }
 
@@ -69,6 +72,7 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(compositionRoot);
         _compositionRoot = compositionRoot;
         _viewModel = compositionRoot.MainViewModel;
+        Bindings.Update();
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.ResetWindowSizeRequested += OnResetWindowSizeRequested;
@@ -78,8 +82,18 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         UpdateCurrentPage(_viewModel.CurrentPage);
         PushWindowMetrics();
 
-        _ = ViewModelBase.RunSafeAsync(() => _viewModel.CheckOrphanedServersOnStartupAsync(_closingCts.Token), "檢查遺留伺服器行程", Logger);
-        _ = ViewModelBase.RunSafeAsync(() => _viewModel.CheckForUpdateOnStartupAsync(_closingCts.Token), "啟動檢查更新", Logger);
+        // 組合根可能於開窗前初始化，啟動檢查須待載入取得 XamlRoot 後才能顯示對話框
+        MainViewModel viewModel = _viewModel;
+        _ = ViewModelBase.RunSafeAsync(async () =>
+        {
+            await _loadedTcs.Task;
+            await viewModel.CheckOrphanedServersOnStartupAsync(_closingCts.Token);
+        }, "檢查遺留伺服器行程", Logger);
+        _ = ViewModelBase.RunSafeAsync(async () =>
+        {
+            await _loadedTcs.Task;
+            await viewModel.CheckForUpdateOnStartupAsync(_closingCts.Token);
+        }, "啟動檢查更新", Logger);
     }
 
     private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
@@ -173,7 +187,6 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         }
 
         _shutdownInProgress = true;
-        _closingCts.Cancel();
         Logger.Information("主視窗關閉請求：停止伺服器並釋放資源");
         _ = ViewModelBase.RunSafeAsync(ShutdownAndCloseAsync, "關閉應用程式與伺服器資源", Logger);
     }
@@ -205,6 +218,8 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
                 return;
             }
 
+            // 使用者確認關閉後才取消啟動時的背景檢查；取消關閉時這些檢查照常進行
+            await _closingCts.CancelAsync();
             await CompleteShutdownAsync();
             try
             {

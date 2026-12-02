@@ -13,17 +13,27 @@ public sealed partial class HttpDownloadClient
     public async Task<HttpResult> DownloadAsync(
         Uri uri,
         string targetPath,
+        RedirectHostPolicy redirectHostPolicy,
         HttpDownloadOptions? options = null,
         IProgress<HttpProgress>? progress = null,
         string? expectedHash = null,
         string expectedHashAlgorithm = HashAlgorithmNames.Sha256,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(redirectHostPolicy);
         options ??= HttpDownloadOptions.Default;
         ValidateOptions(options);
         HttpUrlPolicy.ValidateStatic(uri);
+        if (!redirectHostPolicy.IsAllowed(uri))
+        {
+            throw new HttpSecurityException($"下載目標主機不在允許的白名單內：{uri.Host}");
+        }
         string target = SafeFileSystem.ResolveStablePath(targetPath, createParent: true);
         string? normalizedHash = NormalizeExpectedHash(expectedHash, expectedHashAlgorithm);
+
+        // 依目標檔完整路徑序列化下載，避免多個請求共用同一 .part 暫存檔互相刪除或鎖檔
+        using var targetLock = await _targetFileLocks.AcquireAsync(target, cancellationToken).ConfigureAwait(false);
+
         if (normalizedHash is not null && SafeFileSystem.FileExists(target))
         {
             string existing = await HashCalculator.ComputeFileHashAsync(target, expectedHashAlgorithm, maxBytes: options.MaxBytes, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -85,17 +95,19 @@ public sealed partial class HttpDownloadClient
                     var response = await SendWithRedirectsAsync(
                         uri,
                         options.MaxRedirects,
+                        redirectHostPolicy,
                         attemptToken,
                         fromByte: existingBytes > 0 ? existingBytes : null,
                         ifRangeTag: existingBytes > 0 ? knownETag : null).ConfigureAwait(false);
                     using (response)
                     {
                         string? responseETag = response.Headers.ETag is { IsWeak: false } etag ? etag.Tag : null;
-                        knownETag = responseETag ?? knownETag;
+                        string? previousETag = knownETag;
 
                         if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
                         {
                             SafeFileSystem.TryDeleteFile(temporary);
+                            knownETag = null;
                             if (attempt < options.MaxAttempts)
                             {
                                 return AttemptCycle<HttpResult>.Retry();
@@ -106,6 +118,8 @@ public sealed partial class HttpDownloadClient
 
                         if (RetryableStatuses.Contains(response.StatusCode) && attempt < options.MaxAttempts)
                         {
+                            // 可重試狀態碼不寫入內容，記住其 ETag 供下次續傳附帶 If-Range
+                            knownETag = responseETag ?? knownETag;
                             await DelayBeforeRetryAsync(response, options.RetryDelay, attempt, cancellationToken).ConfigureAwait(false);
                             return AttemptCycle<HttpResult>.Retry();
                         }
@@ -113,13 +127,14 @@ public sealed partial class HttpDownloadClient
                         if (response.StatusCode is not HttpStatusCode.OK and not HttpStatusCode.PartialContent)
                         {
                             SafeFileSystem.TryDeleteFile(temporary);
-                            return AttemptCycle<HttpResult>.Finish(new HttpResult(false, $"HTTP 狀態碼： {(int)response.StatusCode}"));
+                            return AttemptCycle<HttpResult>.Finish(new HttpResult(false, $"HTTP 狀態碼： {(int)response.StatusCode}"), hostFailed: IsServerError(response.StatusCode));
                         }
 
                         if (response.StatusCode == HttpStatusCode.PartialContent &&
                             (existingBytes == 0 || response.Content.Headers.ContentRange?.From != existingBytes))
                         {
                             SafeFileSystem.TryDeleteFile(temporary);
+                            knownETag = null;
                             if (attempt < options.MaxAttempts)
                             {
                                 return AttemptCycle<HttpResult>.Retry();
@@ -129,9 +144,10 @@ public sealed partial class HttpDownloadClient
                         }
 
                         bool isResume = response.StatusCode == HttpStatusCode.PartialContent;
-                        if (isResume && knownETag is not null && responseETag is not null && !string.Equals(knownETag, responseETag, StringComparison.Ordinal))
+                        if (isResume && previousETag is not null && responseETag is not null && !string.Equals(previousETag, responseETag, StringComparison.Ordinal))
                         {
                             SafeFileSystem.TryDeleteFile(temporary);
+                            knownETag = null;
                             if (attempt < options.MaxAttempts)
                             {
                                 return AttemptCycle<HttpResult>.Retry();
@@ -139,6 +155,8 @@ public sealed partial class HttpDownloadClient
 
                             return AttemptCycle<HttpResult>.Finish(new HttpResult(false, "遠端檔案版本已變更"));
                         }
+
+                        knownETag = responseETag ?? knownETag;
 
                         long totalLength = isResume
                             ? (response.Content.Headers.ContentRange?.Length ?? (existingBytes + (response.Content.Headers.ContentLength ?? 0)))
@@ -167,7 +185,7 @@ public sealed partial class HttpDownloadClient
                         {
                             if (hashMismatch && isResume && attempt < options.MaxAttempts)
                             {
-                                Logger.Warning("續傳下載雜湊不符，改為完整重新下載: {Uri}", uri);
+                                Logger.Warning("續傳下載雜湊不符，改為完整重新下載: {Uri}", FormatUriForLog(uri));
                                 knownETag = null;
                                 return AttemptCycle<HttpResult>.Retry();
                             }
@@ -175,12 +193,19 @@ public sealed partial class HttpDownloadClient
                             return AttemptCycle<HttpResult>.Finish(writeResult);
                         }
 
-                        if (!AtomicFileWriter.ReplaceFile(temporary, target))
+                        try
                         {
-                            return AttemptCycle<HttpResult>.Finish(new HttpResult(false, "無法原子提交下載檔案"));
-                        }
+                            if (!AtomicFileWriter.ReplaceFile(temporary, target))
+                            {
+                                return AttemptCycle<HttpResult>.Finish(new HttpResult(false, "無法原子提交下載檔案"));
+                            }
 
-                        return AttemptCycle<HttpResult>.Finish(new HttpResult(true, BytesProcessed: SafeFileSystem.GetFileLength(target)));
+                            return AttemptCycle<HttpResult>.Finish(new HttpResult(true, BytesProcessed: SafeFileSystem.GetFileLength(target)));
+                        }
+                        catch (IOException ex) when (ex is not SafeFileSystemException)
+                        {
+                            throw new LocalFileIoException(ex.Message, ex);
+                        }
                     }
                 },
                 (kind, msg) => new HttpResult(false, kind switch
@@ -191,11 +216,7 @@ public sealed partial class HttpDownloadClient
                 }),
                 cancellationToken).ConfigureAwait(false);
 
-            if (result.Success)
-            {
-                SafeFileSystem.TryDeleteFile(temporary);
-            }
-
+            // 成功時暫存檔已由 ReplaceFile 移為目標檔；失敗時由 finally 依 keepPartial 決定是否保留
             return result;
         }
         finally
@@ -222,13 +243,7 @@ public sealed partial class HttpDownloadClient
     {
         bool isResume = existingBytes > 0;
         using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var output = new FileStream(
-            temporaryPath,
-            isResume ? FileMode.Append : FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: 0, // 已自備 ArrayPool 緩衝區，停用 FileStream 內部緩衝避免重複配置
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using var output = OpenOutputStream(temporaryPath, isResume);
         using var hash = (!isResume && expectedHash is not null)
             ? IncrementalHash.CreateHash(CreateHashAlgorithmName(expectedHashAlgorithm))
             : null;
@@ -252,7 +267,15 @@ public sealed partial class HttpDownloadClient
                     return (new HttpResult(false, "下載檔案超過大小上限", downloaded), false);
                 }
 
-                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException ex) when (ex is not SafeFileSystemException)
+                {
+                    throw new LocalFileIoException(ex.Message, ex);
+                }
+
                 hash?.AppendData(buffer, 0, read);
 
                 // 進度回報節流：最多每 100 毫秒一次，迴圈結束後補報最後一筆
@@ -268,8 +291,15 @@ public sealed partial class HttpDownloadClient
                 progress.Report(new HttpProgress(downloaded, total));
             }
 
-            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
-            output.Close();
+            try
+            {
+                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                output.Close();
+            }
+            catch (IOException ex) when (ex is not SafeFileSystemException)
+            {
+                throw new LocalFileIoException(ex.Message, ex);
+            }
 
             if (expectedHash is not null)
             {
@@ -285,11 +315,20 @@ public sealed partial class HttpDownloadClient
                 }
                 else
                 {
-                    string computedHash = await HashCalculator.ComputeFileHashAsync(
-                        temporaryPath,
-                        expectedHashAlgorithm,
-                        maxBytes: options.MaxBytes,
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    string computedHash;
+                    try
+                    {
+                        computedHash = await HashCalculator.ComputeFileHashAsync(
+                            temporaryPath,
+                            expectedHashAlgorithm,
+                            maxBytes: options.MaxBytes,
+                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (IOException ex) when (ex is not SafeFileSystemException)
+                    {
+                        throw new LocalFileIoException(ex.Message, ex);
+                    }
+
                     if (!string.Equals(computedHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                     {
                         SafeFileSystem.TryDeleteFile(temporaryPath);
@@ -303,6 +342,24 @@ public sealed partial class HttpDownloadClient
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static FileStream OpenOutputStream(string temporaryPath, bool isResume)
+    {
+        try
+        {
+            return new FileStream(
+                temporaryPath,
+                isResume ? FileMode.Append : FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 0, // 已自備 ArrayPool 緩衝區，停用 FileStream 內部緩衝避免重複配置
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        catch (IOException ex) when (ex is not SafeFileSystemException)
+        {
+            throw new LocalFileIoException(ex.Message, ex);
         }
     }
 

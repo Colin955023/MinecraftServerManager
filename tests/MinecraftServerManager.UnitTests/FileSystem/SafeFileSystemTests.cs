@@ -310,4 +310,271 @@ public sealed class SafeFileSystemTests
         Assert.True(deleteSuccess);
         Assert.False(File.Exists(targetFile));
     }
+
+    [Fact]
+    public void OpenReadUnder_ValidOutsideAndReparse_EnforcesBoundary()
+    {
+        using var temp = new TempDirectory("msm-openreadunder-");
+        string root = temp.Combine("root");
+        string outside = temp.Combine("outside");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+
+        string insideFile = Path.Combine(root, "inside.txt");
+        string outsideFile = Path.Combine(outside, "secret.txt");
+        File.WriteAllText(insideFile, "hello-under");
+        File.WriteAllText(outsideFile, "secret");
+
+        string canonicalRoot = SafeFileSystem.ResolveCanonicalReadRoot(root);
+        FileStream OpenUnder(string relativePath) =>
+            SafeFileSystem.OpenReadUnderHandle(root, canonicalRoot, relativePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 4096);
+
+        using (var stream = OpenUnder("inside.txt"))
+        using (var reader = new StreamReader(stream))
+        {
+            Assert.Equal("hello-under", reader.ReadToEnd());
+        }
+
+        // 完整路徑與上層穿越皆應拒絕
+        Assert.Throws<SafeFileSystemException>(() => OpenUnder(insideFile));
+        Assert.Throws<SafeFileSystemException>(() => OpenUnder(Path.Combine("..", "outside", "secret.txt")));
+
+        using var junction = new TestJunction(Path.Combine(root, "linked"), outside);
+        Assert.Throws<SafeFileSystemException>(() => OpenUnder(Path.Combine("linked", "secret.txt")));
+    }
+
+    [Fact]
+    public void OpenWriteUnderHandle_InsideRoot_WritesAndTruncatesCleanly()
+    {
+        using var temp = new TempDirectory("msm-handlewrite-");
+        string root = temp.Combine("root");
+        Directory.CreateDirectory(root);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(root);
+        string target = Path.Combine(root, "data.txt");
+
+        using (var first = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, target))
+        {
+            first.Write("longer-initial-content"u8);
+        }
+
+        using (var second = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, target))
+        {
+            second.Write("short"u8);
+        }
+
+        Assert.Equal("short", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void OpenWriteUnderHandle_OutsideRootOrBehindJunction_RejectsWithoutModifyingExternalFile()
+    {
+        using var temp = new TempDirectory("msm-handlewrite-race-");
+        string root = temp.Combine("root");
+        string outside = temp.Combine("outside");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(root);
+
+        string externalExisting = Path.Combine(outside, "existing.txt");
+        File.WriteAllText(externalExisting, "keep-me-intact");
+
+        // 直接寫入根目錄外既有檔應被拒絕且不截斷原檔
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, externalExisting));
+        Assert.Equal("keep-me-intact", File.ReadAllText(externalExisting));
+
+        // 經由 junction 指向外部時，不論既有檔或新檔皆應在建立／寫入前被控制代碼驗證阻擋
+        using var junction = new TestJunction(Path.Combine(root, "escape"), outside);
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, Path.Combine(root, "escape", "existing.txt")));
+        Assert.Equal("keep-me-intact", File.ReadAllText(externalExisting));
+
+        string externalNew = Path.Combine(outside, "should-not-exist.txt");
+        Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, Path.Combine(root, "escape", "should-not-exist.txt")));
+        Assert.False(File.Exists(externalNew));
+    }
+
+    [Fact]
+    public void OpenWriteUnderHandle_WithExpectedLength_PreallocatesAndTruncatesAccurately()
+    {
+        using var temp = new TempDirectory("msm-prealloc-");
+        string root = temp.Combine("root");
+        Directory.CreateDirectory(root);
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(root);
+        string target = Path.Combine(root, "sized.bin");
+
+        using (var stream = SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, target, expectedLength: 4096))
+        {
+            Assert.Equal(4096, stream.Length);
+            Assert.Equal(0, stream.Position);
+            stream.Write("hello"u8);
+            stream.SetLength(5);
+        }
+
+        Assert.Equal("hello", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void ThrowWin32IoException_MapsStandardErrorsToTypedExceptions()
+    {
+        Assert.Throws<FileNotFoundException>(() => SafeFileSystem.ThrowWin32IoException(2, @"C:\missing.txt"));
+        Assert.Throws<DirectoryNotFoundException>(() => SafeFileSystem.ThrowWin32IoException(3, @"C:\missing\dir"));
+        Assert.Throws<UnauthorizedAccessException>(() => SafeFileSystem.ThrowWin32IoException(5, @"C:\denied.txt"));
+        Assert.Throws<IOException>(() => SafeFileSystem.ThrowWin32IoException(32, @"C:\locked.txt"));
+    }
+
+    [Fact]
+    public void CalculateBoundedTreeSize_PrunesTopLevelDirectoryOnly()
+    {
+        using var temp = new TempDirectory("msm-treesize-");
+        Directory.CreateDirectory(temp.Combine("world", "region"));
+        Directory.CreateDirectory(temp.Combine("mods", "backups"));
+        Directory.CreateDirectory(temp.Combine("backups"));
+        File.WriteAllBytes(temp.Combine("server.jar"), new byte[10]);
+        File.WriteAllBytes(temp.Combine("world", "region", "r.0.0.mca"), new byte[20]);
+        File.WriteAllBytes(temp.Combine("mods", "backups", "nested.jar"), new byte[30]);
+        File.WriteAllBytes(temp.Combine("backups", "skip.zip"), new byte[1000]);
+
+        Assert.Equal(60, SafeFileSystem.CalculateBoundedTreeSize(temp.FullName, 100, long.MaxValue, "backups"));
+        Assert.Equal(1060, SafeFileSystem.CalculateBoundedTreeSize(temp.FullName, 100, long.MaxValue, null));
+    }
+
+    [Fact]
+    public void CalculateBoundedTreeSize_ExceedsEntryOrByteLimit_ThrowsLimitExceeded()
+    {
+        using var temp = new TempDirectory("msm-treesize-limit-");
+        File.WriteAllBytes(temp.Combine("a.bin"), new byte[40]);
+        File.WriteAllBytes(temp.Combine("b.bin"), new byte[40]);
+
+        var entries = Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.CalculateBoundedTreeSize(temp.FullName, 1, long.MaxValue, null));
+        var bytes = Assert.Throws<SafeFileSystemException>(() => SafeFileSystem.CalculateBoundedTreeSize(temp.FullName, 100, 50, null));
+
+        Assert.True(entries.IsLimitExceeded);
+        Assert.True(bytes.IsLimitExceeded);
+    }
+
+    [Fact]
+    public void CalculateBoundedTreeSize_JunctionDirectory_IsNotTraversed()
+    {
+        using var temp = new TempDirectory("msm-treesize-junction-");
+        string root = temp.Combine("root");
+        string outside = temp.Combine("outside");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+        File.WriteAllBytes(Path.Combine(root, "inside.bin"), new byte[7]);
+        File.WriteAllBytes(Path.Combine(outside, "outside.bin"), new byte[500]);
+        using var junction = new TestJunction(Path.Combine(root, "link"), outside);
+
+        Assert.Equal(7, SafeFileSystem.CalculateBoundedTreeSize(root, 100, long.MaxValue, null));
+    }
+
+    [Theory]
+    [InlineData("mods/a.jar", false, "mods\\a.jar")]
+    [InlineData("config\\sub\\b.toml", false, "config\\sub\\b.toml")]
+    [InlineData("overrides/config/", true, "overrides\\config")]
+    public void TrySanitizeRelativePath_ValidPaths_NormalizeSeparators(string raw, bool allowTrailing, string expected)
+    {
+        Assert.True(SafeFileSystem.TrySanitizeRelativePath(raw, allowTrailing, out string normalized));
+        Assert.Equal(expected, normalized);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("/abs/a.jar")]
+    [InlineData("\\abs\\a.jar")]
+    [InlineData("C:/a.jar")]
+    [InlineData("mods/../a.jar")]
+    [InlineData("mods/./a.jar")]
+    [InlineData("mods//a.jar")]
+    [InlineData("mods/a.jar.")]
+    [InlineData("mods/a.jar ")]
+    [InlineData("mods/a?.jar")]
+    [InlineData("mods/CON")]
+    [InlineData("mods/nul.txt")]
+    [InlineData("mods/a\u0001.jar")]
+    [InlineData("mods/")]
+    public void TrySanitizeRelativePath_UnsafePaths_AreRejected(string? raw)
+    {
+        Assert.False(SafeFileSystem.TrySanitizeRelativePath(raw, allowTrailingSeparator: false, out string normalized));
+        Assert.Empty(normalized);
+    }
+
+    [Fact]
+    public void TrySanitizeRelativePath_TrailingSeparatorOnly_RejectedEvenWhenAllowed() =>
+        Assert.False(SafeFileSystem.TrySanitizeRelativePath("//", allowTrailingSeparator: true, out _));
+
+    [Fact]
+    public void OpenWriteUnderHandle_TargetIsDirectory_RejectsAndKeepsDirectory()
+    {
+        using var temp = new TempDirectory("msm-handlewrite-dir-");
+        string root = temp.Combine("root");
+        string target = Path.Combine(root, "folder");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "keep.txt"), "keep");
+        string canonicalRoot = SafeFileSystem.ResolveRealDirectoryPath(root);
+
+        var ex = Record.Exception(() => SafeFileSystem.OpenWriteUnderHandle(canonicalRoot, target).Dispose());
+
+        Assert.True(ex is SafeFileSystemException or UnauthorizedAccessException, ex?.ToString());
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(target, "keep.txt")));
+    }
+
+    [Fact]
+    public void OpenTextReader_Utf8WithBom_ReadsLinesWithoutPreamble()
+    {
+        using var temp = new TempDirectory("msm-textreader-");
+        string path = temp.Combine("start.bat");
+        File.WriteAllText(path, "java -Xmx2G\r\n中文行", new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        using StreamReader? reader = SafeFileSystem.OpenTextReader(path);
+
+        Assert.NotNull(reader);
+        Assert.Equal("java -Xmx2G", reader.ReadLine());
+        Assert.Equal("中文行", reader.ReadLine());
+    }
+
+    [Fact]
+    public void OpenTextReader_FileExceedsLimit_ReturnsNullAndReleasesFile()
+    {
+        using var temp = new TempDirectory("msm-textreader-limit-");
+        string path = temp.Combine("big.txt");
+        File.WriteAllBytes(path, new byte[64]);
+
+        Assert.Null(SafeFileSystem.OpenTextReader(path, maxBytes: 63));
+        File.Delete(path);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void OpenTextReader_ReparsePointFile_IsRejected()
+    {
+        using var temp = new TempDirectory("msm-textreader-junction-");
+        string outside = temp.Combine("outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "secret.txt"), "secret");
+        using var junction = new TestJunction(temp.Combine("link"), outside);
+
+        Assert.ThrowsAny<IOException>(() => SafeFileSystem.OpenTextReader(Path.Combine(temp.Combine("link"), "secret.txt")));
+    }
+
+    [Fact]
+    public void CopyEnumeratedTree_WithProgress_ReportsMonotonicBytesEndingAtTotal()
+    {
+        using var temp = new TempDirectory("msm-copy-progress-");
+        string source = temp.Combine("src");
+        Directory.CreateDirectory(Path.Combine(source, "world"));
+        File.WriteAllBytes(Path.Combine(source, "server.jar"), new byte[100]);
+        File.WriteAllBytes(Path.Combine(source, "world", "big.mca"), new byte[9 * 1024 * 1024]);
+        string root = SafeFileSystem.ResolveStableDirectory(source);
+        List<FileSystemEntry> entries = [.. SafeFileSystem.EnumerateBoundedTree(root, rejectReparse: true)];
+        List<(long Copied, long Total)> reports = [];
+
+        SafeFileSystem.CopyEnumeratedTree(root, entries, temp.Combine("dst"), (copied, total) => reports.Add((copied, total)), TestContext.Current.CancellationToken);
+
+        long expectedTotal = (9 * 1024 * 1024) + 100;
+        Assert.True(reports.Count >= 3, $"大檔應於複製中途回報，實際 {reports.Count} 次");
+        Assert.All(reports, static r => Assert.Equal((9 * 1024 * 1024) + 100, r.Total));
+        Assert.Equal(reports.Select(static r => r.Copied).Order(), reports.Select(static r => r.Copied));
+        Assert.Equal(expectedTotal, reports[^1].Copied);
+        Assert.Equal(9 * 1024 * 1024, new FileInfo(temp.Combine("dst", "world", "big.mca")).Length);
+    }
 }

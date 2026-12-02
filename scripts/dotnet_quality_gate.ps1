@@ -36,27 +36,28 @@ function Invoke-DotnetStep
 
 function Test-SecretsAndPrivacy
 {
-    Write-Host "=== 隱私與機密資訊檢查 (Gitleaks) ==="
+    Write-Host "=== 隱私與機密資訊檢查 (Betterleaks) ==="
 
-    # CI 環境由 gitleaks/gitleaks-action 負責機密掃描，腳本不重複執行
+    # CI 環境由 ci-test.yml 下載固定版本 betterleaks 負責機密掃描，腳本不重複執行
     if ($isCiEnvironment)
     {
-        Write-Host "偵測到 CI 環境，Gitleaks 檢查已由 GitHub Action 步驟負責，腳本跳過"
+        Write-Host "偵測到 CI 環境，Betterleaks 檢查已由 ci-test.yml 步驟負責，腳本跳過"
         return
     }
 
-    $gitleaksCmd = Get-Command gitleaks -ErrorAction SilentlyContinue
-    if ($null -eq $gitleaksCmd)
+    $betterleaksCmd = Get-Command betterleaks -ErrorAction SilentlyContinue
+    if ($null -eq $betterleaksCmd)
     {
-        throw "C# 門禁失敗：未偵測到 gitleaks 命令，請先安裝 Gitleaks（例如 winget install Gitleaks.Gitleaks）以啟用隱私防護"
+        throw "C# 門禁失敗：未偵測到 betterleaks 命令，請先安裝 Betterleaks（例如 winget install Betterleaks.Betterleaks）以啟用隱私防護"
     }
 
-    Write-Host "偵測到 Gitleaks："
-    & gitleaks version
-    & gitleaks dir $solutionDir --redact --verbose
+    $configPath = Join-Path $solutionDir ".betterleaks.toml"
+    Write-Host "偵測到 Betterleaks："
+    & betterleaks version
+    & betterleaks dir $solutionDir -c $configPath --redact --verbose
     if ($LASTEXITCODE -ne 0)
     {
-        throw "C# 門禁失敗：Gitleaks 偵測到敏感機密或私鑰外洩"
+        throw "C# 門禁失敗：Betterleaks 偵測到敏感機密或私鑰外洩"
     }
 }
 
@@ -66,7 +67,8 @@ function Test-VersionConsistency
     $version = Get-ProjectVersion -RepoRoot $solutionDir
     Write-Host "專案版本 (Directory.Build.props): $version"
 
-    foreach ($project in Get-ChildItem -LiteralPath $solutionDir -Filter "*.csproj" -Recurse -File)
+    $projects = foreach ($dir in "src", "tests") { Get-ChildItem -LiteralPath (Join-Path $solutionDir $dir) -Filter "*.csproj" -Recurse -File }
+    foreach ($project in $projects)
     {
         [xml]$projectXml = Get-Content -LiteralPath $project.FullName -Raw -Encoding UTF8
         if ($null -ne $projectXml.SelectSingleNode("//Version"))
@@ -99,7 +101,13 @@ function Test-VersionConsistency
             throw "C# 門禁失敗：docs/index.html 版本標記「$($text.Trim())」與 Directory.Build.props ($version) 不一致"
         }
     }
-    Write-Host "docs/index.html 版本標記 $($markers.Count) 處一致"
+    # 結構化資料（JSON-LD）的軟體版本也須一致
+    $jsonLd = [regex]::Match($html, '"softwareVersion"\s*:\s*"([^"]+)"')
+    if (-not $jsonLd.Success -or $jsonLd.Groups[1].Value -ne $version)
+    {
+        throw "C# 門禁失敗：docs/index.html 的 softwareVersion「$($jsonLd.Groups[1].Value)」與 Directory.Build.props ($version) 不一致"
+    }
+    Write-Host "docs/index.html 版本標記 $($markers.Count) 處與 softwareVersion 一致"
 }
 
 function Test-ScriptEncoding
@@ -134,8 +142,8 @@ Invoke-DotnetStep "Release 建置（品質與未使用定義檢驗）" @(
     "build", $solutionPath, "-c", "Release", "--no-restore"
 )
 
-$minimumLineCoveragePercent = 80.0
-$minimumBranchCoveragePercent = 70.0
+$minimumLineCoveragePercent = 84.0
+$minimumBranchCoveragePercent = 75.0
 
 # 結合「原始碼靜態下限」與「xUnit 預先列舉展開數」計算期望測試總數，避免低估 [MemberData]/[ClassData]
 function Get-ExpectedTestCount
@@ -144,12 +152,16 @@ function Get-ExpectedTestCount
     $staticCount = 0
     $dynamicMethods = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 
-    foreach ($file in Get-ChildItem -LiteralPath $testsDir -Filter "*.cs" -Recurse -File)
+    # 只列版控與未忽略的新檔，不走訪 bin／obj
+    $testFiles = @(git -C $solutionDir ls-files --cached --others --exclude-standard -- "tests/*.cs")
+    if ($LASTEXITCODE -ne 0) { throw "C# 門禁失敗：無法列出測試原始碼" }
+    foreach ($relative in $testFiles)
     {
-        if ($file.FullName -match '[\\/](obj|bin)[\\/]') { continue }
+        $fullPath = Join-Path $solutionDir $relative
+        if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
         $theorySkipped = $false
         $hasDynamicData = $false
-        foreach ($line in [System.IO.File]::ReadAllLines($file.FullName))
+        foreach ($line in [System.IO.File]::ReadAllLines($fullPath))
         {
             $t = $line.Trim()
             if ($t -match '^\[Theory\b') { $theorySkipped = ($t -match '\bSkip\s*=') }
@@ -165,13 +177,44 @@ function Get-ExpectedTestCount
         }
     }
 
+    [xml]$buildPropsXml = Get-Content -LiteralPath (Join-Path $solutionDir "Directory.Build.props") -Raw -Encoding UTF8
+    $defaultTfmNode = $buildPropsXml.SelectSingleNode("//TargetFramework")
+    $defaultTfm = if ($null -ne $defaultTfmNode) { $defaultTfmNode.InnerText.Trim() } else { "" }
+
+    $testProjects = @(Get-ChildItem -LiteralPath $testsDir -Filter "*Tests.csproj" -Recurse -File)
+    if ($testProjects.Count -eq 0) { throw "C# 門禁失敗：找不到任何測試專案 (*Tests.csproj)" }
+
     $enumerated = @(
-        foreach ($exe in Get-ChildItem -LiteralPath $testsDir -Filter "*Tests.exe" -Recurse -File | Where-Object { $_.FullName -match '[\\/]bin[\\/]Release[\\/]' })
+        foreach ($proj in $testProjects)
         {
-            $out = & $exe.FullName -preEnumerateTheories -list tests/json
-            if ($LASTEXITCODE -ne 0) { throw "C# 門禁失敗：預先列舉測試失敗（$($exe.Name)）" }
+            [xml]$projXml = Get-Content -LiteralPath $proj.FullName -Raw -Encoding UTF8
+            $tfmNode = $projXml.SelectSingleNode("//TargetFramework")
+            $tfm = if ($null -ne $tfmNode -and -not [string]::IsNullOrWhiteSpace($tfmNode.InnerText)) { $tfmNode.InnerText.Trim() } else { $defaultTfm }
+            if ([string]::IsNullOrWhiteSpace($tfm))
+            {
+                throw "C# 門禁失敗：無法解析測試專案 $($proj.Name) 的 TargetFramework"
+            }
+
+            $asmNode = $projXml.SelectSingleNode("//AssemblyName")
+            $assemblyName = if ($null -ne $asmNode -and -not [string]::IsNullOrWhiteSpace($asmNode.InnerText))
+            {
+                $asmNode.InnerText.Trim()
+            }
+            else
+            {
+                [System.IO.Path]::GetFileNameWithoutExtension($proj.Name)
+            }
+
+            $exePath = Join-Path $proj.DirectoryName "bin\Release\$tfm\$assemblyName.exe"
+            if (-not (Test-Path -LiteralPath $exePath -PathType Leaf))
+            {
+                throw "C# 門禁失敗：找不到測試執行檔 $exePath"
+            }
+
+            $out = & $exePath -preEnumerateTheories -list tests/json
+            if ($LASTEXITCODE -ne 0) { throw "C# 門禁失敗：預先列舉測試失敗（$assemblyName.exe）" }
             $json = @($out) | Where-Object { $_ -match '^\s*\[' } | Select-Object -Last 1
-            if ([string]::IsNullOrWhiteSpace($json)) { throw "C# 門禁失敗：無法解析預先列舉輸出（$($exe.Name)）" }
+            if ([string]::IsNullOrWhiteSpace($json)) { throw "C# 門禁失敗：無法解析預先列舉輸出（$assemblyName.exe）" }
             $json | ConvertFrom-Json
         }
     )
@@ -219,7 +262,7 @@ function Assert-CoverageThreshold
     $reports = @()
     if (Test-Path -LiteralPath $ResultsDirectory)
     {
-        $reports = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter "*.cobertura.xml" -Recurse -File)
+        $reports = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter "*.cobertura.xml" -Recurse -Depth 1 -File)
     }
 
     if ($reports.Count -eq 0)

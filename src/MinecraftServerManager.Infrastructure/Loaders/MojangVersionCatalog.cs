@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -5,6 +6,7 @@ using System.Text.Json;
 using MinecraftServerManager.Core.Loaders;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
+using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -30,6 +32,14 @@ internal static class MojangVersionCatalog
 
     // 依快取路徑分條上鎖，不同快取檔互不阻塞
     private static readonly Lock[] CacheLocks = [new(), new(), new(), new(), new(), new(), new(), new()];
+
+    // 記憶體快取：以檔案修改時間與長度判斷是否失效，避免重複解析整份 JSON
+    private sealed record MemoryCacheEntry(DateTime LastWriteTimeUtc, long Length, LoaderVersion[] Versions);
+
+    private static readonly ConcurrentDictionary<string, MemoryCacheEntry> MemoryCache = new(StringComparer.OrdinalIgnoreCase);
+
+    // 同一 package URL 同時只發一次請求；以 (HTTP 連接埠, URL) 為鍵
+    private static readonly SingleFlight<(IHttpPort Port, string Url), int?> JavaMajorSingleFlight = new();
 
     private static Lock GetCacheLock(string cachePath)
     {
@@ -120,14 +130,45 @@ internal static class MojangVersionCatalog
         }
     }
 
-    private static List<LoaderVersion> LoadCachedCore(string cachePath) =>
-        JsonCodec.TryReadFile<List<LoaderVersion>>(cachePath) ?? [];
+    /// <summary>回傳可修改的複本；檔案未變動時沿用記憶體快取</summary>
+    private static List<LoaderVersion> LoadCachedCore(string cachePath)
+    {
+        string key = Path.GetFullPath(cachePath);
+        FileSystemMetadata? metadata;
+        try
+        {
+            metadata = SafeFileSystem.TryGetFileMetadata(key);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(ex, "讀取版本快取資訊失敗: {Path}", key);
+            metadata = null;
+        }
+
+        if (metadata is null)
+        {
+            MemoryCache.TryRemove(key, out _);
+            return [];
+        }
+
+        if (MemoryCache.TryGetValue(key, out var entry) &&
+            entry.LastWriteTimeUtc == metadata.LastWriteTimeUtc &&
+            entry.Length == metadata.Length)
+        {
+            return [.. entry.Versions];
+        }
+
+        var loaded = JsonCodec.TryReadFile<List<LoaderVersion>>(key) ?? [];
+        MemoryCache[key] = new MemoryCacheEntry(metadata.LastWriteTimeUtc, metadata.Length, [.. loaded]);
+        return loaded;
+    }
 
     private static void SaveCachedCore(string cachePath, IReadOnlyList<LoaderVersion> versions)
     {
         try
         {
-            AtomicFileWriter.WriteJson(cachePath, versions, indented: true);
+            MemoryCache.TryRemove(Path.GetFullPath(cachePath), out _);
+            AtomicFileWriter.WriteJson(cachePath, versions, durable: false, indented: false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -177,6 +218,66 @@ internal static class MojangVersionCatalog
         }
 
         return null;
+    }
+
+    /// <summary>條件式抓取結果：<paramref name="NotModified"/> 為 true 表示伺服器回 304，<paramref name="Versions"/> 為 null</summary>
+    public sealed record ManifestFetchResult(List<LoaderVersion>? Versions, bool NotModified, string? ETag);
+
+    /// <summary>V2 Manifest 帶 <c>If-None-Match</c> 條件請求；失敗時改用後備網址（不帶 ETag）</summary>
+    public static async Task<ManifestFetchResult> FetchManifestIfChangedAsync(IHttpPort httpPort, string? etag, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpPort);
+        try
+        {
+            using var response = await httpPort.GetJsonDocumentIfChangedAsync(new Uri(ManifestV2Url), etag, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == 304 && !string.IsNullOrEmpty(etag))
+            {
+                return new ManifestFetchResult(null, NotModified: true, etag);
+            }
+
+            if (response.IsSuccess && response.Payload is not null)
+            {
+                return new ManifestFetchResult(ParseManifest(response.Payload), NotModified: false, response.ETag);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "抓取 Mojang Manifest 失敗 ({Url})", ManifestV2Url);
+        }
+
+        using var doc = await httpPort.TryGetJsonDocumentAsync(new Uri(ManifestFallbackUrl), Logger, "抓取 Mojang Manifest 失敗 ({Url})", cancellationToken).ConfigureAwait(false);
+        return new ManifestFetchResult(doc is null ? null : ParseManifest(doc), NotModified: false, ETag: null);
+    }
+
+    /// <summary>版本快取旁的 ETag 檔路徑</summary>
+    public static string GetManifestETagPath(string cachePath) => cachePath + ".etag";
+
+    /// <summary>讀取 ETag；不存在或讀取失敗回傳 null</summary>
+    public static string? TryReadETag(string etagPath)
+    {
+        try
+        {
+            return SafeFileSystem.FileExists(etagPath) && SafeFileSystem.ReadAllText(etagPath, maxBytes: 1024).Trim() is { Length: > 0 } etag
+                ? etag
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "讀取版本清單 ETag 失敗: {Path}", etagPath);
+            return null;
+        }
+    }
+
+    /// <summary>寫入 ETag；null 時刪除舊檔，避免沿用不相符的 ETag</summary>
+    public static void SaveETag(string etagPath, string? etag)
+    {
+        if (string.IsNullOrWhiteSpace(etag))
+        {
+            SafeFileSystem.TryDeleteFile(etagPath);
+            return;
+        }
+
+        AtomicFileWriter.WriteText(etagPath, etag, durable: false);
     }
 
     /// <summary>解析官方 Manifest；有官方 server.jar 的正式版標記為穩定，依 <c>releaseTime</c> 由新到舊排序</summary>
@@ -240,15 +341,23 @@ internal static class MojangVersionCatalog
         return v.Major > 1 || (v.Major == 1 && (v.Minor > 2 || (v.Minor == 2 && v.Patch >= 5)));
     }
 
-    public static async Task<int?> FetchOfficialJavaMajorAsync(IHttpPort httpPort, string packageUrl, CancellationToken cancellationToken)
+    /// <summary>取得官方 Java major；同一 URL 的並行呼叫共用同一請求，完成後即移除（失敗可再試）</summary>
+    public static Task<int?> FetchOfficialJavaMajorAsync(IHttpPort httpPort, string packageUrl, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(httpPort);
         if (!IsOfficialPackageUrl(packageUrl))
         {
             Logger.Warning("略過非 Mojang 官方版本 package 位址: {Url}", packageUrl);
-            return null;
+            return Task.FromResult<int?>(null);
         }
 
-        using var doc = await httpPort.TryGetJsonDocumentAsync(new Uri(packageUrl), Logger, "抓取版本 package JSON 失敗 ({Url})", cancellationToken).ConfigureAwait(false);
+        return JavaMajorSingleFlight.WaitAsync((httpPort, packageUrl), FetchJavaMajorSharedAsync, cancellationToken);
+    }
+
+    private static async Task<int?> FetchJavaMajorSharedAsync((IHttpPort Port, string Url) key)
+    {
+        // 共用請求不繫結單一呼叫端的取消權杖，各呼叫端以 WaitAsync 各自取消等待
+        using var doc = await key.Port.TryGetJsonDocumentAsync(new Uri(key.Url), Logger, "抓取版本 package JSON 失敗 ({Url})", CancellationToken.None).ConfigureAwait(false);
         return doc is null ? null : ParseJavaMajorFromVersionJson(doc.RootElement);
     }
 

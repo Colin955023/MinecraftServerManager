@@ -56,7 +56,7 @@ public static class ListViewBehaviors
 
     /// <summary>點選目標是否為會自行處理點選的互動控制項（ScrollBar 屬 RangeBase）</summary>
     internal static bool IsInteractive(DependencyObject element) =>
-        element is ButtonBase or TextBox or PasswordBox or RichEditBox or AutoSuggestBox or ComboBox
+        element is ButtonBase or TextBox or PasswordBox or AutoSuggestBox or ComboBox
             or RangeBase or Thumb or ToggleSwitch or SelectorBarItem or NavigationViewItem or NumberBox or SortableTableHeader;
 
     /// <summary>事件來源位於指定清單列內（不含列內互動控制項）</summary>

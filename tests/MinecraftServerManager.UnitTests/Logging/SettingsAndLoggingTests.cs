@@ -7,15 +7,15 @@ namespace MinecraftServerManager.UnitTests.Logging;
 public sealed class SettingsAndLoggingTests
 {
     [Fact]
-    public void Settings_SaveAndReload_PreservesTypedValues()
+    public async Task Settings_SaveAndReload_PreservesTypedValues()
     {
         using var userDataTemp = new TempDirectory("msm-settings-");
         string userData = userDataTemp.FullName;
         var settings = new SettingsManager(userData);
-        settings.SetServersRoot(Path.Combine(userData, "servers"));
+        await settings.SetServersRootAsync(Path.Combine(userData, "servers"));
         settings.UpdatePreferences(p => p with { AutoUpdateEnabled = false });
         settings.UpdatePreferences(p => p with { ThemeMode = "dark" });
-        settings.SetMainWindowSettings(1600, 900, 10, 20, maximized: true);
+        await settings.SetMainWindowSettingsAsync(1600, 900, 10, 20, maximized: true);
 
         var reloaded = new SettingsManager(userData);
 
@@ -28,13 +28,13 @@ public sealed class SettingsAndLoggingTests
     }
 
     [Fact]
-    public void Settings_InvalidThemeAndMissingRoot_Normalizes()
+    public async Task Settings_InvalidThemeAndMissingRoot_Normalizes()
     {
         using var userDataTemp = new TempDirectory("msm-settings-");
         string userData = userDataTemp.FullName;
         var settings = new SettingsManager(userData);
         settings.UpdatePreferences(p => p with { ThemeMode = "unknown" });
-        settings.SetServersRoot(userData);
+        await settings.SetServersRootAsync(userData);
 
         Assert.Equal("system", settings.GetThemeMode());
         string expectedRoot = Path.Combine(Path.GetFullPath(userData), "servers");

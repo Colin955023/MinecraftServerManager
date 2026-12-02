@@ -8,7 +8,7 @@ namespace MinecraftServerManager.Infrastructure.Servers;
 public sealed class RunningServerRegistry : IRunningServerRegistry
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(RunningServerRegistry));
-    private static readonly long StartTimeToleranceTicks = TimeSpan.FromSeconds(1).Ticks;
+    private static readonly TimeSpan StartTimeTolerance = TimeSpan.FromSeconds(1);
 
     private readonly string _filePath;
     private readonly IProcessInspector _inspector;
@@ -18,6 +18,9 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
 
     // 以單一鏈式工作序列化背景寫入，確保最後寫入者為最新狀態
     private Task _writeChain = Task.CompletedTask;
+
+    // 已排入但尚未開始的一般寫入；開始時才擷取快照，故可合併後續變更
+    private bool _plainWriteQueued;
 
     public RunningServerRegistry(string userDataDirectory, IProcessInspector inspector)
     {
@@ -29,18 +32,32 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
 
     public void Record(string serverName, int pid)
     {
-        DateTimeOffset? startTime = _inspector.GetStartTimeUtc(pid);
-        if (startTime is null)
+        ProcessStartTime query = _inspector.QueryStartTime(pid);
+        if (query is not { Status: ProcessStartTimeStatus.Found, Value: { } startTime })
         {
-            Logger.Warning("無法取得伺服器「{Server}」行程 (PID: {Pid}) 的啟動時間，略過登記", serverName, pid);
+            Logger.Warning("無法取得伺服器「{Server}」行程 (PID: {Pid}) 的啟動時間（{Status}），略過登記", serverName, pid, query.Status);
             return;
         }
 
         lock (_lock)
         {
-            _session[serverName] = new TrackedServerProcess(serverName, pid, startTime.Value.UtcTicks);
+            _session[serverName] = new TrackedServerProcess(serverName, pid, startTime.UtcTicks, LiveBackupActive: false);
             _removed.Remove(serverName);
             QueueWriteLockedAsync();
+        }
+    }
+
+    public Task SetLiveBackupActiveAsync(string serverName, bool active)
+    {
+        lock (_lock)
+        {
+            if (!_session.TryGetValue(serverName, out var entry) || entry.LiveBackupActive == active)
+            {
+                return Task.CompletedTask;
+            }
+
+            _session[serverName] = entry with { LiveBackupActive = active };
+            return QueueWriteLockedAsync();
         }
     }
 
@@ -70,7 +87,8 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
             }
 
             // 查詢作業系統行程資訊較慢，於鎖外進行
-            var survivors = tracked.Where(e => !sessionNames.Contains(e.ServerName) && IsSameProcess(e)).ToList();
+            // 拒絕存取時無法確認身分，保留紀錄交由使用者決定
+            var survivors = tracked.Where(e => !sessionNames.Contains(e.ServerName) && MatchProcess(e) is not ProcessMatch.Gone).ToList();
             if (survivors.Count != tracked.Count)
             {
                 var dead = tracked.Except(survivors).ToHashSet();
@@ -91,7 +109,12 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
         ArgumentNullException.ThrowIfNull(process);
         return Task.Run(async () =>
         {
-            bool success = !IsSameProcess(process) || _inspector.KillProcessTree(process.Pid);
+            bool success = MatchProcess(process) is ProcessMatch.Gone || _inspector.KillProcessTree(process.Pid, new DateTimeOffset(process.StartTimeUtcTicks, TimeSpan.Zero), StartTimeTolerance);
+            if (!success)
+            {
+                Logger.Warning("無法終止遺留伺服器「{Server}」行程 (PID: {Pid})", process.ServerName, process.Pid);
+            }
+
             if (success)
             {
                 Task write;
@@ -115,26 +138,55 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
         }
     }
 
-    private bool IsSameProcess(TrackedServerProcess entry)
+    private enum ProcessMatch
     {
-        DateTimeOffset? start = _inspector.GetStartTimeUtc(entry.Pid);
-        return start is not null && Math.Abs(start.Value.UtcTicks - entry.StartTimeUtcTicks) <= StartTimeToleranceTicks;
+        Same,
+        Gone,
+        Unknown,
+    }
+
+    private ProcessMatch MatchProcess(TrackedServerProcess entry)
+    {
+        ProcessStartTime query = _inspector.QueryStartTime(entry.Pid);
+        switch (query.Status)
+        {
+            case ProcessStartTimeStatus.Found:
+                return Math.Abs(query.Value!.Value.UtcTicks - entry.StartTimeUtcTicks) <= StartTimeTolerance.Ticks ? ProcessMatch.Same : ProcessMatch.Gone;
+            case ProcessStartTimeStatus.AccessDenied:
+                Logger.Warning("無權限查詢伺服器「{Server}」行程 (PID: {Pid})，保留登記紀錄", entry.ServerName, entry.Pid);
+                return ProcessMatch.Unknown;
+            default:
+                return ProcessMatch.Gone;
+        }
     }
 
     private List<TrackedServerProcess> ReadFile() =>
         JsonCodec.TryReadFile<List<TrackedServerProcess>>(_filePath) ?? [];
 
-    private void Persist(List<TrackedServerProcess> entries)
+    private bool Persist(List<TrackedServerProcess> entries)
     {
-        if (!AtomicFileWriter.WriteJson(_filePath, entries))
+        if (AtomicFileWriter.WriteJson(_filePath, entries, durable: true))
         {
-            Logger.Warning("寫入伺服器行程登記檔失敗: {Path}", _filePath);
+            return true;
         }
+
+        Logger.Warning("寫入伺服器行程登記檔失敗: {Path}", _filePath);
+        return false;
     }
 
     /// <summary>排入背景寫入：鎖內擷取目前工作階段快照，鎖外由寫入鏈序列化讀寫，避免磁碟 I/O 阻塞呼叫端；呼叫端須已持有 _lock</summary>
     private Task QueueWriteLockedAsync(Func<TrackedServerProcess, bool>? discard = null)
     {
+        if (discard is null)
+        {
+            if (_plainWriteQueued)
+            {
+                return _writeChain;
+            }
+
+            _plainWriteQueued = true;
+        }
+
         _writeChain = _writeChain.ContinueWith(
             _ =>
             {
@@ -144,6 +196,11 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
                     HashSet<string> removedSnapshot;
                     lock (_lock)
                     {
+                        if (discard is null)
+                        {
+                            _plainWriteQueued = false;
+                        }
+
                         sessionSnapshot = [.. _session.Values];
                         removedSnapshot = new HashSet<string>(_removed, StringComparer.OrdinalIgnoreCase);
                     }
@@ -153,7 +210,14 @@ public sealed class RunningServerRegistry : IRunningServerRegistry
                         .Where(e => !sessionNames.Contains(e.ServerName) && !removedSnapshot.Contains(e.ServerName) && discard?.Invoke(e) != true)
                         .Concat(sessionSnapshot)
                         .ToList();
-                    Persist(merged);
+                    if (Persist(merged))
+                    {
+                        // 已自檔案移除者不必再追蹤；期間重新登記者已不在 _removed 內
+                        lock (_lock)
+                        {
+                            _removed.ExceptWith(removedSnapshot);
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {

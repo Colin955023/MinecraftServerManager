@@ -175,7 +175,7 @@ public sealed class ServerPropertiesStore : IServerPropertiesStore
         {
             string path = GetPropertiesFilePath(serverName);
             string serialized = PropertiesDocumentCodec.Serialize(merged);
-            if (!AtomicFileWriter.WriteText(path, serialized))
+            if (!AtomicFileWriter.WriteText(path, serialized, durable: true))
             {
                 return new ServerPropertiesUpdateResult(
                     Success: false,
@@ -211,8 +211,7 @@ public sealed class ServerPropertiesStore : IServerPropertiesStore
     {
         foreach (var (key, value) in patches)
         {
-            string defaultVal = ServerPropertiesMetadata.GetDefault(key, string.Empty);
-            var (isValid, error) = ServerPropertiesValidator.ValidateProperty(key, value, defaultVal);
+            var (isValid, error) = ServerPropertiesValidator.ValidateProperty(key, value);
             if (!isValid)
             {
                 return error;

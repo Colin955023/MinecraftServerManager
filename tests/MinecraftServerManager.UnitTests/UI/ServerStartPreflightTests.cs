@@ -1,7 +1,7 @@
-using MinecraftServerManager.App.Services;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Infrastructure.Settings;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -18,6 +18,8 @@ public sealed class ServerStartPreflightTests : IAsyncDisposable
     {
         _settings = new SettingsManager(_rootTemp.FullName);
         _preflight = new ServerStartPreflight(
+            _ui,
+            _ui,
             _ui,
             _settings,
             new ServerBackupService(_rootTemp.FullName, static () => 10, TimeProvider.System),

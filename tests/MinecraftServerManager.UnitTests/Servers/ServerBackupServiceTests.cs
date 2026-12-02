@@ -1,3 +1,6 @@
+using System.IO.Compression;
+using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Servers;
 
 namespace MinecraftServerManager.UnitTests.Servers;
@@ -34,20 +37,20 @@ public sealed class ServerBackupServiceTests : IDisposable
     public async Task CreateBackupAsync_NoDestinationPath_Rejects()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _backupService.CreateBackupAsync("TestServer", destinationPath: null, cancellationToken: TestContext.Current.CancellationToken));
+            _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: null, cancellationToken: TestContext.Current.CancellationToken));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _backupService.CreateBackupAsync("TestServer", destinationPath: "   ", cancellationToken: TestContext.Current.CancellationToken));
+            _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: "   ", cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task CreateBackupAsync_ValidServer_IsListed()
     {
-        var backup = await _backupService.CreateBackupAsync(
-            "TestServer",
+        var backup = (await _backupService.CreateBackupAsync(
+            "TestServer", BackupMode.Offline,
             destinationPath: _externalBackupsDir,
             comment: "Test Backup 1",
-            cancellationToken: TestContext.Current.CancellationToken);
+            cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         Assert.NotNull(backup);
         Assert.True(File.Exists(backup.FullPath));
@@ -61,7 +64,7 @@ public sealed class ServerBackupServiceTests : IDisposable
     [Fact]
     public async Task RestoreBackupAsync_ExistingFiles_Overwrites()
     {
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         // 修改原始檔案
         File.WriteAllText(Path.Combine(_serverDir, "server.properties"), "motd=Modified Content");
@@ -76,6 +79,41 @@ public sealed class ServerBackupServiceTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(_serverDir, "world.txt")));
         Assert.Equal("motd=Initial Server", File.ReadAllText(Path.Combine(_serverDir, "server.properties")));
+    }
+
+    [Fact]
+    public async Task RestoreBackupAsync_ServerDirectoryMissingAndBackupCorrupt_RemovesCreatedDirectory()
+    {
+        Directory.CreateDirectory(_externalBackupsDir);
+        string corruptName = "backup-TestServer-20260101-000000.zip";
+        await File.WriteAllBytesAsync(Path.Combine(_externalBackupsDir, corruptName), [1, 2, 3, 4], TestContext.Current.CancellationToken);
+        Directory.Delete(_serverDir, recursive: true);
+
+        Assert.False(await _backupService.RestoreBackupAsync("TestServer", corruptName, _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.False(Directory.Exists(_serverDir));
+    }
+
+    [Fact]
+    public async Task RestoreBackupAsync_ServerDirectoryMissing_RecreatesFromBackup()
+    {
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
+        Directory.Delete(_serverDir, recursive: true);
+
+        Assert.True(await _backupService.RestoreBackupAsync("TestServer", backup.FileName, _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal("world-data", File.ReadAllText(Path.Combine(_serverDir, "world.txt")));
+        Assert.Equal("motd=Initial Server", File.ReadAllText(Path.Combine(_serverDir, "server.properties")));
+    }
+
+    [Fact]
+    public async Task RestoreBackupAsync_MissingBackupFile_DoesNotCreateServerDirectory()
+    {
+        Directory.Delete(_serverDir, recursive: true);
+
+        Assert.False(await _backupService.RestoreBackupAsync("TestServer", "backup-TestServer-20260101-000000.zip", _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.False(Directory.Exists(_serverDir));
     }
 
     [Fact]
@@ -103,7 +141,7 @@ public sealed class ServerBackupServiceTests : IDisposable
     [Fact]
     public async Task DeleteBackupAsync_ExistingBackup_Removes()
     {
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
         Assert.True(File.Exists(backup.FullPath));
 
         bool deleted = await _backupService.DeleteBackupAsync("TestServer", backup.FileName, _externalBackupsDir, TestContext.Current.CancellationToken);
@@ -119,7 +157,7 @@ public sealed class ServerBackupServiceTests : IDisposable
     {
         using var extra = new TempDirectory("msm-extra-backups-");
         string extraDir = Path.Combine(extra.FullName, "backups");
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: extraDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: extraDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
         Assert.True(File.Exists(backup.FullPath));
         Assert.StartsWith(Path.GetFullPath(extraDir), backup.FullPath, StringComparison.OrdinalIgnoreCase);
 
@@ -142,13 +180,13 @@ public sealed class ServerBackupServiceTests : IDisposable
     {
         string invalidDir = Path.Combine(_testRoot, "InvalidInsideBackupDir");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _backupService.CreateBackupAsync("TestServer", destinationPath: invalidDir, cancellationToken: TestContext.Current.CancellationToken));
+            _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: invalidDir, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task RestoreBackupAsync_LiveDiagnostics_Preserves()
     {
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         // 模擬伺服器運作後產生了當機報告與現場最新記錄檔
         string logsDir = Path.Combine(_serverDir, "logs");
@@ -179,12 +217,12 @@ public sealed class ServerBackupServiceTests : IDisposable
     [Fact]
     public async Task RestoresBackup_WhenBackupContainsLatestLog_KeepsBothAsPreRestore()
     {
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         // 備份本身預設不含 logs；手動加入 logs/latest.log 模擬舊版備份，使其與現場記錄檔衝突
         string backupPath = Path.Combine(_externalBackupsDir, backup.FileName);
         using (var zipStream = new FileStream(backupPath, FileMode.Open, FileAccess.ReadWrite))
-        using (var archive = new System.IO.Compression.ZipArchive(zipStream, System.IO.Compression.ZipArchiveMode.Update))
+        using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Update))
         using (var writer = new StreamWriter(archive.CreateEntry("logs/latest.log").Open()))
         {
             writer.Write("Log inside backup");
@@ -203,7 +241,7 @@ public sealed class ServerBackupServiceTests : IDisposable
     [Fact]
     public async Task RestoresBackup_ClearsReadOnlyAttribute_SuccessfullyRestores()
     {
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         // 將既有檔案設為 ReadOnly 唯讀屬性，模擬鎖定情況
         string propsPath = Path.Combine(_serverDir, "server.properties");
@@ -263,7 +301,7 @@ public sealed class ServerBackupServiceTests : IDisposable
         File.WriteAllText(Path.Combine(crashDir, "crash.txt"), "crash report");
         File.WriteAllText(Path.Combine(legacyBackupsDir, "old-backup.zip"), "old zip");
 
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
         string backupFile = Path.Combine(_externalBackupsDir, backup.FileName);
 
         Assert.True(File.Exists(backupFile));
@@ -282,6 +320,31 @@ public sealed class ServerBackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateBackupAsync_LiveMode_SkipsLockedFilesAndSessionLock()
+    {
+        string worldDir = Path.Combine(_serverDir, "world");
+        Directory.CreateDirectory(worldDir);
+        File.WriteAllText(Path.Combine(worldDir, "session.lock"), "lock");
+        File.WriteAllText(Path.Combine(worldDir, "level.dat"), "level");
+        string lockedPath = Path.Combine(_serverDir, "plugin.db");
+        File.WriteAllText(lockedPath, "db");
+
+        ServerBackupResult result;
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (new FileStream(Path.Combine(worldDir, "level.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            result = await _backupService.CreateBackupAsync("TestServer", BackupMode.Live, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(["plugin.db"], result.SkippedFiles);
+        using var archive = ZipFile.OpenRead(result.Backup.FullPath);
+        var names = archive.Entries.Select(static e => e.FullName).ToList();
+        Assert.Contains("world/level.dat", names);
+        Assert.DoesNotContain("world/session.lock", names);
+        Assert.DoesNotContain("plugin.db", names);
+    }
+
+    [Fact]
     public async Task CreateBackupAsync_NestedFoldersNamedLikeExcluded_Keeps()
     {
         string pluginBackups = Path.Combine(_serverDir, "plugins", "CoreProtect", "backups");
@@ -291,7 +354,7 @@ public sealed class ServerBackupServiceTests : IDisposable
         File.WriteAllText(Path.Combine(pluginBackups, "data.db"), "plugin data");
         File.WriteAllText(Path.Combine(configLogs, "settings.json"), "{}");
 
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         using var archive = Infrastructure.FileSystem.SafeZipArchive.OpenRead(Path.Combine(_externalBackupsDir, backup.FileName));
         var entryNames = archive.Entries.Select(static e => e.FullName.Replace('\\', '/')).ToList();
@@ -316,10 +379,10 @@ public sealed class ServerBackupServiceTests : IDisposable
     [Fact]
     public async Task RestoreBackupAsync_NestedDiagnostics_MergesAndStampsSnapshot()
     {
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
         string backupPath = Path.Combine(_externalBackupsDir, backup.FileName);
         using (var zipStream = new FileStream(backupPath, FileMode.Open, FileAccess.ReadWrite))
-        using (var archive = new System.IO.Compression.ZipArchive(zipStream, System.IO.Compression.ZipArchiveMode.Update))
+        using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Update))
         {
             using (var writer = new StreamWriter(archive.CreateEntry("logs/latest.log").Open()))
             {
@@ -348,7 +411,7 @@ public sealed class ServerBackupServiceTests : IDisposable
     [Fact]
     public async Task DeleteBackupAsync_ForeignOrPathQualifiedName_Rejects()
     {
-        var backup = await _backupService.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
         string foreign = Path.Combine(_externalBackupsDir, "backup-Other-20260101-120000.zip");
         File.WriteAllText(foreign, "other");
 
@@ -364,7 +427,7 @@ public sealed class ServerBackupServiceTests : IDisposable
     [InlineData("a/b")]
     public async Task CreateBackupAsync_ServerOutsideRoot_Rejects(string serverName) =>
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            _backupService.CreateBackupAsync(serverName, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+            _backupService.CreateBackupAsync(serverName, BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
 
     [Fact]
     public async Task CreateBackupAsync_RetentionChanged_ReadsCurrentValue()
@@ -374,14 +437,53 @@ public sealed class ServerBackupServiceTests : IDisposable
 
         for (int i = 0; i < 4; i++)
         {
-            await service.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+            await service.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         Assert.Equal(3, (await service.ListBackupsAsync("TestServer", _externalBackupsDir, TestContext.Current.CancellationToken)).Count);
 
         retention = 1;
-        await service.CreateBackupAsync("TestServer", destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+        await service.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Single(await service.ListBackupsAsync("TestServer", _externalBackupsDir, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task CreateAndRestoreBackup_FullModdedStructureWithLibraries_PreservesAllImportantFiles()
+    {
+        string quiltLib = Path.Combine(_serverDir, "libraries", "org", "quiltmc", "quilt-loader", "0.29.2");
+        string modsDir = Path.Combine(_serverDir, "mods");
+        string worldDir = Path.Combine(_serverDir, "world");
+        Directory.CreateDirectory(quiltLib);
+        Directory.CreateDirectory(modsDir);
+        Directory.CreateDirectory(worldDir);
+
+        File.WriteAllText(Path.Combine(_serverDir, "quilt-server-launch.jar"), "launch-jar");
+        File.WriteAllText(Path.Combine(_serverDir, "server.jar"), "vanilla-jar");
+        File.WriteAllText(Path.Combine(_serverDir, "eula.txt"), "eula=true");
+        File.WriteAllText(Path.Combine(_serverDir, "start_server.bat"), "@echo off");
+        File.WriteAllText(Path.Combine(quiltLib, "quilt-loader-0.29.2.jar"), "loader-jar");
+        File.WriteAllText(Path.Combine(modsDir, "qsl.jar"), "mod-jar");
+        File.WriteAllText(Path.Combine(worldDir, "level.dat"), "world-data");
+
+        var integrity = new ServerIntegrityService();
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
+
+        var archiveCheck = await integrity.CheckArchiveImportantFilesAsync(backup.FullPath, LoaderKind.Quilt, TestContext.Current.CancellationToken);
+        Assert.False(archiveCheck.HasMissing);
+
+        // 破壞伺服器目錄重要檔案（移除 libraries 與啟動 JAR）後還原
+        Directory.Delete(Path.Combine(_serverDir, "libraries"), recursive: true);
+        File.Delete(Path.Combine(_serverDir, "quilt-server-launch.jar"));
+        File.Delete(Path.Combine(_serverDir, "eula.txt"));
+
+        Assert.True(await _backupService.RestoreBackupAsync("TestServer", backup.FileName, _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken));
+
+        var diskCheck = await integrity.CheckImportantFilesAsync(_serverDir, LoaderKind.Quilt, TestContext.Current.CancellationToken);
+        Assert.False(diskCheck.HasMissing);
+        Assert.Equal("loader-jar", File.ReadAllText(Path.Combine(quiltLib, "quilt-loader-0.29.2.jar")));
+        Assert.Equal("mod-jar", File.ReadAllText(Path.Combine(modsDir, "qsl.jar")));
+        Assert.Equal("world-data", File.ReadAllText(Path.Combine(worldDir, "level.dat")));
+        Assert.Equal("@echo off", File.ReadAllText(Path.Combine(_serverDir, "start_server.bat")));
     }
 }

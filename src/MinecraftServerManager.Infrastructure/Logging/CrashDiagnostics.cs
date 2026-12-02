@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Process;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -34,7 +35,7 @@ public static class CrashDiagnostics
     [ThreadStatic]
     private static bool t_inHandler;
 
-    /// <summary>啟用當機診斷；必須於記錄管線初始化後、在 UI 執行緒上呼叫一次</summary>
+    /// <summary>啟用當機診斷；須於記錄管線初始化後呼叫一次，可在背景執行緒執行</summary>
     /// <param name="uiThreadId">要追蹤例外的 UI 執行緒受控識別碼</param>
     public static void Install(int uiThreadId)
     {
@@ -108,7 +109,7 @@ public static class CrashDiagnostics
     {
         string startedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
         string content = string.Create(CultureInfo.InvariantCulture, $"{processId}|{startedAt}|{logFilePath}");
-        if (!AtomicFileWriter.WriteText(Path.Combine(logDir, SessionMarkerFileName), content))
+        if (!AtomicFileWriter.WriteText(Path.Combine(logDir, SessionMarkerFileName), content, durable: true))
         {
             throw new IOException("無法寫入當機診斷工作階段標記");
         }
@@ -161,7 +162,7 @@ public static class CrashDiagnostics
             return false;
         }
 
-        return ProcessRunner.QueryStartTimeUtc(pid) is { } processStart &&
+        return ProcessRunner.QueryStartTimeCore(pid) is { Status: ProcessStartTimeStatus.Found, Value: { } processStart } &&
             DateTimeOffset.TryParseExact(startedAt, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset markerTime) &&
             processStart <= markerTime.AddSeconds(2);
     }
@@ -217,6 +218,31 @@ public static class CrashDiagnostics
         Logger.Warning("{Report}", sb.ToString());
     }
 
+    /// <summary>只格式化前幾幀（略多於 <see cref="MaxStackLines"/> 以容納被過濾的內部幀），避免 UI 執行緒為完整堆疊配置大量字串</summary>
+    internal static string FormatTopFrames(StackTrace trace)
+    {
+        int frameCount = Math.Min(trace.FrameCount, MaxStackLines + 4);
+        var sb = new StringBuilder(frameCount * 64);
+        for (int i = 0; i < frameCount; i++)
+        {
+            // DiagnosticMethodInfo 為修剪安全的堆疊幀方法資訊，不同於 GetMethod 不需保留反映中繼資料
+            if (trace.GetFrame(i) is not { } frame || DiagnosticMethodInfo.Create(frame) is not { } method)
+            {
+                continue;
+            }
+
+            sb.Append("at ");
+            if (!string.IsNullOrEmpty(method.DeclaringTypeName))
+            {
+                sb.Append(method.DeclaringTypeName).Append('.');
+            }
+
+            sb.Append(method.Name).AppendLine("()");
+        }
+
+        return sb.ToString();
+    }
+
     private static void OnFirstChanceException(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
     {
         if (t_inHandler ||
@@ -235,7 +261,7 @@ public static class CrashDiagnostics
                 return;
             }
 
-            string detail = FormatFirstChance(e.Exception, new StackTrace(1, false).ToString());
+            string detail = FormatFirstChance(e.Exception, FormatTopFrames(new StackTrace(1, false)));
             Logger.Warning("UI 執行緒擲出例外（若隨後閃退，此即最後線索）: {Detail}", detail);
             if (count == MaxFirstChanceRecords)
             {

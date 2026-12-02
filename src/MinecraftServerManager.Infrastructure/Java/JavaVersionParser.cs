@@ -5,6 +5,7 @@ namespace MinecraftServerManager.Infrastructure.Java;
 
 public readonly record struct JavaVersionDetails(
     int MajorVersion,
+    string DetailedVersion,
     bool Is64Bit,
     string? Vendor);
 
@@ -58,10 +59,11 @@ public static partial class JavaVersionParser
             effectiveMajor = legacyMajor;
         }
 
+        string detailedVersion = match.Groups["full"].Value.Trim();
         ReadOnlySpan<char> span = output.AsSpan();
         bool is64Bit = !span.ContainsAny(Bit32Markers) && span.ContainsAny(Bit64Markers);
 
-        return new JavaVersionDetails(effectiveMajor, is64Bit, DetectVendor(span));
+        return new JavaVersionDetails(effectiveMajor, detailedVersion, is64Bit, DetectVendor(span));
     }
 
     private static string? DetectVendor(ReadOnlySpan<char> output)
@@ -77,6 +79,6 @@ public static partial class JavaVersionParser
         return null;
     }
 
-    [GeneratedRegex("version\\s+\\\"(?<major>\\d+)(?:\\.(?<minor>\\d+))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("version\\s+\\\"(?<full>(?<major>\\d+)(?:\\.(?<minor>\\d+))?[^\\\"\\r\\n]*)\\\"", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex VersionPattern();
 }

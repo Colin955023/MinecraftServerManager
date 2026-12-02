@@ -12,6 +12,8 @@ public sealed class JvmOptionPolicyTests
     [InlineData("-XX:Flags=.hotspotrc")]
     [InlineData("-javaagent:authlib.jar")]
     [InlineData("-Xrunjdwp:transport=dt_socket")]
+    [InlineData("-XX:ErrorFile=C:\\evil.log")]
+    [InlineData("-Djava.system.class.loader=evil.Loader")]
     [InlineData("-XX:\"VMOptions\"File=evil.txt")]
     [InlineData("-java'agent':authlib.jar")]
     [InlineData("\"-Dfoo=bar")]
@@ -31,6 +33,24 @@ public sealed class JvmOptionPolicyTests
     [InlineData("\"-Dmsg=don't\"")]
     public void IsCommandExecutionOption_OrdinaryArgument_ReturnsFalse(string argument) =>
         Assert.False(JvmOptionPolicy.IsCommandExecutionOption(argument));
+
+    [Theory]
+    [InlineData("-Dlog.dir=C:\\my logs\\", true)]
+    [InlineData("-Dlog.dir=C:\\logs\\", false)]
+    [InlineData("-Dmsg=hello!", false)]
+    [InlineData("-Dname=(test)", false)]
+    public void ContainsScriptUnsafeChars_TrailingBackslashOnlyWithWhitespace(string argument, bool expected) =>
+        Assert.Equal(expected, JvmOptionPolicy.ContainsScriptUnsafeChars(argument));
+
+    [Fact]
+    public void CreateJavaProcessEnvironment_NoOverrides_ClearsInjectedOptions()
+    {
+        var environment = JvmOptionPolicy.CreateJavaProcessEnvironment();
+
+        Assert.Null(environment["JAVA_TOOL_OPTIONS"]);
+        Assert.Null(environment["JDK_JAVA_OPTIONS"]);
+        Assert.Null(environment["_JAVA_OPTIONS"]);
+    }
 
     [Fact]
     public void NormalizeJvmArgs_QuotedPathWithSpaces_ReturnsSingleUnquotedToken() =>

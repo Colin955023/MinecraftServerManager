@@ -123,15 +123,15 @@ public sealed class ProcessRunnerTests
     public async Task OutputSubscribe_LateSubscriber_ReceivesBacklogInOrder()
     {
         const int lineCount = 200;
+        int observedLines = 0;
         var runner = new ProcessRunner();
-        await using var process = await runner.StartAsync(new ProcessStartSpec(
-            "cmd.exe",
-            ["/d", "/c", $"for /L %i in (1,1,{lineCount}) do @echo %i"]), cancellationToken: TestContext.Current.CancellationToken);
+        await using var process = await runner.StartAsync(
+            new ProcessStartSpec("cmd.exe", ["/d", "/c", $"for /L %i in (1,1,{lineCount}) do @echo %i"]),
+            _ => Interlocked.Increment(ref observedLines),
+            cancellationToken: TestContext.Current.CancellationToken);
 
-        // 延後訂閱，讓部分輸出先進入積壓佇列。
-        // 注意：此為時間式設定（非負向斷言），無法以行程結束當作確定性訊號，因為目標是驗證「執行中」的積壓；
-        // 即使輸出已全部完成，積壓行為仍成立，故 200 ms 僅為讓部分輸出先到達的寬鬆下限。
-        await Task.Delay(200, TestContext.Current.CancellationToken);
+        // 至少一行輸出已進入積壓佇列後才訂閱
+        await TestWait.UntilAsync(() => Volatile.Read(ref observedLines) > 0, "第一行輸出");
 
         var received = new List<int>();
         int active = 0;
@@ -180,11 +180,90 @@ public sealed class ProcessRunnerTests
     }
 
     [Fact]
-    public void GetStartTimeUtc_CurrentAndMissingPid_ReturnsValueOrNull()
+    public void QueryStartTime_CurrentAndMissingPid_ReturnsFoundOrNotFound()
     {
         var runner = new ProcessRunner();
 
-        Assert.NotNull(runner.GetStartTimeUtc(Environment.ProcessId));
-        Assert.Null(runner.GetStartTimeUtc(int.MaxValue));
+        var current = runner.QueryStartTime(Environment.ProcessId);
+        Assert.Equal(ProcessStartTimeStatus.Found, current.Status);
+        Assert.NotNull(current.Value);
+        Assert.Equal(ProcessStartTime.NotFound, runner.QueryStartTime(int.MaxValue));
+    }
+
+    [Fact]
+    public void KillProcessTree_StartTimeMismatch_SkipsKillAndReportsSuccess()
+    {
+        var runner = new ProcessRunner();
+        var current = runner.QueryStartTime(Environment.ProcessId);
+
+        bool ok = runner.KillProcessTree(Environment.ProcessId, current.Value!.Value.AddHours(-1), TimeSpan.FromSeconds(1));
+
+        Assert.True(ok);
+        Assert.Equal(ProcessStartTimeStatus.Found, runner.QueryStartTime(Environment.ProcessId).Status);
+    }
+
+    [Fact]
+    public async Task KillProcessTree_MatchingStartTime_TerminatesProcess()
+    {
+        var runner = new ProcessRunner();
+        await using var process = await runner.StartAsync(
+            new ProcessStartSpec("cmd.exe", ["/c", "ping -n 30 127.0.0.1 >nul"]),
+            cancellationToken: TestContext.Current.CancellationToken);
+        var started = runner.QueryStartTime(process.Pid);
+
+        bool ok = runner.KillProcessTree(process.Pid, started.Value!.Value, TimeSpan.FromSeconds(1));
+        var result = await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(ok);
+        Assert.NotEqual(0, result.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("winget")]
+    [InlineData("winget.exe")]
+    [InlineData("WINGET.EXE")]
+    public void ResolveAndValidateExecutableCore_WingetWithoutTrustedAlias_RejectsPathFallback(string fileName)
+    {
+        using var emptyLocalAppData = new TempDirectory("msm-proc-winget-empty-");
+
+        var ex = Assert.Throws<FileNotFoundException>(() =>
+            ProcessRunner.ResolveAndValidateExecutableCore(new ProcessStartSpec(fileName, ["--version"]), emptyLocalAppData.FullName));
+
+        Assert.Contains("找不到受信任的 winget 執行檔", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(fileName, ex.FileName);
+    }
+
+    [Theory]
+    [InlineData("winget")]
+    [InlineData("winget.exe")]
+    public void ResolveAndValidateExecutableCore_WingetEmptyLocalAppData_ThrowsFileNotFoundException(string fileName)
+    {
+        var ex = Assert.Throws<FileNotFoundException>(() =>
+            ProcessRunner.ResolveAndValidateExecutableCore(new ProcessStartSpec(fileName, ["--version"]), string.Empty));
+
+        Assert.Equal(fileName, ex.FileName);
+    }
+
+    [Fact]
+    public void ResolveAndValidateExecutableCore_WingetWithUntrustedRegularFileInWindowsApps_Rejects()
+    {
+        using var fakeLocalAppData = new TempDirectory("msm-proc-winget-untrusted-");
+        string windowsApps = fakeLocalAppData.CreateSubdirectory(Path.Combine("Microsoft", "WindowsApps"));
+        File.WriteAllBytes(Path.Combine(windowsApps, "winget.exe"), [0x4D, 0x5A]);
+
+        Assert.Throws<FileNotFoundException>(() =>
+            ProcessRunner.ResolveAndValidateExecutableCore(new ProcessStartSpec("winget", ["--version"]), fakeLocalAppData.FullName));
+    }
+
+    [Fact]
+    public void ResolveAndValidateExecutableCore_NonWingetPureFileName_ReturnsOriginalName()
+    {
+        using var emptyLocalAppData = new TempDirectory("msm-proc-other-");
+
+        string resolved = ProcessRunner.ResolveAndValidateExecutableCore(
+            new ProcessStartSpec("dotnet", ["--version"]),
+            emptyLocalAppData.FullName);
+
+        Assert.Equal("dotnet", resolved);
     }
 }

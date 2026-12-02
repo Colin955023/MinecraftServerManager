@@ -24,6 +24,7 @@ public static class ServerTombstoneManager
     [
         ServerDefaults.InternalPrefix + "create-staging-",
         ServerDefaults.InternalPrefix + "import-staging-",
+        ServerDefaults.InternalPrefix + "mrpack-staging-",
         ServerDefaults.InternalPrefix + "restore-staging-",
     ];
 
@@ -59,7 +60,7 @@ public static class ServerTombstoneManager
 
         // 寫入外部紀錄
         // 紀錄是當機復原的依據；寫入失敗時不得搬移目錄
-        if (!AtomicFileWriter.WriteBytes(journalPath, json))
+        if (!AtomicFileWriter.WriteBytes(journalPath, json, durable: true))
         {
             throw new IOException($"無法寫入刪除紀錄： {journalPath}");
         }
@@ -77,7 +78,7 @@ public static class ServerTombstoneManager
 
         // 寫入內部標記
         string internalMarker = Path.Combine(tombstonePath, DeleteMarker);
-        if (!AtomicFileWriter.WriteBytes(internalMarker, json))
+        if (!AtomicFileWriter.WriteBytes(internalMarker, json, durable: true))
         {
             // 外部紀錄已足以復原，內部標記僅為輔助
             Logger.Warning("寫入刪除標記失敗: {Path}", internalMarker);
@@ -157,24 +158,34 @@ public static class ServerTombstoneManager
             }
 
             // 伺服器仍在登記中，代表在提交前異常終止，執行 fail-safe 還原
-            string targetOriginal = Path.GetFullPath(registeredPath);
-            if (SafeFileSystem.DirectoryExists(targetOriginal))
-            {
-                // 原目錄已存在，保留暫存目錄以避免覆蓋
-                Logger.Warning("原伺服器目錄 {OriginalPath} 已存在，保留刪除暫存目錄: {Path}", targetOriginal, entry.FullPath);
-                continue;
-            }
+            RestoreTombstoneCore(root, entry.FullPath, journalPath, Path.GetFullPath(registeredPath));
+        }
+    }
 
-            try
-            {
-                SafeFileSystem.MoveWithinStrict(root, entry.FullPath, targetOriginal);
-                SafeFileSystem.DeleteWithin(targetOriginal, Path.Combine(targetOriginal, DeleteMarker));
-                SafeFileSystem.DeleteWithin(root, journalPath);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Logger.Warning(ex, "還原伺服器目錄 {OriginalPath} 失敗，保留暫存目錄供人工檢視: {Path}", targetOriginal, entry.FullPath);
-            }
+    /// <summary>刪除未提交（伺服器仍在清單中）時，將 tombstone 移回原伺服器目錄；失敗時保留供人工檢視</summary>
+    public static bool RestoreTombstone(string serversRoot, string tombstonePath, string journalPath, string originalPath) =>
+        RestoreTombstoneCore(SafeFileSystem.ResolveStableDirectory(serversRoot), tombstonePath, journalPath, Path.GetFullPath(originalPath));
+
+    private static bool RestoreTombstoneCore(string root, string tombstonePath, string journalPath, string targetOriginal)
+    {
+        if (SafeFileSystem.DirectoryExists(targetOriginal))
+        {
+            // 原目錄已存在，保留暫存目錄以避免覆蓋
+            Logger.Warning("原伺服器目錄 {OriginalPath} 已存在，保留刪除暫存目錄: {Path}", targetOriginal, tombstonePath);
+            return false;
+        }
+
+        try
+        {
+            SafeFileSystem.MoveWithinStrict(root, tombstonePath, targetOriginal);
+            SafeFileSystem.DeleteWithin(targetOriginal, Path.Combine(targetOriginal, DeleteMarker));
+            SafeFileSystem.DeleteWithin(root, journalPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "還原伺服器目錄 {OriginalPath} 失敗，保留暫存目錄供人工檢視: {Path}", targetOriginal, tombstonePath);
+            return false;
         }
     }
 

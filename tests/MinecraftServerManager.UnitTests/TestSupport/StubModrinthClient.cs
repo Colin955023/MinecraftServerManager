@@ -1,5 +1,5 @@
-using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 
@@ -22,14 +22,24 @@ internal sealed class StubModrinthClient : IModrinthClient
 
     public Action? OnSearchCalled { get; set; }
 
+    public IReadOnlyList<OnlineModInfo> SearchResults { get; set; } = [];
+
+    public Exception? SearchException { get; set; }
+
+    public List<string> SearchSortIndices { get; } = [];
+
     public Task<IReadOnlyList<OnlineModVersion>> GetProjectVersionsAsync(
         string projectIdOrSlug,
         LoaderKind? loader = null,
         string? minecraftVersion = null,
         CancellationToken cancellationToken = default)
     {
-        RequestedProjects.Add(projectIdOrSlug);
-        RequestedLoaders.Add(loader);
+        // 規劃器會並行查詢，記錄須加鎖
+        lock (RequestedProjects)
+        {
+            RequestedProjects.Add(projectIdOrSlug);
+            RequestedLoaders.Add(loader);
+        }
         if (LoaderVersions.Count > 0)
         {
             string loaderKey = loader is { } kind ? LoaderKinds.ToModrinthId(kind) : string.Empty;
@@ -52,16 +62,26 @@ internal sealed class StubModrinthClient : IModrinthClient
         CancellationToken cancellationToken = default)
     {
         OnSearchCalled?.Invoke();
-        return Task.FromResult<IReadOnlyList<OnlineModInfo>>([]);
+        SearchSortIndices.Add(index);
+        if (SearchException is not null)
+        {
+            return Task.FromException<IReadOnlyList<OnlineModInfo>>(SearchException);
+        }
+
+        return Task.FromResult(SearchResults);
     }
 
-    public Task<IReadOnlyDictionary<string, ModrinthVersionLookupResult>> LookupVersionsByHashesAsync(
+    /// <summary>設為 false 時模擬部分批次查詢失敗</summary>
+    public bool HashLookupComplete { get; set; } = true;
+
+    public Task<ModrinthHashLookup> LookupVersionsByHashesAsync(
         IReadOnlyList<string> hashes,
-        string algorithm = ModHelpers.Sha512HashAlgorithm,
+        string algorithm = HashAlgorithmNames.Sha512,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyDictionary<string, ModrinthVersionLookupResult>>(
+        Task.FromResult(new ModrinthHashLookup(
             HashLookups.Where(kv => hashes.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
-                .ToDictionary(StringComparer.OrdinalIgnoreCase));
+                .ToDictionary(StringComparer.OrdinalIgnoreCase),
+            HashLookupComplete));
 
     public Task<IReadOnlyDictionary<string, string>> GetProjectTitlesAsync(
         IReadOnlyCollection<string> projectIdsOrSlugs,

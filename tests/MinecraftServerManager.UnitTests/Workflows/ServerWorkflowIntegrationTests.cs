@@ -81,11 +81,11 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         SafeFileSystem.ResolveStableDirectory(externalBackupsDir, create: true);
         var backupService = new ServerBackupService(_serversRoot, static () => 2, TimeProvider.System);
 
-        var backup1 = await backupService.CreateBackupAsync(
-            "BackupServer",
+        var backup1 = (await backupService.CreateBackupAsync(
+            "BackupServer", BackupMode.Offline,
             destinationPath: externalBackupsDir,
             comment: "第一個測試備份",
-            cancellationToken: TestContext.Current.CancellationToken);
+            cancellationToken: TestContext.Current.CancellationToken)).Backup;
         Assert.NotNull(backup1);
         Assert.True(File.Exists(backup1.FullPath));
 
@@ -103,14 +103,14 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         Assert.Equal("original world data", File.ReadAllText(dataFile));
         Assert.False(File.Exists(extraFile));
 
-        var backup2 = await backupService.CreateBackupAsync(
-            "BackupServer",
+        var backup2 = (await backupService.CreateBackupAsync(
+            "BackupServer", BackupMode.Offline,
             destinationPath: externalBackupsDir,
-            cancellationToken: TestContext.Current.CancellationToken);
-        var backup3 = await backupService.CreateBackupAsync(
-            "BackupServer",
+            cancellationToken: TestContext.Current.CancellationToken)).Backup;
+        var backup3 = (await backupService.CreateBackupAsync(
+            "BackupServer", BackupMode.Offline,
             destinationPath: externalBackupsDir,
-            cancellationToken: TestContext.Current.CancellationToken);
+            cancellationToken: TestContext.Current.CancellationToken)).Backup;
 
         var list = await backupService.ListBackupsAsync("BackupServer", externalBackupsDir, TestContext.Current.CancellationToken);
         Assert.Equal(2, list.Count);
@@ -172,7 +172,7 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         });
         var modManager = new ModManager(scanner, installer);
 
-        var importResult = await modManager.ImportModAsync(serverDir, dummyModSource, TestContext.Current.CancellationToken);
+        var importResult = await modManager.ImportModAsync(serverDir, dummyModSource, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(importResult.Completed);
         Assert.True(File.Exists(Path.Combine(modsDir, "testmod-1.0.0.jar")));
 
@@ -192,8 +192,8 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         };
         string txtExportPath = Path.Combine(serverDir, "mods.txt");
         string jsonExportPath = Path.Combine(serverDir, "mods.json");
-        await exporter.ExportAsync(exportRows, ModListExportFormat.Text, txtExportPath, TestContext.Current.CancellationToken);
-        await exporter.ExportAsync(exportRows, ModListExportFormat.Json, jsonExportPath, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(exportRows, ModListExportFormat.Text, txtExportPath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
+        await exporter.ExportAsync(exportRows, ModListExportFormat.Json, jsonExportPath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
         string txtContent = await File.ReadAllTextAsync(txtExportPath, TestContext.Current.CancellationToken);
         Assert.Contains("Test Mod", txtContent, StringComparison.Ordinal);
         Assert.Contains("[停用]", txtContent, StringComparison.Ordinal);
@@ -201,7 +201,7 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         Assert.DoesNotContain("✅", txtContent, StringComparison.Ordinal);
         Assert.Contains("Test Mod", await File.ReadAllTextAsync(jsonExportPath, TestContext.Current.CancellationToken));
 
-        var deleteResult = await modManager.DeleteModsAsync(serverDir, ["testmod"], TestContext.Current.CancellationToken);
+        var deleteResult = await modManager.DeleteModsAsync(serverDir, ["testmod"], cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(deleteResult.Completed);
         Assert.False(File.Exists(Path.Combine(modsDir, "testmod-1.0.0.jar.disabled")));
     }

@@ -2,7 +2,8 @@
 try {
   const saved = localStorage.getItem("theme");
   if (saved === "light" || saved === "dark") {
-    document.querySelector('meta[name="color-scheme"]').content = saved;
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.content = saved;
   }
 } catch {
   // 儲存空間不可用時沿用系統主題

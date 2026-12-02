@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
 using MinecraftServerManager.App.Services;
@@ -7,23 +6,16 @@ using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Process;
 using MinecraftServerManager.Infrastructure.Settings;
 using MinecraftServerManager.Infrastructure.Utilities;
+using MinecraftServerManager.Presentation;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.App;
 
 /// <summary>應用程式進入點與整體生命週期管理</summary>
 public partial class App : Application
 {
-    private const int MaxConsecutiveExceptions = 3;
-    private const uint MB_OK = 0x00000000;
-    private const uint MB_ICONERROR = 0x00000010;
-    private const uint MB_ICONWARNING = 0x00000030;
-
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(App));
     private static readonly bool IsSmokeTest = Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
-    private static readonly TimeSpan ExceptionThrottleWindow = TimeSpan.FromSeconds(5);
-
-    private static int s_unhandledExceptionCount;
-    private static long s_lastUnhandledExceptionTicks;
 
     public App()
     {
@@ -31,10 +23,6 @@ public partial class App : Application
     }
 
     private static string SingleInstanceKey => IsSmokeTest ? $"MinecraftServerManager.SmokeTest.{Environment.ProcessId}" : "MinecraftServerManager";
-
-    [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial int MessageBox(IntPtr hWnd, string lpText, string lpCaption, uint uType);
 
     public static void ReleaseSingleInstanceLock()
     {
@@ -61,29 +49,6 @@ public partial class App : Application
         }
     }
 
-    private static void ShowNativeMessageBox(string text, string caption, uint type)
-    {
-        if (!IsSmokeTest)
-        {
-            MessageBox(IntPtr.Zero, text, caption, type);
-        }
-    }
-
-    private static void ShowNativeErrorMessageBox(
-        string prefix,
-        Exception ex,
-        string caption = "Minecraft Server Manager 啟動錯誤",
-        uint type = MB_OK | MB_ICONERROR,
-        string? extraNote = null)
-    {
-        string logsDir = RuntimePaths.GetLogDir();
-        string note = string.IsNullOrWhiteSpace(extraNote) ? string.Empty : $"\n{extraNote}";
-        ShowNativeMessageBox(
-            $"{prefix}：\n\n{ex.Message}{note}\n\n詳細記錄請見：\n{logsDir}",
-            caption,
-            type);
-    }
-
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "主視窗生命週期等同應用程式，由視窗關閉流程釋放")]
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
@@ -94,7 +59,7 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += OnCurrentDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
-        // 2. 單一實體防護：AppInstance 喚醒既有執行個體（煙霧測試改用獨立金鑰，避免與既有實例衝突誤判）
+        // 2. 單一實體防護：AppInstance 喚醒既有執行個體（煙霧測試改用獨立金鑰，避免與既有執行個體衝突誤判）
         try
         {
             var mainInstance = AppInstance.FindOrRegisterForKey(SingleInstanceKey);
@@ -117,28 +82,38 @@ public partial class App : Application
             return;
         }
 
-        // 3. 初始化記錄系統管線
-        AppLogging.Initialize();
-        Logger.Information("Minecraft Server Manager 啟動中（版本 {Version}）", AppInfo.Version);
-
-        // 原生閃退不經受控例外處理，改以工作階段標記與 UI 例外追蹤留線索
-        CrashDiagnostics.Install(Environment.CurrentManagedThreadId);
+        // 3. 於背景並行初始化記錄管線與當機診斷（原生閃退改以工作階段標記與 UI 例外追蹤留線索），以及讀取設定檔並驗證既有伺服器目錄，避免 UI 執行緒同步檔案 I/O
+        int uiThreadId = Environment.CurrentManagedThreadId;
+        var loggingTask = Task.Run(() =>
+        {
+            AppLogging.Initialize();
+            Logger.Information("Minecraft Server Manager 啟動中（版本 {Version}）", AppInfo.Version);
+            CrashDiagnostics.Install(uiThreadId);
+        });
+        var settingsTask = Task.Run(async () =>
+        {
+            var settings = new SettingsManager(RuntimePaths.GetUserDataDir());
+            return (Settings: settings, ServersRoot: await TryResolveExistingServersRootAsync(settings));
+        });
+        await loggingTask;
 
         // 最後註冊：其他結束處理常式寫完記錄後再排清並釋放記錄檔
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => AppLogging.Shutdown();
 
+        MainWindow? mainWindow = null;
         try
         {
-            var settingsManager = new SettingsManager(RuntimePaths.GetUserDataDir());
+            var (settingsManager, serversRoot) = await settingsTask;
 
             // 4. 先套用強調色再建立視窗，使控制項一開始就解析到可就地更新的筆刷
             var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             var accentColorService = new AccentColorService(action => dispatcherQueue.TryEnqueue(() => action()));
             accentColorService.ApplyAccentColor(settingsManager.GetCustomAccentColor());
 
-            var mainWindow = new MainWindow();
+            var audioFeedback = new AudioFeedback(settingsManager);
+            mainWindow = new MainWindow(audioFeedback);
             var processRunner = new ProcessRunner();
-            var uiService = new WinUiService(dispatcherQueue, processRunner, accentColorService);
+            var uiService = new WinUiService(dispatcherQueue, processRunner, accentColorService, audioFeedback);
             uiService.RegisterMainWindow(mainWindow);
 
             // 再次啟動時由重新導向的啟用事件喚醒既有主視窗，關閉時解除訂閱避免洩漏
@@ -150,75 +125,97 @@ public partial class App : Application
                 currentInstance.Activated -= OnInstanceActivated;
                 uiService.Dispose();
                 accentColorService.Dispose();
+
+                // 服務釋放時仍可能寫日誌，最後才關閉日誌
+                AppLogging.Shutdown();
             };
 
-            // 5. 先還原位置並啟用主視窗，待內容載入取得 XamlRoot 後才能顯示目錄引導對話框
+            // 5. 先還原位置；若已有有效伺服器目錄則與開窗並行初始化組合根與背景預熱，僅首次啟動才等待 Loaded 彈引導對話框
             mainWindow.PrepareForActivation(settingsManager, uiService);
-            mainWindow.Activate();
-            await mainWindow.WaitForLoadedAsync();
-
-            string? serversRoot = await EnsureServersRootConfiguredAsync(settingsManager, uiService);
             if (string.IsNullOrWhiteSpace(serversRoot))
             {
-                Logger.Information("使用者未選取伺服器目錄或選擇結束，正常關閉應用程式");
-                uiService.ShutdownApplication(0);
-                return;
+                mainWindow.Activate();
+                await mainWindow.WaitForLoadedAsync();
+                serversRoot = await PromptServersRootAsync(settingsManager, uiService);
+                if (string.IsNullOrWhiteSpace(serversRoot))
+                {
+                    Logger.Information("使用者未選取伺服器目錄或選擇結束，正常關閉應用程式");
+                    await mainWindow.DisposeAsync();
+                    uiService.ShutdownApplication(0);
+                    return;
+                }
             }
 
-            // 6. 建構組合根並載入主畫面
-            var compositionRoot = new AppCompositionRoot(serversRoot, uiService, settingsManager, processRunner, new ShellLauncher(ShellLauncher.StartShellProcess), accentColorService);
+            // 6. 建構組合根並載入主畫面，既有目錄情境於 Activate 前即完成初始化與啟動預熱
+            var compositionRoot = new AppCompositionRoot(serversRoot, uiService, uiService, uiService, uiService, uiService, settingsManager, processRunner, new ShellLauncher(ShellLauncher.StartShellProcess), accentColorService);
             mainWindow.InitializeViewModel(compositionRoot);
+            mainWindow.Activate();
 
             if (IsSmokeTest)
             {
-                Logger.Information("偵測到 --smoke-test 參數，將於 2 秒後安全結束以供發布測試驗證");
-                await Task.Delay(TimeSpan.FromSeconds(2));
+                await mainWindow.WaitForLoadedAsync();
+                Logger.Information("偵測到 --smoke-test 參數，走訪各頁後安全結束以供發布測試驗證");
+                await mainWindow.RunSmokeChecksAsync();
+                await mainWindow.DisposeAsync();
                 Logger.Information("煙霧測試完成，正常結束");
                 Environment.Exit(0);
                 return;
             }
 
             compositionRoot.StartBackgroundWarmup();
+            _ = Task.Run(AppLogging.PruneArchivedLogs);
         }
         catch (OperationCanceledException)
         {
             Logger.Information("應用程式啟動初始化流程已取消");
+            if (mainWindow is not null)
+            {
+                await mainWindow.DisposeAsync();
+            }
         }
         catch (Exception ex)
         {
             Logger.Error(ex, "應用程式啟動初始化流程發生例外");
+            if (mainWindow is not null)
+            {
+                await mainWindow.DisposeAsync();
+            }
+
             ShowNativeErrorMessageBox("應用程式啟動失敗", ex);
             Environment.Exit(1);
         }
     }
 
-    private static async Task<string?> EnsureServersRootConfiguredAsync(SettingsManager settings, WinUiService ui)
+    private static async Task<string?> TryResolveExistingServersRootAsync(SettingsManager settings)
     {
         string current = settings.GetServersRoot();
         if (IsSmokeTest && string.IsNullOrWhiteSpace(current))
         {
             string smokeServers = Path.Combine(RuntimePaths.GetUserDataDir(), "servers");
-            return await Task.Run(() =>
-            {
-                settings.SetServersRoot(smokeServers);
-                return settings.GetValidatedServersRootPath(create: true);
-            });
+            await settings.SetServersRootAsync(smokeServers);
+            return await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
         }
 
-        if (!string.IsNullOrWhiteSpace(current))
+        if (string.IsNullOrWhiteSpace(current))
         {
-            try
-            {
-                string validated = await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
-                Logger.Information("已驗證既有伺服器存放目錄：{Path}", validated);
-                return validated;
-            }
-            catch (Exception ex)
-            {
-                Logger.Warning(ex, "既有伺服器目錄設定無效，重新提示選取");
-            }
+            return null;
         }
 
+        try
+        {
+            string validated = await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
+            Logger.Information("已驗證既有伺服器存放目錄：{Path}", validated);
+            return validated;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "既有伺服器目錄設定無效，重新提示選取");
+            return null;
+        }
+    }
+
+    private static async Task<string?> PromptServersRootAsync(SettingsManager settings, WinUiService ui)
+    {
         while (true)
         {
             string? selectedFolder = await ui.PickFolderAsync("請選擇存放所有 Minecraft 伺服器的主資料夾");
@@ -227,11 +224,8 @@ public partial class App : Application
             {
                 try
                 {
-                    string validated = await Task.Run(() =>
-                    {
-                        settings.SetServersRoot(selectedFolder);
-                        return settings.GetValidatedServersRootPath(create: true);
-                    });
+                    await settings.SetServersRootAsync(selectedFolder);
+                    string validated = await Task.Run(() => settings.GetValidatedServersRootPath(create: true));
                     Logger.Information("使用者成功設定伺服器存放目錄：{Path}", validated);
                     return validated;
                 }
@@ -254,65 +248,5 @@ public partial class App : Application
                 }
             }
         }
-    }
-
-    private void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
-    {
-        Logger.Error(e.Exception, "WinUI 攔截到未處理例外");
-
-        bool shouldTerminate = RecordAndCheckThrottling();
-
-        if (shouldTerminate)
-        {
-            ShowNativeErrorMessageBox(
-                "應用程式發生頻繁且嚴重的未處理例外",
-                e.Exception,
-                "Minecraft Server Manager 致命錯誤",
-                MB_OK | MB_ICONERROR,
-                "為避免資料損毀，應用程式即將結束。");
-
-            Environment.Exit(1);
-            return;
-        }
-
-        ShowNativeErrorMessageBox(
-            "應用程式發生未預期的例外",
-            e.Exception,
-            "Minecraft Server Manager 錯誤",
-            MB_OK | MB_ICONWARNING);
-
-        e.Handled = true;
-    }
-
-    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
-    {
-        Logger.Error(e.Exception, "TaskScheduler 攔截到未觀察任務例外");
-        e.SetObserved();
-    }
-
-    private static void OnCurrentDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
-    {
-        if (e.ExceptionObject is Exception ex)
-        {
-            Logger.Error(ex, "AppDomain 攔截到致命未處理例外");
-            ShowNativeErrorMessageBox(
-                "應用程式發生致命錯誤",
-                ex,
-                "Minecraft Server Manager 致命錯誤");
-        }
-    }
-
-    private static bool RecordAndCheckThrottling()
-    {
-        long nowTicks = DateTime.UtcNow.Ticks;
-        long lastTicks = Interlocked.Exchange(ref s_lastUnhandledExceptionTicks, nowTicks);
-        if (nowTicks - lastTicks <= ExceptionThrottleWindow.Ticks)
-        {
-            int count = Interlocked.Increment(ref s_unhandledExceptionCount);
-            return count >= MaxConsecutiveExceptions;
-        }
-
-        Interlocked.Exchange(ref s_unhandledExceptionCount, 1);
-        return false;
     }
 }

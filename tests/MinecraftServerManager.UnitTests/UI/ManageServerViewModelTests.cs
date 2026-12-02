@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -24,7 +24,7 @@ public sealed class ManageServerViewModelTests : IDisposable
 
     private ManageServerViewModel CreateTestViewModel(
         Core.Ports.IExternalLauncher? launcher = null,
-        IUiService? uiService = null,
+        NoOpUiService? uiService = null,
         string? customRoot = null)
     {
         string root = customRoot ?? CreateTemp("msm-manage-test-").FullName;
@@ -288,5 +288,66 @@ public sealed class ManageServerViewModelTests : IDisposable
         vm.List.SelectedServer = server;
 
         Assert.Equal("2048 MB ~ 4096 MB", vm.List.SelectedServerMemory);
+    }
+
+    [Fact]
+    public async Task ChangeAndResetServerJava_ValidServer_UpdatesAndResetsJavaPath()
+    {
+        string root = CreateTemp("msm-manage-java-path-").FullName;
+        string java21 = Path.Combine(root, "jdk-21", "bin", "java.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(java21)!);
+        await File.WriteAllTextAsync(java21, "java21", TestContext.Current.CancellationToken);
+
+        var ui = new JavaPickerUiService { PickedJavaPath = java21 };
+        var settings = TestDependencies.CreateSettings(root);
+        var deps = TestDependencies.Create(
+            root,
+            uiService: ui,
+            settings: settings,
+            javaDetector: new FixedJavaRuntimeDetector([new Core.Ports.JavaRuntimeInfo(java21, 21, DetailedVersion: "21.0.5")]),
+            javaRequirementService: new FixedJavaRequirementService(21));
+        using var vm = TestDependencies.CreateManagePage(deps);
+
+        var created = await deps.ServerManager.CreateServerAsync(
+            Domain.Servers.ServerCreationPlan.Create(
+                name: Domain.ValueObjects.ServerName.Parse("JavaServer"),
+                minecraftVersion: Domain.ValueObjects.MinecraftVersion.Parse("1.21.4"),
+                loaderType: Domain.Servers.LoaderKind.Vanilla,
+                memoryMaxMb: 2048),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+
+        await vm.List.RefreshAndSelectServerAsync("JavaServer");
+        await vm.ChangeServerJavaCommand.ExecuteAsync(null);
+
+        var updated = await deps.ServerManager.GetServerAsync("JavaServer", TestContext.Current.CancellationToken);
+        Assert.Equal(java21, updated?.JavaPath);
+
+        await vm.ResetServerJavaCommand.ExecuteAsync(null);
+
+        var reset = await deps.ServerManager.GetServerAsync("JavaServer", TestContext.Current.CancellationToken);
+        Assert.Equal(string.Empty, reset?.JavaPath);
+    }
+
+    private sealed class JavaPickerUiService : ManualUiService
+    {
+        public string? PickedJavaPath { get; init; }
+
+        public override Task<bool?> ShowManageJavaAsync(ManageJavaViewModel viewModel)
+        {
+            if (string.IsNullOrWhiteSpace(PickedJavaPath))
+            {
+                return Task.FromResult<bool?>(false);
+            }
+
+            viewModel.SelectedJava = new JavaItemViewModel
+            {
+                DisplayName = "Java 21",
+                MajorVersion = 21,
+                ExecutablePath = PickedJavaPath,
+            };
+            viewModel.Apply();
+            return Task.FromResult<bool?>(true);
+        }
     }
 }

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
@@ -16,6 +17,7 @@ public sealed class ModFileInstaller
 {
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModFileInstaller));
     private static readonly FrozenSet<string> ModrinthHosts = TrustedHostPolicy.Hosts("cdn.modrinth.com", "modrinth.com");
+    private static readonly RedirectHostPolicy ModrinthRedirectPolicy = RedirectHostPolicy.AllowHosts("cdn.modrinth.com", "modrinth.com");
 
     private readonly IHttpPort _httpPort;
 
@@ -35,13 +37,16 @@ public sealed class ModFileInstaller
         ArgumentException.ThrowIfNullOrWhiteSpace(modId);
         cancellationToken.ThrowIfCancellationRequested();
 
+        string action = enable ? "啟用" : "停用";
         string stableModsDir = SafeFileSystem.ResolveStableDirectory(modsDirectory, create: true);
-        var (enabledFile, disabledFile) = ResolveModFilePaths(stableModsDir, modId);
+        if (!TryResolveModFilePaths(stableModsDir, modId, out string? enabledFile, out string? disabledFile))
+        {
+            return LocalModMutationResult.Failure($"{action}失敗", $"模組名稱或路徑無效：{modId}");
+        }
         string cleanModId = ModHelpers.ModFilenameStem(Path.GetFileName(enabledFile));
 
         string srcFile = enable ? disabledFile : enabledFile;
         string dstFile = enable ? enabledFile : disabledFile;
-        string action = enable ? "啟用" : "停用";
 
         if (SafeFileSystem.FileExists(dstFile) && !SafeFileSystem.FileExists(srcFile))
         {
@@ -102,7 +107,11 @@ public sealed class ModFileInstaller
             foreach (string modId in modIds)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var (enabledPath, disabledPath) = ResolveModFilePaths(stableModsDir, modId, modStems);
+                if (!TryResolveModFilePaths(stableModsDir, modId, out string? enabledPath, out string? disabledPath, modStems))
+                {
+                    missingCount++;
+                    continue;
+                }
                 var (found, allSucceeded) = ModFileVariants.DeleteVariants(stableModsDir, enabledPath, disabledPath);
 
                 if (!found)
@@ -208,14 +217,14 @@ public sealed class ModFileInstaller
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!IsOfficialModrinthSource(downloadUrl))
+        if (!TrustedHostPolicy.TryCreate(downloadUrl, ModrinthHosts, out Uri? downloadUri))
         {
             return ModFileOperationResult.Fail("模組下載來源非官方 Modrinth CDN，已拒絕下載");
         }
 
         if (string.IsNullOrWhiteSpace(expectedHash))
         {
-            return ModFileOperationResult.Fail("線上模組缺少校驗雜湊值，已拒絕下載");
+            return ModFileOperationResult.Fail("線上模組缺少驗證用雜湊值，已拒絕下載");
         }
 
         string safeFileName = Path.GetFileName(fileName);
@@ -225,7 +234,7 @@ public sealed class ModFileInstaller
         }
 
         string stableModsDir = SafeFileSystem.ResolveStableDirectory(modsDirectory, create: true);
-        string stagingRoot = Path.Combine(stableModsDir, ".download_staging");
+        string stagingRoot = ResolveStagingRoot(stableModsDir);
         SafeFileSystem.ResolveStableDirectory(stagingRoot, create: true);
         string stagingDir = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
         SafeFileSystem.ResolveStableDirectory(stagingDir, create: true);
@@ -233,23 +242,19 @@ public sealed class ModFileInstaller
         string tempFilePath = AtomicFileWriter.CreateTempSiblingPath(Path.Combine(stagingDir, safeFileName));
         string finalTargetPath = Path.Combine(stableModsDir, safeFileName);
         string? backupFilePath = null;
-        string algo = !string.IsNullOrEmpty(hashAlgorithm) ? hashAlgorithm : ModHelpers.PreferredHashAlgorithm;
+        string algo = !string.IsNullOrEmpty(hashAlgorithm) ? hashAlgorithm : HashAlgorithmNames.Sha512;
 
         try
         {
-            // 下載並於串流管線中即時增量驗證雜湊（消除下載後二次全檔磁碟讀取 I/O）
-            var downloadResult = await _httpPort.DownloadAsync(
-                new Uri(downloadUrl),
+            // 透過共用驗證管線串流下載並增量驗證雜湊與重新導向主機白名單
+            var downloadResult = await VerifiedDownloadHelper.DownloadAsync(
+                _httpPort,
+                downloadUri,
+                ModrinthRedirectPolicy,
                 tempFilePath,
-                progress: progress is not null ? new SynchronousProgress<HttpProgress>(p =>
-                {
-                    if (p.TotalBytes > 0)
-                    {
-                        progress.Report(ProgressMapping.Map(p.BytesDownloaded, p.TotalBytes, 0, 100));
-                    }
-                }) : null,
                 expectedHash: expectedHash,
                 expectedHashAlgorithm: algo,
+                progress: VerifiedDownloadHelper.ToPercentProgress(progress),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (!downloadResult.Success)
@@ -287,7 +292,7 @@ public sealed class ModFileInstaller
         }
         catch (OperationCanceledException)
         {
-            Logger.Information("線上模組安裝已取消，已回滾暫存檔案: {FileName}", safeFileName);
+            Logger.Information("線上模組安裝已取消，已回復暫存檔案: {FileName}", safeFileName);
             Rollback(stableModsDir, tempFilePath, finalTargetPath, backupFilePath);
             return ModFileOperationResult.Cancel("已取消安裝");
         }
@@ -309,7 +314,7 @@ public sealed class ModFileInstaller
         try
         {
             string stableModsDir = SafeFileSystem.ResolveStableDirectory(modsDirectory);
-            string stagingRoot = Path.Combine(stableModsDir, ".download_staging");
+            string stagingRoot = ResolveStagingRoot(stableModsDir);
             if (!SafeFileSystem.DirectoryExists(stagingRoot))
             {
                 return;
@@ -321,7 +326,7 @@ public sealed class ModFileInstaller
                 if (entry.IsDirectory)
                 {
                     if (SafeFileSystem.IsDirectoryEmpty(entry.FullPath) ||
-                        (now - entry.LastWriteTimeUtc) > TimeSpan.FromMinutes(30))
+                        (now - entry.LastWriteTimeUtc) > StaleStagingAge)
                     {
                         SafeFileSystem.DeleteWithin(stagingRoot, entry.FullPath);
                     }
@@ -342,6 +347,13 @@ public sealed class ModFileInstaller
             Logger.Warning(ex, "清理模組暫存目錄失敗");
         }
     }
+
+    private const string StagingDirName = ".download_staging";
+
+    /// <summary>超過此時間未更新的暫存子項視為中斷殘留</summary>
+    private static readonly TimeSpan StaleStagingAge = TimeSpan.FromMinutes(30);
+
+    private static string ResolveStagingRoot(string stableModsDir) => Path.Combine(stableModsDir, StagingDirName);
 
     private static void TryCleanupStagingDir(string stableModsDir, string stagingDir)
     {
@@ -399,8 +411,14 @@ public sealed class ModFileInstaller
         return stems;
     }
 
-    private static (string EnabledPath, string DisabledPath) ResolveModFilePaths(string stableModsDir, string modId, IReadOnlyList<string>? modStems = null)
+    private static bool TryResolveModFilePaths(
+        string stableModsDir,
+        string modId,
+        [NotNullWhen(true)] out string? enabledPath,
+        [NotNullWhen(true)] out string? disabledPath,
+        IReadOnlyList<string>? modStems = null)
     {
+        enabledPath = disabledPath = null;
         ReadOnlySpan<char> raw = modId.AsSpan().Trim();
         int hashIdx = raw.IndexOf('#');
         if (hashIdx >= 0)
@@ -411,15 +429,17 @@ public sealed class ModFileInstaller
         ReadOnlySpan<char> cleanSpan = ModHelpers.ModFilenameStem(Path.GetFileName(raw.Trim("'\" \r\n\t")));
         string cleanModId = cleanSpan.ToString();
 
-        if (!ModFileVariants.TryGetPaths(stableModsDir, cleanModId, out string? enabledPath, out string? disabledPath, requireModExtension: false))
+        if (!ModFileVariants.TryGetPaths(stableModsDir, cleanModId, out string? resolvedEnabled, out string? resolvedDisabled, requireModExtension: false))
         {
-            enabledPath = Path.Combine(stableModsDir, ModHelpers.ToEnabledModFileName(cleanModId));
-            disabledPath = Path.Combine(stableModsDir, ModHelpers.ToDisabledModFileName(cleanModId));
+            Logger.Warning("拒絕無效或超出目錄邊界的模組識別碼: {ModId}", modId);
+            return false;
         }
 
-        if (SafeFileSystem.FileExists(enabledPath) || SafeFileSystem.FileExists(disabledPath))
+        if (SafeFileSystem.FileExists(resolvedEnabled) || SafeFileSystem.FileExists(resolvedDisabled))
         {
-            return (enabledPath, disabledPath);
+            enabledPath = resolvedEnabled;
+            disabledPath = resolvedDisabled;
+            return true;
         }
 
         // 完全相符優先；前綴相符須唯一，避免 sodium 誤中 sodium-extra
@@ -444,7 +464,9 @@ public sealed class ModFileInstaller
         string? matchedStem = exact ?? (prefixed.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 ? prefixed[0] : null);
         if (matchedStem is not null && ModFileVariants.TryGetPaths(stableModsDir, matchedStem, out string? mEnabled, out string? mDisabled, requireModExtension: false))
         {
-            return (mEnabled, mDisabled);
+            enabledPath = mEnabled;
+            disabledPath = mDisabled;
+            return true;
         }
 
         if (prefixed.Count > 1)
@@ -452,7 +474,9 @@ public sealed class ModFileInstaller
             Logger.Warning("模組識別碼對應到多個檔案，略過以免誤動: {ModId}", cleanModId);
         }
 
-        return (enabledPath, disabledPath);
+        enabledPath = resolvedEnabled;
+        disabledPath = resolvedDisabled;
+        return true;
     }
 
     /// <summary>是否為官方 Modrinth 來源（HTTPS、預設埠、無使用者資訊）</summary>
@@ -461,13 +485,14 @@ public sealed class ModFileInstaller
     /// <summary>逐塊比對內容（呼叫端已確認長度相同）；讀取失敗視為不同</summary>
     private static async Task<bool> HasSameContentAsync(string firstFile, string secondFile, CancellationToken cancellationToken)
     {
-        const int ChunkSize = 81920;
+        const int ChunkSize = 1024 * 1024;
         byte[] firstBuffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
         byte[] secondBuffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
         try
         {
-            using var first = SafeFileSystem.OpenRead(firstFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous);
-            using var second = SafeFileSystem.OpenRead(secondFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous);
+            // 以 1 MB 區塊直接讀取，停用 FileStream 內部緩衝
+            using var first = SafeFileSystem.OpenRead(firstFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous, bufferSize: 0);
+            using var second = SafeFileSystem.OpenRead(secondFile, FileShare.Read, FileOptions.SequentialScan | FileOptions.Asynchronous, bufferSize: 0);
             while (true)
             {
                 int firstRead = await first.ReadAtLeastAsync(firstBuffer.AsMemory(0, ChunkSize), ChunkSize, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);

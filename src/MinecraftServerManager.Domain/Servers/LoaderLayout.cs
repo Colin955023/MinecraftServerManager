@@ -29,6 +29,14 @@ public sealed record LoaderLayout(
     /// <summary>檔名是否為安裝器 JAR（檔名含 installer，不分大小寫）</summary>
     public static bool IsInstallerJar(string fileName) => fileName.Contains("installer", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>檔名是否為現代 Forge Shim JAR（檔名以 -shim.jar 結尾，不分大小寫）</summary>
+    public static bool IsShimJar(string fileName) => fileName.EndsWith("-shim.jar", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>檔名是否為原版伺服器 JAR 前綴／名稱（呼叫端須先確認為 .jar 副檔名）</summary>
+    public static bool IsVanillaServerJarName(string fileName) =>
+        string.Equals(fileName, ServerDefaults.ServerJarFileName, StringComparison.OrdinalIgnoreCase)
+        || fileName.StartsWith("minecraft_server", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>檔名是否為此載入器的啟動 JAR：前綴相符，且 Forge／NeoForge 排除安裝器</summary>
     public bool IsLaunchJarName(string fileName) =>
         LaunchJarPrefix.Length > 0

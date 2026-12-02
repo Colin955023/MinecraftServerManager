@@ -3,7 +3,8 @@
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
-  xmlns:vm="using:MinecraftServerManager.App.ViewModels"
+  xmlns:sorting="using:MinecraftServerManager.Presentation.Sorting"
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   xmlns:servers="using:MinecraftServerManager.Domain.Servers">
 
   <Grid Style="{StaticResource DialogRootGridStyle}">
@@ -70,7 +71,7 @@
                     TextTrimming="CharacterEllipsis"
                     ToolTipService.ToolTip="{x:Bind Uuid}" />
                   <TextBlock Style="{StaticResource CaptionTextBlockStyle}"
-                    Text="{x:Bind controls:PlayerTimeFormatter.Format(ExpiresOn)}"
+                    Text="{x:Bind sorting:PlayerTimeFormatter.Format(ExpiresOn)}"
                     Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                 </StackPanel>
               </DataTemplate>
@@ -376,7 +377,7 @@
                         <controls:TableCell Grid.Column="1"
                           Text="{x:Bind Reason}" />
                         <controls:TableCell Grid.Column="2"
-                          Text="{x:Bind controls:PlayerTimeFormatter.Format(Created)}" />
+                          Text="{x:Bind sorting:PlayerTimeFormatter.Format(Created)}" />
                         <controls:TableCell Grid.Column="3"
                           Text="{x:Bind Uuid}" />
                         <Border Grid.Column="4"
@@ -485,7 +486,7 @@
                         <controls:TableCell Grid.Column="1"
                           Text="{x:Bind Reason}" />
                         <controls:TableCell Grid.Column="2"
-                          Text="{x:Bind controls:PlayerTimeFormatter.Format(Created)}" />
+                          Text="{x:Bind sorting:PlayerTimeFormatter.Format(Created)}" />
                         <Border Grid.Column="3"
                           Padding="6,2">
                           <Button HorizontalAlignment="Center"
@@ -506,31 +507,10 @@
     </Grid>
 
     <!-- 底部列：狀態訊息與操作按鈕 -->
-    <Grid Grid.Row="2">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
-
-      <TextBlock Grid.Column="0"
-        Style="{StaticResource SecondaryCaptionTextStyle}"
-        VerticalAlignment="Center"
-        Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-        TextTrimming="CharacterEllipsis"
-        AutomationProperties.LiveSetting="Polite" />
-
-      <StackPanel Grid.Column="1"
-        HorizontalAlignment="Right"
-        Orientation="Horizontal"
-        Spacing="10">
-        <Button Style="{StaticResource PrimaryButtonStyle}"
-          MinWidth="100"
-          Content="儲存變更"
-          Command="{x:Bind ViewModel.SaveCommand}" />
-        <Button MinWidth="80"
-          Content="取消"
-          Command="{x:Bind ViewModel.CancelCommand}" />
-      </StackPanel>
-    </Grid>
+    <controls:DialogFooterBar Grid.Row="2"
+      StatusText="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+      PrimaryText="儲存變更"
+      PrimaryCommand="{x:Bind ViewModel.SaveCommand}"
+      CancelCommand="{x:Bind ViewModel.CancelCommand}" />
   </Grid>
 </Window>

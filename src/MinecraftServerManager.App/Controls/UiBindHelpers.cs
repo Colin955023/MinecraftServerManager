@@ -1,24 +1,13 @@
 using Microsoft.UI.Xaml;
+using MinecraftServerManager.Core.Ports;
 
 namespace MinecraftServerManager.App.Controls;
 
 /// <summary>{x:Bind} 專用之高效能靜態資料繫結轉換函式</summary>
 public static class UiBindHelpers
 {
-    /// <summary>成功狀態文字主題資源鍵</summary>
-    public const string SuccessTextBrushKey = "SuccessTextBrush";
-
-    /// <summary>錯誤狀態文字主題資源鍵</summary>
-    public const string DangerTextBrushKey = "DangerTextBrush";
-
-    /// <summary>警告狀態文字主題資源鍵</summary>
-    public const string WarningTextBrushKey = "WarningTextBrush";
-
-    /// <summary>強調色文字主題資源鍵（由 AccentColorService 寫入主題字典）</summary>
-    public const string AccentTextBrushKey = "AccentTextBrush";
-
-    /// <summary>次要文字主題資源鍵</summary>
-    public const string MutedTextBrushKey = "MutedTextBrush";
+    /// <summary>布林反相</summary>
+    public static bool Not(bool value) => !value;
 
     /// <summary>true 轉 Collapsed，false 轉 Visible</summary>
     public static Visibility InverseBoolToVis(bool value) =>
@@ -44,18 +33,16 @@ public static class UiBindHelpers
     public static Microsoft.UI.Xaml.Controls.InfoBarSeverity ErrorSeverity(bool isError) =>
         isError ? Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error : Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success;
 
-    /// <summary>錯誤狀態前景資源鍵</summary>
-    public static string ErrorBrushKey(bool hasError) =>
-        hasError ? DangerTextBrushKey : MutedTextBrushKey;
-
     /// <summary>相容狀態字型粗細</summary>
     public static Windows.UI.Text.FontWeight FormatStatusWeight(bool isRecommended) =>
         isRecommended ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
 
-    /// <summary>相容狀態前景資源鍵</summary>
-    public static string FormatStatusBrushKey(bool isRecommended) =>
-        isRecommended ? SuccessTextBrushKey : MutedTextBrushKey;
-
     /// <summary>組合表格列操作之無障礙名稱</summary>
     public static string ActionFor(string action, string target) => $"{action} {target}";
+
+    /// <summary>Java winget 更新狀態字型粗細</summary>
+    public static Windows.UI.Text.FontWeight JavaUpdateWeight(JavaWingetUpdateState state) =>
+        state == JavaWingetUpdateState.UpdateAvailable
+            ? Microsoft.UI.Text.FontWeights.SemiBold
+            : Microsoft.UI.Text.FontWeights.Normal;
 }

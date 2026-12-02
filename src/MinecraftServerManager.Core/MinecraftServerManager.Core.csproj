@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 純邏輯層不相依於 Windows API，由編譯器阻擋誤用 -->
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference
       Include="..\MinecraftServerManager.Domain\MinecraftServerManager.Domain.csproj" />

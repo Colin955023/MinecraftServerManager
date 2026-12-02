@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 僅供 [LibraryImport] 來源產生器產出之 .g.cs 使用；手寫原始碼仍由架構規則 A8 嚴格禁止 unsafe -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MinecraftServerManager.UnitTests" />
   </ItemGroup>

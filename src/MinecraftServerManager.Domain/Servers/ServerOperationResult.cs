@@ -7,8 +7,6 @@ public sealed record ServerOperationResult(
     string Title = "",
     string ServerName = "")
 {
-    public bool Failed => !Success;
-
     public static ServerOperationResult Ok(string message = "", string title = "", string serverName = "") =>
         new(true, message, title, serverName);
 

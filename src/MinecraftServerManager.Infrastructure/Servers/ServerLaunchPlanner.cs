@@ -85,7 +85,7 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
             throw new InvalidOperationException($"伺服器啟動指令引用的檔案未通過安全性邊界檢驗");
         }
 
-        // 直接啟動時以實際參數刷新受管腳本，使 start_server.bat 與程式內啟動參數一致
+        // 直接啟動時以實際參數更新受管腳本，使 start_server.bat 與程式內啟動參數一致
         if (javaMajor is not null)
         {
             RefreshManagedStartScript(stableDir, config, targetFile, javaPath, min, javaMajor.Value);
@@ -104,7 +104,7 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
 
     /// <summary>
     /// 直接啟動時，若伺服器目錄存在本程式產生的 start_server.bat，以同一份參數重新寫入；寫入失敗僅記錄例外，不阻擋啟動。
-    /// 僅在 javaPath 為絕對路徑時刷新，避免 <see cref="StartScriptWriter.Write"/> 改用預設 Java 路徑。
+    /// 僅在 javaPath 為絕對路徑時更新，避免 <see cref="StartScriptWriter.Write"/> 改用預設 Java 路徑。
     /// </summary>
     private static void RefreshManagedStartScript(string stableDir, ServerConfig config, string targetFile, string? javaPath, int minMemoryMb, int javaMajor)
     {
@@ -122,11 +122,11 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
             }
 
             StartScriptWriter.Write(stableDir, targetFile, config.MemoryMaxMb, minMemoryMb, javaPath.Trim(), config.JvmArgs, config.LoaderType, javaMajor);
-            Logger.Information("已依直接啟動參數（Java {JavaMajor}）刷新受管啟動腳本: {Path}", javaMajor, scriptPath);
+            Logger.Information("已依直接啟動參數（Java {JavaMajor}）更新受管啟動腳本: {Path}", javaMajor, scriptPath);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Logger.Error(ex, "刷新受管啟動腳本失敗，略過並繼續啟動: {Path}", scriptPath);
+            Logger.Error(ex, "更新受管啟動腳本失敗，略過並繼續啟動: {Path}", scriptPath);
         }
     }
 
@@ -148,9 +148,8 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
             $"-Xmx{maxMemoryMb}M"
         };
 
-        // 主控台以 UTF-8 讀取標準輸出／錯誤，Java 18+ 預設依系統字碼頁輸出，需明確指定；舊版 JVM 會忽略未知系統屬性
-        AddDefaultSystemProperty(args, customArgs, "-Dstdout.encoding=", "UTF-8");
-        AddDefaultSystemProperty(args, customArgs, "-Dstderr.encoding=", "UTF-8");
+        // 主控台以 UTF-8 讀取標準輸出／錯誤；JVM 預設依系統字碼頁輸出，需明確指定
+        JvmOptionPolicy.AddUtf8EncodingArgs(args, customArgs);
 
         // 注入推薦 GC 與 JVM 參數
         if (!JvmOptionPolicy.HasGcOption(customArgs))
@@ -177,20 +176,6 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
     /// <summary>是否使用雙橫線 <c>--nogui</c> 旗標（Paper 核心）</summary>
     internal static bool HasNoGuiArg(LoaderKind loader, string target) =>
         loader == LoaderKind.Paper || target.StartsWith(LoaderLayout.For(LoaderKind.Paper).LaunchJarPrefix, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>使用者自訂參數未指定該系統屬性時才加入預設值</summary>
-    private static void AddDefaultSystemProperty(List<string> args, IReadOnlyList<string> customArgs, string prefix, string value)
-    {
-        foreach (string custom in customArgs)
-        {
-            if (custom.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return;
-            }
-        }
-
-        args.Add(prefix + value);
-    }
 
     /// <summary>建立 Java 環境變數（JAVA_HOME 與 PATH）</summary>
     private static Dictionary<string, string?> BuildJavaEnvironment(string javaExecutablePath)

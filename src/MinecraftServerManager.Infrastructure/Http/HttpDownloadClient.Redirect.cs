@@ -1,4 +1,5 @@
 using MinecraftServerManager.Core;
+using MinecraftServerManager.Core.Ports;
 
 namespace MinecraftServerManager.Infrastructure.Http;
 
@@ -8,22 +9,41 @@ public sealed partial class HttpDownloadClient
     {
         using (request)
         {
-            return await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            string? host = request.RequestUri?.Host;
+            if (!string.IsNullOrEmpty(host))
+            {
+                await _rateLimitPacer.WaitIfNeededAsync(host, cancellationToken).ConfigureAwait(false);
+            }
+
+            var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(host))
+            {
+                _rateLimitPacer.ObserveResponse(host, response.Headers);
+            }
+
+            return response;
         }
     }
 
     private async Task<HttpResponseMessage> SendWithRedirectsAsync(
         Uri initialUri,
         int maxRedirects,
+        RedirectHostPolicy redirectHostPolicy,
         CancellationToken cancellationToken,
         long? fromByte = null,
-        string? ifRangeTag = null)
+        string? ifRangeTag = null,
+        string? ifNoneMatch = null)
     {
         var currentUri = initialUri;
         for (int redirect = 0; ; redirect++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
             EnsureUserAgent(request);
+            if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+            {
+                request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            }
+
             if (fromByte.HasValue && fromByte.Value >= 0)
             {
                 request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(fromByte.Value, null);
@@ -32,7 +52,9 @@ public sealed partial class HttpDownloadClient
                     request.Headers.IfRange = new System.Net.Http.Headers.RangeConditionHeaderValue(ifRangeTag);
                 }
             }
+            await _rateLimitPacer.WaitIfNeededAsync(currentUri.Host, cancellationToken).ConfigureAwait(false);
             var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            _rateLimitPacer.ObserveResponse(currentUri.Host, response.Headers);
             if (!RedirectStatuses.Contains(response.StatusCode))
             {
                 return response;
@@ -49,6 +71,11 @@ public sealed partial class HttpDownloadClient
                 : new Uri(currentUri, response.Headers.Location);
             response.Dispose();
             HttpUrlPolicy.ValidateStatic(nextUri);
+            if (!redirectHostPolicy.IsAllowed(nextUri))
+            {
+                throw new HttpSecurityException($"HTTP redirect 目標主機不在允許的白名單內：{nextUri.Host}");
+            }
+
             currentUri = nextUri;
         }
     }

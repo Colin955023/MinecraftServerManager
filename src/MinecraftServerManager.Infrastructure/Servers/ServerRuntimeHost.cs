@@ -28,7 +28,15 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
         {
             lock (_lock)
             {
-                return _runtimes.Values.Any(static r => r.IsRunning);
+                foreach (var runtime in _runtimes.Values)
+                {
+                    if (runtime.IsRunning)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             }
         }
     }
@@ -39,7 +47,7 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
 
         lock (_lock)
         {
-            if (_runtimes.TryGetValue(serverName, out var existing))
+            if (_runtimes.TryGetValue(serverName, out var existing) && !existing.IsDisposed)
             {
                 return existing;
             }
@@ -78,7 +86,16 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
     {
         lock (_lock)
         {
-            return [.. _runtimes.Where(static p => p.Value.IsRunning).Select(static p => p.Key)];
+            var names = new List<string>(_runtimes.Count);
+            foreach (var (name, runtime) in _runtimes)
+            {
+                if (runtime.IsRunning)
+                {
+                    names.Add(name);
+                }
+            }
+
+            return names;
         }
     }
 
@@ -89,15 +106,25 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
         ServerRuntime? runtime;
         lock (_lock)
         {
-            if (!_runtimes.TryGetValue(serverName, out runtime) || runtime.IsRunning)
+            if (!_runtimes.TryGetValue(serverName, out runtime) || runtime.IsActive)
             {
                 return false;
             }
-
-            _runtimes.Remove(serverName);
         }
 
-        await runtime.DisposeAsync().ConfigureAwait(false);
+        if (!await runtime.TryDisposeIfIdleAsync().ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        lock (_lock)
+        {
+            if (_runtimes.TryGetValue(serverName, out var current) && ReferenceEquals(current, runtime))
+            {
+                _runtimes.Remove(serverName);
+            }
+        }
+
         return true;
     }
 

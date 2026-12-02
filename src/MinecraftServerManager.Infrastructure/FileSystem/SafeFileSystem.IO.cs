@@ -57,25 +57,28 @@ public static partial class SafeFileSystem
 
     public static long GetFileLength(string path) => new FileInfo(ResolveStablePath(path)).Length;
 
-    public static DateTime GetFileLastWriteTimeUtc(string path) => File.GetLastWriteTimeUtc(ResolveStablePath(path));
+    public static void SetFileLastWriteTimeUtc(string path, DateTime lastWriteTimeUtc) => File.SetLastWriteTimeUtc(ResolveStablePath(path), lastWriteTimeUtc);
 
-    public static FileSystemMetadata GetFileMetadata(string path)
+    public static FileSystemMetadata GetFileMetadata(string path) =>
+        TryGetFileMetadata(path) ?? throw new FileNotFoundException("找不到檔案", GetFullPath(path));
+
+    /// <summary>以單次查詢取得檔案中繼資料；檔案或上層目錄不存在回傳 null，reparse point 擲出</summary>
+    public static FileSystemMetadata? TryGetFileMetadata(string path)
     {
-        string stablePath = ResolveStablePath(path);
-        var info = new FileInfo(stablePath);
-        info.Refresh();
-        if (!info.Exists)
+        string stablePath;
+        try
         {
-            throw new FileNotFoundException("找不到檔案", stablePath);
+            stablePath = ResolveStablePath(path);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
         }
 
-        return new FileSystemMetadata(
-            info.FullName,
-            info.Name,
-            info.Length,
-            info.LastWriteTimeUtc,
-            info.CreationTimeUtc,
-            info.Attributes);
+        var info = new FileInfo(stablePath);
+        return info.Exists
+            ? new FileSystemMetadata(info.FullName, info.Name, info.Length, info.LastWriteTimeUtc, info.CreationTimeUtc, info.Attributes)
+            : null;
     }
 
     public static void SetDirectoryHidden(string path, bool hidden)
@@ -89,20 +92,42 @@ public static partial class SafeFileSystem
         }
     }
 
+    /// <summary>以穩定路徑開啟唯讀串流；呼叫端已自備大型緩衝時 <paramref name="bufferSize"/> 傳 0 停用內部緩衝</summary>
     public static FileStream OpenRead(
         string filePath,
         FileShare share = FileShare.Read,
-        FileOptions options = FileOptions.SequentialScan) =>
-        OpenResolvedRead(ResolveStablePath(filePath), share, options);
+        FileOptions options = FileOptions.SequentialScan,
+        int bufferSize = 4096) =>
+        OpenResolvedRead(ResolveStablePath(filePath), share, options, bufferSize);
 
-    private static FileStream OpenResolvedRead(string stablePath, FileShare share, FileOptions options)
+    /// <summary>安全開啟文字讀取器（UTF-8，依 BOM 偵測編碼）；檔案超過 <paramref name="maxBytes"/> 時回傳 null</summary>
+    public static StreamReader? OpenTextReader(string filePath, long maxBytes = long.MaxValue)
+    {
+        FileStream stream = OpenRead(filePath);
+        if (stream.Length > maxBytes)
+        {
+            stream.Dispose();
+            return null;
+        }
+
+        return new StreamReader(stream, Encoding.UTF8);
+    }
+
+    /// <summary>解析 <see cref="OpenReadUnderHandle"/> 比對邊界用的真實根路徑；批次讀取時於迴圈外解析一次</summary>
+    internal static string ResolveCanonicalReadRoot(string validatedRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(validatedRoot);
+        return ResolveRealDirectoryPath(Path.TrimEndingDirectorySeparator(GetFullPath(validatedRoot)));
+    }
+
+    private static FileStream OpenResolvedRead(string stablePath, FileShare share, FileOptions options, int bufferSize)
     {
         if (!File.Exists(stablePath))
         {
             throw new FileNotFoundException("找不到檔案", stablePath);
         }
 
-        return new FileStream(stablePath, FileMode.Open, FileAccess.Read, share, 4096, options);
+        return new FileStream(stablePath, FileMode.Open, FileAccess.Read, share, bufferSize, options);
     }
 
     /// <summary>UTF-8 解碼並去除開頭 BOM</summary>
@@ -269,7 +294,7 @@ public static partial class SafeFileSystem
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!await Task.Run(() => AtomicFileWriter.WriteBytes(filePath, content.Span), cancellationToken).ConfigureAwait(false))
+        if (!await Task.Run(() => AtomicFileWriter.WriteBytes(filePath, content.Span, durable: true), cancellationToken).ConfigureAwait(false))
         {
             throw new IOException($"無法安全寫入檔案：{filePath}");
         }
@@ -321,7 +346,7 @@ public static partial class SafeFileSystem
         }
 
         // 以單一串流檢查長度並讀取，避免檢查後檔案變大的競態
-        using var stream = OpenResolvedRead(stablePath, FileShare.Read, FileOptions.SequentialScan);
+        using var stream = OpenResolvedRead(stablePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 4096);
         return ReadStreamBounded(stream, maxBytes, filePath);
     }
 }

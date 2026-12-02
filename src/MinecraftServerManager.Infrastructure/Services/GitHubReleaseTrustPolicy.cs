@@ -13,6 +13,9 @@ internal static class GitHubReleaseTrustPolicy
     private static readonly string ReleasesPath = $"/{RepositoryPath}/releases";
     private static readonly string AssetPathPrefix = $"/{RepositoryPath}/releases/download/";
 
+    /// <summary>發布 ZIP 資產名稱（固定不含版本號）</summary>
+    public const string ReleaseZipName = "MinecraftServerManager-win-x64.zip";
+
     /// <summary>GitHub API 最新 Release 端點</summary>
     public static Uri LatestReleaseUri { get; } = new($"https://api.github.com/repos/{RepositoryPath}/releases/latest");
 

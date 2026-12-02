@@ -1,8 +1,8 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.Settings;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -18,8 +18,8 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
 
     public void Dispose() => _testDirTemp.Dispose();
 
-    private AboutPreferencesViewModel Create(IUiService uiService, SettingsManager? settings = null, IUpdateCheckerService? updateChecker = null, IAppUpdateService? appUpdateService = null, Action? onResetWindowSizeRequested = null, IExternalLauncher? launcher = null) =>
-        new(uiService, settings ?? new SettingsManager(_testDir), new ServerStopCoordinator(uiService, NoOp.Create<IServerRuntimeHost>()), updateChecker ?? NoOp.Create<IUpdateCheckerService>(), static _ => { }, onResetWindowSizeRequested ?? (static () => { }), launcher ?? NoOp.Create<IExternalLauncher>(), appUpdateService ?? NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
+    private AboutPreferencesViewModel Create(NoOpUiService uiService, SettingsManager? settings = null, IUpdateCheckerService? updateChecker = null, IAppUpdateService? appUpdateService = null, Action? onResetWindowSizeRequested = null, IExternalLauncher? launcher = null) =>
+        new(uiService, uiService, uiService, uiService, settings ?? new SettingsManager(_testDir), TestStopCoordinators.Create(uiService, NoOp.Create<IServerRuntimeHost>()), updateChecker ?? NoOp.Create<IUpdateCheckerService>(), static _ => { }, onResetWindowSizeRequested ?? (static () => { }), launcher ?? NoOp.Create<IExternalLauncher>(), appUpdateService ?? NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
 
     [Fact]
     public void OpenLicense_Invoked_OpensGplV3Text()
@@ -178,16 +178,16 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
         public bool DownloadInvoked { get; private set; }
         public bool ApplyInvoked { get; private set; }
 
-        public Task<string> DownloadAndVerifyUpdateAsync(
+        public Task<VerifiedUpdate> DownloadAndVerifyUpdateAsync(
             UpdateCheckResult update,
             IProgress<(int Percentage, string StatusMessage)>? progress = null,
             CancellationToken cancellationToken = default)
         {
             DownloadInvoked = true;
-            return Task.FromResult("C:\\fake\\path.exe");
+            return Task.FromResult(new VerifiedUpdate("C:\\fake\\path.exe", new string('a', 64)));
         }
 
-        public void ApplyUpdateAndRestart(string verifiedInstallerPath, Action<Action> launchReplacement) => ApplyInvoked = true;
+        public void ApplyUpdateAndRestart(VerifiedUpdate update, Action<Action> launchReplacement) => ApplyInvoked = true;
 
         public void CleanupPreviousUpdateBackup()
         {
@@ -218,11 +218,41 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task SoundEffects_ToggledAndReset_PersistsSetting()
+    {
+        var settings = new SettingsManager(_testDir);
+        var vm = Create(new ManualUiService(), settings);
+        Assert.True(vm.IsSoundEffectsEnabled);
+
+        vm.IsSoundEffectsEnabled = false;
+        await vm.FlushPendingSaveAsync();
+        Assert.False(new SettingsManager(_testDir).IsSoundEffectsEnabled());
+
+        await vm.ResetAllSettingsCommand.ExecuteAsync(null);
+        vm.Dispose();
+
+        Assert.True(vm.IsSoundEffectsEnabled);
+        Assert.True(settings.IsSoundEffectsEnabled());
+    }
+
+    [Fact]
+    public void SoundEffects_LegacySettingsFileWithoutKey_DefaultsToEnabled()
+    {
+        File.WriteAllText(Path.Combine(_testDir, "user_settings.json"), "{\"auto_update_enabled\": false}");
+
+        var settings = new SettingsManager(_testDir);
+
+        Assert.False(settings.IsAutoUpdateEnabled());
+        Assert.True(settings.IsSoundEffectsEnabled());
+    }
+
+    [Fact]
     public async Task Constructor_Default_DoesNotWriteSettings()
     {
         var settings = new CountingSettings(new SettingsManager(_testDir));
 
-        using var vm = new AboutPreferencesViewModel(new NoOpUiService(), settings, new ServerStopCoordinator(NoOpUiService.Instance, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
+        var ui = NoOpUiService.Instance;
+        using var vm = new AboutPreferencesViewModel(ui, ui, ui, ui, settings, TestStopCoordinators.Create(ui, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
         await vm.FlushPendingSaveAsync();
 
         Assert.Equal(0, settings.SaveCount);
@@ -233,7 +263,8 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
     {
         var inner = new SettingsManager(_testDir);
         var settings = new CountingSettings(inner);
-        using var vm = new AboutPreferencesViewModel(new NoOpUiService(), settings, new ServerStopCoordinator(NoOpUiService.Instance, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
+        var ui = NoOpUiService.Instance;
+        using var vm = new AboutPreferencesViewModel(ui, ui, ui, ui, settings, TestStopCoordinators.Create(ui, NoOp.Create<IServerRuntimeHost>()), NoOp.Create<IUpdateCheckerService>(), static _ => { }, static () => { }, NoOp.Create<IExternalLauncher>(), NoOp.Create<IAppUpdateService>(), NoOp.Create<IAccentColorService>());
 
         await vm.ResetAllSettingsCommand.ExecuteAsync(null);
         await vm.FlushPendingSaveAsync();
@@ -286,9 +317,9 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
 
         public string GetServersRoot() => inner.GetServersRoot();
 
-        public void SetServersRoot(string? path) => inner.SetServersRoot(path);
+        public Task SetServersRootAsync(string? path) => inner.SetServersRootAsync(path);
 
-        public void SetExactServersRoot(string? path) => inner.SetExactServersRoot(path);
+        public Task SetExactServersRootAsync(string? path) => inner.SetExactServersRootAsync(path);
 
         public string GetValidatedServersRootPath(bool create = false) => inner.GetValidatedServersRootPath(create);
 
@@ -298,18 +329,20 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
 
         public int GetBackupRetentionCount() => inner.GetBackupRetentionCount();
 
+        public bool IsSoundEffectsEnabled() => inner.IsSoundEffectsEnabled();
+
         public MainWindowSettings GetMainWindowSettings() => inner.GetMainWindowSettings();
 
-        public void SetMainWindowSettings(int width, int height, int? x = null, int? y = null, bool maximized = false) => inner.SetMainWindowSettings(width, height, x, y, maximized);
+        public Task SetMainWindowSettingsAsync(int width, int height, int? x = null, int? y = null, bool maximized = false) => inner.SetMainWindowSettingsAsync(width, height, x, y, maximized);
 
         public string GetThemeMode() => inner.GetThemeMode();
 
         public string? GetCustomAccentColor() => inner.GetCustomAccentColor();
 
-        public void SetPreferences(UserPreferences preferences)
+        public Task SetPreferencesAsync(UserPreferences preferences)
         {
             SaveCount++;
-            inner.SetPreferences(preferences);
+            return inner.SetPreferencesAsync(preferences);
         }
     }
 

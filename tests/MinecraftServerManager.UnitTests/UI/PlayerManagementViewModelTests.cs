@@ -1,7 +1,7 @@
-using MinecraftServerManager.App.Controls;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Presentation.Sorting;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -17,7 +17,7 @@ public sealed class PlayerManagementViewModelTests
             BannedPlayers: [],
             BannedIps: []));
 
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance);
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance, NoOpUiService.Instance);
         await vm.InitializeAsync();
 
         Assert.Single(vm.FilteredUserCache);
@@ -35,7 +35,7 @@ public sealed class PlayerManagementViewModelTests
         var fakeStore = new FakePlayerConfigStore(new ServerPlayerConfigBundle([], [], [], [], []));
         var fakeUi = new ManualUiService { ConfirmResult = confirmDiscard };
 
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, fakeUi);
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, fakeUi, fakeUi);
         await vm.InitializeAsync();
 
         vm.BanIpAddress = "10.0.0.1";
@@ -61,7 +61,7 @@ public sealed class PlayerManagementViewModelTests
     public async Task SaveAsync_Edited_SavesAndClosesWithTrue()
     {
         var fakeStore = new FakePlayerConfigStore(new ServerPlayerConfigBundle([], [], [], [], []));
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance);
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance, NoOpUiService.Instance);
         await vm.InitializeAsync();
 
         vm.BanIpAddress = "192.168.1.50";
@@ -89,7 +89,7 @@ public sealed class PlayerManagementViewModelTests
     public async Task AddBannedIp_InvalidOrReservedIps_AreRejected(string ipToTest)
     {
         var fakeStore = new FakePlayerConfigStore(new ServerPlayerConfigBundle([], [], [], [], []));
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance);
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance, NoOpUiService.Instance);
         await vm.InitializeAsync();
 
         vm.BanIpAddress = ipToTest;
@@ -114,7 +114,7 @@ public sealed class PlayerManagementViewModelTests
             BannedPlayers: [],
             BannedIps: []));
 
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance);
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance, NoOpUiService.Instance);
         await vm.InitializeAsync();
 
         Assert.Equal(2, vm.OperatorRows.Count);
@@ -154,16 +154,20 @@ public sealed class PlayerManagementViewModelTests
             BannedPlayers: [],
             BannedIps: []));
 
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance);
+        var ui = new ManualUiService();
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, ui, ui);
         await vm.InitializeAsync();
 
-        // 搜尋玩家名稱
+        // 搜尋玩家名稱：停止輸入後才篩選
         vm.PlayerSearchText = "Ste";
+        Assert.Equal(2, vm.FilteredUserCache.Count);
+        ui.TickRunningTimers();
         var item = Assert.Single(vm.FilteredUserCache);
         Assert.Equal("Steve", item.Name);
 
         // 搜尋 UUID（以前會匹配，現在僅搜尋 Name，故不匹配）
         vm.PlayerSearchText = "1111";
+        ui.TickRunningTimers();
         Assert.Empty(vm.FilteredUserCache);
     }
 
@@ -190,7 +194,7 @@ public sealed class PlayerManagementViewModelTests
     public async Task SaveCommand_LoadFails_IsDisabled()
     {
         var fakeStore = new FakePlayerConfigStore(new ServerPlayerConfigBundle([], [], [], [], [])) { LoadFails = true };
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance);
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance, NoOpUiService.Instance);
 
         await vm.InitializeAsync();
         await vm.SaveAsync();
@@ -210,7 +214,7 @@ public sealed class PlayerManagementViewModelTests
             Whitelist: [new ServerWhitelistEntry(string.Empty, "alex")],
             BannedPlayers: [],
             BannedIps: []));
-        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance);
+        var vm = new PlayerManagementViewModel("TestServer", "C:\\fake\\server", fakeStore, NoOpUiService.Instance, NoOpUiService.Instance);
         await vm.InitializeAsync();
 
         vm.SelectedWhitelistCandidate = offline;

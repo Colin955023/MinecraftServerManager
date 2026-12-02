@@ -7,6 +7,9 @@ namespace MinecraftServerManager.App.Controls;
 /// <summary>自動折行面板，依照可用寬度將子元素水平排列並依序換行</summary>
 public sealed partial class WrapPanel : Panel
 {
+    /// <summary>版面捨入容差：置中時 Arrange 寬度為捨入後的 DesiredSize，可能略小於量測時的加總</summary>
+    private const double LayoutTolerance = 1.0;
+
     public static readonly DependencyProperty ItemSpacingProperty =
         DependencyProperty.Register(
             nameof(ItemSpacing),
@@ -62,7 +65,7 @@ public sealed partial class WrapPanel : Panel
             child.Measure(childConstraint);
             Size size = child.DesiredSize;
 
-            if (lineHasItem && currentLineWidth + ItemSpacing + size.Width > availableSize.Width)
+            if (lineHasItem && ExceedsLine(currentLineWidth, size.Width, availableSize.Width))
             {
                 maxWidth = Math.Max(maxWidth, currentLineWidth);
                 totalHeight += currentLineHeight + LineSpacing;
@@ -123,7 +126,7 @@ public sealed partial class WrapPanel : Panel
                 double w = child.DesiredSize.Width;
                 double h = child.DesiredSize.Height;
 
-                if (lineHasItem && lineWidth + ItemSpacing + w > finalSize.Width)
+                if (lineHasItem && ExceedsLine(lineWidth, w, finalSize.Width))
                 {
                     break;
                 }
@@ -153,4 +156,8 @@ public sealed partial class WrapPanel : Panel
 
         return finalSize;
     }
+
+    /// <summary>Measure 與 Arrange 共用的換行判斷，確保兩者行數一致</summary>
+    private bool ExceedsLine(double lineWidth, double itemWidth, double limit) =>
+        lineWidth + ItemSpacing + itemWidth > limit + LayoutTolerance;
 }

@@ -1,18 +1,30 @@
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
 public sealed class RestoreBackupViewModelTests
 {
+    private sealed class FakeIntegrityService(ServerIntegrityResult? result = null) : IServerIntegrityService
+    {
+        public ServerIntegrityResult ArchiveResult { get; set; } = result ?? new ServerIntegrityResult(false, []);
+
+        public Task<ServerIntegrityResult> CheckImportantFilesAsync(string serverPath, LoaderKind loader, CancellationToken cancellationToken = default) =>
+            Task.FromResult(ArchiveResult);
+
+        public Task<ServerIntegrityResult> CheckArchiveImportantFilesAsync(string archivePath, LoaderKind loader, CancellationToken cancellationToken = default) =>
+            Task.FromResult(ArchiveResult);
+    }
+
     [Fact]
     public async Task RefreshBackupsAsync_BackupsExist_PopulatesList()
     {
-        var backupService = new FakeBackupService([
+        var backupService = new StubBackupService([
             new ServerBackupInfo("backup_2026.zip", "/backups/backup_2026.zip", 1024 * 1024, DateTimeOffset.UtcNow)
         ]);
 
-        var vm = new RestoreBackupViewModel(backupService, "TestServer", NoOpUiService.Instance, "/backups", static () => false);
+        var vm = new RestoreBackupViewModel(backupService, new FakeIntegrityService(), "TestServer", LoaderKind.Vanilla, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, "/backups", static () => false);
         await vm.RefreshBackupsAsync();
 
         var item = Assert.Single(vm.Backups);
@@ -24,13 +36,17 @@ public sealed class RestoreBackupViewModelTests
     [InlineData(false, true)]
     public async Task RestoreAsync_ServerRunning_Blocks(bool isRunning, bool expectedRestored)
     {
-        var backupService = new FakeBackupService([
+        var backupService = new StubBackupService([
             new ServerBackupInfo("backup_2026.zip", "/backups/backup_2026.zip", 1024 * 1024, DateTimeOffset.UtcNow)
         ]);
 
         var vm = new RestoreBackupViewModel(
             backupService,
+            new FakeIntegrityService(),
             "TestServer",
+            LoaderKind.Vanilla,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
             NoOpUiService.Instance,
             "/backups",
             isServerRunningCheck: () => isRunning);
@@ -50,7 +66,7 @@ public sealed class RestoreBackupViewModelTests
     [Fact]
     public async Task RefreshBackupsAsync_EmptyList_ClearsSelectionAndDisablesCommands()
     {
-        var vm = new RestoreBackupViewModel(new FakeBackupService([]), "TestServer", NoOpUiService.Instance, "/backups", static () => false);
+        var vm = new RestoreBackupViewModel(new StubBackupService([]), new FakeIntegrityService(), "TestServer", LoaderKind.Vanilla, NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, "/backups", static () => false);
         await vm.RefreshBackupsAsync();
 
         Assert.Null(vm.SelectedBackup);
@@ -61,13 +77,13 @@ public sealed class RestoreBackupViewModelTests
     [Fact]
     public async Task RestoreAsync_SelectionChangedDuringConfirm_UsesSnapshot()
     {
-        var backupService = new FakeBackupService([
+        var backupService = new StubBackupService([
             new ServerBackupInfo("first.zip", "/backups/first.zip", 1, DateTimeOffset.UtcNow),
             new ServerBackupInfo("second.zip", "/backups/second.zip", 1, DateTimeOffset.UtcNow)
         ]);
         RestoreBackupViewModel? vm = null;
         var ui = new ManualUiService { OnConfirm = () => vm!.SelectedBackup = vm.Backups[1] };
-        vm = new RestoreBackupViewModel(backupService, "TestServer", ui, "/backups", static () => false);
+        vm = new RestoreBackupViewModel(backupService, new FakeIntegrityService(), "TestServer", LoaderKind.Vanilla, ui, ui, ui, "/backups", static () => false);
         await vm.RefreshBackupsAsync();
 
         await vm.RestoreAsync();
@@ -76,52 +92,22 @@ public sealed class RestoreBackupViewModelTests
         Assert.False(vm.IsOperating);
     }
 
-    private sealed class FakeBackupService(IReadOnlyList<ServerBackupInfo> backups) : IServerBackupService
+    [Fact]
+    public async Task RestoreAsync_ArchiveMissingImportantFiles_WarnsAndAbortsOnCancel()
     {
-        public bool RestoreCalled { get; private set; }
+        var backupService = new StubBackupService([
+            new ServerBackupInfo("incomplete.zip", "/backups/incomplete.zip", 1, DateTimeOffset.UtcNow)
+        ]);
+        var integrity = new FakeIntegrityService(new ServerIntegrityResult(true, ["libraries", "quilt-server-launch.jar"]));
+        var ui = new ManualUiService { ConfirmResult = false };
+        var vm = new RestoreBackupViewModel(backupService, integrity, "TestServer", LoaderKind.Quilt, ui, ui, ui, "/backups", static () => false);
+        await vm.RefreshBackupsAsync();
 
-        public string? RestoredFileName { get; private set; }
+        await vm.RestoreAsync();
 
-        public Task<IReadOnlyList<ServerBackupInfo>> ListBackupsAsync(
-            string serverName,
-            string? backupDirectory = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(backups);
-
-        public Task<ServerBackupInfo> CreateBackupAsync(
-            string serverName,
-            string? destinationPath = null,
-            string? comment = null,
-            IProgress<ServerBackupProgressReport>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            throw new NotImplementedException();
-
-        public Task<bool> RestoreBackupAsync(
-            string serverName,
-            string backupFileName,
-            string? backupDirectory = null,
-            IProgress<ServerBackupProgressReport>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            RestoreCalled = true;
-            RestoredFileName = backupFileName;
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> DeleteBackupAsync(
-            string serverName,
-            string backupFileName,
-            string? backupDirectory = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
-
-        public Task<ServerBackupSummary> GetBackupSummaryAsync(string serverName, string? backupDirectory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ServerBackupSummary(ServerBackupSummaryStatus.HasBackups, backups.Count));
-
-        public Task<string?> ValidateBackupDestinationAsync(string destinationPath, CancellationToken cancellationToken = default) =>
-            Task.FromResult<string?>(null);
-
-        public Task<string> PrepareBackupFilePathAsync(string serverName, string destinationDirectory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Path.Combine(destinationDirectory, $"backup-{serverName}.zip"));
+        Assert.False(backupService.RestoreCalled);
+        string warningPrompt = Assert.Single(ui.ConfirmMessages);
+        Assert.Contains("libraries", warningPrompt, StringComparison.Ordinal);
+        Assert.Contains("quilt-server-launch.jar", warningPrompt, StringComparison.Ordinal);
     }
 }

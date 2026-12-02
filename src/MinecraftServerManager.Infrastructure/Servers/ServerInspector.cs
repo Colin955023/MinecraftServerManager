@@ -13,6 +13,9 @@ public sealed partial class ServerInspector : IServerInspector
     /// <summary>可由 libraries 目錄直接判定的載入器（依序偵測，後者覆寫前者）</summary>
     private static readonly LoaderKind[] DetectableLibraryLoaders = [LoaderKind.NeoForge, LoaderKind.Forge, LoaderKind.Fabric, LoaderKind.Quilt];
 
+    // 伺服器根目錄偵測僅需最上層檔名，限制列舉數量避免大型目錄拖慢
+    private const int MaxRootEntries = 512;
+
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerInspector));
     private static readonly string[] ServerJarCandidates =
     [
@@ -46,7 +49,7 @@ public sealed partial class ServerInspector : IServerInspector
                 return new ServerInspection { Path = serverDirectory };
             }
 
-            var entries = SafeFileSystem.ListBoundedDirectory(stableDir, maxEntries: 512, maxTotalBytes: SafeFileSystem.DefaultMaxTotalBytes, rejectReparse: false);
+            var entries = SafeFileSystem.ListBoundedDirectory(stableDir, maxEntries: MaxRootEntries, maxTotalBytes: SafeFileSystem.DefaultMaxTotalBytes, rejectReparse: false);
             var files = entries.Where(static e => !e.IsDirectory).Select(static e => Path.GetFileName(e.FullPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var launchTarget = InspectLaunchTarget(stableDir, files);

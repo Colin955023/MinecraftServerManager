@@ -9,12 +9,12 @@ namespace MinecraftServerManager.Core.Mods;
 /// <summary>模組檔名與識別字</summary>
 public static partial class ModHelpers
 {
-    public const string Sha512HashAlgorithm = HashAlgorithmNames.Sha512;
-    public const string Sha1HashAlgorithm = HashAlgorithmNames.Sha1;
-    public const string PreferredHashAlgorithm = Sha512HashAlgorithm;
     public const string JarExtension = ".jar";
     public const string DisabledModExtension = ".jar.disabled";
-    private static readonly SearchValues<char> FormattingChars = SearchValues.Create("\x1B§\\");
+    private static readonly SearchValues<char> FormattingChars = SearchValues.Create("\x1B§");
+
+    /// <summary>字面跳脫前綴；一般 Windows 路徑僅含反斜線時不觸發 Regex</summary>
+    private static readonly SearchValues<string> LiteralEscapePrefixes = SearchValues.Create(["\\u00", "\\x1b"], StringComparison.OrdinalIgnoreCase);
 
     /// <summary>檔名是否以 .jar 結尾（不分大小寫）</summary>
     public static bool IsJarFileName(ReadOnlySpan<char> fileName) =>
@@ -54,15 +54,15 @@ public static partial class ModHelpers
     /// <summary>挑選最佳雜湊值（優先 sha512，次選 sha1）與演算法名稱；無可用雜湊時演算法為空字串</summary>
     public static string? ResolveHash(ModFile? file, out string algorithm)
     {
-        if (TryGetHash(file, Sha512HashAlgorithm, out string? sha512))
+        if (TryGetHash(file, HashAlgorithmNames.Sha512, out string? sha512))
         {
-            algorithm = Sha512HashAlgorithm;
+            algorithm = HashAlgorithmNames.Sha512;
             return sha512;
         }
 
-        if (TryGetHash(file, Sha1HashAlgorithm, out string? sha1))
+        if (TryGetHash(file, HashAlgorithmNames.Sha1, out string? sha1))
         {
-            algorithm = Sha1HashAlgorithm;
+            algorithm = HashAlgorithmNames.Sha1;
             return sha1;
         }
 
@@ -73,8 +73,8 @@ public static partial class ModHelpers
     /// <summary>目前雜湊是否與線上檔案的 sha512 或 sha1 任一相符（不分大小寫）</summary>
     public static bool HashMatches(ModFile? file, string? currentHash) =>
         !string.IsNullOrWhiteSpace(currentHash) &&
-        ((TryGetHash(file, Sha512HashAlgorithm, out string? sha512) && string.Equals(currentHash, sha512, StringComparison.OrdinalIgnoreCase)) ||
-         (TryGetHash(file, Sha1HashAlgorithm, out string? sha1) && string.Equals(currentHash, sha1, StringComparison.OrdinalIgnoreCase)));
+        ((TryGetHash(file, HashAlgorithmNames.Sha512, out string? sha512) && string.Equals(currentHash, sha512, StringComparison.OrdinalIgnoreCase)) ||
+         (TryGetHash(file, HashAlgorithmNames.Sha1, out string? sha1) && string.Equals(currentHash, sha1, StringComparison.OrdinalIgnoreCase)));
 
     public static string NormalizeIdentifier(string? value) =>
         (value ?? string.Empty).Trim().ToLowerInvariant();
@@ -82,7 +82,8 @@ public static partial class ModHelpers
     /// <summary>清除 ANSI 跳脫序列與 Minecraft 格式化代碼；null 回傳空字串，其餘空白原樣保留</summary>
     public static string StripColorAndFormattingCodes(string? text)
     {
-        if (string.IsNullOrEmpty(text) || !text.AsSpan().ContainsAny(FormattingChars))
+        if (string.IsNullOrEmpty(text) ||
+            (!text.AsSpan().ContainsAny(FormattingChars) && !text.AsSpan().ContainsAny(LiteralEscapePrefixes)))
         {
             return text ?? string.Empty;
         }
@@ -155,28 +156,13 @@ public static partial class ModHelpers
         return sb.Length > 0 ? sb.ToString() : stemSpan.ToString();
     }
 
-    /// <summary>不分大小寫查詢雜湊表，空白值視為不存在</summary>
+    /// <summary>查詢雜湊表（<see cref="ModFile.Hashes"/> 已不分大小寫），空白值視為不存在</summary>
     private static bool TryGetHash(ModFile? file, string algorithm, out string? hash)
     {
         hash = null;
-        if (file?.Hashes is not { } hashes)
-        {
-            return false;
-        }
-
-        if (!hashes.TryGetValue(algorithm, out hash))
-        {
-            foreach (var (key, value) in hashes)
-            {
-                if (string.Equals(key, algorithm, StringComparison.OrdinalIgnoreCase))
-                {
-                    hash = value;
-                    break;
-                }
-            }
-        }
-
-        return !string.IsNullOrWhiteSpace(hash);
+        return file?.Hashes is { } hashes
+            && hashes.TryGetValue(algorithm, out hash)
+            && !string.IsNullOrWhiteSpace(hash);
     }
 
     // 小寫或數字後接大寫的零寬度邊界，例如 "JustEnoughItems" -> "Just Enough Items"

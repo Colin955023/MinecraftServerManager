@@ -1,5 +1,5 @@
-using MinecraftServerManager.App.Services;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -10,7 +10,7 @@ public sealed class ServerStopCoordinatorTests : IAsyncDisposable
     public ValueTask DisposeAsync() => _host.DisposeAsync();
     private readonly ManualUiService _ui = new();
 
-    private ServerStopCoordinator CreateCoordinator() => new(_ui, _host);
+    private ServerStopCoordinator CreateCoordinator() => TestStopCoordinators.Create(_ui, _host);
 
     private static ProcessExitResult Exited() => new(0, false);
 
@@ -24,6 +24,22 @@ public sealed class ServerStopCoordinatorTests : IAsyncDisposable
         Assert.True(result);
         Assert.Empty(runtime.SentCommands);
         Assert.Empty(_ui.Notifications);
+    }
+
+    [Fact]
+    public async Task StopAsync_WhileSendingStop_MarksServerStoppingForBackups()
+    {
+        var liveBackup = TestStopCoordinators.CreateLiveBackup(_ui, _host);
+        var runtime = _host.GetFake("A");
+        runtime.IsRunning = true;
+        runtime.WaitResults.Enqueue(Exited());
+        bool stoppingWhenStopSent = false;
+        runtime.CommandReceived = _ => stoppingWhenStopSent = liveBackup.IsStopping("A");
+
+        Assert.True(await TestStopCoordinators.Create(_ui, _host, liveBackup).StopAsync("A"));
+
+        Assert.True(stoppingWhenStopSent);
+        Assert.False(liveBackup.IsStopping("A"));
     }
 
     [Fact]

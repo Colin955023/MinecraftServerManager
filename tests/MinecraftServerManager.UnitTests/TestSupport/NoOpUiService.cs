@@ -1,13 +1,13 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.TestSupport;
 
 /// <summary>測試用 UI 服務替身：不顯示視窗，確認一律同意</summary>
-internal class NoOpUiService : IUiService
+internal class NoOpUiService : IDialogService, INotificationService, IPickerService, IProgressService, IUiDispatcher
 {
     public static readonly NoOpUiService Instance = new();
 
@@ -71,6 +71,12 @@ internal class NoOpUiService : IUiService
     public virtual Task<bool?> ShowRestoreBackupAsync(RestoreBackupViewModel viewModel) =>
         Task.FromResult<bool?>(null);
 
+    public virtual Task<bool?> ShowBackupSettingsAsync(BackupSettingsViewModel viewModel) =>
+        Task.FromResult<bool?>(null);
+
+    public virtual Task<bool?> ShowUpgradeServerAsync(UpgradeServerViewModel viewModel) =>
+        Task.FromResult<bool?>(null);
+
     public virtual Task<bool?> ShowServerMemoryAsync(ServerMemoryViewModel viewModel) =>
         Task.FromResult<bool?>(null);
 
@@ -90,7 +96,7 @@ internal class NoOpUiService : IUiService
     public virtual Task<ServerDeleteDecision> ShowServerDeleteConfirmationAsync(string serverName, int backupCount) =>
         Task.FromResult(ServerDeleteDecision.DeleteServerOnly);
 
-    public virtual Task<ModListExportFormat?> ShowExportModListAsync() =>
+    public virtual Task<ModListExportFormat?> ShowExportModListAsync(string contentTerm) =>
         Task.FromResult<ModListExportFormat?>(null);
 
     public virtual Task<bool> ShowServerInitializationAsync(ServerInitializationViewModel viewModel) =>

@@ -1,8 +1,8 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
 using MinecraftServerManager.Infrastructure.Settings;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -30,14 +30,17 @@ public sealed class ServersRootViewModelTests : IDisposable
             services.SettingsManager,
             services.ServerManager,
             services.BackupService,
+            services.ScheduledBackup,
             services.RuntimeHost,
             services.StopCoordinator,
             services.IntegrityService,
             services.DirectorySizeService,
             services.FileSystem,
+            services.TimeProvider,
+            _ui,
             _ui,
             static _ => { });
-        _vm = new ServersRootViewModel(_settings, _rootService, _host, services.FileSystem, _list, _ui);
+        _vm = new ServersRootViewModel(_settings, _rootService, _host, services.FileSystem, _list, _ui, _ui, _ui, _ui, _ui);
     }
 
     public void Dispose()

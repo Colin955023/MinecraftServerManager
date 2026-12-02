@@ -9,6 +9,9 @@ public static class HttpUrlPolicy
     /// <summary>單一位址的連線逾時；逾時即改試下一個位址，避免首個位址不通時耗盡整體逾時</summary>
     private static readonly TimeSpan PerAddressConnectTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>Happy Eyeballs（RFC 8305）各次連線嘗試的錯開間隔</summary>
+    internal static readonly TimeSpan ConnectionAttemptDelay = TimeSpan.FromMilliseconds(250);
+
     private static readonly IPNetwork[] PrivateIPv4Networks =
     [
         IPNetwork.Parse("0.0.0.0/8"),
@@ -52,9 +55,18 @@ public static class HttpUrlPolicy
     }
 
     /// <summary>解析主機並只連線至公開位址</summary>
-    public static async ValueTask<Stream> ConnectAsync(
+    public static ValueTask<Stream> ConnectAsync(
         DnsEndPoint endpoint,
         Func<string, CancellationToken, Task<IPAddress[]>>? resolver,
+        CancellationToken cancellationToken) =>
+        ConnectAsync(endpoint, resolver, connector: null, ConnectionAttemptDelay, cancellationToken);
+
+    /// <summary>可注入連線函式與錯開間隔的連線核心（測試用）</summary>
+    internal static async ValueTask<Stream> ConnectAsync(
+        DnsEndPoint endpoint,
+        Func<string, CancellationToken, Task<IPAddress[]>>? resolver,
+        Func<IPEndPoint, CancellationToken, ValueTask<Stream>>? connector,
+        TimeSpan attemptDelay,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
@@ -67,38 +79,146 @@ public static class HttpUrlPolicy
         }
 
         IPAddress[] addresses = await ResolvePublicAddressesAsync(host, resolver, cancellationToken).ConfigureAwait(false);
+        IPAddress[] ordered = InterleaveAddressFamilies(addresses);
+        var connect = connector ?? ConnectSocketAsync;
 
-        SocketException? lastException = null;
-        foreach (IPAddress address in addresses)
+        // 依序錯開啟動嘗試；任一失敗立即啟動下一個，第一個成功者勝出，其餘取消並釋放
+        using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var attempts = new List<Task<Stream>>(ordered.Length);
+        var failures = new List<Exception>();
+        int next = 0;
+        try
         {
-            Socket? socket = null;
-            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            attemptCts.CancelAfter(PerAddressConnectTimeout);
-            try
+            while (true)
             {
-                // 啟用 NoDelay，與 SocketsHttpHandler 預設一致
-                socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), attemptCts.Token).ConfigureAwait(false);
-                var stream = new NetworkStream(socket, ownsSocket: true);
-                socket = null;
-                return stream;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (next < ordered.Length)
+                {
+                    attempts.Add(ConnectAttemptAsync(new IPEndPoint(ordered[next++], endpoint.Port), connect, raceCts.Token));
+                }
+
+                if (attempts.Count == 0)
+                {
+                    break;
+                }
+
+                Task completed = next < ordered.Length
+                    ? await Task.WhenAny([.. attempts, Task.Delay(attemptDelay, raceCts.Token)]).ConfigureAwait(false)
+                    : await Task.WhenAny(attempts).ConfigureAwait(false);
+                if (completed is not Task<Stream> attempt)
+                {
+                    continue;
+                }
+
+                attempts.Remove(attempt);
+                if (attempt.IsCompletedSuccessfully)
+                {
+                    return await attempt.ConfigureAwait(false);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                failures.Add(attempt.Exception?.InnerException ?? new SocketException((int)SocketError.OperationAborted));
             }
-            catch (SocketException exception)
+        }
+        finally
+        {
+            await raceCts.CancelAsync().ConfigureAwait(false);
+            foreach (var loser in attempts)
             {
-                lastException = exception;
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // 單一位址逾時（非呼叫端取消）：改試下一個位址
-                lastException = new SocketException((int)SocketError.TimedOut);
-            }
-            finally
-            {
-                socket?.Dispose();
+                _ = loser.ContinueWith(
+                    static task =>
+                    {
+                        if (task.IsCompletedSuccessfully)
+                        {
+                            task.Result.Dispose();
+                        }
+                        else
+                        {
+                            _ = task.Exception;
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
         }
 
-        throw new HttpRequestException("無法連線至已驗證的公開主機", lastException);
+        Exception? inner = failures.Count switch
+        {
+            0 => null,
+            1 => failures[0],
+            _ => new AggregateException(failures),
+        };
+        throw new HttpRequestException("無法連線至已驗證的公開主機", inner);
+    }
+
+    /// <summary>單一位址嘗試：套用逐位址逾時，逾時（非整體取消）轉為 <see cref="SocketException"/></summary>
+    private static async Task<Stream> ConnectAttemptAsync(
+        IPEndPoint target,
+        Func<IPEndPoint, CancellationToken, ValueTask<Stream>> connect,
+        CancellationToken raceToken)
+    {
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(raceToken);
+        attemptCts.CancelAfter(PerAddressConnectTimeout);
+        try
+        {
+            return await connect(target, attemptCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!raceToken.IsCancellationRequested)
+        {
+            throw new SocketException((int)SocketError.TimedOut);
+        }
+    }
+
+    private static async ValueTask<Stream> ConnectSocketAsync(IPEndPoint target, CancellationToken cancellationToken)
+    {
+        // 啟用 NoDelay，與 SocketsHttpHandler 預設一致
+        Socket? socket = new(target.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(target, cancellationToken).ConfigureAwait(false);
+            var stream = new NetworkStream(socket, ownsSocket: true);
+            socket = null;
+            return stream;
+        }
+        finally
+        {
+            socket?.Dispose();
+        }
+    }
+
+    /// <summary>以第一個位址的家族為首，IPv6／IPv4 交錯排列，各家族內維持 DNS 順序</summary>
+    internal static IPAddress[] InterleaveAddressFamilies(IReadOnlyList<IPAddress> addresses)
+    {
+        if (addresses.Count <= 1)
+        {
+            return [.. addresses];
+        }
+
+        AddressFamily firstFamily = addresses[0].AddressFamily;
+        var primary = new List<IPAddress>(addresses.Count);
+        var secondary = new List<IPAddress>(addresses.Count);
+        foreach (var address in addresses)
+        {
+            (address.AddressFamily == firstFamily ? primary : secondary).Add(address);
+        }
+
+        var result = new IPAddress[addresses.Count];
+        int index = 0;
+        for (int i = 0; i < Math.Max(primary.Count, secondary.Count); i++)
+        {
+            if (i < primary.Count)
+            {
+                result[index++] = primary[i];
+            }
+
+            if (i < secondary.Count)
+            {
+                result[index++] = secondary[i];
+            }
+        }
+
+        return result;
     }
 
     /// <summary>靜態檢查：HTTPS、無帳密、非 localhost、非私有 IP</summary>

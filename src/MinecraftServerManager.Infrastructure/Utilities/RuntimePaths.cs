@@ -1,5 +1,4 @@
 using MinecraftServerManager.Infrastructure.FileSystem;
-using MinecraftServerManager.Infrastructure.Logging;
 
 namespace MinecraftServerManager.Infrastructure.Utilities;
 
@@ -7,10 +6,6 @@ namespace MinecraftServerManager.Infrastructure.Utilities;
 public static class RuntimePaths
 {
     private const string UserDataEnvironmentVariable = "MSM_USER_DATA_DIR";
-
-    /// <summary>剛建立的解壓目錄可能屬於正在啟動的另一個執行個體，暫不清理</summary>
-    private static readonly TimeSpan ExtractDirectoryGracePeriod = TimeSpan.FromMinutes(1);
-    private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(RuntimePaths));
 
     /// <summary>取得目前使用者設定檔目錄（%USERPROFILE%）</summary>
     public static string GetUserProfileDir() => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -89,64 +84,4 @@ public static class RuntimePaths
 
     /// <summary>取得記錄檔存放目錄</summary>
     public static string GetLogDir() => Path.Combine(GetUserDataDir(), "Logs");
-
-    /// <summary>清除單檔解壓目錄下非目前執行個體的殘留</summary>
-    public static int CleanupStaleSingleFileExtractDirectories() =>
-        CleanupStaleExtractDirectories(
-            Path.Combine(GetTempDir(), ".net", "MinecraftServerManager"),
-            AppContext.BaseDirectory,
-            DateTime.UtcNow - ExtractDirectoryGracePeriod);
-
-    /// <summary>目前執行個體位於 <paramref name="extractRootPath"/> 下時，刪除建立時間早於 <paramref name="cutoffUtc"/> 的其他解壓目錄</summary>
-    internal static int CleanupStaleExtractDirectories(string extractRootPath, string currentBaseDirectory, DateTime cutoffUtc)
-    {
-        try
-        {
-            string currentDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentBaseDirectory));
-            string? extractRoot = Path.GetDirectoryName(currentDir);
-            if (string.IsNullOrWhiteSpace(extractRoot))
-            {
-                return 0;
-            }
-
-            string expectedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(extractRootPath));
-            if (!string.Equals(Path.TrimEndingDirectorySeparator(extractRoot), expectedRoot, StringComparison.OrdinalIgnoreCase) ||
-                !SafeFileSystem.DirectoryExists(expectedRoot))
-            {
-                return 0;
-            }
-
-            int removed = 0;
-            foreach (var entry in SafeFileSystem.ListBoundedDirectory(expectedRoot, rejectReparse: false))
-            {
-                if (!entry.IsDirectory || entry.CreationTimeUtc > cutoffUtc)
-                {
-                    continue;
-                }
-
-                string candidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.FullPath));
-                if (string.Equals(candidate, currentDir, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (SafeFileSystem.DeleteWithin(expectedRoot, candidate))
-                {
-                    removed++;
-                }
-            }
-
-            if (removed > 0)
-            {
-                Logger.Information("已清理 {Count} 個舊版單檔解壓暫存目錄", removed);
-            }
-
-            return removed;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.Warning(ex, "清理舊版單檔解壓暫存目錄失敗");
-            return 0;
-        }
-    }
 }

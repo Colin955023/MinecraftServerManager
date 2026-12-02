@@ -19,6 +19,8 @@ public sealed class ServerRuntimeHostTests : IDisposable
 
         public void Remove(string serverName) => Removed.Add(serverName);
 
+        public Task SetLiveBackupActiveAsync(string serverName, bool active) => Task.CompletedTask;
+
         public Task<IReadOnlyList<TrackedServerProcess>> FindOrphansAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<TrackedServerProcess>>([]);
 
@@ -91,6 +93,32 @@ public sealed class ServerRuntimeHostTests : IDisposable
         Assert.Equal(["Alpha"], registry.Removed);
         Assert.False(host.IsRunning("Alpha"));
         Assert.False(host.IsAnyRunning);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_ProcessSurvivesForceKill_KeepsRegistryEntry()
+    {
+        var registry = new RecordingRegistry();
+        var host = new ServerRuntimeHost(
+            new StubProcessRunner(_ => new StubManagedProcess(interactive: true) { SurvivesDispose = true }),
+            registry);
+        await host.GetRuntime("Alpha").StartAsync(CreatePlan("Alpha"), TestContext.Current.CancellationToken);
+
+        await host.DisposeAsync();
+
+        Assert.Empty(registry.Removed);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_ProcessExits_RemovesRegistryEntry()
+    {
+        var registry = new RecordingRegistry();
+        var host = new ServerRuntimeHost(new StubProcessRunner(interactive: true), registry);
+        await host.GetRuntime("Alpha").StartAsync(CreatePlan("Alpha"), TestContext.Current.CancellationToken);
+
+        await host.DisposeAsync();
+
+        Assert.Contains("Alpha", registry.Removed);
     }
 
     [Fact]

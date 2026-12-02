@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Security;
 using System.Text;
 using MinecraftServerManager.Core.Mods;
+using MinecraftServerManager.Infrastructure.FileSystem;
 
 namespace MinecraftServerManager.Infrastructure.Utilities;
 
@@ -11,7 +12,6 @@ namespace MinecraftServerManager.Infrastructure.Utilities;
 public static class OpenXmlSpreadsheetBuilder
 {
     private static readonly SearchValues<char> InvalidSheetNameChars = SearchValues.Create("[]:*?/\\");
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>Excel 保留的工作表名稱</summary>
     private const string ReservedSheetName = "History";
@@ -72,7 +72,7 @@ public static class OpenXmlSpreadsheetBuilder
 
             // 直接寫入串流，避免大量字串配置
             var sheetEntry = archive.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Optimal);
-            using var writer = new StreamWriter(sheetEntry.Open(), Utf8NoBom);
+            using var writer = new StreamWriter(sheetEntry.Open(), SafeFileSystem.DefaultUtf8Encoding);
             writer.Write(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                 "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
@@ -102,7 +102,7 @@ public static class OpenXmlSpreadsheetBuilder
     {
         var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
         using var stream = entry.Open();
-        using var writer = new StreamWriter(stream, Utf8NoBom);
+        using var writer = new StreamWriter(stream, SafeFileSystem.DefaultUtf8Encoding);
         writer.Write(content);
     }
 

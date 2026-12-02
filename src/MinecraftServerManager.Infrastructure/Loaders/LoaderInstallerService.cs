@@ -19,6 +19,11 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
 {
     private const int InstallerOutputTailLines = 20;
 
+    // 下載與安裝進度區間；最後 5% 保留給完成回報
+    private const int PaperDownloadProgressStart = 20;
+    private const int VanillaDownloadProgressStart = 30;
+    private const int StepProgressEnd = 95;
+
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(LoaderInstallerService));
     private static readonly SearchValues<char> HashSeparators = SearchValues.Create(" \t\r\n");
     private static readonly TimeSpan MetadataCacheTtl = TimeSpan.FromHours(1);
@@ -91,6 +96,13 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             return await InstallPaperAsync(minecraftVersion, loaderVersion, stableServerDir, progress, cancellationToken).ConfigureAwait(false);
         }
 
+        // 版號會直接成為安裝器參數，下載前先以同一規則檢驗
+        ValidateVersionToken(minecraftVersion, nameof(minecraftVersion));
+        if (!string.IsNullOrWhiteSpace(loaderVersion))
+        {
+            ValidateVersionToken(loaderVersion, nameof(loaderVersion));
+        }
+
         int lastPct = 0;
         void SafeReport(LoaderInstallPhase phase, string message, int pct)
         {
@@ -150,7 +162,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
 
                 outputTail.Enqueue(output.Text);
                 int estimated = tracker.FeedOutput(output.Text);
-                mapped = ProgressMapping.Map(estimated, 100, 52, 95);
+                mapped = ProgressMapping.Map(estimated, 100, 52, StepProgressEnd);
 
                 // 安裝器輸出量大；百分比未變時節流回報，避免 UI 佇列堆積
                 shouldReport = progressThrottle.ShouldReport(mapped);
@@ -166,8 +178,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         {
 
             // 安裝器卡住時不可無限等待；逾時後離開 using 會強制終止行程樹
-            using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            installTimeout.CancelAfter(InstallerTimeout);
+            using var timeoutSource = new CancellationTokenSource(InstallerTimeout, _timeProvider);
+            using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
             ProcessExitResult exitResult;
             try
             {
@@ -195,7 +207,17 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             }
         }
 
-        // 探索主要啟動檔案
+        // 探索主要啟動檔案（並確認 Fabric／Quilt 安裝器確實產生啟動 JAR，避免安裝器內部例外仍回傳 0）
+        if (loader is LoaderKind.Fabric or LoaderKind.Quilt)
+        {
+            string expectedLauncherJar = LoaderLayout.For(loader).LauncherJarFileName;
+            string expectedLauncherPath = Path.Combine(stableServerDir, expectedLauncherJar);
+            if (SafeFileSystem.TryGetFileMetadata(expectedLauncherPath) is not { Length: > 0 })
+            {
+                throw new InvalidOperationException($"{loader} 安裝器未產生啟動檔案「{expectedLauncherJar}」，安裝未成功完成");
+            }
+        }
+
         SafeReport(LoaderInstallPhase.Finalizing, "正在確認伺服器啟動檔案...", 96);
         string launchTarget = ServerLaunchTargetResolver.ResolveLaunchTarget(stableServerDir, loader);
 
@@ -216,7 +238,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             ? MojangVersionCatalog.PaperBuildUri(minecraftVersion, null)
             : MojangVersionCatalog.PaperBuildUri(minecraftVersion, loaderVersion);
 
-        var buildResponse = await _httpPort.GetJsonDocumentAsync(buildEndpoint, cancellationToken).ConfigureAwait(false);
+        using var buildResponse = await _httpPort.GetJsonDocumentAsync(buildEndpoint, cancellationToken).ConfigureAwait(false);
         if (!buildResponse.IsSuccess || buildResponse.Payload is null)
         {
             throw new InvalidOperationException($"無法取得 PaperMC {minecraftVersion} 的建置下載資訊");
@@ -263,8 +285,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             sha256,
             HashAlgorithmNames.Sha256,
             progress,
-            20,
-            95,
+            PaperDownloadProgressStart,
+            StepProgressEnd,
             targetJarName,
             cancellationToken).ConfigureAwait(false);
 
@@ -306,7 +328,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             throw new InvalidOperationException($"找不到 Minecraft {minecraftVersion} 的官方下載詮釋資料");
         }
 
-        var metaResp = await _httpPort.GetJsonDocumentAsync(new Uri(versionMetaUrl), cancellationToken).ConfigureAwait(false);
+        using var metaResp = await _httpPort.GetJsonDocumentAsync(new Uri(versionMetaUrl), cancellationToken).ConfigureAwait(false);
         if (!metaResp.IsSuccess || metaResp.Payload is null)
         {
             throw new InvalidOperationException($"無法取得 Minecraft {minecraftVersion} 的版本詮釋資料");
@@ -342,8 +364,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             expectedSha1,
             HashAlgorithmNames.Sha1,
             progress,
-            30,
-            95,
+            VanillaDownloadProgressStart,
+            StepProgressEnd,
             "原版 server.jar",
             cancellationToken).ConfigureAwait(false);
 
@@ -370,14 +392,11 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         string serverDirectory,
         string javaExecutablePath)
     {
-        var args = new List<string>
-        {
-            "-Dfile.encoding=UTF-8",
-            "-Dsun.stdout.encoding=UTF-8",
-            "-Dsun.stderr.encoding=UTF-8",
-            "-jar",
-            installerJarPath
-        };
+        // 安裝器另需 file.encoding 以 UTF-8 讀寫設定檔
+        var args = new List<string> { "-Dfile.encoding=UTF-8" };
+        JvmOptionPolicy.AddUtf8EncodingArgs(args, []);
+        args.Add("-jar");
+        args.Add(installerJarPath);
 
         switch (loader)
         {
@@ -401,7 +420,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
                 {
                     args.Add(loaderVersion);
                 }
-                args.Add($"--install-dir={serverDirectory}");
+                // WorkingDirectory 已設為 serverDirectory；使用 "." 可避開 quilt-installer 以空白切割參數導致含空白路徑失敗
+                args.Add("--install-dir=.");
                 break;
             case LoaderKind.Forge:
             case LoaderKind.NeoForge:
@@ -412,7 +432,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         return new ProcessStartSpec(
             FileName: javaExecutablePath,
             Arguments: args,
-            WorkingDirectory: serverDirectory);
+            WorkingDirectory: serverDirectory,
+            Environment: JvmOptionPolicy.CreateJavaProcessEnvironment());
     }
 
     private static (string? Url, string? Sha1) ExtractServerDownloadInfo(JsonDocument doc) =>

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.FileSystem;
@@ -17,6 +18,7 @@ internal sealed class ServerRegistryStore
     private Dictionary<string, ServerConfigPayload>? _cachedRegistry;
     private IReadOnlyList<ServerConfig>? _cachedParsedList;
     private Dictionary<string, ServerConfig>? _cachedParsedMap;
+    private Dictionary<string, ServerConfigPayload>? _parsedPayloads;
     private DateTime _lastRegistryWriteTimeUtc;
     private long _lastRegistryLength = -1;
     private bool _unreadableRegistryPreserved;
@@ -63,13 +65,7 @@ internal sealed class ServerRegistryStore
     }
 
     /// <summary>取得伺服器清單檔目前內容的複本（供掃描比對已註冊名稱與路徑）</summary>
-    public IReadOnlyDictionary<string, ServerConfigPayload> Snapshot()
-    {
-        lock (_lock)
-        {
-            return LoadRegistry();
-        }
-    }
+    public IReadOnlyDictionary<string, ServerConfigPayload> Snapshot() => WithLoadedRegistry(static registry => registry);
 
     public void Set(string key, ServerConfig config) =>
         Update(registry => registry[key] = ServerConfigPayload.FromDomain(config));
@@ -86,16 +82,13 @@ internal sealed class ServerRegistryStore
         });
 
     /// <summary>鎖內載入、交給委派修改後儲存一次並回傳結果</summary>
-    public TResult Update<TResult>(Func<IDictionary<string, ServerConfigPayload>, TResult> mutate)
-    {
-        lock (_lock)
+    public TResult Update<TResult>(Func<IDictionary<string, ServerConfigPayload>, TResult> mutate) =>
+        WithLoadedRegistry(registry =>
         {
-            var registry = LoadRegistry();
             TResult result = mutate(registry);
             SaveRegistry(registry);
             return result;
-        }
-    }
+        });
 
     private static bool TryCreateServerConfig(ServerConfigPayload payload, string serversRoot, out ServerConfig? config)
     {
@@ -110,10 +103,12 @@ internal sealed class ServerRegistryStore
                 loaderType: loader,
                 loaderVersion: payload.LoaderVersion ?? string.Empty,
                 memoryMaxMb: memoryMax,
-                memoryMinMb: payload.MemoryMinMb is > 0 and var min && min <= memoryMax ? min : null,
+                memoryMinMb: MemoryHelpers.NormalizeOptionalMinMemoryMb(payload.MemoryMinMb, memoryMax),
                 path: payload.Path ?? Path.Combine(serversRoot, payload.Name),
                 jvmArgs: payload.JvmArgs,
-                backupPath: payload.BackupPath ?? string.Empty);
+                backupPath: payload.BackupPath ?? string.Empty,
+                javaPath: payload.JavaPath ?? string.Empty,
+                backupIntervalHours: payload.BackupIntervalHours is { } hours && ServerConfig.AllowedBackupIntervals.Contains(hours) ? hours : 0);
             return true;
         }
 
@@ -121,14 +116,27 @@ internal sealed class ServerRegistryStore
         return false;
     }
 
-    /// <summary>鎖內取得可修改的伺服器清單檔複本；供寫入使用，讀取失敗時重試，仍無法取得原內容則擲出，絕不以空白清單覆寫</summary>
-    private Dictionary<string, ServerConfigPayload> LoadRegistry() =>
-        SafeFileSystem.RetryOnTransientIo(
-            () => LoadRegistryOnce(),
+    /// <summary>鎖內載入可修改的伺服器清單檔複本後執行 <paramref name="action"/>；讀取失敗時於鎖外等待後重試，仍無法取得原內容則擲出，絕不以空白清單覆寫</summary>
+    private TResult WithLoadedRegistry<TResult>(Func<Dictionary<string, ServerConfigPayload>, TResult> action)
+    {
+        bool loaded = false;
+        // 鎖只包住單次嘗試，重試等待不持有鎖；只重試讀取失敗，不重試寫入
+        return SafeFileSystem.RetryOnTransientIo(
+            () =>
+            {
+                lock (_lock)
+                {
+                    loaded = false;
+                    var registry = LoadRegistryOnce();
+                    loaded = true;
+                    return action(registry);
+                }
+            },
             _registryFilePath,
             WriteReadRetryCount,
             WriteReadRetryDelay,
-            static (ex, _) => ex is IOException or UnauthorizedAccessException);
+            (ex, _) => !loaded && ex is IOException or UnauthorizedAccessException);
+    }
 
     private Dictionary<string, ServerConfigPayload> LoadRegistryOnce()
     {
@@ -171,7 +179,7 @@ internal sealed class ServerRegistryStore
     /// <summary>讀取並快取伺服器清單檔；檔案不存在回傳空清單，內容無法解析回傳 null，I/O 失敗擲出</summary>
     private Dictionary<string, ServerConfigPayload>? TryReadRegistryCore()
     {
-        if (!SafeFileSystem.FileExists(_registryFilePath))
+        if (SafeFileSystem.TryGetFileMetadata(_registryFilePath) is not { } metadata)
         {
             _cachedRegistry = new Dictionary<string, ServerConfigPayload>(StringComparer.OrdinalIgnoreCase);
             _lastRegistryLength = -1;
@@ -180,8 +188,8 @@ internal sealed class ServerRegistryStore
         }
 
         // 寫入時間精度不足時以檔案大小輔助判斷外部修改
-        DateTime lastWrite = SafeFileSystem.GetFileLastWriteTimeUtc(_registryFilePath);
-        long length = SafeFileSystem.GetFileLength(_registryFilePath);
+        DateTime lastWrite = metadata.LastWriteTimeUtc;
+        long length = metadata.Length;
         if (_cachedRegistry is not null && lastWrite == _lastRegistryWriteTimeUtc && length == _lastRegistryLength)
         {
             return _cachedRegistry;
@@ -200,13 +208,23 @@ internal sealed class ServerRegistryStore
         return _cachedRegistry;
     }
 
+    /// <summary>重建解析快照；內容未變的條目沿用先前解析結果</summary>
     private void RebuildParsedCache(Dictionary<string, ServerConfigPayload> registry)
     {
         var list = new List<ServerConfig>(registry.Count);
         var map = new Dictionary<string, ServerConfig>(registry.Count, StringComparer.OrdinalIgnoreCase);
+        var previousPayloads = _parsedPayloads;
+        var previousMap = _cachedParsedMap;
         foreach (var (key, payload) in registry)
         {
-            if (TryCreateServerConfig(payload, _serversRoot, out var config))
+            if (previousPayloads is not null && previousMap is not null &&
+                previousPayloads.TryGetValue(key, out var previousPayload) && previousPayload == payload &&
+                previousMap.TryGetValue(key, out var reused))
+            {
+                list.Add(reused);
+                map[key] = reused;
+            }
+            else if (TryCreateServerConfig(payload, _serversRoot, out var config))
             {
                 list.Add(config!);
                 map[key] = config!;
@@ -219,6 +237,7 @@ internal sealed class ServerRegistryStore
 
         _cachedParsedList = list;
         _cachedParsedMap = map;
+        _parsedPayloads = registry;
     }
 
     /// <summary>伺服器清單檔無法讀取時另存為 <c>.bad</c>；回傳原檔是否已妥善保存</summary>
@@ -244,10 +263,10 @@ internal sealed class ServerRegistryStore
         AtomicFileWriter.WriteJsonOrThrow(_registryFilePath, registry);
         _cachedRegistry = new Dictionary<string, ServerConfigPayload>(registry, StringComparer.OrdinalIgnoreCase);
         RebuildParsedCache(_cachedRegistry);
-        if (SafeFileSystem.FileExists(_registryFilePath))
+        if (SafeFileSystem.TryGetFileMetadata(_registryFilePath) is { } metadata)
         {
-            _lastRegistryWriteTimeUtc = SafeFileSystem.GetFileLastWriteTimeUtc(_registryFilePath);
-            _lastRegistryLength = SafeFileSystem.GetFileLength(_registryFilePath);
+            _lastRegistryWriteTimeUtc = metadata.LastWriteTimeUtc;
+            _lastRegistryLength = metadata.Length;
         }
     }
 }
@@ -261,7 +280,9 @@ internal sealed record ServerConfigPayload(
     [property: JsonPropertyName("memoryMinMb")] int? MemoryMinMb,
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("jvmArgs")] IReadOnlyList<string> JvmArgs,
-    [property: JsonPropertyName("backupPath")] string BackupPath)
+    [property: JsonPropertyName("backupPath")] string BackupPath,
+    [property: JsonPropertyName("javaPath")][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? JavaPath = null,
+    [property: JsonPropertyName("backupIntervalHours")][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BackupIntervalHours = null)
 {
     public static ServerConfigPayload FromDomain(ServerConfig config) => new(
         Name: config.Name.Value,
@@ -272,5 +293,7 @@ internal sealed record ServerConfigPayload(
         MemoryMinMb: config.MemoryMinMb,
         Path: config.Path,
         JvmArgs: config.JvmArgs,
-        BackupPath: config.BackupPath);
+        BackupPath: config.BackupPath,
+        JavaPath: string.IsNullOrWhiteSpace(config.JavaPath) ? null : config.JavaPath,
+        BackupIntervalHours: config.BackupIntervalHours == 0 ? null : config.BackupIntervalHours);
 }

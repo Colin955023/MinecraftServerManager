@@ -5,7 +5,8 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   xmlns:controls="using:MinecraftServerManager.App.Controls"
-  xmlns:vm="using:MinecraftServerManager.App.ViewModels"
+  xmlns:formatting="using:MinecraftServerManager.Presentation.Formatting"
+  xmlns:vm="using:MinecraftServerManager.Presentation.ViewModels"
   mc:Ignorable="d">
 
   <Grid Background="Transparent">
@@ -155,6 +156,30 @@
                       AutomationProperties.AccessibilityView="Raw" />
                   </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
+                <MenuFlyoutItem Text="升級核心..."
+                  Command="{x:Bind ViewModel.UpgradeServerCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconUpgrade}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="變更 Java 環境"
+                  Command="{x:Bind ViewModel.ChangeServerJavaCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconJava}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="還原自動偵測 Java"
+                  Command="{x:Bind ViewModel.ResetServerJavaCommand}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="{StaticResource IconRestore}"
+                      FontFamily="{StaticResource SymbolThemeFontFamily}"
+                      AutomationProperties.AccessibilityView="Raw" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
                 <MenuFlyoutItem Text="重新偵測伺服器"
                   Command="{x:Bind ViewModel.RecheckServerCommand}">
                   <MenuFlyoutItem.Icon>
@@ -172,8 +197,8 @@
                       AutomationProperties.AccessibilityView="Raw" />
                   </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
-                <MenuFlyoutItem Text="修改備份路徑"
-                  Command="{x:Bind ViewModel.Backup.EditBackupPathCommand}">
+                <MenuFlyoutItem Text="備份設定..."
+                  Command="{x:Bind ViewModel.Backup.ConfigureBackupSettingsCommand}">
                   <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="{StaticResource IconBackup}"
                       FontFamily="{StaticResource SymbolThemeFontFamily}"
@@ -194,7 +219,8 @@
                     Text="{x:Bind Loader, Mode=OneWay}" />
                   <controls:TableCell Grid.Column="3"
                     Text="{x:Bind Status, Mode=OneWay}"
-                    ForegroundKey="{x:Bind controls:UiBindHelpers.ErrorBrushKey(HasMissingFiles), Mode=OneWay}" />
+                    ForegroundKey="{x:Bind formatting:TablePresentationMath.ErrorBrushKey(HasMissingFiles), Mode=OneWay}"
+                    DotBrushKey="{x:Bind formatting:TablePresentationMath.ServerStatusDotBrushKey(IsRunning, HasMissingFiles), Mode=OneWay}" />
                   <controls:TableCell Grid.Column="4"
                     Text="{x:Bind Size, Mode=OneWay}" />
                   <controls:TableCell Grid.Column="5"
@@ -286,7 +312,7 @@
         <controls:LabeledValue Grid.Row="1"
           Grid.Column="2"
           Margin="0,0,8,4"
-          Label="備份狀況："
+          Label="備份狀態："
           Value="{x:Bind ViewModel.List.SelectedServer.BackupStatus, Mode=OneWay}" />
 
         <controls:LabeledValue Grid.Row="1"

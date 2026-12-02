@@ -22,17 +22,18 @@ public sealed record WindowPreferences(
 }
 
 /// <summary>偏好設定頁可編輯欄位，供單次批次寫入</summary>
-public sealed record UserPreferences(bool AutoUpdateEnabled, bool AutoBackupBeforeStart, int BackupRetentionCount, string ThemeMode, string? CustomAccentColor);
+public sealed record UserPreferences(bool AutoUpdateEnabled, bool AutoBackupBeforeStart, int BackupRetentionCount, string ThemeMode, string? CustomAccentColor, bool SoundEffectsEnabled);
 
 public sealed record UserSettings(
     [property: JsonPropertyName("servers_root")] string ServersRoot = "",
     [property: JsonPropertyName("auto_update_enabled")] bool AutoUpdateEnabled = true,
     [property: JsonPropertyName("window_preferences")] WindowPreferences WindowPreferences = null!,
     [property: JsonPropertyName("auto_backup_before_start")] bool AutoBackupBeforeStart = false,
-    [property: JsonPropertyName("backup_retention_count")] int BackupRetentionCount = ServerDefaults.DefaultBackupRetentionCount)
+    [property: JsonPropertyName("backup_retention_count")] int BackupRetentionCount = ServerDefaults.DefaultBackupRetentionCount,
+    [property: JsonPropertyName("sound_effects_enabled")] bool? SoundEffectsEnabled = true)
 {
     public UserSettings()
-        : this(string.Empty, true, new WindowPreferences(), false, ServerDefaults.DefaultBackupRetentionCount)
+        : this(string.Empty, true, new WindowPreferences(), false, ServerDefaults.DefaultBackupRetentionCount, true)
     {
     }
 }

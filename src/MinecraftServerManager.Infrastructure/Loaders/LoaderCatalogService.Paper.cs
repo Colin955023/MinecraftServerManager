@@ -198,7 +198,7 @@ public sealed partial class LoaderCatalogService
             var latestBuild = stableList[0];
             if (updateCache)
             {
-                UpdatePaperVersionLatestBuild(minecraftVersion, latestBuild.Version);
+                ApplyPaperCacheChange(minecraftVersion, latestBuild.Version);
             }
             return [latestBuild];
         }
@@ -217,9 +217,6 @@ public sealed partial class LoaderCatalogService
             Logger.Information("Paper 版本 {Version} 因無 STABLE 建置已自快取與清單中剔除", minecraftVersion);
         }
     }
-
-    private void UpdatePaperVersionLatestBuild(string minecraftVersion, string build) =>
-        ApplyPaperCacheChange(minecraftVersion, build);
 
     /// <summary>於快取鎖內合併更新 Paper 版本清單並同步記憶體快照；<paramref name="build"/> 為 null 表示移除該版本</summary>
     private bool ApplyPaperCacheChange(string minecraftVersion, string? build)

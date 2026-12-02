@@ -1,23 +1,31 @@
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
 public sealed class CreateServerViewModelTests
 {
-    internal static CreateServerViewModel Create(Core.Ports.ILoaderCatalogService? loaderCatalog = null, long systemMemoryMb = 16384, App.Services.IUiService? ui = null) =>
-        new(
+    internal static CreateServerViewModel Create(ILoaderCatalogService? loaderCatalog = null, long systemMemoryMb = 16384, NoOpUiService? ui = null)
+    {
+        var actualUi = ui ?? NoOpUiService.Instance;
+        return new(
             new Infrastructure.FileSystem.LocalFileSystem(),
-            ui ?? NoOpUiService.Instance,
-            NoOp.Create<Core.Ports.IJavaRuntimeDetector>(),
-            NoOp.Create<Core.Ports.IServerManager>(),
-            loaderCatalog ?? NoOp.Create<Core.Ports.ILoaderCatalogService>(),
+            actualUi,
+            actualUi,
+            actualUi,
+            actualUi,
+            actualUi,
+            NoOp.Create<IJavaRuntimeDetector>(),
+            NoOp.Create<IServerManager>(),
+            loaderCatalog ?? NoOp.Create<ILoaderCatalogService>(),
             systemMemoryMb,
-            NoOp.Create<Core.Ports.IExternalLauncher>(),
+            NoOp.Create<IExternalLauncher>(),
             static (_, _) => { },
-            NoOp.Create<Core.Ports.IMinecraftJavaRequirementService>(),
-            NoOp.Create<Core.Ports.IJavaInstaller>(),
-            NoOp.Create<Core.Ports.IServerRuntimeHost>(),
-            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<Core.Ports.IServerLaunchPlanner>()));
+            NoOp.Create<IMinecraftJavaRequirementService>(),
+            NoOp.Create<IJavaInstaller>(),
+            NoOp.Create<IServerRuntimeHost>(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<IServerLaunchPlanner>()));
+    }
 
     [Fact]
     public void MemoryValidation_InvalidValues_ReportsErrors()
@@ -133,10 +141,8 @@ public sealed class CreateServerViewModelTests
         catalog.Complete(Domain.Servers.LoaderKind.Fabric, "F1");
         catalog.Complete(Domain.Servers.LoaderKind.Paper, "P1");
 
-        await TestWait.UntilAsync(() => !vm.IsLoadingVersions && vm.AvailableMinecraftVersions.Count > 0, "最新選擇的版本清單載入");
-
-        // 負向斷言：保留時間讓過期回應的接續工作執行，確認其不會覆寫
-        await Task.Delay(200, TestContext.Current.CancellationToken);
+        // 接續工作於 Complete 內同步執行，返回時過期回應已處理完畢
+        Assert.Null(SynchronizationContext.Current);
         Assert.Equal(["Q1"], vm.AvailableMinecraftVersions);
     }
 
@@ -171,7 +177,7 @@ public sealed class CreateServerViewModelTests
 
         await vm.ReloadMinecraftVersionsCommand.ExecuteAsync(null);
 
-        Assert.Contains(ui.Notifications, n => n.Type == App.Services.NotificationType.Warning && n.Message.Contains("重新整理 Minecraft 版本清單失敗", StringComparison.Ordinal));
+        Assert.Contains(ui.Notifications, n => n.Type == Presentation.Services.NotificationType.Warning && n.Message.Contains("重新整理 Minecraft 版本清單失敗", StringComparison.Ordinal));
         Assert.False(vm.IsLoadingVersions);
     }
 
@@ -191,6 +197,10 @@ public sealed class CreateServerViewModelTests
         using var vm = new CreateServerViewModel(
             new Infrastructure.FileSystem.LocalFileSystem(),
             ui,
+            ui,
+            ui,
+            ui,
+            ui,
             new FixedJavaRuntimeDetector(21, javaExe),
             serverManager,
             new FakeLoaderCatalog(),
@@ -202,7 +212,7 @@ public sealed class CreateServerViewModelTests
                 navigatedServer = target;
             },
             new FixedJavaRequirementService(21),
-            NoOp.Create<Core.Ports.IJavaInstaller>(),
+            NoOp.Create<IJavaInstaller>(),
             runtimeHost,
             static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, new Infrastructure.Servers.ServerLaunchPlanner()));
 
@@ -215,12 +225,148 @@ public sealed class CreateServerViewModelTests
         Assert.False(vm.IsCreating);
         Assert.Empty(ui.ErrorMessages);
         Assert.True(Directory.Exists(Path.Combine(rootTemp.FullName, "IntegrationTestServer")));
-        Assert.Contains(ui.Notifications, n => n.Type == App.Services.NotificationType.Success && n.Message.Contains("IntegrationTestServer", StringComparison.Ordinal));
+        var saved = await serverManager.GetServerAsync("IntegrationTestServer", TestContext.Current.CancellationToken);
+        Assert.Equal(javaExe, saved?.JavaPath);
+        Assert.Contains(ui.Notifications, n => n.Type == Presentation.Services.NotificationType.Success && n.Message.Contains("IntegrationTestServer", StringComparison.Ordinal));
         Assert.Equal("manage", navigatedPage);
         Assert.Equal("IntegrationTestServer", navigatedServer);
     }
 
-    private sealed class FailingReloadCatalog : Core.Ports.ILoaderCatalogService
+    [Fact]
+    public async Task CreateServerCommand_EmptyJavaPath_PersistsEmptyJavaPathForAutoDetection()
+    {
+        using var rootTemp = new TempDirectory("msm-create-auto-java-");
+        string javaExe = rootTemp.Combine("java.exe");
+        await File.WriteAllTextAsync(javaExe, "stub java", TestContext.Current.CancellationToken);
+
+        var ui = new ManualUiService();
+        var serverManager = TestServerManagers.Create(rootTemp.FullName);
+
+        using var vm = new CreateServerViewModel(
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            ui,
+            ui,
+            ui,
+            ui,
+            new FixedJavaRuntimeDetector(21, javaExe),
+            serverManager,
+            new FakeLoaderCatalog(),
+            systemMemoryMb: 16384,
+            new RecordingLauncher(),
+            static (_, _) => { },
+            new FixedJavaRequirementService(21),
+            NoOp.Create<IJavaInstaller>(),
+            new FakeServerRuntimeHost(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, new Infrastructure.Servers.ServerLaunchPlanner()));
+
+        await TestWait.UntilAsync(() => !vm.IsLoadingVersions && vm.SelectedMinecraftVersion is not null, "版本清單載入");
+        vm.ServerName = "AutoJavaServer";
+
+        await vm.CreateServerCommand.ExecuteAsync(null);
+
+        var saved = await serverManager.GetServerAsync("AutoJavaServer", TestContext.Current.CancellationToken);
+        Assert.NotNull(saved);
+        Assert.Equal(string.Empty, saved.JavaPath);
+    }
+
+    [Fact]
+    public void ApplyMaxMemoryPreset_ValidPreset_UpdatesMaxMemoryAndValidation()
+    {
+        var vm = Create(systemMemoryMb: 16384);
+
+        Assert.Equal("4096 MB", vm.QuarterMemoryPresetLabel);
+        Assert.Equal("8192 MB", vm.HalfMemoryPresetLabel);
+        Assert.Equal("12288 MB", vm.ThreeQuarterMemoryPresetLabel);
+        Assert.Contains("16384 MB", vm.MemoryRecommendationText);
+        Assert.True(vm.ApplyMaxMemoryPresetCommand.CanExecute("1/4"));
+
+        vm.ApplyMaxMemoryPresetCommand.Execute("1/4");
+        Assert.Equal("4096", vm.MaxMemoryMb);
+        Assert.False(vm.IsMemoryError);
+        Assert.Empty(vm.MemoryWarningText);
+
+        vm.ApplyMaxMemoryPresetCommand.Execute("1/2");
+        Assert.Equal("8192", vm.MaxMemoryMb);
+        Assert.False(vm.IsMemoryError);
+        Assert.Empty(vm.MemoryWarningText);
+
+        vm.ApplyMaxMemoryPresetCommand.Execute("3/4");
+        Assert.Equal("12288", vm.MaxMemoryMb);
+        Assert.False(vm.IsMemoryError);
+        Assert.Contains("超過系統記憶體的一半", vm.MemoryWarningText);
+    }
+
+    [Fact]
+    public void ApplyMaxMemoryPreset_DifferentOrUnknownSystemMemory_ScalesOrDisablesPresets()
+    {
+        var vm8G = Create(systemMemoryMb: 8192);
+        Assert.Equal("2048 MB", vm8G.QuarterMemoryPresetLabel);
+        Assert.Equal("4096 MB", vm8G.HalfMemoryPresetLabel);
+        Assert.Equal("6144 MB", vm8G.ThreeQuarterMemoryPresetLabel);
+        vm8G.ApplyMaxMemoryPresetCommand.Execute("3/4");
+        Assert.Equal("6144", vm8G.MaxMemoryMb);
+
+        var vmUnknown = Create(systemMemoryMb: 0);
+        Assert.Equal("1/4", vmUnknown.QuarterMemoryPresetLabel);
+        Assert.Equal("1/2", vmUnknown.HalfMemoryPresetLabel);
+        Assert.Equal("3/4", vmUnknown.ThreeQuarterMemoryPresetLabel);
+        Assert.False(vmUnknown.ApplyMaxMemoryPresetCommand.CanExecute("1/2"));
+    }
+
+    [Fact]
+    public async Task JavaRequirementHint_SelectedVersionAndLocalJava_UpdatesReadyOrMissingStatus()
+    {
+        var detector = new FixedJavaRuntimeDetector([new JavaRuntimeInfo(@"C:\Java\21\bin\java.exe", 21, DetailedVersion: "21.0.5")]);
+        using var vmReady = new CreateServerViewModel(
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            detector,
+            NoOp.Create<IServerManager>(),
+            new FakeLoaderCatalog(),
+            systemMemoryMb: 16384,
+            NoOp.Create<IExternalLauncher>(),
+            static (_, _) => { },
+            new FixedJavaRequirementService(21),
+            NoOp.Create<IJavaInstaller>(),
+            new FakeServerRuntimeHost(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<IServerLaunchPlanner>()));
+
+        await TestWait.UntilAsync(() => !string.IsNullOrEmpty(vmReady.JavaRequirementHint), "就緒狀態更新");
+
+        Assert.False(vmReady.IsJavaRequirementMissing);
+        Assert.Contains("需要 Java 21", vmReady.JavaRequirementHint);
+        Assert.Contains("21.0.5", vmReady.JavaRequirementHint);
+
+        using var vmMissing = new CreateServerViewModel(
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            NoOpUiService.Instance,
+            new FixedJavaRuntimeDetector([]),
+            NoOp.Create<IServerManager>(),
+            new FakeLoaderCatalog(),
+            systemMemoryMb: 16384,
+            NoOp.Create<IExternalLauncher>(),
+            static (_, _) => { },
+            new FixedJavaRequirementService(21),
+            NoOp.Create<IJavaInstaller>(),
+            new FakeServerRuntimeHost(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<IServerLaunchPlanner>()));
+
+        await TestWait.UntilAsync(() => !string.IsNullOrEmpty(vmMissing.JavaRequirementHint), "缺少狀態更新");
+
+        Assert.True(vmMissing.IsJavaRequirementMissing);
+        Assert.Contains("缺少 Java 21", vmMissing.JavaRequirementHint);
+    }
+
+    private sealed class FailingReloadCatalog : ILoaderCatalogService
     {
         public Task<IReadOnlyList<Core.Loaders.LoaderVersion>> GetMinecraftVersionsForLoaderAsync(Domain.Servers.LoaderKind loader, bool includeSnapshots = false, bool forceReload = false, CancellationToken cancellationToken = default) =>
             forceReload ? throw new HttpRequestException("offline") : Task.FromResult<IReadOnlyList<Core.Loaders.LoaderVersion>>([]);
@@ -235,7 +381,8 @@ public sealed class CreateServerViewModelTests
         public Task WarmupLoadersAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private sealed class PendingLoaderCatalog : Core.Ports.ILoaderCatalogService
+    /// <summary>版本請求待測試完成；接續工作於 <see cref="Complete"/> 內同步執行</summary>
+    private sealed class PendingLoaderCatalog : ILoaderCatalogService
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<Domain.Servers.LoaderKind, TaskCompletionSource<IReadOnlyList<Core.Loaders.LoaderVersion>>> _pending = new();
 
@@ -243,7 +390,7 @@ public sealed class CreateServerViewModelTests
             Request(loader).SetResult([new(version)]);
 
         private TaskCompletionSource<IReadOnlyList<Core.Loaders.LoaderVersion>> Request(Domain.Servers.LoaderKind loader) =>
-            _pending.GetOrAdd(loader, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+            _pending.GetOrAdd(loader, static _ => new());
 
         public Task<IReadOnlyList<Core.Loaders.LoaderVersion>> GetMinecraftVersionsForLoaderAsync(Domain.Servers.LoaderKind loader, bool includeSnapshots = false, bool forceReload = false, CancellationToken cancellationToken = default) =>
             Request(loader).Task;
@@ -258,7 +405,7 @@ public sealed class CreateServerViewModelTests
         public Task WarmupLoadersAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private sealed class FakeLoaderCatalog : Core.Ports.ILoaderCatalogService
+    private sealed class FakeLoaderCatalog : ILoaderCatalogService
     {
         public Task<IReadOnlyList<Core.Loaders.LoaderVersion>> GetMinecraftVersionsForLoaderAsync(Domain.Servers.LoaderKind loader, bool includeSnapshots = false, bool forceReload = false, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Core.Loaders.LoaderVersion>>([new("26.3"), new("1.21.4"), new("1.20.1")]);
@@ -271,6 +418,63 @@ public sealed class CreateServerViewModelTests
 
         public Task ForceReloadAllLoadersAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task WarmupLoadersAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task CreateServerCommand_RequirementLookupFails_FallsBackToCachedJavaMajor()
+    {
+        using var rootTemp = new TempDirectory("msm-create-fallback-");
+        string javaExe = rootTemp.Combine("java21.exe");
+        await File.WriteAllTextAsync(javaExe, "stub java 21", TestContext.Current.CancellationToken);
+
+        var ui = new ManualUiService();
+        var reqService = new FailingLookupCachedJavaRequirementService(21);
+        var javaDetector = new FixedJavaRuntimeDetector(21, javaExe);
+
+        using var vm = new CreateServerViewModel(
+            new Infrastructure.FileSystem.LocalFileSystem(),
+            ui,
+            ui,
+            ui,
+            ui,
+            ui,
+            javaDetector,
+            NoOp.Create<IServerManager>(),
+            new FakeLoaderCatalog(),
+            16384,
+            NoOp.Create<IExternalLauncher>(),
+            static (_, _) => { },
+            reqService,
+            NoOp.Create<IJavaInstaller>(),
+            NoOp.Create<IServerRuntimeHost>(),
+            static runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, NoOp.Create<IServerLaunchPlanner>()));
+
+        await TestWait.UntilAsync(() => !vm.IsLoadingVersions && vm.SelectedMinecraftVersion is not null, "等待版本清單載入");
+        vm.ServerName = "FallbackTest";
+        vm.JavaPath = string.Empty;
+
+        await vm.CreateServerCommand.ExecuteAsync(null);
+
+        Assert.DoesNotContain("Java 版本不相符", ui.ErrorTitles);
+        Assert.DoesNotContain(ui.Notifications, static n => n.Message.Contains("未設定合適的 Java 執行檔路徑", StringComparison.Ordinal));
+        Assert.Contains("建立伺服器失敗", ui.ErrorTitles);
+    }
+
+    private sealed class FailingLookupCachedJavaRequirementService(int cachedMajor) : IMinecraftJavaRequirementService
+    {
+        public Task<int> GetRequiredJavaMajorAsync(string minecraftVersion, CancellationToken cancellationToken = default) =>
+            Task.FromException<int>(new HttpRequestException("模擬網路錯誤"));
+
+        public int? GetCachedJavaMajor(string minecraftVersion) => cachedMajor;
+
+        public Task<IReadOnlyDictionary<string, int>> PreloadAllJavaRequirementsAsync(bool force = false, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, int>>(new Dictionary<string, int>());
+
+        public IReadOnlyList<int> GetCachedAvailableJavaMajors() => [cachedMajor];
+
+        public void ReloadCache()
+        {
+        }
     }
 }
 
@@ -299,4 +503,37 @@ public sealed class CreateServerSynchronizationTests
         Assert.Equal("SuperServer", vm.ServerName);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpenManageJava_AppliedOrCancelled_UpdatesJavaPathOnlyWhenApplied(bool apply)
+    {
+        const string Picked = @"C:\Java\jdk-21\bin\java.exe";
+        var ui = new ManageJavaPickingUiService(apply ? Picked : null);
+        var vm = CreateServerViewModelTests.Create(ui: ui);
+        string original = vm.JavaPath;
+
+        await vm.OpenManageJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, ui.OpenedCount);
+        Assert.Equal(apply ? Picked : original, vm.JavaPath);
+    }
+
+    private sealed class ManageJavaPickingUiService(string? pickedJavaPath) : NoOpUiService
+    {
+        public int OpenedCount { get; private set; }
+
+        public override Task<bool?> ShowManageJavaAsync(ManageJavaViewModel viewModel)
+        {
+            OpenedCount++;
+            if (pickedJavaPath is null)
+            {
+                return Task.FromResult<bool?>(false);
+            }
+
+            viewModel.SelectedJava = new JavaItemViewModel { DisplayName = "Java 21", MajorVersion = 21, ExecutablePath = pickedJavaPath };
+            viewModel.Apply();
+            return Task.FromResult<bool?>(true);
+        }
+    }
 }

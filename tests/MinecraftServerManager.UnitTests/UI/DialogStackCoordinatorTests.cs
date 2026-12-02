@@ -1,4 +1,4 @@
-using MinecraftServerManager.App.Services;
+using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.UnitTests.UI;
 

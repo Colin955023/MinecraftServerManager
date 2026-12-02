@@ -70,6 +70,23 @@ public static class HashCalculator
         return Convert.ToHexStringLower(hash[..bytesWritten]);
     }
 
+    /// <summary>同步計算檔案 SHA-256；失敗時回傳空字串</summary>
+    public static string ComputeFileSha256(string filePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        try
+        {
+            // 雜湊 API 自備讀取緩衝，停用 FileStream 內部緩衝
+            using var stream = SafeFileSystem.OpenRead(filePath, FileShare.Read, FileOptions.SequentialScan, bufferSize: 0);
+            return Convert.ToHexStringLower(SHA256.HashData(stream));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(ex, "計算檔案雜湊失敗: {Path}", filePath);
+            return string.Empty;
+        }
+    }
+
     public static async Task<string> ComputeFileHashAsync(
         string filePath,
         string algorithm = HashAlgorithmNames.Sha256,
@@ -92,7 +109,8 @@ public static class HashCalculator
             using var stream = SafeFileSystem.OpenRead(
                 filePath,
                 FileShare.Read,
-                FileOptions.SequentialScan | FileOptions.Asynchronous);
+                FileOptions.SequentialScan | FileOptions.Asynchronous,
+                bufferSize: 0);
             if (stream.Length > maxBytes)
             {
                 Logger.Warning("檔案超過雜湊計算大小上限 ({Length} > {MaxBytes}): {Path}", stream.Length, maxBytes, filePath);

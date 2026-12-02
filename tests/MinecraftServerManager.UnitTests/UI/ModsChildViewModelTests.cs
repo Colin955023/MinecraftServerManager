@@ -1,9 +1,10 @@
-using MinecraftServerManager.App.Services;
-using MinecraftServerManager.App.ViewModels;
+using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Mods;
+using MinecraftServerManager.Presentation.Services;
+using MinecraftServerManager.Presentation.ViewModels;
 
 namespace MinecraftServerManager.UnitTests.UI;
 
@@ -16,8 +17,11 @@ public sealed class ModsChildViewModelTests : IDisposable
     private ServerConfig CreateServer(string name = "FabricServer") =>
         TestServerConfigs.Create(name, loader: LoaderKind.Fabric, loaderVersion: "0.16.0", path: _serversRoot.Combine(name));
 
-    private static LocalModsViewModel CreateLocal(ModsContext context, ManualUiService? ui = null, IModManager? modManager = null) =>
-        new(context, new ModFileService(), new ModListExporter(), ui ?? new ManualUiService(), modManager ?? NoOp.Create<IModManager>(), NoOp.Create<IExternalLauncher>());
+    private static LocalModsViewModel CreateLocal(ModsContext context, ManualUiService? ui = null, IModManager? modManager = null)
+    {
+        var actualUi = ui ?? new ManualUiService();
+        return new(context, new ModFileService(), new ModListExporter(), actualUi, actualUi, actualUi, actualUi, modManager ?? NoOp.Create<IModManager>(), NoOp.Create<IExternalLauncher>());
+    }
 
     /// <summary>以假模組管理員載入指定模組至本地清單</summary>
     private async Task<LocalModsViewModel> CreateLoadedLocalAsync(params LocalModInfo[] mods) =>
@@ -73,15 +77,19 @@ public sealed class ModsChildViewModelTests : IDisposable
     [Fact]
     public async Task LocalMods_SearchAndStateFilter_FiltersRows()
     {
-        var local = await CreateLoadedLocalAsync(
+        var (local, ui, _) = await CreateLoadedLocalWithFakesAsync(
             new LocalModInfo("a", "Sodium", "sodium.jar", "1", "1.21.4", "fabric"),
             new LocalModInfo("b", "Lithium", "lithium.jar", "1", "1.21.4", "fabric", status: ModStatus.Disabled),
             new LocalModInfo("c", "Iris", "iris-sodium-addon.jar", "1", "1.21.4", "fabric"));
 
+        // 搜尋防彈跳：計時器觸發前不篩選
         local.LocalSearchText = "sodium";
+        Assert.Equal(3, local.LocalMods.Count);
+        ui.TickRunningTimers();
         Assert.Equal(["Sodium", "Iris"], local.LocalMods.Select(static m => m.Name));
 
         local.LocalSearchText = string.Empty;
+        ui.TickRunningTimers();
         local.SelectedLocalFilter = "已停用";
         Assert.Equal(["Lithium"], local.LocalMods.Select(static m => m.Name));
     }
@@ -212,7 +220,7 @@ public sealed class ModsChildViewModelTests : IDisposable
             Author = "-",
             FileSize = "1.2 MB",
             IsEnabled = false,
-        });
+        }, "模組");
 
         Assert.Contains("模組名稱：Sodium", text, StringComparison.Ordinal);
         Assert.Contains("狀態：停用", text, StringComparison.Ordinal);
@@ -260,7 +268,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     [Fact]
     public void InstallQueueHint_InstallAndUpdateItems_ReflectsCounts()
     {
-        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), NoOpUiService.Instance, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
+        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), NoOpUiService.Instance, NoOpUiService.Instance, NoOpUiService.Instance, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
         queue.UpdateInstallQueueHint();
         Assert.Equal("安裝清單為空", queue.InstallQueueHint);
 
@@ -278,7 +286,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task InstallQueue_NoServer_Notifies()
     {
         var ui = new ManualUiService();
-        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
+        var queue = new ModInstallQueueViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, ui, ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
 
         await queue.InstallQueuedModsAsync(TestContext.Current.CancellationToken);
         queue.InstallQueue.Add(new ModInstallQueueItem { FileName = "a.jar" });
@@ -291,7 +299,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task CheckModUpdates_NoTargetsOrServer_Notifies()
     {
         var ui = new ManualUiService();
-        var updates = new ModUpdateViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
+        var updates = new ModUpdateViewModel(new ModsContext(), new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, ui, ui, NoOp.Create<IModManager>(), NoOp.Create<IModrinthClient>(), NoOp.Create<IServerRuntimeHost>());
 
         await updates.CheckModUpdatesAsync([], TestContext.Current.CancellationToken);
         await updates.CheckModUpdatesAsync([new LocalModRowItem { Name = "A" }], TestContext.Current.CancellationToken);
@@ -307,12 +315,14 @@ public sealed class ModsChildViewModelTests : IDisposable
     private async Task<(ManualUiService Ui, StubModrinthClient Modrinth)> RunUpdateCheckAsync(
         IReadOnlyList<LocalModInfo> installed,
         Dictionary<string, IReadOnlyList<OnlineModVersion>> projects,
-        Dictionary<string, string>? projectIdsByHash = null)
+        Dictionary<string, string>? projectIdsByHash = null,
+        bool hashLookupComplete = true,
+        IModDependencyPlanner? dependencyPlanner = null)
     {
         var context = new ModsContext();
         context.SetServer(CreateServer());
         var ui = new ManualUiService();
-        var modrinth = new StubModrinthClient();
+        var modrinth = new StubModrinthClient { HashLookupComplete = hashLookupComplete };
         foreach (var (k, v) in projects)
         {
             modrinth.Versions[k] = v;
@@ -328,13 +338,71 @@ public sealed class ModsChildViewModelTests : IDisposable
             }
         }
 
-        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), ui, new FakeModManager(installed), modrinth, NoOp.Create<IServerRuntimeHost>());
+        var updates = new ModUpdateViewModel(context, dependencyPlanner ?? new ModDependencyPlanner(modrinth), new ModFileService(), ui, ui, ui, new FakeModManager(installed), modrinth, NoOp.Create<IServerRuntimeHost>());
 
         await updates.CheckModUpdatesAsync([new LocalModRowItem { Id = "sodium", Name = "Sodium", Version = "1.0.0", CurrentHash = "old", HashAlgorithm = "sha512" }]);
         return (ui, modrinth);
     }
 
+    [Fact]
+    public async Task CheckModUpdates_RowWithoutHash_FillsHashFromFullScan()
+    {
+        var context = new ModsContext();
+        context.SetServer(CreateServer());
+        var modrinth = new StubModrinthClient();
+        var installed = new LocalModInfo("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric", currentHash: "abc", hashAlgorithm: "sha512");
+        var ui = new ManualUiService();
+        var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), ui, ui, ui, new FakeModManager([installed]), modrinth, NoOp.Create<IServerRuntimeHost>());
+        var row = new LocalModRowItem { Id = "sodium", Name = "Sodium", FileName = "sodium-1.0.0.jar", Version = "1.0.0" };
+
+        await updates.CheckModUpdatesAsync([row], TestContext.Current.CancellationToken);
+
+        Assert.Equal("abc", row.CurrentHash);
+        Assert.Equal("sha512", row.HashAlgorithm);
+    }
+
     private static readonly LocalModInfo InstalledSodium = new("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric");
+
+    [Fact]
+    public async Task CheckModUpdates_FullyEvaluatesOnlyLatestEnvironmentCompatibleCandidate()
+    {
+        var planner = new CountingDependencyPlanner("v3");
+        var (ui, _) = await RunUpdateCheckAsync(
+            [InstalledSodium],
+            new()
+            {
+                ["sodium"] =
+                [
+                    UpdateVersion("v2", "2.0.0", "sodium"),
+                    UpdateVersion("v3", "3.0.0", "sodium"),
+                    UpdateVersion("v25", "2.5.0", "sodium")
+                ]
+            },
+            dependencyPlanner: planner);
+
+        Assert.Equal(3, planner.EnvironmentEvaluationCount);
+        Assert.Equal(1, planner.FullEvaluationCount);
+        Assert.Equal(1, planner.SnapshotCreationCount);
+        Assert.Same(planner.CreatedSnapshot, Assert.Single(planner.EvaluatedSnapshots));
+        Assert.Contains(ui.ShownModUpdateCandidates, static candidate => candidate.NewVersion == "2.5.0");
+    }
+
+    [Fact]
+    public async Task CheckModUpdates_UsesSameSnapshotForEvaluationAndDependencyResolution()
+    {
+        var planner = new CountingDependencyPlanner("never", reportMissingDependency: true);
+        await RunUpdateCheckAsync(
+            [InstalledSodium],
+            new()
+            {
+                ["sodium"] = [UpdateVersion("v2", "2.0.0", "sodium", new OnlineModDependency("dep-lib", ModDependencyType.Required))]
+            },
+            dependencyPlanner: planner);
+
+        Assert.Equal(1, planner.SnapshotCreationCount);
+        Assert.Same(planner.CreatedSnapshot, Assert.Single(planner.EvaluatedSnapshots));
+        Assert.Same(planner.CreatedSnapshot, Assert.Single(planner.ResolutionSnapshots));
+    }
 
     [Fact]
     public async Task CheckModUpdates_MissingRequiredDependency_AddsToList()
@@ -351,6 +419,74 @@ public sealed class ModsChildViewModelTests : IDisposable
         Assert.Contains(ui.ShownModUpdateCandidates, static c => c.LocalMod is not null && c.ModName == "Sodium" && c.NewVersion == "2.0.0");
         Assert.Contains(ui.ShownModUpdateCandidates, static c => c.LocalMod is null && c.CurrentVersion == "未安裝" && c.ModName.Contains("Sodium 需要", StringComparison.Ordinal));
         Assert.DoesNotContain(ui.Notifications, static n => n.Type == NotificationType.Warning);
+    }
+
+    [Fact]
+    public async Task CheckModUpdates_PartialHashLookupFailure_WarnsIncomplete()
+    {
+        var (ui, _) = await RunUpdateCheckAsync(
+            [InstalledSodium],
+            new() { ["sodium"] = [UpdateVersion("v2", "2.0.0", "sodium")] },
+            hashLookupComplete: false);
+
+        Assert.Contains(ui.Notifications, static n => n.Type == NotificationType.Warning && n.Message == "部分模組查詢失敗，結果可能不完整");
+    }
+
+    private sealed class CountingDependencyPlanner(string incompatibleVersionId, bool reportMissingDependency = false) : IModDependencyPlanner
+    {
+        public int EnvironmentEvaluationCount { get; private set; }
+        public int FullEvaluationCount { get; private set; }
+        public int SnapshotCreationCount { get; private set; }
+        public InstalledModSnapshot? CreatedSnapshot { get; private set; }
+        public List<InstalledModSnapshot> EvaluatedSnapshots { get; } = [];
+        public List<InstalledModSnapshot> ResolutionSnapshots { get; } = [];
+
+        public InstalledModSnapshot CreateInstalledSnapshot(IReadOnlyList<LocalModInfo> installedMods)
+        {
+            SnapshotCreationCount++;
+            return CreatedSnapshot = new FakeInstalledModSnapshot();
+        }
+
+        public IReadOnlyList<string> EvaluateEnvironment(
+            OnlineModVersion targetVersion,
+            string serverMinecraftVersion,
+            LoaderKind serverLoader,
+            string? serverSide = null)
+        {
+            EnvironmentEvaluationCount++;
+            return targetVersion.VersionId == incompatibleVersionId ? ["環境不相容"] : [];
+        }
+
+        public OnlineModCompatibilityReport EvaluateCompatibility(
+            OnlineModVersion targetVersion,
+            string serverMinecraftVersion,
+            LoaderKind serverLoader,
+            InstalledModSnapshot installedSnapshot,
+            string? serverSide = null)
+        {
+            FullEvaluationCount++;
+            EvaluatedSnapshots.Add(installedSnapshot);
+            return reportMissingDependency
+                ? new(["缺少必要相依模組：dep-lib"], ["dep-lib"], [], [])
+                : new([], [], [], []);
+        }
+
+        public Task<IReadOnlyList<ModDependencyPlanItem>> ResolveDependenciesRecursivelyAsync(
+            IReadOnlyList<OnlineModDependency> initialDependencies,
+            string serverMinecraftVersion,
+            LoaderKind serverLoader,
+            InstalledModSnapshot installedSnapshot,
+            string? rootProjectId = null,
+            int maxDepth = 5,
+            int maxItems = 20,
+            bool upgradeInstalled = true,
+            CancellationToken cancellationToken = default)
+        {
+            ResolutionSnapshots.Add(installedSnapshot);
+            return Task.FromResult<IReadOnlyList<ModDependencyPlanItem>>([]);
+        }
+
+        private sealed class FakeInstalledModSnapshot : InstalledModSnapshot;
     }
 
     [Fact]
@@ -415,7 +551,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     }
 
     private static ModInstallQueueViewModel CreateQueue(ModsContext context, ManualUiService ui, IServerRuntimeHost? host = null) =>
-        new(context, new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, new FakeModManager([]), NoOp.Create<IModrinthClient>(), host ?? NoOp.Create<IServerRuntimeHost>());
+        new(context, new ModDependencyPlanner(NoOp.Create<IModrinthClient>()), new ModFileService(), ui, ui, ui, new FakeModManager([]), NoOp.Create<IModrinthClient>(), host ?? NoOp.Create<IServerRuntimeHost>());
 
     [Fact]
     public void InstallQueue_ServerChanged_Clears()
@@ -476,46 +612,95 @@ public sealed class ModsChildViewModelTests : IDisposable
         Assert.Equal("sodium-1.0.0.jar", mod.FileName);
     }
 
-    /// <summary>回傳固定模組清單並記錄異動呼叫；<see cref="FailingIds"/> 內的檔名／路徑回傳失敗</summary>
-    private sealed class FakeModManager(IReadOnlyList<LocalModInfo> mods) : IModManager
+    [Fact]
+    public async Task PaperServer_ContextAndOperations_UsePluginTerminologyAndPassPaperLoader()
     {
-        private static readonly LocalModMutationResult Done = new(ModOperationStatus.Completed);
-        private static readonly LocalModMutationResult Rejected = new(ModOperationStatus.Failed, Message: "測試失敗");
+        var context = new ModsContext();
+        ServerConfig paperServer = TestServerConfigs.Create("PaperSrv", loader: LoaderKind.Paper, loaderVersion: "1.21.4-100", path: _serversRoot.Combine("PaperSrv"));
+        context.SetServer(paperServer);
 
-        public HashSet<string> FailingIds { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public List<(string ModId, bool Enable)> StateChanges { get; } = [];
-        public List<string> Imported { get; } = [];
-        public List<string> Deleted { get; } = [];
+        Assert.True(context.IsPluginServer);
+        Assert.Equal("外掛", context.ContentTerm);
 
-        public Task<IReadOnlyList<LocalModInfo>> GetModsAsync(string serverDirectory, bool includeDisabled = true, CancellationToken cancellationToken = default) =>
-            Task.FromResult(mods);
+        var ui = new ManualUiService();
+        var launcher = new RecordingLauncher();
+        var manager = new FakeModManager([new LocalModInfo("essentials", "EssentialsX", "EssentialsX.jar", "2.20.1", "1.21.4", "Paper")]);
+        var local = new LocalModsViewModel(context, new ModFileService(), new ModListExporter(), ui, ui, ui, ui, manager, launcher);
 
-        public Task<LocalModMutationResult> SetModStateAsync(string serverDirectory, string modId, bool enable, CancellationToken cancellationToken = default)
-        {
-            StateChanges.Add((modId, enable));
-            return Task.FromResult(FailingIds.Contains(modId) ? Rejected : Done);
-        }
+        await local.LoadLocalModsAsync();
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
 
-        public Task<LocalModMutationResult> DeleteModsAsync(string serverDirectory, IReadOnlyList<string> modIds, CancellationToken cancellationToken = default)
-        {
-            Deleted.AddRange(modIds);
-            return Task.FromResult(modIds.Any(FailingIds.Contains) ? Rejected : Done);
-        }
+        var plugin = Assert.Single(local.LocalMods);
+        await local.ToggleModCommand.ExecuteAsync(plugin);
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
 
-        public Task<LocalModMutationResult> ImportModAsync(string serverDirectory, string sourceFilePath, CancellationToken cancellationToken = default)
-        {
-            Imported.Add(sourceFilePath);
-            return Task.FromResult(FailingIds.Contains(sourceFilePath) ? Rejected : Done);
-        }
+        await local.OpenModsFolderCommand.ExecuteAsync(null);
+        string expectedPluginsDir = Path.Combine(paperServer.Path, ServerDefaults.PluginsDirectoryName);
+        Assert.True(Directory.Exists(expectedPluginsDir));
+        Assert.Equal(expectedPluginsDir, launcher.OpenedFolders.Last());
 
-        public Task<ModFileOperationResult> InstallOnlineModAsync(
-            string serverDirectory,
-            string downloadUrl,
-            string fileName,
-            string? expectedHash = null,
-            string? hashAlgorithm = null,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ModFileOperationResult(ModOperationStatus.Completed));
+        ui.FilesToPick = [_serversRoot.Combine("Vault.jar")];
+        await local.ImportModsCommand.ExecuteAsync(null);
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
+        Assert.Contains("外掛", ui.LastNotification!.Value.Message, StringComparison.Ordinal);
+
+        local.SetSelectedMods(local.LocalMods);
+        await local.DeleteSelectedModCommand.ExecuteAsync(null);
+        Assert.Equal(LoaderKind.Paper, manager.LastLoader);
+        Assert.Contains("外掛", ui.ConfirmMessages.Last(), StringComparison.Ordinal);
+        Assert.Contains("外掛", ui.LastNotification!.Value.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OnlineModSearch_PaperServer_ShowsPluginHintAndModrinthPluginUrl()
+    {
+        var context = new ModsContext();
+        var launcher = new RecordingLauncher();
+        using var online = new OnlineModSearchViewModel(context, new ManualUiService(), NoOp.Create<IModrinthClient>(), launcher);
+
+        ServerConfig paperServer = TestServerConfigs.Create("PaperSrv", loader: LoaderKind.Paper, loaderVersion: "1.21.4-100", path: _serversRoot.Combine("PaperSrv"));
+        context.SetServer(paperServer);
+
+        Assert.Contains("Paper 外掛", online.OnlineFilterHint, StringComparison.Ordinal);
+        Assert.Contains("相容外掛", online.OnlineFilterHint, StringComparison.Ordinal);
+
+        online.SelectedOnlineMod = new OnlineModRowItem { Id = "vE272011", Slug = "luckperms", Title = "LuckPerms" };
+        online.OpenModPlatformPageCommand.Execute(null);
+        Assert.Equal("https://modrinth.com/plugin/vE272011", launcher.OpenedUrls.Single());
+    }
+
+    [Fact]
+    public async Task ModsViewModel_PaperServer_IncludedInServerListAndUpdatesTerminology()
+    {
+        ServerConfig paperServer = TestServerConfigs.Create("PaperSrv", loader: LoaderKind.Paper, loaderVersion: "1.21.4-100", path: _serversRoot.Combine("PaperSrv"));
+        ServerConfig vanillaServer = TestServerConfigs.Create("VanillaSrv", loader: LoaderKind.Vanilla, loaderVersion: "1.21.4", path: _serversRoot.Combine("VanillaSrv"));
+        var serverManager = new StubServerManager([vanillaServer, paperServer]);
+        var context = new ModsContext();
+        var ui = NoOpUiService.Instance;
+        var launcher = new RecordingLauncher();
+        var fileService = new ModFileService();
+        var modManager = new FakeModManager([]);
+        var modrinth = NoOp.Create<IModrinthClient>();
+        var planner = new ModDependencyPlanner(modrinth);
+        var host = NoOp.Create<IServerRuntimeHost>();
+
+        using var vm = new ModsViewModel(
+            context,
+            new LocalModsViewModel(context, fileService, new ModListExporter(), ui, ui, ui, ui, modManager, launcher),
+            new OnlineModSearchViewModel(context, ui, modrinth, launcher),
+            new ModInstallQueueViewModel(context, planner, fileService, ui, ui, ui, modManager, modrinth, host),
+            new ModUpdateViewModel(context, planner, fileService, ui, ui, ui, modManager, modrinth, host),
+            serverManager,
+            ui);
+
+        await vm.RefreshServersCommand.ExecuteAsync(null);
+        Assert.Equal(["PaperSrv"], vm.Servers);
+
+        await vm.ReloadSelectedServerAsync();
+        Assert.True(vm.IsPluginServer);
+        Assert.Equal("外掛管理", vm.PageHeading);
+        Assert.Equal("本地外掛", vm.LocalTabHeader);
+        Assert.Equal("開啟外掛資料夾", vm.OpenFolderButtonText);
+        Assert.Equal("外掛名稱", vm.NameColumnHeader);
     }
 }

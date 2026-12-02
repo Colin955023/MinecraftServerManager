@@ -5,6 +5,112 @@ namespace MinecraftServerManager.UnitTests.FileSystem;
 
 public sealed class SafeZipArchiveTests
 {
+    /// <summary>回報比實際內容長的長度，模擬執行中伺服器在讀取期間把檔案縮短</summary>
+    private sealed class ShrinkingFileStream(string path) : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+    {
+        public override long Length => base.Length + 100;
+    }
+
+    [Fact]
+    public void WriteMember_LiveSourceShrinks_KeepsReadContent()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-");
+        string source = Path.Combine(rootTemp.FullName, "level.dat");
+        File.WriteAllText(source, "abc");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+
+        using (var writer = new SafeZipArchive.BoundedZipWriter(archivePath, 10, 1 << 20, 1 << 20))
+        {
+            using (var input = new ShrinkingFileStream(source))
+            {
+                Assert.Equal(3, writer.WriteMember("level.dat", input, live: true));
+            }
+
+            writer.Complete();
+        }
+
+        using var archive = ZipFile.OpenRead(archivePath);
+        using var reader = new StreamReader(archive.GetEntry("level.dat")!.Open());
+        Assert.Equal("abc", reader.ReadToEnd());
+    }
+
+    /// <summary>第一次讀取後即回報位元組範圍鎖定（ERROR_LOCK_VIOLATION），模擬執行中伺服器鎖住檔案後段</summary>
+    private sealed class LockAfterFirstReadStream(string path) : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+    {
+        private int _reads;
+
+        public override long Length => base.Length + 100;
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ++_reads > 1 ? throw new IOException("locked", unchecked((int)0x80070021)) : base.Read(buffer, offset, count);
+    }
+
+    [Fact]
+    public void WriteMember_LiveSourceLockedMidRead_KeepsReadContent()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-");
+        string source = Path.Combine(rootTemp.FullName, "region.mca");
+        File.WriteAllText(source, "abc");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+
+        using (var writer = new SafeZipArchive.BoundedZipWriter(archivePath, 10, 1 << 20, 1 << 20))
+        {
+            using (var input = new LockAfterFirstReadStream(source))
+            {
+                Assert.Equal(3, writer.WriteMember("region.mca", input, live: true));
+            }
+
+            writer.Complete();
+        }
+
+        using var archive = ZipFile.OpenRead(archivePath);
+        using var reader = new StreamReader(archive.GetEntry("region.mca")!.Open());
+        Assert.Equal("abc", reader.ReadToEnd());
+    }
+
+    [Fact]
+    public void WriteMember_OfflineSourceLockedMidRead_Throws()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-");
+        string source = Path.Combine(rootTemp.FullName, "region.mca");
+        File.WriteAllText(source, "abc");
+
+        using var writer = new SafeZipArchive.BoundedZipWriter(Path.Combine(rootTemp.FullName, "offline.zip"), 10, 1 << 20, 1 << 20);
+        using var input = new LockAfterFirstReadStream(source);
+        Assert.Throws<IOException>(() => writer.WriteMember("region.mca", input, live: false));
+    }
+
+    [Fact]
+    public void Dispose_ArchiveCloseFails_DeletesTemporaryFileWithoutThrowing()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-");
+        string archivePath = Path.Combine(rootTemp.FullName, "abandoned.zip");
+        var writer = new SafeZipArchive.BoundedZipWriter(archivePath, 10, 1 << 20, 1 << 20);
+        Assert.Single(Directory.GetFiles(rootTemp.FullName));
+
+        // 先關掉底層串流，讓處置時寫入中央目錄失敗（模擬磁碟已滿等關閉失敗）
+        var stream = (FileStream)typeof(SafeZipArchive.BoundedZipWriter)
+            .GetField("_stream", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(writer)!;
+        stream.Dispose();
+
+        writer.Dispose();
+
+        Assert.Empty(Directory.GetFiles(rootTemp.FullName));
+    }
+
+    [Fact]
+    public void WriteMember_OfflineSourceShrinks_Throws()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-");
+        string source = Path.Combine(rootTemp.FullName, "level.dat");
+        File.WriteAllText(source, "abc");
+
+        using var writer = new SafeZipArchive.BoundedZipWriter(Path.Combine(rootTemp.FullName, "offline.zip"), 10, 1 << 20, 1 << 20);
+        using var input = new ShrinkingFileStream(source);
+        Assert.Throws<SafeArchiveException>(() => writer.WriteMember("level.dat", input, live: false));
+    }
+
     [Fact]
     public void Extract_ValidArchive_PreservesFilesAndReportsProgress()
     {
@@ -70,6 +176,63 @@ public sealed class SafeZipArchiveTests
     }
 
     [Fact]
+    public void TryWriteLiveFile_SourceOpenForWriting_CopiesSnapshot()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-live-");
+        string sourcePath = Path.Combine(rootTemp.FullName, "level.dat");
+        File.WriteAllText(sourcePath, "world");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+        using (var writer = new FileStream(sourcePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            Assert.Throws<IOException>(() => SafeZipArchive.WriteArchive(Path.Combine(rootTemp.FullName, "offline.zip"), w => w.WriteFile("level.dat", sourcePath)));
+            SafeZipArchive.WriteArchive(archivePath, w => Assert.Equal(5, w.TryWriteLiveFile("level.dat", sourcePath)));
+        }
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        using var reader = new StreamReader(Assert.Single(archive.Entries).Open());
+        Assert.Equal("world", reader.ReadToEnd());
+    }
+
+    [Fact]
+    public void TryWriteLiveFile_ExclusivelyLocked_SkipsWithoutMember()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-live-");
+        string lockedPath = Path.Combine(rootTemp.FullName, "plugin.db");
+        string freePath = Path.Combine(rootTemp.FullName, "free.txt");
+        File.WriteAllText(lockedPath, "locked");
+        File.WriteAllText(freePath, "free");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            SafeZipArchive.WriteArchive(archivePath, w =>
+            {
+                Assert.Null(w.TryWriteLiveFile("plugin.db", lockedPath));
+                Assert.Equal(4, w.TryWriteLiveFile("free.txt", freePath));
+            });
+        }
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        Assert.Equal("free.txt", Assert.Single(archive.Entries).FullName);
+    }
+
+    [Fact]
+    public void TryWriteLiveFile_ByteRangeLocked_SkipsWithoutMember()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-live-");
+        string lockedPath = Path.Combine(rootTemp.FullName, "region.mca");
+        File.WriteAllText(lockedPath, "region-data");
+        string archivePath = Path.Combine(rootTemp.FullName, "live.zip");
+        using (var holder = new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            holder.Lock(0, holder.Length);
+            SafeZipArchive.WriteArchive(archivePath, w => Assert.Null(w.TryWriteLiveFile("region.mca", lockedPath)));
+        }
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        Assert.Empty(archive.Entries);
+    }
+
+    [Fact]
     public void WriteArchive_ExceedsMemberLimit_Rejects()
     {
         using var rootTemp = new TempDirectory("msm-zip-");
@@ -111,7 +274,7 @@ public sealed class SafeZipArchiveTests
         using var rootTemp = new TempDirectory("msm-zip-");
         string root = rootTemp.FullName;
         string archivePath = Path.Combine(root, "external.zip");
-        // 其他工具以最佳壓縮打包的 8 KB 全零 region 檔，壓縮比超過 300
+        // 其他工具以最佳壓縮率壓縮的 8 KB 全零 region 檔，壓縮比超過 300
         using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
         {
             using var stream = archive.CreateEntry("world/poi/r.0.0.mca", CompressionLevel.Optimal).Open();
@@ -218,6 +381,65 @@ public sealed class SafeZipArchiveTests
         }
 
         Assert.Throws<SafeArchiveException>(() => SafeZipArchive.OpenRead(archivePath));
+    }
+
+    [Theory]
+    [InlineData("mods/fabric-api.jar")]
+    [InlineData("bundle.zip")]
+    [InlineData("logs/latest.log.gz")]
+    [InlineData("pack.tgz")]
+    [InlineData("server-icon.png")]
+    [InlineData("banner.jpg")]
+    [InlineData("banner.jpeg")]
+    [InlineData("icon.webp")]
+    [InlineData("sound.ogg")]
+    [InlineData("music.mp3")]
+    [InlineData("archive.xz")]
+    [InlineData("archive.7z")]
+    [InlineData("archive.zst")]
+    [InlineData("archive.bz2")]
+    [InlineData("archive.rar")]
+    [InlineData("mods/SODIUM.JAR")]
+    public void WriteArchive_AlreadyCompressedExtensions_UsesNoCompression(string memberName)
+    {
+        using var rootTemp = new TempDirectory("msm-zip-store-");
+        string archivePath = rootTemp.Combine("store.zip");
+        string sourcePath = rootTemp.Combine("payload.bin");
+        byte[] payload = new byte[4096];
+        Array.Fill(payload, (byte)'A');
+        File.WriteAllBytes(sourcePath, payload);
+
+        SafeZipArchive.WriteArchive(archivePath, writer => writer.WriteFile(memberName, sourcePath));
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        ZipArchiveEntry entry = Assert.Single(archive.Entries);
+        Assert.Equal(payload.Length, entry.Length);
+        Assert.Equal(payload.Length, entry.CompressedLength);
+    }
+
+    [Theory]
+    [InlineData("region/r.0.0.mca")]
+    [InlineData("region/r.0.0.mcr")]
+    [InlineData("server.properties")]
+    [InlineData("ops.json")]
+    [InlineData("logs/latest.log")]
+    [InlineData("notes.txt")]
+    [InlineData("README")]
+    public void WriteArchive_CompressibleExtensions_UsesCompression(string memberName)
+    {
+        using var rootTemp = new TempDirectory("msm-zip-compress-");
+        string archivePath = rootTemp.Combine("compress.zip");
+        string sourcePath = rootTemp.Combine("payload.txt");
+        byte[] payload = new byte[4096];
+        Array.Fill(payload, (byte)'A');
+        File.WriteAllBytes(sourcePath, payload);
+
+        SafeZipArchive.WriteArchive(archivePath, writer => writer.WriteFile(memberName, sourcePath));
+
+        using var archive = SafeZipArchive.OpenRead(archivePath);
+        ZipArchiveEntry entry = Assert.Single(archive.Entries);
+        Assert.Equal(payload.Length, entry.Length);
+        Assert.True(entry.CompressedLength < entry.Length);
     }
 
     private static string ReadEntry(ZipArchive archive, string name)

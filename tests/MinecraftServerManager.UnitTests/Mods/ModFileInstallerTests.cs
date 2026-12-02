@@ -284,4 +284,18 @@ public sealed class ModFileInstallerTests : IDisposable
         bool actual = ModFileInstaller.IsOfficialModrinthSource(url);
         Assert.Equal(expected, actual);
     }
+
+    [Theory]
+    [InlineData(".jar")]
+    [InlineData("#onlycomment")]
+    [InlineData(".disabled")]
+    [InlineData("../outside")]
+    public async Task SetModStateAndDeleteMods_EmptyStemModId_RejectsWithoutBypassingBoundary(string invalidModId)
+    {
+        var stateResult = await ModFileInstaller.SetModStateAsync(_modsDir, invalidModId, enable: false, TestContext.Current.CancellationToken);
+        var deleteResult = await ModFileInstaller.DeleteModsAsync(_modsDir, [invalidModId], TestContext.Current.CancellationToken);
+
+        Assert.True(stateResult.Failed);
+        Assert.True(deleteResult.Failed);
+    }
 }

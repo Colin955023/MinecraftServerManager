@@ -1,19 +1,38 @@
-using System.Buffers;
 using System.ComponentModel;
-using System.Text;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
-using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 
 namespace MinecraftServerManager.Infrastructure.Process;
 
 public sealed partial class ProcessRunner
 {
-    private sealed class ManagedProcess : IManagedProcess
+    private sealed partial class ManagedProcess : IManagedProcess
     {
         private const int MaxPendingOutputLines = 256;
-        private const int ReadBufferSize = 4096;
+        private const int ReadBufferSize = 8192;
         private static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>直接讀取工作集，避免 <see cref="System.Diagnostics.Process.Refresh"/> 重新列舉整份行程資訊</summary>
+        [LibraryImport("kernel32.dll", EntryPoint = "K32GetProcessMemoryInfo", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool K32GetProcessMemoryInfo(SafeHandle process, ref ProcessMemoryCounters counters, uint cb);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessMemoryCounters
+        {
+            public uint Cb;
+            public uint PageFaultCount;
+            public nuint PeakWorkingSetSize;
+            public nuint WorkingSetSize;
+            public nuint QuotaPeakPagedPoolUsage;
+            public nuint QuotaPagedPoolUsage;
+            public nuint QuotaPeakNonPagedPoolUsage;
+            public nuint QuotaNonPagedPoolUsage;
+            public nuint PagefileUsage;
+            public nuint PeakPagefileUsage;
+        }
 
         private readonly System.Diagnostics.Process _process;
         private readonly int _pid;
@@ -32,6 +51,7 @@ public sealed partial class ProcessRunner
         private int _exitLogged;
         private volatile bool _wasForceStopped;
         private volatile bool _disposed;
+        private volatile bool _confirmedExited;
         private int _disposeStarted;
         private Action<ProcessOutput>? _outputReceived;
         public event Action<ProcessOutput>? OutputLineObserved;
@@ -70,23 +90,35 @@ public sealed partial class ProcessRunner
 
         public int Pid => _pid;
 
-        // 處置後 Process 物件已釋放，不可再讀取其屬性；改用結束時留存的結果
+        // 處置後 Process 物件已釋放，不可再讀取其屬性；改用已確認的結束狀態
         public bool HasExited
         {
             get
             {
-                if (_exitResult is not null || _disposed)
+                if (_exitResult is not null || _confirmedExited)
                 {
                     return true;
                 }
 
+                // 處置後無法再查詢 Process；未確認結束即視為仍在執行，保留孤兒登記
+                if (_disposed)
+                {
+                    return false;
+                }
+
                 try
                 {
-                    return _process.HasExited;
+                    if (_process.HasExited)
+                    {
+                        _confirmedExited = true;
+                        return true;
+                    }
+
+                    return false;
                 }
                 catch (ObjectDisposedException)
                 {
-                    return true;
+                    return false;
                 }
             }
         }
@@ -112,43 +144,6 @@ public sealed partial class ProcessRunner
         }
 
         public long DroppedOutputLines => Interlocked.Read(ref _droppedOutputLines);
-
-        public event Action<ProcessOutput>? OutputReceived
-        {
-            add
-            {
-                ArgumentNullException.ThrowIfNull(value);
-
-                // 處理常式只由派送端在鎖外呼叫；訂閱時僅登記並請派送端先重播積壓輸出，確保順序且不並行
-                bool replayNow;
-                lock (_outputLock)
-                {
-                    _outputReceived += value;
-                    replayNow = _dispatchCompleted;
-                    if (!replayNow)
-                    {
-                        _replayRequested = true;
-                    }
-                }
-
-                if (replayNow)
-                {
-                    // 派送已結束，不會再有並行呼叫，直接在呼叫端重播剩餘積壓
-                    ReplayBacklog();
-                }
-                else
-                {
-                    _outputChannel.Writer.TryWrite(default);
-                }
-            }
-            remove
-            {
-                lock (_outputLock)
-                {
-                    _outputReceived -= value;
-                }
-            }
-        }
 
         public async Task WriteLineAsync(string line, CancellationToken cancellationToken = default)
         {
@@ -198,8 +193,11 @@ public sealed partial class ProcessRunner
                     return null;
                 }
 
-                _process.Refresh();
-                return _process.WorkingSet64;
+                ProcessMemoryCounters counters = default;
+                counters.Cb = (uint)Marshal.SizeOf<ProcessMemoryCounters>();
+                return K32GetProcessMemoryInfo(_process.SafeHandle, ref counters, counters.Cb)
+                    ? (long)counters.WorkingSetSize
+                    : null;
             }
             catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or ObjectDisposedException)
             {
@@ -231,6 +229,7 @@ public sealed partial class ProcessRunner
             await DrainOutputAsync().ConfigureAwait(false);
             var result = new ProcessExitResult(_process.ExitCode, _wasForceStopped);
             _exitResult = result;
+            _confirmedExited = true;
             if (Interlocked.Exchange(ref _exitLogged, 1) == 0)
             {
                 Logger.Information("子行程 (PID: {Pid}) 結束，結束代碼: {ExitCode}, 強制終止: {WasForceStopped}", _pid, result.ExitCode, _wasForceStopped);
@@ -256,8 +255,12 @@ public sealed partial class ProcessRunner
             }
             else if (!HasExited)
             {
-                Logger.Information("正在請求子行程 (PID: {Pid}) 關閉主視窗，等候逾時: {Timeout}", _pid, gracefulTimeout);
-                _process.CloseMainWindow();
+                // 已重新導向 stdin 的主控台行程沒有主視窗，關閉請求無效，直接等候結束
+                if (!_process.StartInfo.RedirectStandardInput)
+                {
+                    Logger.Information("正在請求子行程 (PID: {Pid}) 關閉主視窗，等候逾時: {Timeout}", _pid, gracefulTimeout);
+                    _process.CloseMainWindow();
+                }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 linked.CancelAfter(gracefulTimeout);
                 try
@@ -284,19 +287,27 @@ public sealed partial class ProcessRunner
             _disposed = true;
             try
             {
-                if (!_process.HasExited)
+                if (_process.HasExited)
+                {
+                    _confirmedExited = true;
+                }
+                else
                 {
                     ForceKill();
                 }
 
-                try
+                if (!_confirmedExited)
                 {
-                    // 強制終止失敗（權限不足等）時行程可能不會結束，設逾時避免處置流程無限等待
-                    await _process.WaitForExitAsync().WaitAsync(OutputDrainTimeout).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    Logger.Warning("子行程 (PID: {Pid}) 未在 {Timeout} 內結束，不再等待", _pid, OutputDrainTimeout);
+                    try
+                    {
+                        // 強制終止失敗（權限不足等）時行程可能不會結束，設逾時避免處置流程無限等待
+                        await _process.WaitForExitAsync().WaitAsync(OutputDrainTimeout).ConfigureAwait(false);
+                        _confirmedExited = true;
+                    }
+                    catch (TimeoutException)
+                    {
+                        Logger.Warning("子行程 (PID: {Pid}) 未在 {Timeout} 內結束，不再等待", _pid, OutputDrainTimeout);
+                    }
                 }
 
                 await DrainOutputAsync().ConfigureAwait(false);
@@ -372,242 +383,5 @@ public sealed partial class ProcessRunner
                 Logger.Warning(ex, "強制終止子行程 (PID: {Pid}) 時行程已結束或權限不足", _pid);
             }
         }
-
-        /// <summary>以固定緩衝區讀取並切行；單行超過上限時只保留前段，不讓整行留在記憶體</summary>
-        private async Task PumpAsync(StreamReader reader, ProcessOutputKind kind)
-        {
-            char[] buffer = ArrayPool<char>.Shared.Rent(ReadBufferSize);
-            var line = new StringBuilder();
-            bool truncating = false;
-            bool skipLineFeed = false;
-            try
-            {
-                int read;
-                while ((read = await reader.ReadAsync(buffer.AsMemory(0, ReadBufferSize)).ConfigureAwait(false)) > 0)
-                {
-                    int start = 0;
-                    if (skipLineFeed)
-                    {
-                        skipLineFeed = false;
-                        if (buffer[0] == '\n')
-                        {
-                            start = 1;
-                        }
-                    }
-
-                    while (start < read)
-                    {
-                        ReadOnlySpan<char> remaining = buffer.AsSpan(start, read - start);
-                        int newline = remaining.IndexOfAny('\r', '\n');
-                        ReadOnlySpan<char> segment = newline < 0 ? remaining : remaining[..newline];
-                        if (!truncating)
-                        {
-                            int room = MaxOutputLineLength - line.Length;
-                            line.Append(segment.Length <= room ? segment : segment[..room]);
-                            truncating = segment.Length > room;
-                        }
-
-                        if (newline < 0)
-                        {
-                            break;
-                        }
-
-                        EmitLine(kind, line);
-                        truncating = false;
-                        start += newline + 1;
-                        if (remaining[newline] == '\r')
-                        {
-                            if (start < read)
-                            {
-                                if (buffer[start] == '\n')
-                                {
-                                    start++;
-                                }
-                            }
-                            else
-                            {
-                                skipLineFeed = true;
-                            }
-                        }
-                    }
-                }
-
-                if (line.Length > 0 || truncating)
-                {
-                    EmitLine(kind, line);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-            {
-                Logger.Warning(ex, "讀取子行程 (PID: {Pid}) 輸出管線中斷", _pid);
-            }
-            finally
-            {
-                ArrayPool<char>.Shared.Return(buffer);
-            }
-        }
-
-        private void EmitLine(ProcessOutputKind kind, StringBuilder line)
-        {
-            var output = new ProcessOutput(kind, SanitizeOutputLine(line.ToString()));
-            NotifyOutputLineObserved(output);
-            _outputChannel.Writer.TryWrite(new DispatchItem(output));
-            line.Clear();
-        }
-
-        private void NotifyOutputLineObserved(ProcessOutput output)
-        {
-            try
-            {
-                OutputLineObserved?.Invoke(output);
-            }
-            catch (Exception ex)
-            {
-                Logger.Warning(ex, "處理子行程即時輸出事件時發生例外");
-            }
-        }
-
-        private async Task DispatchOutputAsync()
-        {
-            await foreach (DispatchItem item in _outputChannel.Reader.ReadAllAsync().ConfigureAwait(false))
-            {
-                ReplayBacklogIfRequested();
-                if (item.Output is not { } output)
-                {
-                    continue;
-                }
-
-                Action<ProcessOutput>? handler;
-                lock (_outputLock)
-                {
-                    handler = _outputReceived;
-                    if (handler is null)
-                    {
-                        _pendingOutput.Enqueue(output);
-                        while (_pendingOutput.Count > MaxPendingOutputLines)
-                        {
-                            _pendingOutput.Dequeue();
-                            Interlocked.Increment(ref _droppedOutputLines);
-                        }
-                    }
-                }
-
-                if (handler is not null)
-                {
-                    NotifyOutputReceived(handler, output);
-                }
-            }
-
-            bool replay;
-            lock (_outputLock)
-            {
-                _dispatchCompleted = true;
-                replay = _replayRequested;
-                _replayRequested = false;
-            }
-
-            if (replay)
-            {
-                ReplayBacklog();
-            }
-        }
-
-        private void ReplayBacklogIfRequested()
-        {
-            lock (_outputLock)
-            {
-                if (!_replayRequested)
-                {
-                    return;
-                }
-
-                _replayRequested = false;
-            }
-
-            ReplayBacklog();
-        }
-
-        /// <summary>於鎖內取出積壓輸出，在鎖外依序交給目前的處理常式</summary>
-        private void ReplayBacklog()
-        {
-            Action<ProcessOutput>? handler;
-            ProcessOutput[] backlog;
-            lock (_outputLock)
-            {
-                handler = _outputReceived;
-                if (handler is null || _pendingOutput.Count == 0)
-                {
-                    return;
-                }
-
-                backlog = [.. _pendingOutput];
-                _pendingOutput.Clear();
-            }
-
-            foreach (ProcessOutput output in backlog)
-            {
-                NotifyOutputReceived(handler, output);
-            }
-        }
-
-        private readonly record struct DispatchItem(ProcessOutput? Output);
-
-        private static void NotifyOutputReceived(Action<ProcessOutput> handler, ProcessOutput output)
-        {
-            try
-            {
-                handler(output);
-            }
-            catch (Exception ex)
-            {
-                Logger.Warning(ex, "處理子行程輸出事件時發生例外");
-            }
-        }
-    }
-
-    private const int MaxOutputLineLength = 8192;
-
-    private static readonly SearchValues<char> InvalidControlOrEscapeChars = SearchValues.Create(
-        "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0A\x0B\x0C\x0D\x0E\x0F" +
-        "\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F");
-
-    /// <summary>清洗行程輸出單行文字，過濾 ANSI 逸出序列與非列印控制字元並限制單行上限</summary>
-    internal static string SanitizeOutputLine(string line)
-    {
-        if (string.IsNullOrEmpty(line))
-        {
-            return string.Empty;
-        }
-
-        if (line.Length > MaxOutputLineLength)
-        {
-            line = line[..MaxOutputLineLength];
-        }
-
-        if (!line.AsSpan().ContainsAny(InvalidControlOrEscapeChars))
-        {
-            return line;
-        }
-
-        string withoutAnsi = line.Contains('\x1B') ? ModHelpers.StripColorAndFormattingCodes(line) : line;
-
-        if (!withoutAnsi.AsSpan().ContainsAny(InvalidControlOrEscapeChars))
-        {
-            return withoutAnsi;
-        }
-
-        Span<char> buffer = withoutAnsi.Length <= 512
-            ? stackalloc char[withoutAnsi.Length]
-            : new char[withoutAnsi.Length];
-        int written = 0;
-        foreach (char ch in withoutAnsi)
-        {
-            if (ch is '\t' or (>= (char)0x20 and not (char)0x7F))
-            {
-                buffer[written++] = ch;
-            }
-        }
-
-        return new string(buffer[..written]);
     }
 }

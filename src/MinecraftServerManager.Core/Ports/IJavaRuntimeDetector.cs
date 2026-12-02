@@ -6,7 +6,8 @@ public sealed record JavaRuntimeInfo(
     int MajorVersion,
     bool Is64Bit = true,
     string? JavawPath = null,
-    string? Vendor = null);
+    string? Vendor = null,
+    string? DetailedVersion = null);
 
 /// <summary>Java 執行環境偵測器介面</summary>
 public interface IJavaRuntimeDetector

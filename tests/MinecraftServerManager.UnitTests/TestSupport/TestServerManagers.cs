@@ -8,13 +8,14 @@ namespace MinecraftServerManager.UnitTests.TestSupport;
 /// <summary>建立不連網、不安裝載入器的測試用 ServerManager</summary>
 internal static class TestServerManagers
 {
-    public static ServerManager Create(string serversRoot, IServerInspector? inspector = null) =>
+    public static ServerManager Create(string serversRoot, IServerInspector? inspector = null, IHttpPort? httpPort = null) =>
         new(
             serversRoot,
             inspector ?? new ServerInspector(),
             new StubLoaderInstaller(),
             new FixedJavaRuntimeDetector(),
-            new FixedJavaRequirementService());
+            new FixedJavaRequirementService(),
+            httpPort ?? new StubHttpPort());
 
     public static async Task<ServerConfig> CreateVanillaServerAsync(
         this ServerManager manager,

@@ -76,9 +76,9 @@ public sealed class SettingsManager : ISettingsManager
         }
     }
 
-    public void SetServersRoot(string? path) => ApplyServersRoot(path, NormalizeServersRootPath(path));
+    public Task SetServersRootAsync(string? path) => Task.Run(() => ApplyServersRoot(path, NormalizeServersRootPath(path)));
 
-    public void SetExactServersRoot(string? path) => ApplyServersRoot(path, NormalizeExactServersRootPath(path));
+    public Task SetExactServersRootAsync(string? path) => Task.Run(() => ApplyServersRoot(path, NormalizeExactServersRootPath(path)));
 
     /// <summary>非空輸入卻無法正規化時拒絕，避免無效路徑被靜默清空；有效路徑先確認可建立再寫入</summary>
     private void ApplyServersRoot(string? input, string normalized)
@@ -159,42 +159,50 @@ public sealed class SettingsManager : ISettingsManager
         }
     }
 
+    public bool IsSoundEffectsEnabled()
+    {
+        lock (_syncRoot)
+        {
+            return _settings.SoundEffectsEnabled ?? true;
+        }
+    }
+
     private WindowPreferences GetWindowPreferences()
     {
         lock (_syncRoot)
         {
-            return NormalizeWindowPreferences(_settings.WindowPreferences);
+            // 載入與每次更新皆已正規化，讀取直接回傳
+            return _settings.WindowPreferences ?? NormalizeWindowPreferences(null);
         }
     }
 
     public MainWindowSettings GetMainWindowSettings() => GetWindowPreferences().MainWindow;
 
-    public void SetMainWindowSettings(int width, int height, int? x = null, int? y = null, bool maximized = false)
-    {
-        UpdateWindowPreferences(preferences => preferences with
+    public Task SetMainWindowSettingsAsync(int width, int height, int? x = null, int? y = null, bool maximized = false) =>
+        Task.Run(() => UpdateWindowPreferences(preferences => preferences with
         {
             MainWindow = new MainWindowSettings(width, height, x, y, maximized),
-        });
-    }
+        }));
 
     public string GetThemeMode() => GetWindowPreferences().ThemeMode;
 
     public string? GetCustomAccentColor() => GetWindowPreferences().CustomAccentColor;
 
-    public void SetPreferences(UserPreferences preferences)
+    public Task SetPreferencesAsync(UserPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
-        Update(settings => settings with
+        return Task.Run(() => Update(settings => settings with
         {
             AutoUpdateEnabled = preferences.AutoUpdateEnabled,
             AutoBackupBeforeStart = preferences.AutoBackupBeforeStart,
             BackupRetentionCount = preferences.BackupRetentionCount,
+            SoundEffectsEnabled = preferences.SoundEffectsEnabled,
             WindowPreferences = NormalizeWindowPreferences(settings.WindowPreferences) with
             {
                 ThemeMode = NormalizeThemeMode(preferences.ThemeMode),
                 CustomAccentColor = NormalizeAccentColor(preferences.CustomAccentColor),
             },
-        });
+        }));
     }
 
     private static WindowPreferences NormalizeWindowPreferences(WindowPreferences? preferences)
@@ -246,7 +254,7 @@ public sealed class SettingsManager : ISettingsManager
         if (loaded is null)
         {
             // 檔案不存在直接寫入預設值；內容損毀須先成功備份為 .bad 才可覆寫
-            var defaults = new UserSettings();
+            var defaults = NormalizeSettings(new UserSettings());
             if (bytes is null || PreserveUnreadableSettings())
             {
                 TrySave(defaults, "無法寫入預設設定檔: {Path}");
@@ -304,7 +312,7 @@ public sealed class SettingsManager : ISettingsManager
 
     private void Save(UserSettings settings)
     {
-        if (!AtomicFileWriter.WriteJson(_settingsPath, settings, indented: true, skipIfUnchanged: true))
+        if (!AtomicFileWriter.WriteJson(_settingsPath, settings, durable: true, indented: true, skipIfUnchanged: true))
         {
             throw new IOException($"無法寫入設定檔： {_settingsPath}");
         }
@@ -317,6 +325,8 @@ public sealed class SettingsManager : ISettingsManager
             ServersRoot = NormalizeExactServersRootPath(settings.ServersRoot).Trim(),
             WindowPreferences = NormalizeWindowPreferences(settings.WindowPreferences),
             BackupRetentionCount = NormalizeBackupRetentionCount(settings.BackupRetentionCount),
+            // 舊設定檔沒有此鍵（反序列化為 null）時預設開啟
+            SoundEffectsEnabled = settings.SoundEffectsEnabled ?? true,
         };
     }
 

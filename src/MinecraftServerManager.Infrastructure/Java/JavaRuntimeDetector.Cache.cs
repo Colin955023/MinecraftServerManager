@@ -6,7 +6,10 @@ namespace MinecraftServerManager.Infrastructure.Java;
 
 public sealed partial class JavaRuntimeDetector
 {
-    private async Task<JavaRuntimeInfo[]?> TryLoadFromCacheAsync(long generation, CancellationToken cancellationToken)
+    /// <summary>快取讀取結果；指紋不符時只含檔案未變的項目</summary>
+    private sealed record CachedRuntimes(JavaRuntimeInfo[] Runtimes, bool FingerprintMatched);
+
+    private async Task<CachedRuntimes?> TryLoadFromCacheAsync(string fingerprint, long generation, CancellationToken cancellationToken)
     {
         try
         {
@@ -22,23 +25,31 @@ public sealed partial class JavaRuntimeDetector
                 return null;
             }
 
+            bool fingerprintMatched = string.Equals(cacheData.SourceFingerprint, fingerprint, StringComparison.Ordinal);
             var validRuntimes = new List<JavaRuntimeInfo>();
+            var toProbe = new List<string>();
             bool cacheChanged = false;
             foreach (var item in cacheData.Candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!string.IsNullOrWhiteSpace(item.Path) &&
                     Path.IsPathFullyQualified(item.Path) &&
-                    SafeFileSystem.FileExists(item.Path) &&
                     !IsIgnoredJavaPath(item.Path))
                 {
                     try
                     {
-                        FileSystemMetadata fileInfo = SafeFileSystem.GetFileMetadata(item.Path);
+                        // 單次 stat 同時判斷存在與取得大小、時間
+                        if (SafeFileSystem.TryGetFileMetadata(item.Path) is not { } fileInfo)
+                        {
+                            cacheChanged = true;
+                            continue;
+                        }
+
                         if (item.LastWriteTimeUtcTicks > 0 &&
                             fileInfo.LastWriteTimeUtc.Ticks == item.LastWriteTimeUtcTicks &&
                             fileInfo.Length == item.FileSizeBytes &&
                             item.MajorVersion > 0 &&
+                            !string.IsNullOrWhiteSpace(item.DetailedVersion) &&
                             IsValidJavawPath(item.JavawPath))
                         {
                             validRuntimes.Add(new JavaRuntimeInfo(
@@ -46,7 +57,8 @@ public sealed partial class JavaRuntimeDetector
                                 item.MajorVersion,
                                 item.Is64Bit,
                                 item.JavawPath,
-                                item.Vendor ?? string.Empty));
+                                item.Vendor ?? string.Empty,
+                                item.DetailedVersion));
                             continue;
                         }
                     }
@@ -55,17 +67,14 @@ public sealed partial class JavaRuntimeDetector
                         Logger.Warning(ex, "讀取 Java 快取檔案中繼資料失敗: {Path}", item.Path);
                     }
 
-                    // 檔案已變更或快取欄位無效：重新偵測，結果不論成敗都需回寫快取
+                    // 檔案已變更或快取欄位無效：重新偵測，結果不論成敗都需回寫快取；指紋不符時交由完整列舉探測
                     cacheChanged = true;
-                    if (IsShimLauncher(item.Path))
+                    if (!fingerprintMatched || IsShimLauncher(item.Path))
                     {
                         continue;
                     }
 
-                    if (await TryReadRuntimeAsync(item.Path, cancellationToken).ConfigureAwait(false) is { } runtime)
-                    {
-                        validRuntimes.Add(runtime);
-                    }
+                    toProbe.Add(item.Path);
                 }
                 else
                 {
@@ -73,18 +82,37 @@ public sealed partial class JavaRuntimeDetector
                 }
             }
 
-            if (validRuntimes.Count == 0)
+            // 變動的項目平行重新偵測，參數與完整列舉相同
+            if (toProbe.Count > 0)
+            {
+                var probed = new System.Collections.Concurrent.ConcurrentBag<JavaRuntimeInfo>();
+                await Parallel.ForEachAsync(toProbe, CreateProbeOptions(cancellationToken), async (path, ct) =>
+                {
+                    if (await TryReadRuntimeAsync(path, ct).ConfigureAwait(false) is { } runtime)
+                    {
+                        probed.Add(runtime);
+                    }
+                }).ConfigureAwait(false);
+                validRuntimes.AddRange(probed);
+            }
+
+            var normalized = Normalize(validRuntimes);
+            if (!fingerprintMatched)
+            {
+                return new CachedRuntimes(normalized, FingerprintMatched: false);
+            }
+
+            if (normalized.Length == 0)
             {
                 return null;
             }
 
-            var normalized = Normalize(validRuntimes);
             if (cacheChanged || normalized.Length != validRuntimes.Count)
             {
-                SaveToCache(normalized, generation);
+                SaveToCache(normalized, fingerprint, generation);
             }
 
-            return normalized;
+            return new CachedRuntimes(normalized, FingerprintMatched: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -99,7 +127,7 @@ public sealed partial class JavaRuntimeDetector
         Path.IsPathFullyQualified(javawPath) &&
         SafeFileSystem.FileExists(javawPath);
 
-    private void SaveToCache(IReadOnlyList<JavaRuntimeInfo> runtimes, long generation)
+    private void SaveToCache(IReadOnlyList<JavaRuntimeInfo> runtimes, string fingerprint, long generation)
     {
         // 已有較新一輪偵測開始時，捨棄本輪結果
         if (Volatile.Read(ref _generation) != generation)
@@ -139,13 +167,14 @@ public sealed partial class JavaRuntimeDetector
                         r.JavawPath,
                         r.Vendor,
                         lastWriteTicks,
-                        fileSize);
+                        fileSize,
+                        r.DetailedVersion);
                 })
                 .ToList();
 
-            var payload = new JavaCachePayload(Candidates: entries);
+            var payload = new JavaCachePayload(entries, fingerprint);
 
-            AtomicFileWriter.WriteJson(cachePath, payload);
+            AtomicFileWriter.WriteJson(cachePath, payload, durable: false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

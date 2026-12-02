@@ -16,13 +16,18 @@ on:
 permissions:
   contents: read
 
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
 defaults:
   run:
     shell: pwsh
 
 jobs:
-  gitleaks:
-    name: 隱私與機密資訊檢查 (Gitleaks)
+  betterleaks:
+    name: 隱私與機密資訊檢查 (Betterleaks)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -32,11 +37,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: 隱私與機密資訊檢查 (Gitleaks)
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+      - name: 隱私與機密資訊檢查 (Betterleaks)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_VERSION: 8.30.1
+          BETTERLEAKS_VERSION: 1.10.1
+          BETTERLEAKS_SHA256: c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
+        run: |
+          # 直接下載釘選版本並以寫死的 SHA-256 驗證後執行
+          . ./scripts/lib/Common.ps1
+          $archive = Join-Path $env:RUNNER_TEMP "betterleaks.tar.gz"
+          $url = "https://github.com/betterleaks/betterleaks/releases/download/v$env:BETTERLEAKS_VERSION/betterleaks_$($env:BETTERLEAKS_VERSION)_linux_x64.tar.gz"
+          Save-VerifiedDownload -Uri $url -OutFile $archive -ExpectedSha256 $env:BETTERLEAKS_SHA256 -Description "Betterleaks"
+          $toolDir = Join-Path $env:RUNNER_TEMP "betterleaks"
+          New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
+          tar -xzf $archive -C $toolDir betterleaks
+          if ($LASTEXITCODE -ne 0) { throw "解壓縮 Betterleaks 失敗" }
+          & (Join-Path $toolDir "betterleaks") git -c .betterleaks.toml --redact --verbose --exit-code 1 .
+          if ($LASTEXITCODE -ne 0) { throw "Betterleaks 偵測到機密資訊" }
 
   quality:
     name: C# Quality & Tests
@@ -50,6 +66,8 @@ jobs:
 
       - name: Setup .NET SDK
         uses: ./.github/actions/setup-dotnet
+        with:
+          cache: "true"
 
       - name: C# 品質門禁 (Restore, Format, Build, Tests)
         run: ./scripts/dotnet_quality_gate.ps1
@@ -75,7 +93,7 @@ jobs:
           retention-days: 7
 
   publish-check:
-    name: 單一執行檔發布驗證
+    name: NativeAOT 發布驗證
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -86,6 +104,8 @@ jobs:
 
       - name: Setup .NET SDK
         uses: ./.github/actions/setup-dotnet
+        with:
+          cache: "true"
 
-      - name: 發布單一執行檔（裁剪檢查）
+      - name: 發布 NativeAOT 主程式與 ZIP（裁剪與 AOT 檢查）
         run: ./scripts/dotnet_publish.ps1
