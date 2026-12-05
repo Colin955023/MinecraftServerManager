@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: 一般討論與使用提問
+    url: https://github.com/Colin955023/MinecraftServerManager/discussions
+    about: 操作疑問、設定交流與一般討論請前往 Discussions
+  - name: 使用手冊
+    url: https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/USER_GUIDE.md
+    about: 系統需求、常見問題與各項功能操作說明
   - name: 安全性問題
     url: https://github.com/Colin955023/MinecraftServerManager/security/policy
     about: 請依安全性政策私下回報，勿公開建立議題

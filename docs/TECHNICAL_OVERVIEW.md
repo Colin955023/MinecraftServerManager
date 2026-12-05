@@ -141,8 +141,8 @@ tests/
 - **`dotnet_publish.ps1`**：發布、檢查輸出、以 `SmallestSize` 建立 ZIP 並顯示大小與 SHA-256；`-SmokeTest` 解壓縮 ZIP 後跑啟動測試（僅本機）。
 - **`extract_release_notes.ps1`**：擷取目前版本 CHANGELOG 章節。
 - **測試**：共用替身在 `tests/.../TestSupport`；殼層與時鐘（`TimeProvider`）經建構子注入；非同步呼叫傳 `TestContext.Current.CancellationToken`；命名 `方法_情境_結果`；組合根安全設定由 `CompositionRootConfigurationTests` 驗證。
-- **CI**：`ci-test.yml`、`codeql.yml`、`oss-scorecard.yml`、`validate-renovate.yml`。
-- **發布（`build-release.yml`）**：僅 `master` 手動觸發，須同 commit 的 CI 與 CodeQL 成功；資產含 `MinecraftServerManager-win-x64.zip`、SLSA 證明、SBOM 與 `.sha256`；先建草稿，驗證後公開。
+- **CI**：`ci-test.yml`、`codeql.yml`、`oss-scorecard.yml`、`validate-renovate.yml`、`deploy-pages.yml`（`docs/index.html`、`docs/.nojekyll`、`docs/assets/**` 變動時部署 GitHub Pages）、`dependency-submission.yml`（以 `scripts/submit_nuget_dependencies.ps1` 解析各專案 `packages.lock.json` 提交 NuGet 相依圖快照）。
+- **發布（`build-release.yml`）**：僅 `master` 手動觸發，由 `release` Environment 保護建置與發布階段，須同 commit 的 CI 與 CodeQL 成功；資產含 `MinecraftServerManager-win-x64.zip`、SLSA 證明、SBOM 與 `.sha256`；先建草稿，驗證後公開。
 - **網路**：HTTP 用戶端（`AppCompositionRoot`）啟用 `GZip | Deflate | Brotli`；`LogDataMasker` 遮罩 RCON 密碼等敏感鍵值（引號內含空白的值與 `rcon.password=` 整行一併遮罩）。
 - **自動更新**：
   - `GitHubReleaseTrustPolicy` 只接受本專案 Release 的 HTTPS 資產；`UpdateCheckerService` 只接受 `immutable: true`，只取 ZIP 與其 `.sha256`（沒有就引導手動下載）。
