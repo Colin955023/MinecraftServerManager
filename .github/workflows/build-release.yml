@@ -47,6 +47,7 @@ jobs:
 
       - name: Verify Tag Availability
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.extract_notes.outputs.tag_name }}
         run: |
           . ./scripts/lib/Common.ps1
