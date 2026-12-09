@@ -226,6 +226,18 @@ public sealed class MrpackImportWorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task InspectMrpack_VanillaOnlyWithoutModLoader_Rejects()
+    {
+        string indexJson = """{ "formatVersion": 1, "game": "minecraft", "name": "VanillaPack", "dependencies": { "minecraft": "1.21.4" }, "files": [] }""";
+        string mrpackPath = BuildMrpack("vanilla-only.mrpack", indexJson);
+
+        var result = await Infrastructure.Servers.MrpackImportWorkflow.InspectAsync(mrpackPath, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Contains("未指定受支援的模組載入器", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ImportMrpack_FileSizeMismatch_FailsAndCleansStaging()
     {
         const string body = "sized-bytes";

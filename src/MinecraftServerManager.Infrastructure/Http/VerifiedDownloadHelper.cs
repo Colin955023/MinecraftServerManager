@@ -24,6 +24,7 @@ internal static class VerifiedDownloadHelper
         string expectedHashAlgorithm,
         long? expectedFileSize = null,
         IProgress<HttpProgress>? progress = null,
+        bool deletePartFileOnFailure = false,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpPort);
@@ -44,7 +45,7 @@ internal static class VerifiedDownloadHelper
 
         if (!download.Success)
         {
-            SafeFileSystem.TryDeleteFile(destinationPath);
+            CleanupDownloadFailure(destinationPath, deletePartFileOnFailure);
             return VerifiedDownloadResult.Fail(download.Error ?? "下載失敗");
         }
 
@@ -53,12 +54,21 @@ internal static class VerifiedDownloadHelper
             long actualSize = SafeFileSystem.GetFileLength(destinationPath);
             if (actualSize != expectedFileSize.Value)
             {
-                SafeFileSystem.TryDeleteFile(destinationPath);
+                CleanupDownloadFailure(destinationPath, deletePartFileOnFailure);
                 return VerifiedDownloadResult.Fail($"檔案大小不符（預期 {expectedFileSize.Value} 位元組，實際 {actualSize} 位元組）");
             }
         }
 
         return VerifiedDownloadResult.Ok;
+    }
+
+    private static void CleanupDownloadFailure(string destinationPath, bool deletePartFileOnFailure)
+    {
+        SafeFileSystem.TryDeleteFile(destinationPath);
+        if (deletePartFileOnFailure)
+        {
+            SafeFileSystem.TryDeleteFile(destinationPath + ".part");
+        }
     }
 
     /// <summary>將位元組進度轉為 0–100 百分比；總長未知時不回報</summary>

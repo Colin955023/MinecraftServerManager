@@ -15,7 +15,17 @@ public sealed class SingleFlight<TKey, TValue>(IEqualityComparer<TKey>? comparer
     public Task<TValue> WaitAsync(TKey key, Func<TKey, Task<TValue>> factory, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(factory);
-        var lazy = _inFlight.GetOrAdd(key, k => new Lazy<Task<TValue>>(() => RunAsync(k, factory)));
+        var lazy = _inFlight.GetOrAdd(key, k => new Lazy<Task<TValue>>(() =>
+        {
+            var task = RunAsync(k, factory);
+            // 避免所有呼叫端皆取消等待後，背景工作失敗引發 UnobservedTaskException
+            _ = task.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return task;
+        }));
         return lazy.Value.WaitAsync(cancellationToken);
     }
 

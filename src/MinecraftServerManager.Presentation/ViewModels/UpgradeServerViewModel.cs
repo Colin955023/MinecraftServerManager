@@ -2,7 +2,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Servers;
-using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -30,11 +29,10 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
     private readonly IServerRuntimeHost _runtimeHost;
     private readonly Func<IServerRuntime, ServerInitializationWorkflow> _createInitializationWorkflow;
 
-    // 背景回報的最新進度；UI 尚未取走前只排一次派送，連續回報時只顯示最新一筆
-    private ServerUpgradeProgressReport? _pendingProgress;
     private readonly SerialCancellation _loaderVersionsLoad = new();
     private readonly SerialCancellation _javaCheck = new();
     private readonly SerialCancellation _upgradeRun = new();
+    private int _loadingVersionCount;
 
     public UpgradeServerViewModel(
         ServerConfig config,
@@ -77,8 +75,9 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         _dispatcher = dispatcher;
 
         CurrentVersionSummary = $"{config.Name.Value}（目前：Minecraft {config.MinecraftVersion.Value} ／ {config.LoaderType} {config.LoaderVersion}）";
-        HasLoaderVersionSelector = config.LoaderType != LoaderKind.Vanilla;
-        SupportsModsOrPlugins = config.LoaderType is not (LoaderKind.Vanilla or LoaderKind.Unknown);
+        var descriptor = LoaderDescriptor.For(config.LoaderType);
+        HasLoaderVersionSelector = config.SupportsCoreUpgrade;
+        SupportsModsOrPlugins = descriptor.SupportsModsOrPlugins;
     }
 
     public string CurrentVersionSummary { get; }
@@ -131,14 +130,36 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
     /// <summary>視窗載入時讀取大於或等於目前版本的同載入器 Minecraft 版本清單</summary>
     public Task InitializeAsync() => LoadMinecraftVersionsAsync();
 
+    private void BeginVersionLoad()
+    {
+        _loadingVersionCount++;
+        IsLoadingVersions = true;
+        StartUpgradeCommand.NotifyCanExecuteChanged();
+    }
+
+    private void EndVersionLoad()
+    {
+        if (_loadingVersionCount > 0)
+        {
+            _loadingVersionCount--;
+        }
+
+        IsLoadingVersions = _loadingVersionCount > 0;
+        StartUpgradeCommand.NotifyCanExecuteChanged();
+    }
+
     private async Task LoadMinecraftVersionsAsync()
     {
-        IsLoadingVersions = true;
+        BeginVersionLoad();
         ErrorMessage = string.Empty;
         StatusMessage = "正在載入可升級的 Minecraft 版本...";
         try
         {
             var catalog = await _loaderCatalog.GetMinecraftVersionsForLoaderAsync(_config.LoaderType, includeSnapshots: false, cancellationToken: LifetimeToken);
+            if (IsDisposed || LifetimeToken.IsCancellationRequested)
+            {
+                return;
+            }
 
             var allowed = catalog
                 .Select(static v => v.Version)
@@ -163,8 +184,7 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         }
         finally
         {
-            IsLoadingVersions = false;
-            StartUpgradeCommand.NotifyCanExecuteChanged();
+            EndVersionLoad();
         }
     }
 
@@ -201,11 +221,15 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
     private async Task LoadLoaderVersionsAsync(string minecraftVersion)
     {
         CancellationToken ct = _loaderVersionsLoad.Next();
-        IsLoadingVersions = true;
+        BeginVersionLoad();
         try
         {
             var versions = await _loaderCatalog.GetLoaderVersionsAsync(_config.LoaderType, minecraftVersion, ct);
             ct.ThrowIfCancellationRequested();
+            if (IsDisposed || LifetimeToken.IsCancellationRequested)
+            {
+                return;
+            }
 
             bool sameMc = ServerUpgradePolicy.CompareVersions(minecraftVersion, _config.MinecraftVersion.Value) == 0;
             var filtered = versions
@@ -222,7 +246,7 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
             LoaderVersions.ReplaceAll(filtered);
             SelectedLoaderVersion = filtered.FirstOrDefault();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || LifetimeToken.IsCancellationRequested)
         {
             Logger.Information("載入目標載入器版本已取消");
         }
@@ -233,11 +257,7 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         }
         finally
         {
-            if (!ct.IsCancellationRequested)
-            {
-                IsLoadingVersions = false;
-                StartUpgradeCommand.NotifyCanExecuteChanged();
-            }
+            EndVersionLoad();
         }
     }
 
@@ -255,12 +275,16 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
 
             var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: ct);
             ct.ThrowIfCancellationRequested();
+            if (IsDisposed || LifetimeToken.IsCancellationRequested)
+            {
+                return;
+            }
 
             bool hasMatchingJava = detected.Any(j => j.MajorVersion == requiredMajor);
             bool hasCustomMismatch = false;
             if (!string.IsNullOrWhiteSpace(_config.JavaPath))
             {
-                var custom = detected.FirstOrDefault(j => string.Equals(j.ExecutablePath, _config.JavaPath, StringComparison.OrdinalIgnoreCase));
+                var custom = JavaResolutionHelper.MatchByExecutablePath(detected, _config.JavaPath);
                 hasCustomMismatch = custom is null || custom.MajorVersion != requiredMajor;
             }
 
@@ -334,11 +358,12 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         CancellationToken upgradeToken = _upgradeRun.Next();
         try
         {
-            var progress = new SynchronousProgress<ServerUpgradeProgressReport>(report =>
+            var progress = new CoalescingProgress<ServerUpgradeProgressReport>(_dispatcher, report =>
             {
-                if (Interlocked.Exchange(ref _pendingProgress, report) is null)
+                if (!IsDisposed)
                 {
-                    _dispatcher.PostToUi(ApplyPendingProgress);
+                    UpgradeProgressPercent = report.Percentage;
+                    StatusMessage = report.StageText;
                 }
             });
 
@@ -390,42 +415,19 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         }
     }
 
-    private Task<bool> VerifyUpgradedServerAsync(ServerConfig updatedConfig, string javaPath, CancellationToken cancellationToken)
+    private async Task<bool> VerifyUpgradedServerAsync(ServerConfig updatedConfig, string javaPath, CancellationToken cancellationToken)
     {
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _dispatcher.PostToUi(async () =>
-        {
-            try
-            {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    tcs.TrySetCanceled(cancellationToken);
-                    return;
-                }
+        cancellationToken.ThrowIfCancellationRequested();
 
-                IServerRuntime runtime = _runtimeHost.GetRuntime(updatedConfig.Name.Value);
-                using var initVm = new ServerInitializationViewModel(
-                    runtime,
-                    _createInitializationWorkflow(runtime),
-                    updatedConfig,
-                    javaPath,
-                    _dispatcher,
-                    InitializationPurpose.UpgradeVerification);
-                bool verified = await _dialogs.ShowServerInitializationAsync(initVm);
-                tcs.TrySetResult(verified);
-            }
-            catch (OperationCanceledException oce)
-            {
-                Logger.Information("升級後伺服器啟動驗證已取消");
-                tcs.TrySetCanceled(oce.CancellationToken);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "升級後伺服器啟動驗證視窗發生例外");
-                tcs.TrySetException(ex);
-            }
-        });
-        return tcs.Task;
+        IServerRuntime runtime = _runtimeHost.GetRuntime(updatedConfig.Name.Value);
+        using var initVm = new ServerInitializationViewModel(
+            runtime,
+            _createInitializationWorkflow(runtime),
+            updatedConfig,
+            javaPath,
+            _dispatcher,
+            InitializationPurpose.UpgradeVerification);
+        return await _dialogs.ShowServerInitializationAsync(initVm);
     }
 
     private async Task RestoreFromPreUpgradeBackupAsync(ServerBackupInfo backup)
@@ -455,15 +457,6 @@ public sealed partial class UpgradeServerViewModel : DialogViewModelBase
         {
             Logger.Error(ex, "升級失敗後從備份還原失敗");
             _notifications.Notify($"從備份還原失敗：{ex.Message}", NotificationType.Error);
-        }
-    }
-
-    private void ApplyPendingProgress()
-    {
-        if (Interlocked.Exchange(ref _pendingProgress, null) is { } report && !IsDisposed)
-        {
-            UpgradeProgressPercent = report.Percentage;
-            StatusMessage = report.StageText;
         }
     }
 

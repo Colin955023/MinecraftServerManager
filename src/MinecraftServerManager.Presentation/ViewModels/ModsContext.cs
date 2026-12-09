@@ -19,7 +19,7 @@ public sealed class ModsContext
     public string? MinecraftVersion => Server?.MinecraftVersion.Value;
 
     /// <summary>目前伺服器是否為外掛型（Paper）伺服器</summary>
-    public bool IsPluginServer => Server?.LoaderType == LoaderKind.Paper;
+    public bool IsPluginServer => LoaderDescriptor.For(Server?.LoaderType ?? LoaderKind.Unknown).IsPluginEcosystem;
 
     /// <summary>依目前伺服器載入器決定顯示名詞（「外掛」或「模組」）</summary>
     public string ContentTerm => LoaderKinds.ContentTerm(Server?.LoaderType ?? LoaderKind.Unknown);

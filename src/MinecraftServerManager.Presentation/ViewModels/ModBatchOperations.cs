@@ -25,38 +25,30 @@ public abstract class ModQueueWorkflowViewModelBase : ViewModelBase
     private protected readonly IProgressService _progress;
     private protected readonly ModsContext _context;
     private protected readonly IModManager _modManager;
-    private protected readonly IModrinthClient _modrinthClient;
-    private protected readonly IModDependencyPlanner _dependencyPlanner;
     private protected readonly IModFileService _modFileService;
     private readonly IServerRuntimeHost _runtimeHost;
 
     private protected ModQueueWorkflowViewModelBase(
         ModsContext context,
-        IModDependencyPlanner dependencyPlanner,
         IModFileService modFileService,
         INotificationService notifications,
         IProgressService progress,
         IModManager modManager,
-        IModrinthClient modrinthClient,
         IServerRuntimeHost runtimeHost)
     {
         ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(dependencyPlanner);
         ArgumentNullException.ThrowIfNull(modFileService);
         ArgumentNullException.ThrowIfNull(notifications);
         ArgumentNullException.ThrowIfNull(progress);
         ArgumentNullException.ThrowIfNull(modManager);
-        ArgumentNullException.ThrowIfNull(modrinthClient);
         ArgumentNullException.ThrowIfNull(runtimeHost);
 
         _notifications = notifications;
         _progress = progress;
         _runtimeHost = runtimeHost;
         _context = context;
-        _dependencyPlanner = dependencyPlanner;
         _modFileService = modFileService;
         _modManager = modManager;
-        _modrinthClient = modrinthClient;
     }
 
     /// <summary>伺服器執行中時提示先停止並回傳 false（執行中替換模組或外掛檔案會失敗或不生效）</summary>

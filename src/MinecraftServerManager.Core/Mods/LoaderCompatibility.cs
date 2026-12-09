@@ -44,7 +44,7 @@ public static class LoaderCompatibility
         }
 
         // 外掛類型伺服器（Paper）不載入一般 Fabric／Forge 模組
-        if (serverLoader == LoaderKind.Paper)
+        if (LoaderDescriptor.For(serverLoader).IsPluginEcosystem)
         {
             return false;
         }

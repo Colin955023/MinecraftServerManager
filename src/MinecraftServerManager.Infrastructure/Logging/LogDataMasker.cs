@@ -18,7 +18,7 @@ public static partial class LogDataMasker
 
     private static readonly SearchValues<string> SensitiveKeywords =
         SearchValues.Create(
-            ["pass", "pwd", "secret", "token", "key", "bearer", "basic", "auth", "cookie", "://", "rcon.password", "rcon_password", "rcon-password", "rconpass"],
+            ["pass", "pwd", "secret", "token", "key", "bearer", "basic", "auth", "cookie", "://", "ghp_", "github_pat_", "gho_"],
             StringComparison.OrdinalIgnoreCase);
 
     // 各 Regex 前的便宜關鍵字檢查，未命中即略過該 Regex
@@ -26,16 +26,19 @@ public static partial class LogDataMasker
         SearchValues.Create(["cookie", "authorization"], StringComparison.OrdinalIgnoreCase);
 
     private static readonly SearchValues<string> KeyValueKeywords =
-        SearchValues.Create(["pass", "pwd", "secret", "key", "token"], StringComparison.OrdinalIgnoreCase);
+        SearchValues.Create(["pass", "pwd", "secret", "key", "token", "auth"], StringComparison.OrdinalIgnoreCase);
 
     private static readonly SearchValues<string> AuthSchemeKeywords =
         SearchValues.Create(["bearer", "basic"], StringComparison.OrdinalIgnoreCase);
+
+    private static readonly SearchValues<string> GitHubTokenKeywords =
+        SearchValues.Create(["ghp_", "github_pat_", "gho_"], StringComparison.Ordinal);
 
     // Cookie／Authorization 標頭整行遮罩
     [GeneratedRegex(@"(?i)\b((?:set-)?cookie|authorization)(\s*[=:]\s*)[^\r\n]+")]
     private static partial Regex SensitiveHeaderRegex();
 
-    private const string SensitiveKeyPattern = @"[""']?(?:rcon[._-]?(?:password|passwd|pass)|rconpass|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|token|api[_-]?key|access[_-]?key)[""']?";
+    private const string SensitiveKeyPattern = @"[""']?(?:rcon[._-]?(?:password|passwd|pass)|rconpass|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|token|api[_-]?key|access[_-]?key|auth(?:[_-]?token)?)[""']?";
 
     // server.properties 的 RCON 密碼可含空白：整行遮罩到行尾
     [GeneratedRegex(@"(?im)^([ \t]*rcon[._-]?password[ \t]*[=:][ \t]*)[^\r\n]+")]
@@ -56,6 +59,10 @@ public static partial class LogDataMasker
     // URL 內嵌帳密 scheme://user:pass@host
     [GeneratedRegex(@"(?i)\b([a-z][a-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@")]
     private static partial Regex UrlCredentialRegex();
+
+    // GitHub personal access / OAuth token
+    [GeneratedRegex(@"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,})")]
+    private static partial Regex GitHubTokenRegex();
 
     /// <summary>遮罩字串中潛在的敏感資訊（密碼、token、金鑰、驗證標頭、URL 帳密、使用者目錄）</summary>
     public static string Mask(string? message)
@@ -95,6 +102,11 @@ public static partial class LogDataMasker
         if (masked.AsSpan().ContainsAny(AuthSchemeKeywords))
         {
             masked = AuthSchemeRegex().Replace(masked, "$1 " + MaskReplacement);
+        }
+
+        if (masked.AsSpan().ContainsAny(GitHubTokenKeywords))
+        {
+            masked = GitHubTokenRegex().Replace(masked, MaskReplacement);
         }
 
         return masked.Contains("://", StringComparison.Ordinal) && masked.Contains('@')

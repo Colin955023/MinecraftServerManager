@@ -157,6 +157,34 @@ public sealed class ServerInitializationViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Cancel_WhileRunning_StopsServerDisablesCancelAndCloses()
+    {
+        using var vm = CreateViewModel();
+        bool? closeResult = null;
+        var closed = new TaskCompletionSource();
+        vm.RequestClose += result =>
+        {
+            closeResult = result;
+            closed.TrySetResult();
+        };
+
+        await vm.StartAsync();
+        _runtime.IsRunning = true;
+
+        vm.Cancel();
+
+        Assert.False(vm.CanCancel);
+        Assert.False(vm.CancelCommand.CanExecute(null));
+        Assert.Equal("狀態：正在停止伺服器...", vm.StatusText);
+
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.True(_runtime.StopCount >= 1);
+        Assert.False(vm.IsSuccess);
+        Assert.Equal(false, closeResult);
+    }
+
+    [Fact]
     public void Dispose_AfterStart_RemovesRuntimeSubscriptions()
     {
         var vm = CreateViewModel();

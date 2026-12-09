@@ -24,11 +24,22 @@ public sealed class ModManagerTests : IDisposable
     {
         var sampleMods = new List<LocalModInfo>
         {
-            new("testmod", "Test Mod", "testmod.jar", "1.0.0", "1.20.1", "fabric", author: "DevTeam", platform: ModPlatform.Local, status: ModStatus.Enabled)
+            new()
+            {
+                Id = "testmod",
+                Name = "Test Mod",
+                FileName = "testmod.jar",
+                Version = "1.0.0",
+                MinecraftVersion = "1.20.1",
+                LoaderType = LoaderKind.Fabric,
+                Author = "DevTeam",
+                Platform = ModPlatform.Local,
+                Status = ModStatus.Enabled,
+            }
         };
 
         var fakeScanner = new FakeScanner(sampleMods);
-        var manager = new ModManager(fakeScanner, new ModFileInstaller(new StubHttpPort()));
+        var manager = new ModManager(fakeScanner, new ModDownloadInstaller(new StubHttpPort()));
 
         var mods = await manager.GetModsAsync(_testDir, cancellationToken: TestContext.Current.CancellationToken);
         var item = Assert.Single(mods);
@@ -48,7 +59,7 @@ public sealed class ModManagerTests : IDisposable
 
         const string remoteContent = "paper plugin payload";
         string sha512 = HashCalculator.DigestBytes(Encoding.UTF8.GetBytes(remoteContent), "sha512");
-        var manager = new ModManager(new LocalModScanner(), new ModFileInstaller(StubHttpPort.WithDownloadContent(remoteContent)));
+        var manager = new ModManager(new LocalModScanner(), new ModDownloadInstaller(StubHttpPort.WithDownloadContent(remoteContent)));
 
         var importResult = await manager.ImportModAsync(serverDir, sourcePlugin, LoaderKind.Paper, ct);
         Assert.True(importResult.Completed);
@@ -60,7 +71,7 @@ public sealed class ModManagerTests : IDisposable
         var scanned = await manager.GetModsAsync(serverDir, loader: LoaderKind.Paper, cancellationToken: ct);
         var plugin = Assert.Single(scanned);
         Assert.Equal("SamplePlugin", plugin.Name);
-        Assert.Equal("Paper", plugin.LoaderType);
+        Assert.Equal(LoaderKind.Paper, plugin.LoaderType);
 
         var disableResult = await manager.SetModStateAsync(serverDir, "sample-plugin-1.0", enable: false, LoaderKind.Paper, ct);
         Assert.True(disableResult.Completed);

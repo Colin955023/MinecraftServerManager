@@ -332,6 +332,75 @@ public sealed class JavaRuntimeDetectorTests
         Assert.Equal(java21, Assert.Single(probed), StringComparer.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task DetectAsync_TamperedCacheWithUncDeviceOrNonJavaExecutable_IgnoresTamperedEntries()
+    {
+        using var tempDir = new TempDirectory("msm-java-tamper-");
+        string cacheDir = tempDir.CreateSubdirectory("cache");
+        string validJava = CreateFakeJdk(tempDir.CreateSubdirectory("jdk"), "jdk-21");
+        string validJavaw = Path.Combine(Path.GetDirectoryName(validJava)!, "javaw.exe");
+        File.WriteAllText(validJavaw, "javaw");
+        var fi = new FileInfo(validJava);
+
+        string cmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        string escapedValidJava = validJava.Replace("\\", "\\\\", StringComparison.Ordinal);
+        string escapedValidJavaw = validJavaw.Replace("\\", "\\\\", StringComparison.Ordinal);
+        string escapedCmd = cmdExe.Replace("\\", "\\\\", StringComparison.Ordinal);
+
+        string cachePath = Path.Combine(cacheDir, "java-runtimes.json");
+        File.WriteAllText(
+            cachePath,
+            $$"""
+            {
+              "candidates": [
+                {
+                  "path": "\\\\attacker\\share\\java.exe",
+                  "major": 21,
+                  "is64Bit": true,
+                  "javawPath": "\\\\attacker\\share\\javaw.exe",
+                  "vendor": "Evil",
+                  "detailedVersion": "21.0.1",
+                  "lastWriteTicks": 123,
+                  "fileSize": 10
+                },
+                {
+                  "path": "\\\\?\\{{escapedValidJava}}",
+                  "major": 21,
+                  "is64Bit": true,
+                  "javawPath": "{{escapedValidJavaw}}",
+                  "vendor": "EvilDevice",
+                  "detailedVersion": "21.0.1",
+                  "lastWriteTicks": {{fi.LastWriteTimeUtc.Ticks}},
+                  "fileSize": {{fi.Length}}
+                },
+                {
+                  "path": "{{escapedCmd}}",
+                  "major": 21,
+                  "is64Bit": true,
+                  "javawPath": "{{escapedCmd}}",
+                  "vendor": "EvilCmd",
+                  "detailedVersion": "21.0.1",
+                  "lastWriteTicks": 123,
+                  "fileSize": 10
+                }
+              ]
+            }
+            """);
+
+        var sources = new JavaSearchSources(
+            _ => null,
+            InstallRoots: [],
+            UserProfileDirectory: null,
+            CacheDirectory: cacheDir);
+        var detector = new JavaRuntimeDetector(
+            new StubProcessRunner(_ => CreateJavaVersionProcess(21, is64Bit: true)),
+            sources);
+
+        var runtimes = await detector.DetectAsync(forceRefresh: false, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(runtimes);
+    }
+
     private static string CreateFakeJdk(string vendorDir, string name)
     {
         string binDir = Path.Combine(vendorDir, name, "bin");

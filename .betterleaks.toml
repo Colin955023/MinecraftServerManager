@@ -6,8 +6,9 @@ useDefault = true
 [[allowlists]]
 description = "排除非原始碼與暫存建置輸出目錄"
 paths = [
-    '''(?i)(^|[/\\])(output|\.codegraph|bin|obj|TestResults)([/\\]|$)''',
-    '''(?i)\.(exe|dll|pdb|db|sqlite|zip|jar|spdx\.json)$'''
+    '''(?i)^(?:output|TestResults|\.codegraph)(?:[/\\]|$)''',
+    '''(?i)^(?:src|tests)[/\\][^/\\]+[/\\](?:bin|obj)(?:[/\\]|$)''',
+    '''(?i)\.(?:exe|dll|pdb|zip|jar)$'''
 ]
 
 [[allowlists]]

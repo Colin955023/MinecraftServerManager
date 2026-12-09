@@ -67,7 +67,7 @@ public sealed class ServerStopCoordinator
         {
             _notifications.Notify($"已送出停止指令，等待伺服器「{serverName}」儲存世界並關閉...", NotificationType.Info);
             string[] singleTarget = [serverName];
-            bool stopped = await StopServersCoreAsync(singleTarget, singleTarget);
+            bool stopped = await StopServersCoreAsync(singleTarget, singleTarget).ConfigureAwait(false);
             if (stopped && !runtime.IsRunning)
             {
                 _notifications.Notify($"伺服器「{serverName}」已停止", NotificationType.Success);
@@ -96,7 +96,7 @@ public sealed class ServerStopCoordinator
             "結束程式",
             primaryText: "停止伺服器並結束",
             closeText: "取消",
-            UiMessageLevel.Warning);
+            UiMessageLevel.Warning).ConfigureAwait(false);
         if (!confirmed)
         {
             return false;
@@ -118,7 +118,7 @@ public sealed class ServerStopCoordinator
         try
         {
             using var progress = _progress.ShowOperationProgress("正在停止伺服器", "已送出停止指令，等待伺服器儲存世界並關閉...");
-            return await StopServersCoreAsync(names, claimed, progress);
+            return await StopServersCoreAsync(names, claimed, progress).ConfigureAwait(false);
         }
         finally
         {
@@ -139,7 +139,7 @@ public sealed class ServerStopCoordinator
         var stoppingScopes = sendStopTargets.Select(_backups.BeginStopping).ToList();
         try
         {
-            return await StopServersAfterBackupsAsync(targets, sendStopTargets, progress);
+            return await StopServersAfterBackupsAsync(targets, sendStopTargets, progress).ConfigureAwait(false);
         }
         finally
         {
@@ -160,14 +160,14 @@ public sealed class ServerStopCoordinator
         if (backingUp.Count > 0)
         {
             _notifications.Notify($"等待備份完成後停止：{string.Join("、", backingUp)}", NotificationType.Info);
-            await Task.WhenAll(backingUp.Select(_backups.WaitForIdleAsync));
+            await Task.WhenAll(backingUp.Select(_backups.WaitForIdleAsync)).ConfigureAwait(false);
         }
 
         foreach (string name in sendStopTargets)
         {
             try
             {
-                await _runtimeHost.GetRuntime(name).SendCommandAsync("stop");
+                await _runtimeHost.GetRuntime(name).SendCommandAsync("stop").ConfigureAwait(false);
             }
             catch (Exception ex) when (ProcessControlExceptions.IsExpected(ex))
             {
@@ -185,11 +185,11 @@ public sealed class ServerStopCoordinator
         {
             if (remaining.Count == 1)
             {
-                await _runtimeHost.GetRuntime(remaining[0]).WaitForExitAsync(ServerDefaults.GracefulStopTimeout);
+                await _runtimeHost.GetRuntime(remaining[0]).WaitForExitAsync(ServerDefaults.GracefulStopTimeout).ConfigureAwait(false);
             }
             else
             {
-                await Task.WhenAll(remaining.Select(n => _runtimeHost.GetRuntime(n).WaitForExitAsync(ServerDefaults.GracefulStopTimeout)));
+                await Task.WhenAll(remaining.Select(n => _runtimeHost.GetRuntime(n).WaitForExitAsync(ServerDefaults.GracefulStopTimeout))).ConfigureAwait(false);
             }
 
             remaining = remaining.Where(_runtimeHost.IsRunning).ToList();
@@ -214,7 +214,7 @@ public sealed class ServerStopCoordinator
                 "伺服器尚未關閉",
                 primaryText: "強制終止",
                 closeText: "繼續等待",
-                UiMessageLevel.Warning);
+                UiMessageLevel.Warning).ConfigureAwait(false);
 
             remaining = remaining.Where(_runtimeHost.IsRunning).ToList();
             if (remaining.Count == 0)
@@ -229,7 +229,7 @@ public sealed class ServerStopCoordinator
                     Logger.Warning("使用者選擇強制終止伺服器「{Server}」", name);
                     try
                     {
-                        await _runtimeHost.GetRuntime(name).StopAsync(TimeSpan.Zero);
+                        await _runtimeHost.GetRuntime(name).StopAsync(TimeSpan.Zero).ConfigureAwait(false);
                         if (targets.Count == 1)
                         {
                             _notifications.Notify($"已強制終止伺服器「{name}」", NotificationType.Warning);

@@ -33,8 +33,8 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("TestServer"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
-            loaderVersion: string.Empty,
+            loaderType: LoaderKind.Paper,
+            loaderVersion: "123",
             memoryMaxMb: 4096,
             memoryMinMb: 2048);
 
@@ -47,11 +47,11 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         Assert.True(File.Exists(Path.Combine(serverDir, "eula.txt")));
         Assert.True(File.Exists(Path.Combine(serverDir, "server.properties")));
 
-        File.WriteAllText(Path.Combine(serverDir, "server.jar"), "dummy jar");
+        File.WriteAllText(Path.Combine(serverDir, "paper.jar"), "dummy jar");
 
         var inspection = await inspector.InspectAsync(serverDir, TestContext.Current.CancellationToken);
         Assert.True(inspection.IsCandidate);
-        Assert.Equal(LoaderKind.Vanilla, inspection.LoaderType);
+        Assert.Equal(LoaderKind.Paper, inspection.LoaderType);
 
         string javaExe = Path.Combine(serverDir, "jre", "bin", "java.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(javaExe)!);
@@ -61,7 +61,7 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         Assert.False(launchPlan.IsScript);
         Assert.Contains("-Xms2048M", launchPlan.Arguments);
         Assert.Contains("-Xmx4096M", launchPlan.Arguments);
-        Assert.Contains("server.jar", launchPlan.Arguments);
+        Assert.Contains("paper.jar", launchPlan.Arguments);
 
         var deleteResult = await manager.DeleteServerAsync("TestServer", TestContext.Current.CancellationToken);
         Assert.True(deleteResult.Success);
@@ -162,7 +162,7 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         string dummyModSource = Path.Combine(_testRoot, "testmod-1.0.0.jar");
         TestZip.Create(dummyModSource, ("fabric.mod.json", "{\"id\":\"testmod\",\"name\":\"Test Mod\",\"version\":\"1.0.0\"}"));
         var scanner = new LocalModScanner();
-        var installer = new ModFileInstaller(new StubHttpPort
+        var installer = new ModDownloadInstaller(new StubHttpPort
         {
             DownloadHandler = request =>
             {
@@ -188,7 +188,7 @@ public sealed class ServerWorkflowIntegrationTests : IDisposable
         var exporter = new ModListExporter();
         var exportRows = new List<ModListExportRow>
         {
-            new(mod.Id, mod.Name, mod.Version, mod.FileName, "1 KiB", mod.Author, mod.LoaderType, mod.MinecraftVersion, "2026-01-01", mod.Description, false)
+            new(mod.Id, mod.Name, mod.Version, mod.FileName, "1 KiB", mod.Author, mod.LoaderDisplayName, mod.MinecraftVersion, "2026-01-01", mod.Description, false)
         };
         string txtExportPath = Path.Combine(serverDir, "mods.txt");
         string jsonExportPath = Path.Combine(serverDir, "mods.json");

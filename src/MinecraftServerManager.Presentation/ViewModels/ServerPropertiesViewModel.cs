@@ -136,6 +136,7 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
     private readonly IDialogService _dialogs;
     private readonly IServerPropertiesStore _propertiesStore;
     private readonly string _serverName;
+    private readonly UiDebouncer _searchDebouncer;
     private readonly List<PropertyEditItem> _allItems = [];
     private ServerPropertiesSnapshot? _snapshot;
     private PropertyEditItem? _enableRconItem;
@@ -145,14 +146,17 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
     public ServerPropertiesViewModel(
         IServerPropertiesStore propertiesStore,
         string serverName,
-        IDialogService dialogs)
+        IDialogService dialogs,
+        IUiDispatcher dispatcher)
     {
         ArgumentNullException.ThrowIfNull(propertiesStore);
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
         ArgumentNullException.ThrowIfNull(dialogs);
+        ArgumentNullException.ThrowIfNull(dispatcher);
         _dialogs = dialogs;
         _propertiesStore = propertiesStore;
         _serverName = serverName;
+        _searchDebouncer = new(dispatcher, TimeSpan.FromMilliseconds(180), ApplyFilter);
 
         _ = RunSafeAsync(LoadPropertiesAsync, "載入伺服器屬性設定", Logger);
     }
@@ -190,7 +194,13 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
 
     public bool HasUnsavedChanges => _allItems.Exists(static item => item.IsChanged);
 
-    partial void OnSearchTextChanged(string value) => ApplyFilter();
+    partial void OnSearchTextChanged(string value)
+    {
+        if (!IsDisposed)
+        {
+            _searchDebouncer.Schedule();
+        }
+    }
 
     partial void OnSelectedCategoryChanged(string value)
     {
@@ -201,6 +211,7 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
             return;
         }
 
+        _searchDebouncer.Stop();
         ApplyFilter();
     }
 
@@ -417,6 +428,7 @@ public sealed partial class ServerPropertiesViewModel : DialogViewModelBase, IUn
     /// <summary>退訂安全性屬性監聽並釋放屬性清單</summary>
     protected override void OnDispose()
     {
+        _searchDebouncer.Dispose();
         DetachSecurityPropertyListeners();
         _allItems.Clear();
         DisplayItems.Clear();

@@ -5,6 +5,7 @@ using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
+using MinecraftServerManager.Infrastructure.Loaders.Drivers;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Loaders;
@@ -189,7 +190,7 @@ public sealed partial class LoaderCatalogService
 
         // PaperMC: 只保留最新正式版（篩選 stable 且排除預發布關鍵字）
         var stableList = list
-            .Where(static b => b.Stable && !ContainsPreReleaseKeyword(b.Version))
+            .Where(static b => b.Stable && !LoaderDriverHelpers.ContainsPreReleaseKeyword(b.Version))
             .OrderByDescending(static b => int.TryParse(b.Version, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : 0)
             .ToList();
 

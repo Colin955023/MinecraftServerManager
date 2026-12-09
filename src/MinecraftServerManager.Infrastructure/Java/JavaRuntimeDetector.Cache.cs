@@ -1,5 +1,6 @@
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
+using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Java;
@@ -33,7 +34,8 @@ public sealed partial class JavaRuntimeDetector
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!string.IsNullOrWhiteSpace(item.Path) &&
-                    Path.IsPathFullyQualified(item.Path) &&
+                    SafeScriptValidator.IsLocalDriveAbsolutePath(item.Path) &&
+                    SafeScriptValidator.IsJavaExecutableName(Path.GetFileName(item.Path)) &&
                     !IsIgnoredJavaPath(item.Path))
                 {
                     try
@@ -121,10 +123,11 @@ public sealed partial class JavaRuntimeDetector
         }
     }
 
-    /// <summary>javaw 路徑須為完整路徑且檔案存在</summary>
+    /// <summary>javaw 路徑須為本機磁碟機完整路徑、合法檔名且檔案存在</summary>
     private static bool IsValidJavawPath(string? javawPath) =>
         !string.IsNullOrWhiteSpace(javawPath) &&
-        Path.IsPathFullyQualified(javawPath) &&
+        SafeScriptValidator.IsLocalDriveAbsolutePath(javawPath) &&
+        SafeScriptValidator.IsJavaExecutableName(Path.GetFileName(javawPath)) &&
         SafeFileSystem.FileExists(javawPath);
 
     private void SaveToCache(IReadOnlyList<JavaRuntimeInfo> runtimes, string fingerprint, long generation)

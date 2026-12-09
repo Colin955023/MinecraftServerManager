@@ -20,7 +20,7 @@ public static class HashCalculator
     [SuppressMessage(
         "Security",
         "CA5350",
-        Justification = "SHA-1 僅保留給既有模組雜湊比對相容性，不作為密碼用途")]
+        Justification = "SHA-1 僅保留給 Mojang／Maven 安裝器與 Modrinth 舊檔雜湊相容性，不作為密碼用途")]
     public static bool TryResolveAlgorithm(string? algorithm, out HashAlgorithmName name, out int hexLength)
     {
         ReadOnlySpan<char> value = algorithm.AsSpan().Trim();
@@ -54,10 +54,6 @@ public static class HashCalculator
     public static bool IsHexDigest(ReadOnlySpan<char> value, int expectedHexLength) =>
         expectedHexLength > 0 && value.Length == expectedHexLength && !value.ContainsAnyExcept(HexDigits);
 
-    [SuppressMessage(
-        "Security",
-        "CA5350",
-        Justification = "SHA-1 僅保留給既有模組雜湊比對相容性，不作為密碼用途")]
     public static string DigestBytes(ReadOnlySpan<byte> content, string algorithm = HashAlgorithmNames.Sha256)
     {
         if (!TryResolveAlgorithm(algorithm, out var algName, out _))
@@ -126,10 +122,6 @@ public static class HashCalculator
         }
     }
 
-    [SuppressMessage(
-        "Security",
-        "CA5350",
-        Justification = "SHA-1 僅保留給既有檔案雜湊相容性，不作為新的安全簽章或密碼用途")]
     private static async Task<string> HashStreamAsync(Stream stream, HashAlgorithmName algorithm, CancellationToken cancellationToken) =>
         Convert.ToHexStringLower(await CryptographicOperations.HashDataAsync(algorithm, stream, cancellationToken).ConfigureAwait(false));
 }

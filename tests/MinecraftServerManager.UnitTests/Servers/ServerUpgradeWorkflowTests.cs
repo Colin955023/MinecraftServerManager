@@ -322,7 +322,15 @@ public sealed class ServerUpgradeWorkflowTests : IAsyncDisposable
     {
         Assert.Null(Core.Servers.ServerUpgradePolicy.CompareVersions("24w14a", "1.21.4"));
         Assert.False(Core.Servers.ServerUpgradePolicy.IsAllowedMinecraftTarget("1.21.4", "24w14a"));
-        Assert.Contains("僅支援正式版本", Core.Servers.ServerUpgradePolicy.ValidateUpgradeTarget(LoaderKind.Vanilla, "1.21.4", "1.21.4", "24w14a", "24w14a"), StringComparison.Ordinal);
+        Assert.Contains("僅支援正式版本", Core.Servers.ServerUpgradePolicy.ValidateUpgradeTarget(LoaderKind.Fabric, "1.21.4", "0.16.10", "24w14a", "0.16.12"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UpgradePolicy_VanillaLoader_IsRejected()
+    {
+        string? message = Core.Servers.ServerUpgradePolicy.ValidateUpgradeTarget(LoaderKind.Vanilla, "1.21.4", "1.21.4", "1.21.5", "1.21.5");
+        Assert.NotNull(message);
+        Assert.Contains("原版伺服器不支援", message, StringComparison.Ordinal);
     }
 
     [Fact]

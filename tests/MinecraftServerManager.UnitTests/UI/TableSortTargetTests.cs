@@ -133,4 +133,32 @@ public sealed class TableSortTargetTests
 
         Assert.False(map.TryGetSelector("__NonExistent__", out _));
     }
+
+    private sealed record TypedRow(string Name, long Size, bool Enabled);
+
+    [Fact]
+    public void TypedSortKeyMap_SortsStringsNaturallyAndPrimitivesWithoutBoxing()
+    {
+        var typedMap = SortKeyMap.Create<TypedRow>()
+            .AddString("Name", static r => r.Name)
+            .Add("Size", static r => r.Size)
+            .Add("Enabled", static r => r.Enabled)
+            .Build();
+
+        var items = new BulkObservableCollection<TypedRow>
+        {
+            new("item-10", 300L, false),
+            new("item-2", 100L, true),
+            new("item-1", 200L, false),
+        };
+
+        items.SortBy(typedMap, "Name", ListSortDirection.Ascending);
+        Assert.Equal(["item-1", "item-2", "item-10"], items.Select(static r => r.Name));
+
+        items.SortBy(typedMap, "Size", ListSortDirection.Descending);
+        Assert.Equal([300L, 200L, 100L], items.Select(static r => r.Size));
+
+        items.SortBy(typedMap, "Enabled", ListSortDirection.Descending);
+        Assert.True(items[0].Enabled);
+    }
 }

@@ -54,6 +54,16 @@ jobs:
           & (Join-Path $toolDir "betterleaks") git -c .betterleaks.toml --redact --verbose --exit-code 1 .
           if ($LASTEXITCODE -ne 0) { throw "Betterleaks 偵測到機密資訊" }
 
+      - name: 檢查網站 JavaScript 語法
+        run: |
+          $jsFiles = @(Get-ChildItem -LiteralPath "docs/assets/js" -Filter "*.js" -Recurse -File | Sort-Object FullName)
+          if ($jsFiles.Count -eq 0) { throw "找不到任何網站 JS 檔案" }
+          foreach ($file in $jsFiles) {
+              node --check $file.FullName
+              if ($LASTEXITCODE -ne 0) { throw "JavaScript 語法檢查失敗：$($file.FullName)" }
+          }
+          Write-Host "已通過 $($jsFiles.Count) 個 JavaScript 檔案語法檢查"
+
   quality:
     name: C# Quality & Tests
     runs-on: windows-latest

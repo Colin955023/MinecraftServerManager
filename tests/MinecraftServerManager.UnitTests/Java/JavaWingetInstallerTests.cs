@@ -16,7 +16,7 @@ public sealed class JavaWingetInstallerTests
     [InlineData(26, "Microsoft.OpenJDK.26")]
     [InlineData(27, "Microsoft.OpenJDK.27")]
     public void ResolvePackageId_SupportedMajor_ReturnsPackageId(int majorVersion, string expectedPackage) =>
-        Assert.Equal(expectedPackage, JavaWingetInstaller.ResolvePackageId(majorVersion));
+        Assert.Equal(expectedPackage, JavaWingetPackageCatalog.ResolveInstallPackageId(majorVersion));
 
     [Theory]
     [InlineData(7)]
@@ -25,7 +25,7 @@ public sealed class JavaWingetInstallerTests
     public void ResolvePackageId_UnsupportedMajor_Throws(int unsupportedMajor)
     {
         var ex = Assert.Throws<JavaInstallException>(() =>
-            JavaWingetInstaller.ResolvePackageId(unsupportedMajor));
+            JavaWingetPackageCatalog.ResolveInstallPackageId(unsupportedMajor));
 
         Assert.Contains(unsupportedMajor.ToString(System.Globalization.CultureInfo.InvariantCulture), ex.Message);
     }
@@ -58,7 +58,7 @@ public sealed class JavaWingetInstallerTests
         var install = Assert.Single(specs, static s => s.Arguments.Contains("install"));
         Assert.Equal("winget", install.FileName);
         Assert.Equal(
-            ["install", "--id", JavaWingetInstaller.ResolvePackageId(21), "--exact", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"],
+            ["install", "--id", JavaWingetPackageCatalog.ResolveInstallPackageId(21), "--exact", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"],
             install.Arguments);
     }
 

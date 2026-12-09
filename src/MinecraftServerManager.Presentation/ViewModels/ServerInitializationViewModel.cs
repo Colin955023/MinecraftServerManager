@@ -106,6 +106,10 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
     [ObservableProperty]
     public partial bool IsCompleteEnabled { get; set; }
 
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
+    public partial bool CanCancel { get; set; } = true;
+
     /// <summary>主控台輸出行（虛擬化清單來源）</summary>
     public BulkObservableCollection<string> ConsoleLines { get; } = [];
 
@@ -126,12 +130,21 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
 
             AppendLog($"[系統] 準備啟動伺服器「{_config.Name.Value}」執行初次世界與設定初始化...");
 
-            string executableName = await _workflow.ResolveExecutableNameAsync(_config.Path, _config.LoaderType);
+            string executableName = await _workflow.ResolveExecutableNameAsync(_config.Path, _config.LoaderType).WaitAsync(LifetimeToken);
+            if (IsDisposed || LifetimeToken.IsCancellationRequested)
+            {
+                return;
+            }
+
             AppendLog(executableName.EndsWith(ServerDefaults.BatchScriptExtension, StringComparison.OrdinalIgnoreCase)
                 ? $"[系統] 偵測到啟動腳本 {executableName}，即將執行..."
                 : $"[系統] 啟動伺服器核心 {executableName}...");
 
-            await _workflow.StartAsync(_javaExecutablePath, _config, executableName);
+            await _workflow.StartAsync(_javaExecutablePath, _config, executableName).WaitAsync(LifetimeToken);
+            if (IsDisposed || LifetimeToken.IsCancellationRequested)
+            {
+                return;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -151,11 +164,24 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanCancel))]
     public void Cancel()
     {
         IsSuccess = false;
-        Close(IsSuccess);
+        if (_serverRuntime.IsRunning)
+        {
+            if (!_isStopping)
+            {
+                CanCancel = false;
+                StatusText = "狀態：正在停止伺服器...";
+                StopTimersAndUnsubscribe();
+                _ = RunSafeAsync(StopThenCloseAsync, "停止初始化伺服器", Logger);
+            }
+
+            return;
+        }
+
+        Close(false);
     }
 
     /// <summary>使用者確認完成初始化</summary>
@@ -177,6 +203,8 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
 
         if (!_isStopping)
         {
+            CanCancel = false;
+            StatusText = "狀態：正在停止伺服器...";
             _ = RunSafeAsync(StopThenCloseAsync, "停止初始化伺服器", Logger);
         }
 
@@ -227,7 +255,7 @@ public sealed partial class ServerInitializationViewModel : DialogViewModelBase
 
     /// <summary>就緒說明：Vanilla 沒有模組或外掛</summary>
     private static string ReadyDetail(LoaderKind loader) =>
-        loader == LoaderKind.Vanilla ? "伺服器初始化完成" : $"所有{LoaderKinds.ContentTerm(loader)}載入完成";
+        !LoaderDescriptor.For(loader).SupportsModsOrPlugins ? "伺服器初始化完成" : $"所有{LoaderKinds.ContentTerm(loader)}載入完成";
 
     private void OnServerExited(int exitCode) => _dispatcher.PostToUi(() => HandleServerExited(exitCode));
 

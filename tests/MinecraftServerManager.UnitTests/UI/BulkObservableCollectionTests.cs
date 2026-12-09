@@ -60,6 +60,19 @@ public sealed class BulkObservableCollectionTests
     }
 
     [Fact]
+    public void AppendAndTrim_LargeBatchUnderMaxCount_FiresSingleReset()
+    {
+        var col = new BulkObservableCollection<int> { 0 };
+        var actions = new List<NotifyCollectionChangedAction>();
+        col.CollectionChanged += (s, e) => actions.Add(e.Action);
+
+        col.AppendAndTrim(Enumerable.Range(1, 40), maxCount: 100, targetCount: 80);
+
+        Assert.Equal(41, col.Count);
+        Assert.Equal([NotifyCollectionChangedAction.Reset], actions);
+    }
+
+    [Fact]
     public void AppendAndTrim_SmallIncoming_KeepsExistingTail()
     {
         var col = new BulkObservableCollection<int>([1, 2, 3, 4, 5]);

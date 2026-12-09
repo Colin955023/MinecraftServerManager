@@ -24,7 +24,7 @@ public sealed class ModDependencyPlannerTests
 
         var installedMods = new List<LocalModInfo>
         {
-            new("fabric-api", "Fabric API", "fabric-api.jar", "0.92.0", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
+            new() { Id = "fabric-api", Name = "Fabric API", FileName = "fabric-api.jar", Version = "0.92.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Platform = ModPlatform.Local, Status = ModStatus.Enabled }
         };
 
         var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, CreateSnapshot(installedMods));
@@ -39,7 +39,7 @@ public sealed class ModDependencyPlannerTests
         var planner = new ModDependencyPlanner(new StubModrinthClient());
         var installedMods = new List<LocalModInfo>
         {
-            new("fabric-api", "Fabric API", "fabric-api.jar", "0.92.0", "1.20.1", "fabric")
+            new() { Id = "fabric-api", Name = "Fabric API", FileName = "fabric-api.jar", Version = "0.92.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric }
         };
         InstalledModSnapshot snapshot = planner.CreateInstalledSnapshot(installedMods);
         installedMods.Clear();
@@ -137,7 +137,7 @@ public sealed class ModDependencyPlannerTests
 
         var installedMods = new List<LocalModInfo>
         {
-            new("optifine", "OptiFine", "optifine.jar", "1.20.1", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
+            new() { Id = "optifine", Name = "OptiFine", FileName = "optifine.jar", Version = "1.20.1", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Platform = ModPlatform.Local, Status = ModStatus.Enabled }
         };
 
         var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, CreateSnapshot(installedMods));
@@ -230,7 +230,7 @@ public sealed class ModDependencyPlannerTests
 
         var installedMods = new List<LocalModInfo>
         {
-            new("mod-installed", "Mod Installed", "mod-installed.jar", "1.0", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
+            new() { Id = "mod-installed", Name = "Mod Installed", FileName = "mod-installed.jar", Version = "1.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Platform = ModPlatform.Local, Status = ModStatus.Enabled }
         };
 
         var initialDeps = new List<OnlineModDependency>
@@ -267,7 +267,7 @@ public sealed class ModDependencyPlannerTests
 
         var installedMods = new List<LocalModInfo>
         {
-            new("dep-mod", "Dep Mod", "dep-1.0.0.jar", "1.0.0", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
+            new() { Id = "dep-mod", Name = "Dep Mod", FileName = "dep-1.0.0.jar", Version = "1.0.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Platform = ModPlatform.Local, Status = ModStatus.Enabled }
         };
 
         var result = await planner.ResolveDependenciesRecursivelyAsync(
@@ -302,7 +302,7 @@ public sealed class ModDependencyPlannerTests
         // 本地安裝的模組 ID 為 fabric-api
         var installedMods = new List<LocalModInfo>
         {
-            new("fabric-api", "Fabric API", "fabric-api.jar", "0.92.0", "1.20.1", "fabric", platform: ModPlatform.Local, status: ModStatus.Enabled)
+            new() { Id = "fabric-api", Name = "Fabric API", FileName = "fabric-api.jar", Version = "0.92.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Platform = ModPlatform.Local, Status = ModStatus.Enabled }
         };
 
         var report = planner.EvaluateCompatibility(targetVersion, "1.20.1", LoaderKind.Fabric, CreateSnapshot(installedMods));
@@ -361,7 +361,7 @@ public sealed class ModDependencyPlannerTests
 
         var installed = new List<LocalModInfo>
         {
-            new("fabric-api", "Fabric API", "fabric-api-0.90.0.jar", "0.90.0", "1.20.1", "fabric", status: ModStatus.Enabled)
+            new() { Id = "fabric-api", Name = "Fabric API", FileName = "fabric-api-0.90.0.jar", Version = "0.90.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Status = ModStatus.Enabled }
         };
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
@@ -383,7 +383,7 @@ public sealed class ModDependencyPlannerTests
     {
         var stubClient = new StubModrinthClient();
         stubClient.Versions["dep-mod"] = [new OnlineModVersion("ver-old", "1.0.0", "Dep", gameVersions: ["1.20.1"], loaders: ["fabric"], files: [JarFile("dep-1.0.0.jar")])];
-        var installed = new List<LocalModInfo> { new("dep-mod", "Dep", "dep-2.0.0.jar", "2.0.0", "1.20.1", "fabric", status: ModStatus.Enabled) };
+        var installed = new List<LocalModInfo> { new() { Id = "dep-mod", Name = "Dep", FileName = "dep-2.0.0.jar", Version = "2.0.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Status = ModStatus.Enabled } };
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
             [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, CreateSnapshot(installed),
@@ -399,7 +399,7 @@ public sealed class ModDependencyPlannerTests
         stubClient.Versions["lib-a"] = [new OnlineModVersion("ver-a", "1.0", "Lib A", gameVersions: ["1.20.1"], loaders: ["fabric"],
             dependencies: [new OnlineModDependency("lib-b", ModDependencyType.Required)], files: [JarFile("lib-a.jar", "abc")])];
         stubClient.Versions["lib-b"] = [new OnlineModVersion("ver-b", "1.0", "Lib B", gameVersions: ["1.20.1"], loaders: ["fabric"], files: [JarFile("lib-b.jar")])];
-        var installed = new List<LocalModInfo> { new("lib-a", "Lib A", "lib-a.jar", "1.0", "1.20.1", "fabric", status: ModStatus.Enabled, currentHash: "abc", hashAlgorithm: "sha1") };
+        var installed = new List<LocalModInfo> { new() { Id = "lib-a", Name = "Lib A", FileName = "lib-a.jar", Version = "1.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Status = ModStatus.Enabled, CurrentHash = "abc", HashAlgorithm = "sha1" } };
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
             [new OnlineModDependency("lib-a", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, CreateSnapshot(installed),
@@ -416,7 +416,7 @@ public sealed class ModDependencyPlannerTests
         stubClient.Versions["dep-mod"] = [new OnlineModVersion("ver-dep", "1.0", "Dep", gameVersions: ["1.20.1"], loaders: ["fabric"],
             dependencies: [new OnlineModDependency("root-mod", ModDependencyType.Required)], files: [JarFile("dep.jar")])];
         stubClient.Versions["root-mod"] = [new OnlineModVersion("ver-root", "1.0", "Root", gameVersions: ["1.20.1"], loaders: ["fabric"], files: [JarFile("root.jar")])];
-        var installed = new List<LocalModInfo> { new("dep-mod", "Dep", "dep.jar.disabled", "1.0", "1.20.1", "fabric", status: ModStatus.Disabled) };
+        var installed = new List<LocalModInfo> { new() { Id = "dep-mod", Name = "Dep", FileName = "dep.jar.disabled", Version = "1.0", MinecraftVersion = "1.20.1", LoaderType = LoaderKind.Fabric, Status = ModStatus.Disabled } };
 
         var result = await new ModDependencyPlanner(stubClient).ResolveDependenciesRecursivelyAsync(
             [new OnlineModDependency("dep-mod", ModDependencyType.Required)], "1.20.1", LoaderKind.Fabric, CreateSnapshot(installed), rootProjectId: "root-mod",

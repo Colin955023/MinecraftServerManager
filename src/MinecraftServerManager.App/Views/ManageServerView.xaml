@@ -387,6 +387,75 @@
             Text="還原備份" />
         </Button>
 
+        <Button Width="120"
+          IsEnabled="{x:Bind ViewModel.List.HasSelectedServer, Mode=OneWay}"
+          ToolTipService.ToolTip="開啟進階伺服器與備份操作選單"
+          AutomationProperties.Name="更多操作">
+          <Button.Flyout>
+            <MenuFlyout>
+              <MenuFlyoutItem Text="修改記憶體設定"
+                Command="{x:Bind ViewModel.EditServerMemoryCommand}">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="{StaticResource IconMemory}"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutItem Text="升級核心..."
+                Command="{x:Bind ViewModel.UpgradeServerCommand}">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="{StaticResource IconUpgrade}"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutItem Text="變更 Java 環境"
+                Command="{x:Bind ViewModel.ChangeServerJavaCommand}">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="{StaticResource IconJava}"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutItem Text="還原自動偵測 Java"
+                Command="{x:Bind ViewModel.ResetServerJavaCommand}">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="{StaticResource IconRestore}"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutItem Text="重新偵測伺服器"
+                Command="{x:Bind ViewModel.RecheckServerCommand}">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="{StaticResource IconRefresh}"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutSeparator />
+              <MenuFlyoutItem Text="開啟備份資料夾"
+                Command="{x:Bind ViewModel.Backup.OpenBackupFolderCommand}">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="{StaticResource IconFolder}"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutItem Text="備份設定..."
+                Command="{x:Bind ViewModel.Backup.ConfigureBackupSettingsCommand}">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="{StaticResource IconBackup}"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+            </MenuFlyout>
+          </Button.Flyout>
+          <controls:IconLabel Icon="{StaticResource IconMore}"
+            Text="更多操作" />
+        </Button>
+
         <Button Style="{StaticResource DangerButtonStyle}"
           Width="120"
           Command="{x:Bind ViewModel.DeleteServerCommand}">

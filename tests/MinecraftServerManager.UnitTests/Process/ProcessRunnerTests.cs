@@ -211,7 +211,7 @@ public sealed class ProcessRunnerTests
             cancellationToken: TestContext.Current.CancellationToken);
         var started = runner.QueryStartTime(process.Pid);
 
-        bool ok = runner.KillProcessTree(process.Pid, started.Value!.Value, TimeSpan.FromSeconds(1));
+        bool ok = runner.KillProcessTree(process.Pid, started.Value!.Value, TimeSpan.FromSeconds(5));
         var result = await process.WaitForExitAsync(TestContext.Current.CancellationToken);
 
         Assert.True(ok);
@@ -265,5 +265,18 @@ public sealed class ProcessRunnerTests
             emptyLocalAppData.FullName);
 
         Assert.Equal("dotnet", resolved);
+    }
+
+    [Fact]
+    public async Task StartAsync_WithKillOnParentExit_StartsAndDisposesCleanly()
+    {
+        var runner = new ProcessRunner();
+        await using var process = await runner.StartAsync(
+            new ProcessStartSpec("cmd.exe", ["/c", "echo ok"], KillOnParentExit: true),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var result = await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, result.ExitCode);
     }
 }

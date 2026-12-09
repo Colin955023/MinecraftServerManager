@@ -179,7 +179,8 @@
                 Height="28"
                 CornerRadius="{StaticResource ControlCornerRadius}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1">
+                BorderThickness="1"
+                AutomationProperties.AccessibilityView="Raw">
                 <Border.Background>
                   <SolidColorBrush Color="{x:Bind ViewModel.CurrentAccentColor, Mode=OneWay}" />
                 </Border.Background>

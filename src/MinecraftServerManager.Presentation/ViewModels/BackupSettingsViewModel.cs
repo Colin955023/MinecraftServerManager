@@ -96,17 +96,15 @@ public sealed partial class BackupSettingsViewModel : ViewModelBase
         string path = BackupPath.Trim();
         int intervalHours = SelectedInterval?.Hours ?? 0;
 
-        if (!string.IsNullOrWhiteSpace(path))
+        try
         {
-            if (await _backupService.ValidateBackupDestinationAsync(path) is { } invalidReason)
+            if (!string.IsNullOrWhiteSpace(path)
+                && await _backupService.ValidateBackupDestinationAsync(path) is { } invalidReason)
             {
                 ErrorMessage = invalidReason;
                 return false;
             }
-        }
 
-        try
-        {
             if (await _saveCallback(path, intervalHours))
             {
                 return true;

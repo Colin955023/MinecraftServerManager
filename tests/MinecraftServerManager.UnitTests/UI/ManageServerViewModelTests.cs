@@ -1,3 +1,5 @@
+using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Presentation.Services;
 using MinecraftServerManager.Presentation.ViewModels;
 
@@ -42,10 +44,10 @@ public sealed class ManageServerViewModelTests : IDisposable
         var manager = deps.ServerManager;
         var vm = TestDependencies.CreateManagePage(deps);
 
-        var plan = Domain.Servers.ServerCreationPlan.Create(
-            name: Domain.ValueObjects.ServerName.Parse("MemoryServer"),
-            minecraftVersion: Domain.ValueObjects.MinecraftVersion.Parse("1.20.4"),
-            loaderType: Domain.Servers.LoaderKind.Vanilla,
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("MemoryServer"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048,
             memoryMinMb: 1024);
 
@@ -59,10 +61,10 @@ public sealed class ManageServerViewModelTests : IDisposable
 
         Assert.Equal("1024 MB ~ 2048 MB", vm.List.SelectedServerMemory);
 
-        var updatedConfig = new Domain.Servers.ServerConfig(
-            name: Domain.ValueObjects.ServerName.Parse(server.Name),
-            minecraftVersion: Domain.ValueObjects.MinecraftVersion.Parse(server.Version),
-            loaderType: Domain.Servers.LoaderKind.Vanilla,
+        var updatedConfig = new ServerConfig(
+            name: ServerName.Parse(server.Name),
+            minecraftVersion: MinecraftVersion.Parse(server.Version),
+            loaderType: LoaderKind.Paper,
             loaderVersion: "",
             memoryMaxMb: 20480,
             memoryMinMb: 10240,
@@ -309,10 +311,10 @@ public sealed class ManageServerViewModelTests : IDisposable
         using var vm = TestDependencies.CreateManagePage(deps);
 
         var created = await deps.ServerManager.CreateServerAsync(
-            Domain.Servers.ServerCreationPlan.Create(
-                name: Domain.ValueObjects.ServerName.Parse("JavaServer"),
-                minecraftVersion: Domain.ValueObjects.MinecraftVersion.Parse("1.21.4"),
-                loaderType: Domain.Servers.LoaderKind.Vanilla,
+            ServerCreationPlan.Create(
+                name: ServerName.Parse("JavaServer"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Paper,
                 memoryMaxMb: 2048),
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Completed);
@@ -349,5 +351,37 @@ public sealed class ManageServerViewModelTests : IDisposable
             viewModel.Apply();
             return Task.FromResult<bool?>(true);
         }
+    }
+
+    [Fact]
+    public async Task UpgradeServerAsync_VanillaServer_NotifiesWarningWithoutOpeningDialog()
+    {
+        string root = CreateTemp("msm-upgrade-vanilla-").FullName;
+        var settings = TestDependencies.CreateSettings(root);
+        var ui = new ManualUiService();
+        var deps = TestDependencies.Create(root, ui, settings: settings);
+        var vm = TestDependencies.CreateManagePage(deps);
+
+        var created = await deps.ServerManager.CreateServerAsync(
+            ServerCreationPlan.Create(
+                name: ServerName.Parse("VanillaServer"),
+                minecraftVersion: MinecraftVersion.Parse("1.21.4"),
+                loaderType: LoaderKind.Paper,
+                memoryMaxMb: 2048),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Completed);
+        await deps.ServerManager.UpdateServerAsync(
+            created.Config!.WithLoader(
+                MinecraftVersion.Parse("1.21.4"),
+                LoaderKind.Vanilla,
+                string.Empty),
+            TestContext.Current.CancellationToken);
+
+        await vm.List.RefreshAndSelectServerAsync("VanillaServer");
+        await vm.UpgradeServerCommand.ExecuteAsync(null);
+
+        Assert.Contains(ui.Notifications, static n =>
+            n.Type == NotificationType.Warning &&
+            n.Message.Contains("原版伺服器不支援此功能", StringComparison.Ordinal));
     }
 }

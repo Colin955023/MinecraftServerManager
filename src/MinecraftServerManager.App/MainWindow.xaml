@@ -7,6 +7,12 @@
   mc:Ignorable="d">
 
   <Grid x:Name="RootGrid">
+    <Grid.KeyboardAccelerators>
+      <KeyboardAccelerator Modifiers="Control" Key="Number1" Invoked="OnNavShortcutInvoked" />
+      <KeyboardAccelerator Modifiers="Control" Key="Number2" Invoked="OnNavShortcutInvoked" />
+      <KeyboardAccelerator Modifiers="Control" Key="Number3" Invoked="OnNavShortcutInvoked" />
+      <KeyboardAccelerator Modifiers="Control" Key="Number4" Invoked="OnNavShortcutInvoked" />
+    </Grid.KeyboardAccelerators>
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
@@ -45,7 +51,8 @@
           </NavigationViewItem.Icon>
           <NavigationViewItem.InfoBadge>
             <InfoBadge Value="{x:Bind ViewModel.RunningServerCount, Mode=OneWay}"
-              Visibility="{x:Bind ViewModel.HasRunningServers, Mode=OneWay}" />
+              Visibility="{x:Bind ViewModel.HasRunningServers, Mode=OneWay}"
+              AutomationProperties.Name="執行中的伺服器數量" />
           </NavigationViewItem.InfoBadge>
         </NavigationViewItem>
         <NavigationViewItem Content="模組管理"

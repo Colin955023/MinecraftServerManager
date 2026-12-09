@@ -22,7 +22,7 @@
       "minecraftservermanager.core": {
         "type": "Project",
         "dependencies": {
-          "MinecraftServerManager.Domain": "[2.3.0, )"
+          "MinecraftServerManager.Domain": "[2.3.1, )"
         }
       },
       "minecraftservermanager.domain": {
@@ -32,7 +32,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "MinecraftServerManager.Core": "[2.3.0, )"
+          "MinecraftServerManager.Core": "[2.3.1, )"
         }
       },
       "Microsoft.Extensions.Logging.Abstractions": {

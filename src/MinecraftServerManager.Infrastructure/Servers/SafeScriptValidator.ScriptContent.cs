@@ -159,9 +159,9 @@ public static partial class SafeScriptValidator
                    cdArg.Equals("%~dp0", StringComparison.OrdinalIgnoreCase);
         }
 
-        // Java 啟動指令只接受絕對路徑
+        // Java 啟動指令只接受本機磁碟機絕對路徑
         if (TryExtractLaunchExecutable(line, out string exePath, out string arguments)
-            && Path.IsPathFullyQualified(exePath))
+            && IsLocalDriveAbsolutePath(exePath))
         {
             try
             {

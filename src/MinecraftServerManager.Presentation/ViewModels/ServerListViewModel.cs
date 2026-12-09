@@ -38,6 +38,7 @@ public sealed partial class ServerListViewModel : ViewModelBase, IDisposable
     private readonly SerialCancellation _refresh = new();
     private readonly List<IRelayCommand> _dependentCommands = [];
     private long _statusProbeSequence;
+    private int _disposed;
 
     public ServerListViewModel(
         ISettingsManager settingsManager,
@@ -124,6 +125,11 @@ public sealed partial class ServerListViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         _runtimeHost.ServerStateChanged -= OnServerStateChanged;
         _stopCoordinator.StoppingStateChanged -= OnServerStateChanged;
         _scheduledBackup.ScheduleChanged -= OnScheduleChanged;
@@ -171,7 +177,7 @@ public sealed partial class ServerListViewModel : ViewModelBase, IDisposable
     private void OnScheduleChanged(string serverName, bool backupCompleted) =>
         _dispatcher.PostToUi(() =>
         {
-            if (FindServer(serverName) is not { } row)
+            if (Volatile.Read(ref _disposed) != 0 || FindServer(serverName) is not { } row)
             {
                 return;
             }

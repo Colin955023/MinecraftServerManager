@@ -39,15 +39,14 @@
     },
     {
       "customType": "regex",
-      "description": "validate-renovate.yml 以 npx 執行的 Renovate 版本",
+      "description": "validate-renovate.yml 執行的 Renovate 官方容器映像（含 digest）",
       "managerFilePatterns": [
         "/^\\.github/workflows/validate-renovate\\.yml$/"
       ],
       "matchStrings": [
-        "--package renovate@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        "(?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
-      "depNameTemplate": "renovate",
-      "datasourceTemplate": "npm"
+      "datasourceTemplate": "docker"
     },
     {
       "customType": "regex",
@@ -136,7 +135,8 @@
         "custom.regex"
       ],
       "matchPackageNames": [
-        "!Microsoft.Windows.SDK.NET.Ref"
+        "!Microsoft.Windows.SDK.NET.Ref",
+        "!ghcr.io/renovatebot/renovate"
       ],
       "schedule": [
         "before 6am on monday"
@@ -147,7 +147,7 @@
       "description": "Renovate 發版極頻繁且僅用於驗證設定，改為每月 1 日 00:00–05:59（台北時間）單獨更新",
       "groupName": "Renovate CLI",
       "matchDepNames": [
-        "renovate"
+        "ghcr.io/renovatebot/renovate"
       ],
       "schedule": [
         "* 0-5 1 * *"

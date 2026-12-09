@@ -14,6 +14,7 @@ public sealed class ServerInitializationWorkflow : IDisposable
     private readonly IServerRuntime _runtime;
     private readonly IServerLaunchPlanner _launchPlanner;
     private readonly CancellationTokenSource _cts = new();
+    private readonly Lock _disposeLock = new();
     private volatile bool _readyDetected;
     private volatile bool _disposed;
     private int _stopAfterReadyRequested;
@@ -68,28 +69,37 @@ public sealed class ServerInitializationWorkflow : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_disposeLock)
         {
-            return;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        _disposed = true;
-        _runtime.ServerReady -= OnServerReady;
-        _cts.Cancel();
-        _cts.Dispose();
+            _disposed = true;
+            _runtime.ServerReady -= OnServerReady;
+            _cts.Cancel();
+            _cts.Dispose();
+        }
     }
 
     private void OnServerReady()
     {
         _readyDetected = true;
 
-        // 處置後或已送出停止要求時不再重複停止
-        if (_disposed || Interlocked.Exchange(ref _stopAfterReadyRequested, 1) != 0)
+        CancellationToken token;
+        lock (_disposeLock)
         {
-            return;
+            // 處置後或已送出停止要求時不再重複停止
+            if (_disposed || Interlocked.Exchange(ref _stopAfterReadyRequested, 1) != 0)
+            {
+                return;
+            }
+
+            token = _cts.Token;
         }
 
-        _ = StopAfterReadyAsync(_cts.Token);
+        _ = StopAfterReadyAsync(token);
     }
 
     private async Task StopAfterReadyAsync(CancellationToken cancellationToken)

@@ -1,5 +1,6 @@
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
+using MinecraftServerManager.Domain.ValueObjects;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Infrastructure.Settings;
@@ -102,8 +103,8 @@ public sealed class DataSafetyRegressionTests : IDisposable
         Directory.CreateDirectory(serverDir);
         File.WriteAllText(Path.Combine(serverDir, "server.jar"), "jar");
         var config = new ServerConfig(
-            Domain.ValueObjects.ServerName.Parse("Srv"),
-            Domain.ValueObjects.MinecraftVersion.Parse("1.21.4"),
+            ServerName.Parse("Srv"),
+            MinecraftVersion.Parse("1.21.4"),
             LoaderKind.Vanilla,
             string.Empty,
             2048,
@@ -124,8 +125,8 @@ public sealed class DataSafetyRegressionTests : IDisposable
         File.WriteAllText(Path.Combine(serverDir, "server.jar"), "jar");
         File.WriteAllText(Path.Combine(serverDir, "run.bat"), "@echo off\r\n");
         var config = new ServerConfig(
-            Domain.ValueObjects.ServerName.Parse("SrvJvm"),
-            Domain.ValueObjects.MinecraftVersion.Parse("1.20.1"),
+            ServerName.Parse("SrvJvm"),
+            MinecraftVersion.Parse("1.20.1"),
             LoaderKind.Forge,
             string.Empty,
             2048,

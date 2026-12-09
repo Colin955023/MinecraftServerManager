@@ -44,4 +44,5 @@
   <x:String x:Key="IconZoomIn">&#xE8A3;</x:String> <!-- 放大字型 -->
   <x:String x:Key="IconZoomOut">&#xE71F;</x:String> <!-- 縮小字型 -->
   <x:String x:Key="IconCrash">&#xEBE8;</x:String> <!-- 崩潰報告／診斷 -->
+  <x:String x:Key="IconMore">&#xE712;</x:String> <!-- 更多操作 -->
 </ResourceDictionary>

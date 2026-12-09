@@ -19,6 +19,24 @@ public sealed record ServerConfig
     /// <summary>排程備份間隔（小時，0 代表關閉）</summary>
     public int BackupIntervalHours { get; }
 
+    /// <summary>實際生效之最小記憶體（MB）：未指定時取預設值與最大記憶體之較小者</summary>
+    public int EffectiveMinMemoryMb => MemoryMinMb ?? Math.Min(ServerDefaults.DefaultMemoryMinMb, MemoryMaxMb);
+
+    /// <summary>是否已設定自訂 Java 執行檔路徑</summary>
+    public bool HasCustomJava => !string.IsNullOrWhiteSpace(JavaPath);
+
+    /// <summary>是否已設定備份存放目錄</summary>
+    public bool HasBackupPath => !string.IsNullOrWhiteSpace(BackupPath);
+
+    /// <summary>是否已啟用排程自動備份</summary>
+    public bool IsScheduledBackupEnabled => BackupIntervalHours > 0;
+
+    /// <summary>模組／外掛存放子目錄名稱</summary>
+    public string ContentDirectoryName => LoaderDescriptor.For(LoaderType).ContentDirectoryName;
+
+    /// <summary>此伺服器載入器是否支援核心升級</summary>
+    public bool SupportsCoreUpgrade => LoaderDescriptor.For(LoaderType).SupportsUpgrade;
+
     /// <summary>允許的排程備份間隔（小時）</summary>
     public static IReadOnlyList<int> AllowedBackupIntervals { get; } = [0, 1, 3, 6, 12, 24];
 
@@ -142,6 +160,21 @@ public sealed record ServerConfig
 
     /// <summary>複製並替換自訂 Java 執行檔路徑（空字串代表自動偵測）</summary>
     public ServerConfig WithJavaPath(string javaPath) => CopyWith(javaPath: javaPath);
+
+    /// <summary>複製並替換自訂 JVM 參數清單（經建構子重新驗證）</summary>
+    public ServerConfig WithJvmArgs(IEnumerable<string>? jvmArgs) =>
+        new(
+            Name,
+            MinecraftVersion,
+            LoaderType,
+            LoaderVersion,
+            MemoryMaxMb,
+            MemoryMinMb,
+            Path,
+            jvmArgs,
+            BackupPath,
+            JavaPath,
+            BackupIntervalHours);
 
     private ServerConfig CopyWith(
         MinecraftVersion? minecraftVersion = null,

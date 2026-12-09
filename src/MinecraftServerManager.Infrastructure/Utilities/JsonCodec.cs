@@ -86,7 +86,11 @@ public static class JsonCodec
     {
         try
         {
-            return SafeFileSystem.FileExists(filePath) ? ReadFile<T>(filePath, maxBytes) : default;
+            return ReadFile<T>(filePath, maxBytes);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return default;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -95,10 +99,10 @@ public static class JsonCodec
         }
     }
 
-    /// <summary>嘗試讀取 JSON 檔案；若檔案存在但內容無法解析或損毀，自動將損毀檔案備份為 .bad 並回傳 default</summary>
+    /// <summary>嘗試讀取 JSON 檔案；若檔案存在但內容無法解析，自動將損毀檔案備份為 .bad 並回傳 default</summary>
     public static T? TryReadOrPreserveCorrupt<T>(string filePath, long maxBytes = DefaultMaxBytes)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || !SafeFileSystem.FileExists(filePath))
+        if (string.IsNullOrWhiteSpace(filePath))
         {
             return default;
         }
@@ -106,27 +110,22 @@ public static class JsonCodec
         try
         {
             byte[]? bytes = SafeFileSystem.ReadRegularFile(filePath, maxBytes);
-            if (bytes is null)
+            if (bytes is null || bytes.Length == 0)
             {
-                Logger.Warning("JSON 檔案無法安全讀取或超過大小限制，嘗試備份損毀檔: {Path}", filePath);
-                SafeFileSystem.TryPreserveCorruptFile(filePath, Logger);
                 return default;
             }
 
-            var result = Deserialize<T>(bytes);
-            if (result is null)
-            {
-                Logger.Warning("JSON 檔案內容無法解析，已備份為 .bad: {Path}", filePath);
-                SafeFileSystem.TryPreserveCorruptFile(filePath, Logger);
-                return default;
-            }
-
-            return result;
+            return JsonSerializer.Deserialize(bytes, GetTypeInfo<T>(DefaultContext));
+        }
+        catch (JsonException ex)
+        {
+            Logger.Warning(ex, "JSON 檔案內容無法解析，已備份為 .bad: {Path}", filePath);
+            SafeFileSystem.TryPreserveCorruptFile(filePath, Logger);
+            return default;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Logger.Warning(ex, "讀取 JSON 檔案失敗，保留損毀檔: {Path}", filePath);
-            SafeFileSystem.TryPreserveCorruptFile(filePath, Logger);
+            Logger.Warning(ex, "讀取 JSON 檔案失敗（暫時性 I/O 或權限錯誤，保留原檔）: {Path}", filePath);
             return default;
         }
     }

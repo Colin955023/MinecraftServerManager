@@ -73,7 +73,14 @@ if ($SmokeTest)
     {
         if (Test-Path -LiteralPath $smokeDir)
         {
-            Remove-Item -LiteralPath $smokeDir -Recurse -Force
+            try
+            {
+                Remove-Item -LiteralPath $smokeDir -Recurse -Force
+            }
+            catch
+            {
+                Write-Warning "無法清理煙霧測試暫存目錄 ${smokeDir}：$($_.Exception.Message)"
+            }
         }
     }
 }

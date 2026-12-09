@@ -7,7 +7,7 @@ namespace MinecraftServerManager.Infrastructure.Mods;
 /// <summary>呈現層模組／外掛檔案輔助服務：路徑解析、暫存清理與官方來源判定</summary>
 public sealed class ModFileService : IModFileService
 {
-    public bool IsOfficialModrinthSource(string? url) => ModFileInstaller.IsOfficialModrinthSource(url);
+    public bool IsOfficialModrinthSource(string? url) => ModDownloadInstaller.IsOfficialModrinthSource(url);
 
     public Task CleanupStagingDirectoryAsync(
         string serverPath,
@@ -19,7 +19,7 @@ public sealed class ModFileService : IModFileService
             return Task.CompletedTask;
         }
 
-        return Task.Run(() => ModFileInstaller.CleanupStagingDirectory(ResolveTargetDirectory(serverPath, loader)), cancellationToken);
+        return Task.Run(() => ModDownloadInstaller.CleanupStagingDirectory(ResolveTargetDirectory(serverPath, loader)), cancellationToken);
     }
 
     public Task<string> EnsureModsDirectoryAsync(

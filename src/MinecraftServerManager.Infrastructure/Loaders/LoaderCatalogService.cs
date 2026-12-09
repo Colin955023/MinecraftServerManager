@@ -4,6 +4,7 @@ using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
+using MinecraftServerManager.Infrastructure.Loaders.Drivers;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
 
@@ -155,9 +156,9 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
             baseVersions = await GetMinecraftVersionsAsync(includeSnapshots, cancellationToken).ConfigureAwait(false);
         }
 
-        if (loader is LoaderKind.Fabric or LoaderKind.Quilt)
+        if (LoaderDriverRegistry.Default.TryGet(loader, out var driver))
         {
-            return [.. baseVersions.Where(static v => MinecraftVersionSemantics.IsFabricCompatible(v.Version))];
+            return [.. baseVersions.Where(v => driver.IsMinecraftVersionSupported(v.Version))];
         }
 
         return baseVersions;
@@ -308,30 +309,10 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
         return filtered;
     }
 
-    private static IReadOnlyList<LoaderVersion> PruneVersionsForCache(LoaderKind loader, IReadOnlyList<LoaderVersion> versions)
-    {
-        if (versions.Count == 0)
-        {
-            return versions;
-        }
-
-        if (loader is LoaderKind.Fabric or LoaderKind.Quilt)
-        {
-            return [.. versions
-                .Where(static v => v.Stable && !ContainsPreReleaseKeyword(v.Version))
-                .Take(5)];
-        }
-
-        if (loader is LoaderKind.Forge or LoaderKind.NeoForge)
-        {
-            return [.. versions
-                .Where(static v => !string.IsNullOrWhiteSpace(v.MinecraftVersion))
-                .GroupBy(static v => v.MinecraftVersion!, StringComparer.OrdinalIgnoreCase)
-                .SelectMany(static g => g.OrderByDescending(VersionSortKey).Take(4))];
-        }
-
-        return versions;
-    }
+    private static IReadOnlyList<LoaderVersion> PruneVersionsForCache(LoaderKind loader, IReadOnlyList<LoaderVersion> versions) =>
+        LoaderDriverRegistry.Default.TryGet(loader, out var driver)
+            ? driver.PruneVersionsForCache(versions)
+            : versions;
 
     /// <summary>僅保留有官方伺服器 jar 的穩定版本（供快取寫入與讀取時共用）</summary>
     private static bool IsStableOfficialRelease(LoaderVersion version) =>

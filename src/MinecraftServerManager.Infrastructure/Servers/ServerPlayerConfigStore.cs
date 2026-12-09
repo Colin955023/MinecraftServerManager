@@ -22,18 +22,18 @@ public sealed class ServerPlayerConfigStore : IServerPlayerConfigStore
 
         return await Task.Run(() =>
         {
-            var userCache = ReadJsonFile<ServerUserCacheEntry>(serverPath, UserCacheFileName);
-            var ops = ReadJsonFile<ServerOperatorEntry>(serverPath, OpsFileName);
-            var whitelist = ReadJsonFile<ServerWhitelistEntry>(serverPath, WhitelistFileName);
-            var bannedPlayers = ReadJsonFile<ServerBannedPlayerEntry>(serverPath, BannedPlayersFileName);
-            var bannedIps = ReadJsonFile<ServerBannedIpEntry>(serverPath, BannedIpsFileName);
+            var userCache = ReadJsonFile<ServerUserCacheEntry>(serverPath, UserCacheFileName, requiredForEditing: false);
+            var ops = ReadJsonFile<ServerOperatorEntry>(serverPath, OpsFileName, requiredForEditing: true);
+            var whitelist = ReadJsonFile<ServerWhitelistEntry>(serverPath, WhitelistFileName, requiredForEditing: true);
+            var bannedPlayers = ReadJsonFile<ServerBannedPlayerEntry>(serverPath, BannedPlayersFileName, requiredForEditing: true);
+            var bannedIps = ReadJsonFile<ServerBannedIpEntry>(serverPath, BannedIpsFileName, requiredForEditing: true);
 
             return new ServerPlayerConfigBundle(
-                UserCache: userCache ?? [],
-                Operators: ops ?? [],
-                Whitelist: whitelist ?? [],
-                BannedPlayers: bannedPlayers ?? [],
-                BannedIps: bannedIps ?? []);
+                UserCache: userCache,
+                Operators: ops,
+                Whitelist: whitelist,
+                BannedPlayers: bannedPlayers,
+                BannedIps: bannedIps);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -52,36 +52,62 @@ public sealed class ServerPlayerConfigStore : IServerPlayerConfigStore
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private static List<T>? ReadJsonFile<T>(string serverPath, string fileName)
+    private static List<T> ReadJsonFile<T>(string serverPath, string fileName, bool requiredForEditing)
     {
+        string targetPath = Path.Combine(serverPath, fileName);
         try
         {
-            string targetPath = Path.Combine(serverPath, fileName);
-            if (!SafeFileSystem.FileExists(targetPath))
+            if (!SafeFileSystem.FileExists(targetPath) && !SafeFileSystem.IsConfirmedReparsePoint(targetPath))
             {
-                return null;
+                return [];
             }
 
             byte[]? bytes = SafeFileSystem.ReadRegularFile(targetPath, JsonCodec.DefaultMaxBytes);
-            if (bytes is null || bytes.Length == 0)
+            if (bytes is null)
             {
-                return null;
+                if (requiredForEditing)
+                {
+                    throw new IOException($"無法讀取玩家設定檔「{fileName}」（檔案過大、為符號連結或無存取權限）");
+                }
+
+                Logger.Warning("無法讀取唯讀玩家快取檔 {FileName}，已降級為空清單", fileName);
+                return [];
+            }
+
+            if (bytes.Length == 0)
+            {
+                return [];
             }
 
             var items = JsonCodec.Deserialize<List<T>>(bytes);
             if (items is null)
             {
-                // 損毀內容另存 .bad，避免下次儲存以空清單覆蓋後無從復原
                 Logger.Warning("伺服器玩家設定檔內容無法解析，已另存為 .bad: {FileName}", fileName);
                 SafeFileSystem.TryPreserveCorruptFile(targetPath, Logger);
+                if (requiredForEditing)
+                {
+                    throw new InvalidDataException($"玩家設定檔 {fileName} 格式損毀，已另存為 .bad，請檢查後再管理名單");
+                }
+
+                return [];
             }
 
             return items;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (ex is InvalidDataException || (ex is IOException && requiredForEditing))
+            {
+                throw;
+            }
+
             Logger.Warning(ex, "讀取伺服器玩家設定檔失敗: {FileName}", fileName);
-            return null;
+            if (requiredForEditing)
+            {
+                throw new IOException($"無法讀取玩家設定檔「{fileName}」：{ex.Message}", ex);
+            }
+
+            return [];
         }
     }
 

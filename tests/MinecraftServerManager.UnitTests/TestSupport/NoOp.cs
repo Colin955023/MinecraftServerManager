@@ -1,5 +1,4 @@
-// 測試替身僅於測試行程內以反射建立，不參與發布修剪；關閉修剪分析的反射警告
-#pragma warning disable CA1852, IL2026, IL2062, IL2067, IL2070, IL2072, IL2075, IL2091
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace MinecraftServerManager.UnitTests.TestSupport;
@@ -9,6 +8,7 @@ internal static class NoOp
 {
     public static T Create<T>() where T : class => DispatchProxy.Create<T, NoOpProxy>();
 
+    [SuppressMessage("Performance", "CA1852:Seal internal types", Justification = "DispatchProxy 衍生類型必須為非密封以供執行期產生代理類別")]
     private class NoOpProxy : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)

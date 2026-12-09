@@ -236,11 +236,9 @@ public sealed partial class LocalModsViewModel
             var result = await _modManager.DeleteModsAsync(server.Path, idsToDelete, server.LoaderType);
             if (result.Completed)
             {
-                foreach (var mod in targets)
-                {
-                    _allLocalMods.Remove(mod);
-                    LocalMods.Remove(mod);
-                }
+                var deleted = targets.ToHashSet();
+                _allLocalMods.RemoveAll(deleted.Contains);
+                LocalMods.RemoveRange(targets);
 
                 SelectedLocalMod = null;
                 UpdateSelectionState(0);

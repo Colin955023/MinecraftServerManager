@@ -240,4 +240,116 @@ public class DialogStackCoordinatorTests
         Assert.Equal(2, outerShowCount);
         await AssertStackEmptyAsync(coordinator);
     }
+
+    [Fact]
+    public async Task ShowDialogAsync_ThreeLayerOverlap_NeverShowsTwoDialogsSimultaneously()
+    {
+        var coordinator = new DialogStackCoordinator();
+        int activeShows = 0;
+        int maxConcurrentShows = 0;
+
+        void EnterShow()
+        {
+            int current = Interlocked.Increment(ref activeShows);
+            int prevMax = maxConcurrentShows;
+            while (current > prevMax)
+            {
+                prevMax = Interlocked.CompareExchange(ref maxConcurrentShows, current, prevMax);
+            }
+        }
+
+        void ExitShow() => Interlocked.Decrement(ref activeShows);
+
+        var aShown = new TaskCompletionSource();
+        var aHidden = new TaskCompletionSource();
+        var aFinish = new TaskCompletionSource();
+        int aShowCount = 0;
+
+        var aTask = coordinator.ShowDialogAsync(
+            async () =>
+            {
+                EnterShow();
+                try
+                {
+                    if (++aShowCount == 1)
+                    {
+                        aShown.TrySetResult();
+                        await aHidden.Task;
+                        return "A-hidden";
+                    }
+
+                    await aFinish.Task;
+                    return "A-done";
+                }
+                finally
+                {
+                    ExitShow();
+                }
+            },
+            () => { });
+
+        await aShown.Task;
+
+        var bFinish = new TaskCompletionSource();
+        int bShowCount = 0;
+        var bTask = coordinator.ShowDialogAsync(
+            async () =>
+            {
+                EnterShow();
+                try
+                {
+                    bShowCount++;
+                    await bFinish.Task;
+                    return "B-done";
+                }
+                finally
+                {
+                    ExitShow();
+                }
+            },
+            () => { });
+
+        // A 尚未完成隱藏前，C 插入堆疊（中斷尚未顯示的 B，並同樣等待 A 隱藏）
+        var cShown = new TaskCompletionSource();
+        var cFinish = new TaskCompletionSource();
+        var cTask = coordinator.ShowDialogAsync(
+            async () =>
+            {
+                EnterShow();
+                try
+                {
+                    cShown.TrySetResult();
+                    await cFinish.Task;
+                    return "C-done";
+                }
+                finally
+                {
+                    ExitShow();
+                }
+            },
+            () => { });
+
+        // A 隱藏前，B 與 C 皆不得顯示
+        Assert.Equal(0, bShowCount);
+        Assert.False(cShown.Task.IsCompleted);
+
+        // 釋放 A 隱藏後，應由最上層 C 先顯示，B 維持等待
+        aHidden.TrySetResult();
+        await cShown.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(0, bShowCount);
+        Assert.Equal(1, maxConcurrentShows);
+
+        cFinish.TrySetResult();
+        Assert.Equal("C-done", await cTask);
+
+        bFinish.TrySetResult();
+        Assert.Equal("B-done", await bTask);
+        Assert.Equal(1, bShowCount);
+
+        aFinish.TrySetResult();
+        Assert.Equal("A-done", await aTask);
+        Assert.Equal(2, aShowCount);
+        Assert.Equal(1, maxConcurrentShows);
+        await AssertStackEmptyAsync(coordinator);
+    }
 }

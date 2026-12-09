@@ -124,7 +124,7 @@ public static class StartScriptWriter
         }
 
         string content = SafeFileSystem.ReadAllText(scriptPath);
-        int minMb = MemoryHelpers.ResolveEffectiveMinMemoryMb(config.MemoryMinMb, config.MemoryMaxMb);
+        int minMb = config.EffectiveMinMemoryMb;
         int maxMb = config.MemoryMaxMb;
 
         content = MemoryHelpers.ApplyMemoryFlags(content, minMb, maxMb);
@@ -132,8 +132,12 @@ public static class StartScriptWriter
         Logger.Information("已更新統一啟動腳本記憶體設定: {Path} (-Xms{Min}M -Xmx{Max}M)", scriptPath, minMb, maxMb);
     }
 
-    /// <summary>以設定中的自訂 JVM 參數取代受管 start_server.bat 的既有參數（非 user_jvm_args.txt 啟動方式使用）</summary>
-    public static void UpdateScriptJvmArgs(string serverDirectory, ServerConfig config)
+    /// <summary>更新受管 start_server.bat 的記憶體、UTF-8、GC 與 JVM 參數；非受管腳本則僅更新記憶體並記錄日誌</summary>
+    public static void UpdateScriptJvmArgs(
+        string serverDirectory,
+        ServerConfig config,
+        string? javaPath = null,
+        int? javaMajor = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serverDirectory);
         ArgumentNullException.ThrowIfNull(config);
@@ -146,19 +150,20 @@ public static class StartScriptWriter
         }
 
         ValidateJvmArguments(config.JvmArgs);
-        string extraArgs = FormatExtraArguments(config.JvmArgs);
         string content = SafeFileSystem.ReadAllText(scriptPath);
-        if (!MemoryHelpers.TryReplaceScriptJvmArgs(content, extraArgs, out string updated))
+        if (!IsManagedStartScript(content))
         {
-            Logger.Warning("啟動腳本非受管格式，略過同步 JVM 參數: {Path}", scriptPath);
+            Logger.Warning("啟動腳本非受管格式，略過同步 JVM 參數，僅更新記憶體設定: {Path}", scriptPath);
+            UpdateMemory(stableDir, config);
             return;
         }
 
-        if (!string.Equals(updated, content, StringComparison.Ordinal))
-        {
-            AtomicFileWriter.WriteTextOrThrow(scriptPath, updated);
-            Logger.Information("已同步啟動腳本 JVM 參數: {Path}", scriptPath);
-        }
+        string? effectiveJavaPath = !string.IsNullOrWhiteSpace(javaPath) && Path.IsPathFullyQualified(javaPath)
+            ? javaPath
+            : TryExtractManagedJavaPath(content);
+        string launchTarget = ServerLaunchTargetResolver.ResolveLaunchTarget(stableDir, config.LoaderType);
+        Write(stableDir, launchTarget, config.MemoryMaxMb, config.EffectiveMinMemoryMb, effectiveJavaPath, config.JvmArgs, config.LoaderType, javaMajor);
+        Logger.Information("已重建受管啟動腳本參數與記憶體設定: {Path}", scriptPath);
     }
 
     /// <summary>拒絕含換行、批次注入字元或可執行外部命令之 JVM 參數</summary>
@@ -199,8 +204,40 @@ public static class StartScriptWriter
         }
     }
 
-    private static string FormatExtraArguments(IReadOnlyList<string>? jvmArgs) =>
-        jvmArgs is { Count: > 0 } ? string.Join(' ', jvmArgs.Select(FormatBatchArgument)) + " " : string.Empty;
+    private static string? TryExtractManagedJavaPath(string content)
+    {
+        using var reader = new StringReader(content);
+        for (int i = 0; i < ManagedScriptHeaderLines.Length; i++)
+        {
+            reader.ReadLine();
+        }
+
+        while (reader.ReadLine() is { } line)
+        {
+            ReadOnlySpan<char> trimmed = line.AsSpan().Trim();
+            if (trimmed.IsEmpty)
+            {
+                continue;
+            }
+
+            if (trimmed[0] == '"')
+            {
+                int closingQuote = trimmed[1..].IndexOf('"');
+                if (closingQuote > 0)
+                {
+                    string candidate = trimmed.Slice(1, closingQuote).ToString();
+                    if (Path.IsPathFullyQualified(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+
+            break;
+        }
+
+        return null;
+    }
 
     /// <summary>含空白的 JVM 參數寫入批次檔時須加雙引號，避免被 cmd 切成多個參數</summary>
     internal static string FormatBatchArgument(string argument) =>
@@ -227,7 +264,7 @@ public static class StartScriptWriter
 
     /// <summary>是否以 <c>user_jvm_args.txt</c> 傳遞 JVM 參數</summary>
     public static bool UsesUserJvmArgsFile(LoaderKind loader, string serverDir) =>
-        loader is LoaderKind.Forge or LoaderKind.NeoForge ||
+        LoaderDescriptor.For(loader).UsesUserJvmArgsFile ||
         SafeFileSystem.FileExists(Path.Combine(serverDir, ServerDefaults.UserJvmArgsFileName)) ||
         SafeFileSystem.FileExists(Path.Combine(serverDir, ServerDefaults.RunBatFileName));
 }

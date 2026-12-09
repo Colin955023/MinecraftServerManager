@@ -27,7 +27,7 @@ internal static class MojangVersionCatalog
     public const int MinimumJavaMajor = 8;
 
     private static readonly string[] ManifestUrls = [ManifestV2Url, ManifestFallbackUrl];
-    private static readonly FrozenSet<string> OfficialPackageHosts =
+    internal static readonly FrozenSet<string> OfficialPackageHosts =
         TrustedHostPolicy.Hosts("piston-meta.mojang.com", "launchermeta.mojang.com");
 
     // 依快取路徑分條上鎖，不同快取檔互不阻塞

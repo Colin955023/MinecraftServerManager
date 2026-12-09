@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Mods;
 
 namespace MinecraftServerManager.UnitTests.Mods;
@@ -46,7 +47,7 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("Fabric Example Mod", mod.Name);
         Assert.Equal("1.0.0", mod.Version);
         Assert.Equal(ModPlatform.Local, mod.Platform);
-        Assert.Equal("Fabric", mod.LoaderType);
+        Assert.Equal(LoaderKind.Fabric, mod.LoaderType);
         Assert.Equal("TestAuthor", mod.Author);
         Assert.Equal("1.20.1", mod.MinecraftVersion);
     }
@@ -141,7 +142,7 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("Forge Test Mod", mod.Name);
         Assert.Equal("2.0.0", mod.Version);
         Assert.Equal(ModPlatform.Local, mod.Platform);
-        Assert.Equal("Forge", mod.LoaderType);
+        Assert.Equal(LoaderKind.Forge, mod.LoaderType);
         Assert.Equal("ForgeDev", mod.Author);
         Assert.Equal(ModStatus.Disabled, mod.Status);
     }
@@ -271,7 +272,7 @@ public sealed class LocalModScannerTests : IDisposable
         // 邊界後備依然產出一致的 "未知" 顯示，不致擲出例外且能正常運作
         Assert.Equal("未知", mod.Version);
         Assert.Equal("未知", mod.MinecraftVersion);
-        Assert.Equal("未知", mod.LoaderType);
+        Assert.Equal(LoaderKind.Unknown, mod.LoaderType);
     }
 
     [Fact]
@@ -291,7 +292,7 @@ public sealed class LocalModScannerTests : IDisposable
 
         Assert.Equal("neo_mod", mod.Id);
         Assert.Equal("Neo Mod", mod.Name);
-        Assert.Equal("NeoForge", mod.LoaderType);
+        Assert.Equal(LoaderKind.NeoForge, mod.LoaderType);
         Assert.Equal("line\none", mod.Description);
     }
 
@@ -315,7 +316,7 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("quilt_mod", mod.Id);
         Assert.Equal("Quilt Mod", mod.Name);
         Assert.Equal("3.1.0", mod.Version);
-        Assert.Equal("Quilt", mod.LoaderType);
+        Assert.Equal(LoaderKind.Quilt, mod.LoaderType);
         Assert.Equal("Alice", mod.Author);
         Assert.Equal("1.20.1", mod.MinecraftVersion);
     }
@@ -331,7 +332,7 @@ public sealed class LocalModScannerTests : IDisposable
 
         Assert.Equal("legacy_mod", mod.Id);
         Assert.Equal("Legacy", mod.Name);
-        Assert.Equal("Forge", mod.LoaderType);
+        Assert.Equal(LoaderKind.Forge, mod.LoaderType);
         Assert.Equal("Bob", mod.Author);
         Assert.Equal("1.7.10", mod.MinecraftVersion);
     }
@@ -364,7 +365,7 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("EssentialsX", plugin.Id);
         Assert.Equal("EssentialsX", plugin.Name);
         Assert.Equal("2.20.1", plugin.Version);
-        Assert.Equal("Paper", plugin.LoaderType);
+        Assert.Equal(LoaderKind.Paper, plugin.LoaderType);
         Assert.Equal("Core server utilities # keep hash", plugin.Description);
         Assert.Equal("Alice, Bob, Jr.", plugin.Author);
         Assert.Equal("1.21", plugin.MinecraftVersion);
@@ -392,7 +393,7 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("MyPlugin", plugin.Id);
         Assert.Equal("MyPlugin", plugin.Name);
         Assert.Equal("1.4.0", plugin.Version);
-        Assert.Equal("Paper", plugin.LoaderType);
+        Assert.Equal(LoaderKind.Paper, plugin.LoaderType);
         Assert.Equal("It's a great plugin", plugin.Description);
         Assert.Equal("MainDev, DevOne, DevTwo", plugin.Author);
         Assert.Equal("1.20.4", plugin.MinecraftVersion);
@@ -425,7 +426,7 @@ public sealed class LocalModScannerTests : IDisposable
         Assert.Equal("First line Second line", plugin.Description);
         Assert.Equal("ZeroIndentAuthor", plugin.Author);
         Assert.Equal("1.21.4", plugin.MinecraftVersion);
-        Assert.Equal("Paper", plugin.LoaderType);
+        Assert.Equal(LoaderKind.Paper, plugin.LoaderType);
     }
 
     [Fact]
@@ -436,6 +437,6 @@ public sealed class LocalModScannerTests : IDisposable
 
         var plugin = Assert.Single(await new LocalModScanner().ScanModsAsync(_modsDir, cancellationToken: TestContext.Current.CancellationToken));
 
-        Assert.Equal("Paper", plugin.LoaderType);
+        Assert.Equal(LoaderKind.Paper, plugin.LoaderType);
     }
 }

@@ -59,6 +59,7 @@
             Padding="8,4"
             ToolTipService.ToolTip="記憶體使用量">
             <TextBlock Text="{x:Bind ViewModel.MemoryUsageText, Mode=OneWay}"
+              AutomationProperties.Name="{x:Bind ViewModel.MemoryUsageText, Mode=OneWay}"
               AutomationProperties.HelpText="記憶體使用量"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -68,6 +69,7 @@
             Padding="8,4"
             ToolTipService.ToolTip="Minecraft 版本">
             <TextBlock Text="{x:Bind ViewModel.MinecraftVersionText}"
+              AutomationProperties.Name="{x:Bind ViewModel.MinecraftVersionText}"
               AutomationProperties.HelpText="Minecraft 版本"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -77,6 +79,7 @@
             Padding="8,4"
             ToolTipService.ToolTip="線上人數">
             <TextBlock Text="{x:Bind ViewModel.OnlinePlayersText, Mode=OneWay}"
+              AutomationProperties.Name="{x:Bind ViewModel.OnlinePlayersText, Mode=OneWay}"
               AutomationProperties.HelpText="線上人數"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               FontWeight="SemiBold"
@@ -87,6 +90,7 @@
             Padding="8,4"
             ToolTipService.ToolTip="運作時間">
             <TextBlock Text="{x:Bind ViewModel.UptimeText, Mode=OneWay}"
+              AutomationProperties.Name="{x:Bind ViewModel.UptimeText, Mode=OneWay}"
               AutomationProperties.HelpText="運作時間"
               FontSize="{StaticResource CaptionTextBlockFontSize}"
               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -194,8 +198,11 @@
                 AutomationProperties.Name="日誌等級篩選" />
               <Button Padding="8,5"
                 Command="{x:Bind ViewModel.ZoomOutLogsCommand}"
-                ToolTipService.ToolTip="縮小日誌字型"
+                ToolTipService.ToolTip="縮小日誌字型 (Ctrl+-)"
                 AutomationProperties.Name="縮小日誌字型">
+                <Button.KeyboardAccelerators>
+                  <KeyboardAccelerator Modifiers="Control" Key="Subtract" />
+                </Button.KeyboardAccelerators>
                 <FontIcon Glyph="{StaticResource IconZoomOut}"
                   FontFamily="{StaticResource SymbolThemeFontFamily}"
                   FontSize="{StaticResource CaptionTextBlockFontSize}"
@@ -203,8 +210,11 @@
               </Button>
               <Button Padding="8,5"
                 Command="{x:Bind ViewModel.ZoomInLogsCommand}"
-                ToolTipService.ToolTip="放大日誌字型"
+                ToolTipService.ToolTip="放大日誌字型 (Ctrl+=)"
                 AutomationProperties.Name="放大日誌字型">
+                <Button.KeyboardAccelerators>
+                  <KeyboardAccelerator Modifiers="Control" Key="Add" />
+                </Button.KeyboardAccelerators>
                 <FontIcon Glyph="{StaticResource IconZoomIn}"
                   FontFamily="{StaticResource SymbolThemeFontFamily}"
                   FontSize="{StaticResource CaptionTextBlockFontSize}"

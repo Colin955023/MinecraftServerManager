@@ -1,4 +1,6 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using MinecraftServerManager.App.Services;
 using MinecraftServerManager.Presentation.Services;
@@ -27,6 +29,11 @@ public sealed partial class MainWindow
             IsOpen = true,
         };
         Controls.InfoBarThemeRefresh.SetIsEnabled(infoBar, true);
+        AutomationProperties.SetLiveSetting(
+            infoBar,
+            type == NotificationType.Warning ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
+        infoBar.Loaded += (_, _) =>
+            FrameworkElementAutomationPeer.FromElement(infoBar)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
 
         // InfoBar 預設背景為半透明，外層以不透明底色（ThemeResource，隨主題切換）承載確保浮於頁面內容上仍清晰可讀
         var host = new Border
@@ -49,6 +56,14 @@ public sealed partial class MainWindow
         };
         host.PointerEntered += (_, _) => timer.Stop();
         host.PointerExited += (_, _) =>
+        {
+            if (!isClosed)
+            {
+                timer.Start();
+            }
+        };
+        host.GotFocus += (_, _) => timer.Stop();
+        host.LostFocus += (_, _) =>
         {
             if (!isClosed)
             {

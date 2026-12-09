@@ -114,8 +114,9 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
                 throw new InvalidOperationException("無法啟動子行程");
             }
 
+            var jobHandle = specification.KillOnParentExit ? ManagedProcess.TryCreateKillOnCloseJob(process) : null;
             Logger.Information("子行程啟動成功，PID: {Pid} ({FileName})", process.Id, resolvedFileName);
-            return new ManagedProcess(process, outputLineObserved);
+            return new ManagedProcess(process, outputLineObserved, jobHandle);
         }
         catch (Exception ex)
         {

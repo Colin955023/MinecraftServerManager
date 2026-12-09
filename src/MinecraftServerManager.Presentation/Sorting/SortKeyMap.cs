@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Globalization;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Presentation.Collections;
 
@@ -10,13 +11,26 @@ namespace MinecraftServerManager.Presentation.Sorting;
 /// <summary>表格欄位名稱對應排序鍵選擇器之唯讀對照表（不分大小寫）</summary>
 public sealed class SortKeyMap<T>
 {
-    private readonly FrozenDictionary<string, Func<T, object?>> _selectors;
+    private readonly FrozenDictionary<string, ColumnEntry> _entries;
     private FrozenDictionary<string, Func<T, string?>> _displays = FrozenDictionary<string, Func<T, string?>>.Empty;
+
+    private SortKeyMap(FrozenDictionary<string, ColumnEntry> entries)
+    {
+        _entries = entries;
+    }
 
     public SortKeyMap(params (string Column, Func<T, object?> Selector)[] entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
-        _selectors = entries.ToFrozenDictionary(static e => e.Column, static e => e.Selector, StringComparer.OrdinalIgnoreCase);
+        _entries = entries.ToFrozenDictionary(
+            static e => e.Column,
+            static e => new ColumnEntry(
+                (items, direction) => direction == ListSortDirection.Ascending
+                    ? [.. items.OrderBy(e.Selector, SortKeyComparer.Instance)]
+                    : [.. items.OrderByDescending(e.Selector, SortKeyComparer.Instance)],
+                item => Convert.ToString(e.Selector(item), CultureInfo.CurrentCulture),
+                e.Selector),
+            StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>登錄欄位的顯示文字選擇器，供自動欄寬計算</summary>
@@ -35,23 +49,86 @@ public sealed class SortKeyMap<T>
             return items.Select(display);
         }
 
-        return TryGetSelector(column, out var selector)
-            ? items.Select(item => Convert.ToString(selector(item), System.Globalization.CultureInfo.CurrentCulture))
+        return !string.IsNullOrEmpty(column) && _entries.TryGetValue(column, out var entry)
+            ? items.Select(entry.FormatDisplay)
             : [];
+    }
+
+    /// <summary>依強型別比較器排序集合；未登錄欄位時回傳 false</summary>
+    public bool TrySort(IEnumerable<T> items, string column, ListSortDirection direction, out List<T> sorted)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (!string.IsNullOrEmpty(column) && _entries.TryGetValue(column, out var entry))
+        {
+            sorted = entry.Sort(items, direction);
+            return true;
+        }
+
+        sorted = [];
+        return false;
     }
 
     /// <summary>取得指定欄位之排序鍵選擇器</summary>
     public bool TryGetSelector(string column, out Func<T, object?> selector)
     {
-        if (!string.IsNullOrEmpty(column) && _selectors.TryGetValue(column, out var found))
+        if (!string.IsNullOrEmpty(column) && _entries.TryGetValue(column, out var found))
         {
-            selector = found;
+            selector = found.BoxedSelector;
             return true;
         }
 
         selector = static _ => null;
         return false;
     }
+
+    /// <summary>強型別欄位註冊建置器</summary>
+    public sealed class Builder
+    {
+        private readonly Dictionary<string, ColumnEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>註冊字串欄位（採用自然排序，無裝箱）</summary>
+        public Builder AddString(string column, Func<T, string?> selector)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(column);
+            ArgumentNullException.ThrowIfNull(selector);
+            _entries[column] = new ColumnEntry(
+                (items, direction) => direction == ListSortDirection.Ascending
+                    ? [.. items.OrderBy(selector, NaturalSortHelper.StringComparer)]
+                    : [.. items.OrderByDescending(selector, NaturalSortHelper.StringComparer)],
+                selector,
+                item => selector(item));
+            return this;
+        }
+
+        /// <summary>註冊強型別可比較欄位（採用 <see cref="Comparer{T}.Default"/>，消除值型別裝箱）</summary>
+        public Builder Add<TKey>(string column, Func<T, TKey> selector)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(column);
+            ArgumentNullException.ThrowIfNull(selector);
+            var comparer = Comparer<TKey>.Default;
+            _entries[column] = new ColumnEntry(
+                (items, direction) => direction == ListSortDirection.Ascending
+                    ? [.. items.OrderBy(selector, comparer)]
+                    : [.. items.OrderByDescending(selector, comparer)],
+                item => Convert.ToString(selector(item), CultureInfo.CurrentCulture),
+                item => selector(item));
+            return this;
+        }
+
+        public SortKeyMap<T> Build() => new(_entries.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase));
+    }
+
+    private sealed record ColumnEntry(
+        Func<IEnumerable<T>, ListSortDirection, List<T>> Sort,
+        Func<T, string?> FormatDisplay,
+        Func<T, object?> BoxedSelector);
+}
+
+/// <summary>提供泛型 <see cref="SortKeyMap{T}"/> 建置器工廠（避免 CA1000）</summary>
+public static class SortKeyMap
+{
+    /// <summary>建立強型別欄位排序表建置器，避免值型別排序裝箱</summary>
+    public static SortKeyMap<T>.Builder Create<T>() => new();
 }
 
 /// <summary>表格排序共用入口</summary>
@@ -69,15 +146,11 @@ public static class TableSortExtensions
             return;
         }
 
-        if (!keys.TryGetSelector(column, out var selector))
+        if (!keys.TrySort(items, column, direction, out List<T> sorted))
         {
             Logger.Warning("表格排序欄位未登錄排序鍵：{Type}.{Column}", typeof(T).Name, column);
             return;
         }
-
-        List<T> sorted = direction == ListSortDirection.Ascending
-            ? [.. items.OrderBy(selector, SortKeyComparer.Instance)]
-            : [.. items.OrderByDescending(selector, SortKeyComparer.Instance)];
         if (items is BulkObservableCollection<T> bulk)
         {
             bulk.ReplaceAll(sorted);

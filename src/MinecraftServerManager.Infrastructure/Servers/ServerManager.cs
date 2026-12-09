@@ -1,5 +1,4 @@
 using MinecraftServerManager.Core.Ports;
-using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
@@ -106,6 +105,11 @@ public sealed class ServerManager : IServerManager
     {
         // ── Phase 1: Validate (0% ~ 5%) ──
         progress?.Report(new ServerCreationProgressReport(ServerCreationPhase.Validate, 0, "正在驗證伺服器名稱與目錄..."));
+
+        if (!LoaderDescriptor.For(plan.Config.LoaderType).SupportsCreation)
+        {
+            return ServerCreationResult.Failed("建立伺服器僅支援 Paper、Fabric、Quilt、Forge、NeoForge，不支援原版或未知載入器");
+        }
 
         var existing = await GetServerAsync(plan.Config.Name.Value, cancellationToken).ConfigureAwait(false);
         if (existing is not null)
@@ -303,16 +307,20 @@ public sealed class ServerManager : IServerManager
         // 啟動腳本寫入成功後才更新清單，寫入失敗時清單維持舊設定
         if (SafeFileSystem.DirectoryExists(config.Path))
         {
+            var (effectiveJavaPath, effectiveJavaMajor) = await ResolveEffectiveJavaForScriptAsync(
+                config.JavaPath,
+                config.MinecraftVersion.Value,
+                cancellationToken).ConfigureAwait(false);
+
             if (StartScriptWriter.UsesUserJvmArgsFile(config.LoaderType, config.Path))
             {
-                StartScriptWriter.UpdateUserJvmArgs(config.Path, config, javaMajor: null);
+                StartScriptWriter.UpdateUserJvmArgs(config.Path, config, effectiveJavaMajor);
+                StartScriptWriter.UpdateMemory(config.Path, config);
             }
             else
             {
-                StartScriptWriter.UpdateScriptJvmArgs(config.Path, config);
+                StartScriptWriter.UpdateScriptJvmArgs(config.Path, config, effectiveJavaPath, effectiveJavaMajor);
             }
-
-            StartScriptWriter.UpdateMemory(config.Path, config);
         }
 
         _registry.Set(config.Name.Value, config);
@@ -401,32 +409,10 @@ public sealed class ServerManager : IServerManager
             return;
         }
 
-        string? effectiveJavaPath = null;
-        int? effectiveJavaMajor = null;
-        if (!string.IsNullOrEmpty(normalizedJavaPath))
-        {
-            effectiveJavaPath = normalizedJavaPath;
-            try
-            {
-                var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-                effectiveJavaMajor = detected
-                    .FirstOrDefault(j => string.Equals(j.ExecutablePath, normalizedJavaPath, StringComparison.OrdinalIgnoreCase))
-                    ?.MajorVersion;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Logger.Warning(ex, "查詢自訂 Java 版本資訊失敗，仍以指定路徑更新啟動腳本: {Path}", normalizedJavaPath);
-            }
-        }
-        else
-        {
-            var resolved = await ResolveJavaExecutableAsync(null, config.MinecraftVersion.Value, cancellationToken).ConfigureAwait(false);
-            if (resolved is not null && Path.IsPathFullyQualified(resolved.ExecutablePath))
-            {
-                effectiveJavaPath = resolved.ExecutablePath;
-                effectiveJavaMajor = resolved.MajorVersion;
-            }
-        }
+        var (effectiveJavaPath, effectiveJavaMajor) = await ResolveEffectiveJavaForScriptAsync(
+            normalizedJavaPath,
+            config.MinecraftVersion.Value,
+            cancellationToken).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(effectiveJavaPath) || !Path.IsPathFullyQualified(effectiveJavaPath))
         {
@@ -434,19 +420,47 @@ public sealed class ServerManager : IServerManager
         }
 
         string launchTarget = ServerLaunchTargetResolver.ResolveLaunchTarget(stableDir, config.LoaderType);
-        int minMemoryMb = MemoryHelpers.ResolveEffectiveMinMemoryMb(
-            MemoryHelpers.NormalizeOptionalMinMemoryMb(config.MemoryMinMb, config.MemoryMaxMb),
-            config.MemoryMaxMb);
         StartScriptWriter.Write(
             stableDir,
             launchTarget,
             config.MemoryMaxMb,
-            minMemoryMb,
+            config.EffectiveMinMemoryMb,
             effectiveJavaPath,
             config.JvmArgs,
             config.LoaderType,
             effectiveJavaMajor);
         Logger.Information("已同步更新受管啟動腳本 Java 路徑: {Path}", scriptPath);
+    }
+
+    /// <summary>依設定的 Java 路徑或 Minecraft 官方需求解析可用於啟動腳本的 Java 執行檔路徑與 major 版本</summary>
+    private async Task<(string? ExecutablePath, int? MajorVersion)> ResolveEffectiveJavaForScriptAsync(
+        string? configuredJavaPath,
+        string minecraftVersion,
+        CancellationToken cancellationToken)
+    {
+        string normalized = string.IsNullOrWhiteSpace(configuredJavaPath) ? string.Empty : configuredJavaPath.Trim();
+        if (!string.IsNullOrEmpty(normalized))
+        {
+            int? major = null;
+            try
+            {
+                var detected = await _javaDetector.DetectAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+                major = detected
+                    .FirstOrDefault(j => string.Equals(j.ExecutablePath, normalized, StringComparison.OrdinalIgnoreCase))
+                    ?.MajorVersion;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.Warning(ex, "查詢自訂 Java 版本資訊失敗，仍以指定路徑更新啟動腳本: {Path}", normalized);
+            }
+
+            return (normalized, major);
+        }
+
+        var resolved = await ResolveJavaExecutableAsync(null, minecraftVersion, cancellationToken).ConfigureAwait(false);
+        return resolved is not null && Path.IsPathFullyQualified(resolved.ExecutablePath)
+            ? (resolved.ExecutablePath, resolved.MajorVersion)
+            : (null, null);
     }
 
     public Task<ServerImportResult> ImportServerAsync(

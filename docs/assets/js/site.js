@@ -221,9 +221,13 @@ function initLightbox() {
     if (imgEl && src) {
       imgEl.src = src;
       imgEl.alt = innerImg ? innerImg.alt : title;
-      if (innerImg && innerImg.width && innerImg.height) {
-        imgEl.width = innerImg.width;
-        imgEl.height = innerImg.height;
+      const attrW = Number(innerImg?.getAttribute("width"));
+      const attrH = Number(innerImg?.getAttribute("height"));
+      const w = attrW > 0 ? attrW : innerImg?.naturalWidth;
+      const h = attrH > 0 ? attrH : innerImg?.naturalHeight;
+      if (w > 0 && h > 0) {
+        imgEl.width = w;
+        imgEl.height = h;
       }
     }
   }

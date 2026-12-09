@@ -30,19 +30,10 @@ public static class LoaderKinds
         .ToFrozenDictionary(static kind => ToModrinthId(kind), static kind => kind, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>介面用語：Paper 為「外掛」，其餘為「模組」</summary>
-    public static string ContentTerm(LoaderKind loader) => loader == LoaderKind.Paper ? "外掛" : "模組";
+    public static string ContentTerm(LoaderKind loader) => LoaderDescriptor.For(loader).ContentTerm;
 
     /// <summary>取得 Modrinth API 使用之小寫載入器識別字；未知載入器為 unknown</summary>
-    public static string ToModrinthId(LoaderKind loader) => loader switch
-    {
-        LoaderKind.Vanilla => "vanilla",
-        LoaderKind.Paper => "paper",
-        LoaderKind.Fabric => "fabric",
-        LoaderKind.Forge => "forge",
-        LoaderKind.NeoForge => "neoforge",
-        LoaderKind.Quilt => "quilt",
-        _ => "unknown",
-    };
+    public static string ToModrinthId(LoaderKind loader) => LoaderDescriptor.For(loader).ModrinthId;
 
     /// <summary>解析 Modrinth 載入器識別字（不分大小寫）；無對映者（含 unknown、datapack）回傳 false</summary>
     public static bool TryParseModrinthId(string? id, out LoaderKind kind)

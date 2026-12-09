@@ -64,7 +64,16 @@ public sealed class ModInstallQueueViewModelTests : IAsyncDisposable
     public async Task PickVersionAndQueueAsync_WithDependenciesAndDeduplication_QueuesSelectedAndPlans()
     {
         var server = CreateServer();
-        var existingDep = new LocalModInfo("dep-up", "OldDep", "old-dep.jar.disabled", "1.0.0", "1.21.4", "fabric", status: ModStatus.Disabled);
+        var existingDep = new LocalModInfo
+        {
+            Id = "dep-up",
+            Name = "OldDep",
+            FileName = "old-dep.jar.disabled",
+            Version = "1.0.0",
+            MinecraftVersion = "1.21.4",
+            LoaderType = LoaderKind.Fabric,
+            Status = ModStatus.Disabled,
+        };
         var depInstall = new OnlineModVersion(
             "v-dep-new", "2.0.0", "NewDep",
             files: [new ModFile("new-dep.jar", OfficialBase + "dep1/new-dep.jar", IsPrimary: true, Hashes: new Dictionary<string, string> { ["sha512"] = "h1" })],

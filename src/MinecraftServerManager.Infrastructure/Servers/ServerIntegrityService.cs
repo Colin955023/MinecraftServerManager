@@ -3,9 +3,18 @@ using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
+using MinecraftServerManager.Infrastructure.Loaders.Drivers;
 using MinecraftServerManager.Infrastructure.Logging;
 
 namespace MinecraftServerManager.Infrastructure.Servers;
+
+internal interface IIntegrityProbe
+{
+    public bool HasNonEmptyFile(string relativePath);
+    public bool DirectoryExists(string relativeDirectory);
+    public IReadOnlyList<string> GetTopLevelNonEmptyFileNames();
+    public bool HasAnyNonEmptyFileInSubtree(string relativeDirectory, Func<string, bool> fileNamePredicate);
+}
 
 public sealed class ServerIntegrityService : IServerIntegrityService
 {
@@ -67,65 +76,23 @@ public sealed class ServerIntegrityService : IServerIntegrityService
     private static ServerIntegrityResult CheckStructure(IIntegrityProbe probe, LoaderKind loader)
     {
         var missing = new List<string>();
-        switch (loader)
+        if (LoaderDriverRegistry.Default.TryGet(loader, out var driver))
         {
-            case LoaderKind.Paper:
-                {
-                    IReadOnlyList<string> topFiles = probe.GetTopLevelNonEmptyFileNames();
-                    bool hasPaper = topFiles.Any(static f =>
-                        ModHelpers.IsJarFileName(f) &&
-                        (LoaderLayout.IsPaperJarName(f) || string.Equals(f, ServerDefaults.ServerJarFileName, StringComparison.OrdinalIgnoreCase)));
-                    if (!hasPaper)
-                    {
-                        missing.Add($"{LoaderLayout.For(LoaderKind.Paper).LaunchJarPrefix}.jar");
-                    }
+            driver.CheckIntegrity(probe, missing);
+        }
+        else if (loader == LoaderKind.Vanilla)
+        {
+            IReadOnlyList<string> topFiles = probe.GetTopLevelNonEmptyFileNames();
+            if (!topFiles.Any(static f => ModHelpers.IsJarFileName(f) && LoaderLayout.IsVanillaServerJarName(f)))
+            {
+                missing.Add(ServerDefaults.ServerJarFileName);
+            }
 
-                    CheckConditionalBundlerLibraries(probe, missing);
-                    break;
-                }
-
-            case LoaderKind.Vanilla:
-                {
-                    IReadOnlyList<string> topFiles = probe.GetTopLevelNonEmptyFileNames();
-                    if (!topFiles.Any(static f => ModHelpers.IsJarFileName(f) && LoaderLayout.IsVanillaServerJarName(f)))
-                    {
-                        missing.Add(ServerDefaults.ServerJarFileName);
-                    }
-
-                    CheckConditionalBundlerLibraries(probe, missing);
-                    break;
-                }
-
-            // Fabric 與 Quilt 皆由啟動器 JAR 搭配原版 server.jar 與 libraries/ 啟動
-            case LoaderKind.Fabric:
-            case LoaderKind.Quilt:
-                {
-                    var layout = LoaderLayout.For(loader);
-                    if (!probe.HasNonEmptyFile(layout.LauncherJarFileName))
-                    {
-                        missing.Add(layout.LauncherJarFileName);
-                    }
-
-                    if (!probe.HasNonEmptyFile(ServerDefaults.ServerJarFileName))
-                    {
-                        missing.Add(ServerDefaults.ServerJarFileName);
-                    }
-
-                    CheckLoaderLibraryJars(probe, layout, missing);
-                    break;
-                }
-
-            case LoaderKind.NeoForge:
-                CheckModernForgeLike(probe, LoaderKind.NeoForge, missing);
-                break;
-
-            case LoaderKind.Forge:
-                CheckForge(probe, missing);
-                break;
-
-            default:
-                CheckUnknownLoader(probe, missing);
-                break;
+            CheckConditionalBundlerLibraries(probe, missing);
+        }
+        else
+        {
+            CheckUnknownLoader(probe, missing);
         }
 
         if (!probe.HasNonEmptyFile(ServerDefaults.EulaFileName))
@@ -136,30 +103,6 @@ public sealed class ServerIntegrityService : IServerIntegrityService
         return missing.Count == 0
             ? new ServerIntegrityResult(false, EmptyList)
             : new ServerIntegrityResult(true, missing);
-    }
-
-    private static void CheckForge(IIntegrityProbe probe, List<string> missing)
-    {
-        var layout = LoaderLayout.For(LoaderKind.Forge);
-        IReadOnlyList<string> topFiles = probe.GetTopLevelNonEmptyFileNames();
-        bool hasShimJar = topFiles.Any(f => ModHelpers.IsJarFileName(f) && layout.IsLaunchJarName(f) && LoaderLayout.IsShimJar(f));
-        bool hasLegacyForgeJar = topFiles.Any(f => ModHelpers.IsJarFileName(f) && layout.IsLaunchJarName(f) && !LoaderLayout.IsShimJar(f));
-        bool hasWinArgs = probe.HasAnyNonEmptyFileInSubtree(layout.LibraryRelativePath, IsWinArgsFileName);
-
-        // 1.17+ 現代 Forge（含 1.20.3+／26.x 的 -shim.jar 配置）一律須驗證腳本、user_jvm_args.txt、libraries 與 win_args.txt
-        if (!hasLegacyForgeJar || hasShimJar || hasWinArgs)
-        {
-            CheckModernForgeLike(probe, LoaderKind.Forge, missing);
-            return;
-        }
-
-        // 舊版 Forge（<= 1.16.5）除了 forge*.jar 外，仍須具備原版基底 JAR 與 libraries/*.jar
-        if (!topFiles.Any(static f => ModHelpers.IsJarFileName(f) && LoaderLayout.IsVanillaServerJarName(f)))
-        {
-            missing.Add(ServerDefaults.ServerJarFileName);
-        }
-
-        CheckLibrariesDirectory(probe, missing);
     }
 
     private static void CheckUnknownLoader(IIntegrityProbe probe, List<string> missing)
@@ -199,7 +142,7 @@ public sealed class ServerIntegrityService : IServerIntegrityService
     }
 
     /// <summary>檢查 Windows 啟動腳本、user_jvm_args.txt、函式庫 JAR 與 win_args.txt</summary>
-    private static void CheckModernForgeLike(IIntegrityProbe probe, LoaderKind loader, List<string> missing)
+    internal static void CheckModernForgeLike(IIntegrityProbe probe, LoaderKind loader, List<string> missing)
     {
         if (!HasRunScript(probe))
         {
@@ -219,7 +162,7 @@ public sealed class ServerIntegrityService : IServerIntegrityService
         }
     }
 
-    private static void CheckLoaderLibraryJars(IIntegrityProbe probe, LoaderLayout layout, List<string> missing)
+    internal static void CheckLoaderLibraryJars(IIntegrityProbe probe, LoaderLayout layout, List<string> missing)
     {
         if (!CheckLibrariesDirectory(probe, missing))
         {
@@ -232,7 +175,7 @@ public sealed class ServerIntegrityService : IServerIntegrityService
         }
     }
 
-    private static void CheckConditionalBundlerLibraries(IIntegrityProbe probe, List<string> missing)
+    internal static void CheckConditionalBundlerLibraries(IIntegrityProbe probe, List<string> missing)
     {
         // Paper 1.18+ 與原版 1.18+ 初次啟動後會解包出 versions/ 與 libraries/；已解包或存在 libraries/ 時須含有效 JAR
         if (probe.DirectoryExists(ServerDefaults.VersionsDirectoryName) || probe.DirectoryExists(ServerDefaults.LibrariesDirectoryName))
@@ -241,7 +184,7 @@ public sealed class ServerIntegrityService : IServerIntegrityService
         }
     }
 
-    private static bool CheckLibrariesDirectory(IIntegrityProbe probe, List<string> missing)
+    internal static bool CheckLibrariesDirectory(IIntegrityProbe probe, List<string> missing)
     {
         if (probe.HasAnyNonEmptyFileInSubtree(ServerDefaults.LibrariesDirectoryName, static f => ModHelpers.IsJarFileName(f)))
         {
@@ -256,16 +199,8 @@ public sealed class ServerIntegrityService : IServerIntegrityService
         probe.HasNonEmptyFile(ServerDefaults.StartServerBatFileName) ||
         probe.HasNonEmptyFile(ServerDefaults.RunBatFileName);
 
-    private static bool IsWinArgsFileName(string fileName) =>
+    internal static bool IsWinArgsFileName(string fileName) =>
         string.Equals(fileName, ServerDefaults.WinArgsFileName, StringComparison.OrdinalIgnoreCase);
-
-    private interface IIntegrityProbe
-    {
-        public bool HasNonEmptyFile(string relativePath);
-        public bool DirectoryExists(string relativeDirectory);
-        public IReadOnlyList<string> GetTopLevelNonEmptyFileNames();
-        public bool HasAnyNonEmptyFileInSubtree(string relativeDirectory, Func<string, bool> fileNamePredicate);
-    }
 
     private sealed class DirectoryProbe(string serverPath) : IIntegrityProbe
     {

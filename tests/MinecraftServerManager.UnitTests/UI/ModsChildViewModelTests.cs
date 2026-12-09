@@ -63,9 +63,9 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task LoadLocalModsAsync_DuplicateFileNames_DeduplicatesAndMapsFields()
     {
         var local = await CreateLoadedLocalAsync(
-            new LocalModInfo("a", "Sodium", "sodium.jar", "0.6.0", "1.21.4", "fabric", fileSize: 2048, platform: ModPlatform.Local),
-            new LocalModInfo("a2", "Sodium Copy", "SODIUM.jar", "0.6.0", "1.21.4", "fabric"),
-            new LocalModInfo("b", "Lithium", "lithium.jar", "", "1.21.4", "fabric", status: ModStatus.Disabled));
+            new LocalModInfo { Id = "a", Name = "Sodium", FileName = "sodium.jar", Version = "0.6.0", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric, FileSize = 2048, Platform = ModPlatform.Local },
+            new LocalModInfo { Id = "a2", Name = "Sodium Copy", FileName = "SODIUM.jar", Version = "0.6.0", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric },
+            new LocalModInfo { Id = "b", Name = "Lithium", FileName = "lithium.jar", Version = "", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric, Status = ModStatus.Disabled });
 
         Assert.Equal(2, local.LocalMods.Count);
         Assert.Equal(Core.Utilities.UnitFormatter.FormatBytes(2048), local.LocalMods[0].FileSize);
@@ -78,9 +78,9 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task LocalMods_SearchAndStateFilter_FiltersRows()
     {
         var (local, ui, _) = await CreateLoadedLocalWithFakesAsync(
-            new LocalModInfo("a", "Sodium", "sodium.jar", "1", "1.21.4", "fabric"),
-            new LocalModInfo("b", "Lithium", "lithium.jar", "1", "1.21.4", "fabric", status: ModStatus.Disabled),
-            new LocalModInfo("c", "Iris", "iris-sodium-addon.jar", "1", "1.21.4", "fabric"));
+            new LocalModInfo { Id = "a", Name = "Sodium", FileName = "sodium.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric },
+            new LocalModInfo { Id = "b", Name = "Lithium", FileName = "lithium.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric, Status = ModStatus.Disabled },
+            new LocalModInfo { Id = "c", Name = "Iris", FileName = "iris-sodium-addon.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric });
 
         // 搜尋防彈跳：計時器觸發前不篩選
         local.LocalSearchText = "sodium";
@@ -98,8 +98,8 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task SetSelectedMods_SelectionChanged_UpdatesActionStates()
     {
         var local = await CreateLoadedLocalAsync(
-            new LocalModInfo("a", "A", "a.jar", "1", "1.21.4", "fabric"),
-            new LocalModInfo("b", "B", "b.jar", "1", "1.21.4", "fabric"));
+            new LocalModInfo { Id = "a", Name = "A", FileName = "a.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric },
+            new LocalModInfo { Id = "b", Name = "B", FileName = "b.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric });
 
         local.SetSelectedMods([local.LocalMods[0]]);
         Assert.False(local.CanBatchToggle);
@@ -122,8 +122,8 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task BatchToggle_SelectedMods_TogglesEachAndReportsFailures()
     {
         var (local, ui, manager) = await CreateLoadedLocalWithFakesAsync(
-            new LocalModInfo("a", "A", "a.jar", "1", "1.21.4", "fabric"),
-            new LocalModInfo("b", "B", "b.jar", "1", "1.21.4", "fabric"));
+            new LocalModInfo { Id = "a", Name = "A", FileName = "a.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric },
+            new LocalModInfo { Id = "b", Name = "B", FileName = "b.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric });
         manager.FailingIds.Add("b.jar");
         local.SetSelectedMods(local.LocalMods);
 
@@ -170,8 +170,8 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task DeleteSelectedMod_Confirmed_DeletesByFileNameAndRemovesRows()
     {
         var (local, ui, manager) = await CreateLoadedLocalWithFakesAsync(
-            new LocalModInfo("a", "A", "a.jar", "1", "1.21.4", "fabric"),
-            new LocalModInfo("b", "B", "b.jar", "1", "1.21.4", "fabric"));
+            new LocalModInfo { Id = "a", Name = "A", FileName = "a.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric },
+            new LocalModInfo { Id = "b", Name = "B", FileName = "b.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric });
         local.SetSelectedMods(local.LocalMods);
 
         await local.DeleteSelectedModCommand.ExecuteAsync(null);
@@ -186,7 +186,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task DeleteSelectedMod_Declined_KeepsRows()
     {
         var (local, ui, manager) = await CreateLoadedLocalWithFakesAsync(
-            new LocalModInfo("a", "A", "a.jar", "1", "1.21.4", "fabric"));
+            new LocalModInfo { Id = "a", Name = "A", FileName = "a.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric });
         ui.ConfirmResult = false;
         local.SetSelectedMods(local.LocalMods);
 
@@ -200,7 +200,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task DeleteSelectedMod_ManagerFails_KeepsRowsAndNotifiesError()
     {
         var (local, ui, manager) = await CreateLoadedLocalWithFakesAsync(
-            new LocalModInfo("a", "A", "a.jar", "1", "1.21.4", "fabric"));
+            new LocalModInfo { Id = "a", Name = "A", FileName = "a.jar", Version = "1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric });
         manager.FailingIds.Add("a.jar");
         local.SetSelectedMods(local.LocalMods);
 
@@ -350,7 +350,7 @@ public sealed class ModsChildViewModelTests : IDisposable
         var context = new ModsContext();
         context.SetServer(CreateServer());
         var modrinth = new StubModrinthClient();
-        var installed = new LocalModInfo("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric", currentHash: "abc", hashAlgorithm: "sha512");
+        var installed = new LocalModInfo { Id = "sodium", Name = "Sodium", FileName = "sodium-1.0.0.jar", Version = "1.0.0", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric, CurrentHash = "abc", HashAlgorithm = "sha512" };
         var ui = new ManualUiService();
         var updates = new ModUpdateViewModel(context, new ModDependencyPlanner(modrinth), new ModFileService(), ui, ui, ui, new FakeModManager([installed]), modrinth, NoOp.Create<IServerRuntimeHost>());
         var row = new LocalModRowItem { Id = "sodium", Name = "Sodium", FileName = "sodium-1.0.0.jar", Version = "1.0.0" };
@@ -361,7 +361,7 @@ public sealed class ModsChildViewModelTests : IDisposable
         Assert.Equal("sha512", row.HashAlgorithm);
     }
 
-    private static readonly LocalModInfo InstalledSodium = new("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric");
+    private static readonly LocalModInfo InstalledSodium = new() { Id = "sodium", Name = "Sodium", FileName = "sodium-1.0.0.jar", Version = "1.0.0", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric };
 
     [Fact]
     public async Task CheckModUpdates_FullyEvaluatesOnlyLatestEnvironmentCompatibleCandidate()
@@ -508,7 +508,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task CheckModUpdates_ConflictWithInstalled_BlocksAndReports()
     {
         var (ui, _) = await RunUpdateCheckAsync(
-            [InstalledSodium, new LocalModInfo("bad-mod", "Bad Mod", "bad.jar", "1.0.0", "1.21.4", "fabric")],
+            [InstalledSodium, new LocalModInfo { Id = "bad-mod", Name = "Bad Mod", FileName = "bad.jar", Version = "1.0.0", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric }],
             new()
             {
                 ["sodium"] = [UpdateVersion("v2", "2.0.0", "sodium", new OnlineModDependency("bad-mod", ModDependencyType.Incompatible))],
@@ -522,7 +522,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task CheckModUpdates_InstalledDependency_TreatsAsSatisfied()
     {
         var (ui, modrinth) = await RunUpdateCheckAsync(
-            [InstalledSodium, new LocalModInfo("dep-lib", "Dep Lib", "dep-lib-0.5.0.jar", "0.5.0", "1.21.4", "fabric")],
+            [InstalledSodium, new LocalModInfo { Id = "dep-lib", Name = "Dep Lib", FileName = "dep-lib-0.5.0.jar", Version = "0.5.0", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric }],
             new()
             {
                 ["sodium"] = [UpdateVersion("v2", "2.0.0", "sodium", new OnlineModDependency("dep-lib", ModDependencyType.Required))],
@@ -537,7 +537,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     public async Task CheckModUpdates_DependencyMatchedByHash_DoesNotReinstall()
     {
         var (ui, modrinth) = await RunUpdateCheckAsync(
-            [InstalledSodium, new LocalModInfo("ConfigLib", "Config Lib", "configlib-1.18.jar", "1.1.8", "1.21.4", "fabric", currentHash: "dep-hash", hashAlgorithm: "sha512")],
+            [InstalledSodium, new LocalModInfo { Id = "ConfigLib", Name = "Config Lib", FileName = "configlib-1.18.jar", Version = "1.1.8", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric, CurrentHash = "dep-hash", HashAlgorithm = "sha512" }],
             new()
             {
                 ["sodium"] = [UpdateVersion("v2", "2.0.0", "sodium", new OnlineModDependency("P1abc2Def", ModDependencyType.Required))],
@@ -601,7 +601,7 @@ public sealed class ModsChildViewModelTests : IDisposable
     [Fact]
     public async Task LocalMods_Toggle_SyncsFileName()
     {
-        var local = await CreateLoadedLocalAsync(new LocalModInfo("sodium", "Sodium", "sodium-1.0.0.jar", "1.0.0", "1.21.4", "fabric"));
+        var local = await CreateLoadedLocalAsync(new LocalModInfo { Id = "sodium", Name = "Sodium", FileName = "sodium-1.0.0.jar", Version = "1.0.0", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Fabric });
         var mod = Assert.Single(local.LocalMods);
 
         await local.ToggleModCommand.ExecuteAsync(mod);
@@ -624,7 +624,7 @@ public sealed class ModsChildViewModelTests : IDisposable
 
         var ui = new ManualUiService();
         var launcher = new RecordingLauncher();
-        var manager = new FakeModManager([new LocalModInfo("essentials", "EssentialsX", "EssentialsX.jar", "2.20.1", "1.21.4", "Paper")]);
+        var manager = new FakeModManager([new LocalModInfo { Id = "essentials", Name = "EssentialsX", FileName = "EssentialsX.jar", Version = "2.20.1", MinecraftVersion = "1.21.4", LoaderType = LoaderKind.Paper }]);
         var local = new LocalModsViewModel(context, new ModFileService(), new ModListExporter(), ui, ui, ui, ui, manager, launcher);
 
         await local.LoadLocalModsAsync();

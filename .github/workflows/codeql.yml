@@ -74,7 +74,7 @@ jobs:
         run: |
           dotnet restore src/MinecraftServerManager.App/MinecraftServerManager.App.csproj --locked-mode
           if ($LASTEXITCODE -ne 0) { throw "還原失敗" }
-          dotnet build src/MinecraftServerManager.App/MinecraftServerManager.App.csproj -c Release --no-restore -p:UseSharedCompilation=false --no-incremental
+          dotnet build src/MinecraftServerManager.App/MinecraftServerManager.App.csproj -c Release --no-restore -p:UseSharedCompilation=false --no-incremental -p:RunAnalyzers=false -p:EnforceCodeStyleInBuild=false -p:GenerateDocumentationFile=false
           if ($LASTEXITCODE -ne 0) { throw "建置失敗" }
 
       - name: Perform CodeQL Analysis

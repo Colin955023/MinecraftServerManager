@@ -50,7 +50,7 @@ public sealed class ServerStartPreflight
         ArgumentNullException.ThrowIfNull(server);
         string name = server.Name.Value;
 
-        if (!await CheckPortAsync(name, cancellationToken))
+        if (!await CheckPortAsync(name, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
@@ -60,8 +60,8 @@ public sealed class ServerStartPreflight
             return true;
         }
 
-        return await RunAutoBackupAsync(server, name, cancellationToken)
-            && await CheckPortAsync(name, cancellationToken);
+        return await RunAutoBackupAsync(server, name, cancellationToken).ConfigureAwait(false)
+            && await CheckPortAsync(name, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> CheckPortAsync(string name, CancellationToken cancellationToken)
@@ -74,7 +74,7 @@ public sealed class ServerStartPreflight
             return true;
         }
 
-        string[] ports = await Task.WhenAll(others.Prepend(name).Select(n => ReadPortAsync(n, cancellationToken)));
+        string[] ports = await Task.WhenAll(others.Prepend(name).Select(n => ReadPortAsync(n, cancellationToken))).ConfigureAwait(false);
         string port = ports[0];
         for (int i = 0; i < others.Count; i++)
         {
@@ -100,22 +100,22 @@ public sealed class ServerStartPreflight
 
     private async Task<bool> RunAutoBackupAsync(ServerConfig server, string name, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(server.BackupPath) || await _backupService.ValidateBackupDestinationAsync(server.BackupPath, cancellationToken) is not null)
+        if (string.IsNullOrWhiteSpace(server.BackupPath) || await _backupService.ValidateBackupDestinationAsync(server.BackupPath, cancellationToken).ConfigureAwait(false) is not null)
         {
             return await _dialogs.ConfirmAsync(
                 $"已啟用「啟動前自動備份」，但伺服器「{name}」尚未設定有效的備份資料夾，無法備份。\n\n是否仍要啟動伺服器？",
                 "無法執行自動備份",
-                UiMessageLevel.Warning);
+                UiMessageLevel.Warning).ConfigureAwait(false);
         }
 
         try
         {
-            string destinationPath = await _backupService.PrepareBackupFilePathAsync(name, server.BackupPath, cancellationToken);
+            string destinationPath = await _backupService.PrepareBackupFilePathAsync(name, server.BackupPath, cancellationToken).ConfigureAwait(false);
             ServerBackupInfo backup;
             using (var session = _progress.ShowServerBackupProgress(name))
             {
                 // 啟動前伺服器尚未執行，一律離線備份
-                backup = (await _backupService.CreateBackupAsync(name, BackupMode.Offline, destinationPath: destinationPath, progress: session.Progress, cancellationToken: cancellationToken)).Backup;
+                backup = (await _backupService.CreateBackupAsync(name, BackupMode.Offline, destinationPath: destinationPath, progress: session.Progress, cancellationToken: cancellationToken).ConfigureAwait(false)).Backup;
             }
 
             _notifications.Notify($"已完成啟動前自動備份：{backup.FileName}", NotificationType.Success);
@@ -127,7 +127,7 @@ public sealed class ServerStartPreflight
             return await _dialogs.ConfirmAsync(
                 $"啟動前自動備份失敗：{ex.Message}\n\n是否仍要啟動伺服器？",
                 "自動備份失敗",
-                UiMessageLevel.Warning);
+                UiMessageLevel.Warning).ConfigureAwait(false);
         }
     }
 }

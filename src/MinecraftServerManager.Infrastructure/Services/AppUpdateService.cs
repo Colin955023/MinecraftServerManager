@@ -4,6 +4,7 @@ using MinecraftServerManager.Core;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.FileSystem;
+using MinecraftServerManager.Infrastructure.Http;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
 
@@ -116,20 +117,20 @@ public sealed partial class AppUpdateService : IAppUpdateService
             progress.Report((percent, msg));
         });
 
-        // 下載時已驗證 SHA-256 並限定 GitHub 資產重導向主機白名單，不再重複計算
-        var downloadResult = await _httpPort.DownloadAsync(
+        // 下載時已驗證 SHA-256 並限定 GitHub 資產重導向主機白名單，失敗時一併清除 .part
+        var downloadResult = await VerifiedDownloadHelper.DownloadAsync(
+            _httpPort,
             downloadUri,
-            targetFilePath,
             GitHubAssetRedirectPolicy,
-            httpProgress,
+            targetFilePath,
             expectedHash: expectedSha256,
             expectedHashAlgorithm: HashAlgorithmNames.Sha256,
+            progress: httpProgress,
+            deletePartFileOnFailure: true,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (!downloadResult.Success)
         {
-            // 一併刪除 .part，避免下次以舊片段續傳造成雜湊不符
-            DeleteDownloadArtifacts(targetFilePath);
             throw new InvalidOperationException($"下載或驗證更新檔案失敗: {downloadResult.Error}");
         }
 

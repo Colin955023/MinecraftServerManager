@@ -1,8 +1,10 @@
 using System.Text.Json;
+using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
+using MinecraftServerManager.Infrastructure.Loaders.Drivers;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Loaders;
@@ -10,17 +12,20 @@ namespace MinecraftServerManager.Infrastructure.Loaders;
 public sealed partial class LoaderInstallerService
 {
     private async Task<string> DownloadInstallerJarAsync(
-        LoaderKind loader,
+        ILoaderDriver driver,
         string minecraftVersion,
         string loaderVersion,
         Action onStartDownload,
         CancellationToken cancellationToken)
     {
-        bool isDynamic = Policies.TryGetValue(loader, out var policy) && policy.MetaUri is not null;
+        LoaderKind loader = driver.Kind;
+        LoaderInstallerSpec policy = driver.InstallerSpec
+            ?? throw new NotSupportedException($"不支援的 Loader: {loader}");
+        bool isDynamic = policy.MetaUri is not null;
         InstallerDescriptor descriptor;
         if (isDynamic)
         {
-            var (resolved, fallbackPath) = await ResolveDynamicInstallerAsync(loader, policy!, cancellationToken).ConfigureAwait(false);
+            var (resolved, fallbackPath) = await ResolveDynamicInstallerAsync(loader, policy, cancellationToken).ConfigureAwait(false);
             if (fallbackPath is not null)
             {
                 return await ExecuteWithInstallerLockAsync(
@@ -40,13 +45,7 @@ public sealed partial class LoaderInstallerService
         {
             string mc = ValidateVersionToken(minecraftVersion, nameof(minecraftVersion));
             string lv = ValidateVersionToken(loaderVersion, nameof(loaderVersion));
-            string url = loader switch
-            {
-                LoaderKind.Forge => $"https://maven.minecraftforge.net/net/minecraftforge/forge/{mc}-{lv}/forge-{mc}-{lv}-installer.jar",
-                LoaderKind.NeoForge => $"https://maven.neoforged.net/releases/net/neoforged/neoforge/{lv}/neoforge-{lv}-installer.jar",
-                _ => throw new NotSupportedException($"不支援的 Loader: {loader}")
-            };
-            var uri = new Uri(url);
+            Uri uri = driver.BuildStaticInstallerUri(mc, lv);
             descriptor = new(uri, Path.GetFileName(uri.AbsolutePath));
         }
 
@@ -66,7 +65,7 @@ public sealed partial class LoaderInstallerService
                 {
                     try
                     {
-                        await DownloadAndVerifyAsync(loader, descriptor, destination, hashSidecar, cancellationToken).ConfigureAwait(false);
+                        await DownloadAndVerifyAsync(driver, descriptor, destination, hashSidecar, cancellationToken).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (isDynamic && ex is not OperationCanceledException)
                     {
@@ -114,12 +113,15 @@ public sealed partial class LoaderInstallerService
     }
 
     private async Task DownloadAndVerifyAsync(
-        LoaderKind loader,
+        ILoaderDriver driver,
         InstallerDescriptor descriptor,
         string destination,
         string hashSidecar,
         CancellationToken cancellationToken)
     {
+        LoaderKind loader = driver.Kind;
+        RedirectHostPolicy redirectPolicy = driver.RedirectPolicy;
+
         // 安裝器會以 java 執行：取不到雜湊即拒絕，不做未驗證下載
         string? expectedHash = descriptor.ExpectedHash;
         string expectedAlgorithm = descriptor.HashAlgorithm ?? HashAlgorithmNames.Sha256;
@@ -127,7 +129,7 @@ public sealed partial class LoaderInstallerService
         {
             foreach (var (alg, len) in HashAlgorithms)
             {
-                expectedHash = await TryFetchInstallerHashAsync($"{descriptor.Uri.AbsoluteUri}.{alg}", len, cancellationToken).ConfigureAwait(false);
+                expectedHash = await TryFetchInstallerHashAsync($"{descriptor.Uri.AbsoluteUri}.{alg}", redirectPolicy, len, cancellationToken).ConfigureAwait(false);
                 if (expectedHash is not null)
                 {
                     expectedAlgorithm = alg;
@@ -144,6 +146,7 @@ public sealed partial class LoaderInstallerService
         await TrustedArtifactDownloader.DownloadVerifiedAsync(
             _httpPort,
             descriptor.Uri,
+            redirectPolicy,
             destination,
             expectedHash,
             expectedAlgorithm,
@@ -162,7 +165,7 @@ public sealed partial class LoaderInstallerService
 
     private async Task<(InstallerDescriptor? Descriptor, string? FallbackPath)> ResolveDynamicInstallerAsync(
         LoaderKind loader,
-        InstallerPolicy policy,
+        LoaderInstallerSpec policy,
         CancellationToken cancellationToken)
     {
         DateTimeOffset nowUtc = _timeProvider.GetUtcNow();
@@ -198,7 +201,7 @@ public sealed partial class LoaderInstallerService
         throw new InvalidOperationException($"無法取得 {loader} 最新安裝器中繼資料，且本機無可用的已驗證快取");
     }
 
-    private bool TryParseDynamicDescriptor(JsonElement root, InstallerPolicy policy, out InstallerDescriptor descriptor)
+    private bool TryParseDynamicDescriptor(JsonElement root, LoaderInstallerSpec policy, out InstallerDescriptor descriptor)
     {
         descriptor = default!;
         if (root.ValueKind != JsonValueKind.Array)
@@ -247,7 +250,7 @@ public sealed partial class LoaderInstallerService
         return true;
     }
 
-    private bool TryValidateInstallerUri(string? rawUrl, InstallerPolicy policy, out Uri? uri, out string fileName)
+    private bool TryValidateInstallerUri(string? rawUrl, LoaderInstallerSpec policy, out Uri? uri, out string fileName)
     {
         uri = null;
         fileName = string.Empty;

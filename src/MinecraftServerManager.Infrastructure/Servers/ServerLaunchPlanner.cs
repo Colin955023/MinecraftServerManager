@@ -48,12 +48,15 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
                 StartScriptWriter.UpdateUserJvmArgs(stableDir, config, javaMajor);
             }
 
-            IReadOnlyDictionary<string, string?>? env = null;
+            IReadOnlyDictionary<string, string?> env = !string.IsNullOrWhiteSpace(javaPath)
+                && !string.Equals(javaPath.Trim(), ServerDefaults.DefaultJavaCommand, StringComparison.OrdinalIgnoreCase)
+                ? BuildJavaEnvironment(javaPath.Trim())
+                : JvmOptionPolicy.CreateServerProcessEnvironment();
+
             if (!string.IsNullOrWhiteSpace(javaPath) && !string.Equals(javaPath.Trim(), ServerDefaults.DefaultJavaCommand, StringComparison.OrdinalIgnoreCase))
             {
                 // 腳本經 JAVA_HOME／PATH 取用 Java，同樣須為實體 java 執行檔
                 SafeScriptValidator.ValidateJavaPath(javaPath);
-                env = BuildJavaEnvironment(javaPath.Trim());
             }
 
             return new ServerLaunchPlan(
@@ -99,7 +102,8 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
             MinMemoryMb: min,
             MaxMemoryMb: config.MemoryMaxMb,
             IsScript: false,
-            ServerName: config.Name.Value);
+            ServerName: config.Name.Value,
+            Environment: JvmOptionPolicy.CreateServerProcessEnvironment());
     }
 
     /// <summary>
@@ -175,10 +179,11 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
 
     /// <summary>是否使用雙橫線 <c>--nogui</c> 旗標（Paper 核心）</summary>
     internal static bool HasNoGuiArg(LoaderKind loader, string target) =>
-        loader == LoaderKind.Paper || target.StartsWith(LoaderLayout.For(LoaderKind.Paper).LaunchJarPrefix, StringComparison.OrdinalIgnoreCase);
+        LoaderDescriptor.For(loader).UsesDoubleDashNoGui
+        || target.StartsWith(LoaderLayout.For(LoaderKind.Paper).LaunchJarPrefix, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>建立 Java 環境變數（JAVA_HOME 與 PATH）</summary>
-    private static Dictionary<string, string?> BuildJavaEnvironment(string javaExecutablePath)
+    /// <summary>建立 Java 環境變數（JAVA_HOME 與 PATH）並清除敏感與注入選項環境變數</summary>
+    private static IReadOnlyDictionary<string, string?> BuildJavaEnvironment(string javaExecutablePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(javaExecutablePath);
 
@@ -200,10 +205,11 @@ public sealed class ServerLaunchPlanner : IServerLaunchPlanner
             ? currentPath
             : $"{javaBinDir}{Path.PathSeparator}{currentPath}";
 
-        return new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        var overrides = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             ["JAVA_HOME"] = javaHome,
             ["PATH"] = newPath
         };
+        return JvmOptionPolicy.CreateServerProcessEnvironment(overrides);
     }
 }

@@ -19,9 +19,23 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public async Task SearchText_Changed_FiltersDisplayItems()
     {
-        var (vm, _) = await LoadAsync("TestServer", ("server-port", "25565"), ("difficulty", "easy"), ("online-mode", "true"));
+        var ui = new ManualUiService();
+        var store = new FakeServerPropertiesStore(new ServerPropertiesSnapshot(
+            "TestServer",
+            ServerPropertiesReadStatus.Ok,
+            "rev-1",
+            new Dictionary<string, string>
+            {
+                ["server-port"] = "25565",
+                ["difficulty"] = "easy",
+                ["online-mode"] = "true",
+            }));
+        using var vm = new ServerPropertiesViewModel(store, "TestServer", ui, ui);
+        await vm.LoadPropertiesAsync();
 
         vm.SearchText = "online-mode";
+        ui.TickRunningTimers();
+
         var item = Assert.Single(vm.DisplayItems);
         Assert.Equal("online-mode", item.Key);
     }
@@ -69,7 +83,7 @@ public sealed class ServerPropertiesViewModelTests
     [Fact]
     public void Commands_BeforeLoad_AreDisabled()
     {
-        var vm = new ServerPropertiesViewModel(new PendingServerPropertiesStore(), "TestServer", NoOpUiService.Instance);
+        var vm = new ServerPropertiesViewModel(new PendingServerPropertiesStore(), "TestServer", NoOpUiService.Instance, NoOpUiService.Instance);
 
         Assert.False(vm.SaveCommand.CanExecute(null));
         Assert.False(vm.ResetAllToDefaultCommand.CanExecute(null));
@@ -79,7 +93,7 @@ public sealed class ServerPropertiesViewModelTests
     public void Dispose_WhileLoading_CancelsReadAndStaysUnloaded()
     {
         var store = new PendingServerPropertiesStore();
-        var vm = new ServerPropertiesViewModel(store, "TestServer", NoOpUiService.Instance);
+        var vm = new ServerPropertiesViewModel(store, "TestServer", NoOpUiService.Instance, NoOpUiService.Instance);
 
         vm.Dispose();
 
@@ -185,7 +199,7 @@ public sealed class ServerPropertiesViewModelTests
             ServerPropertiesReadStatus.Ok,
             "rev-1",
             properties.ToDictionary(static p => p.Key, static p => p.Value)));
-        var vm = new ServerPropertiesViewModel(store, serverName, NoOpUiService.Instance);
+        var vm = new ServerPropertiesViewModel(store, serverName, NoOpUiService.Instance, NoOpUiService.Instance);
         await vm.LoadPropertiesAsync();
         return (vm, store);
     }

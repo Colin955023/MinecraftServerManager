@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using MinecraftServerManager.Core.Mods;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Utilities;
 
@@ -11,7 +12,7 @@ public sealed partial class LocalModScanner
 {
     private static void ParseFabricJson(JsonElement root, LocalModMetadataBuilder meta, ZipArchive archive)
     {
-        meta.LoaderType = LoaderFabric;
+        meta.LoaderType = LoaderKind.Fabric;
         meta.SetId(root.GetStringOrNull("id"));
         meta.SetName(root.GetStringOrNull("name"));
         meta.SetVersion(ResolveJarVersion(root.GetStringOrNull("version"), archive));
@@ -36,7 +37,7 @@ public sealed partial class LocalModScanner
     /// <summary>解析 quilt.mod.json（欄位位於 <c>quilt_loader</c> 物件內）</summary>
     private static void ParseQuiltJson(JsonElement root, LocalModMetadataBuilder meta, ZipArchive archive)
     {
-        meta.LoaderType = LoaderQuilt;
+        meta.LoaderType = LoaderKind.Quilt;
         if (!root.TryGetProperty("quilt_loader", JsonValueKind.Object, out var loader))
         {
             return;
@@ -133,7 +134,7 @@ public sealed partial class LocalModScanner
         return null;
     }
 
-    private static void ParseForgeToml(string content, LocalModMetadataBuilder meta, ZipArchive archive, string loaderType)
+    private static void ParseForgeToml(string content, LocalModMetadataBuilder meta, ZipArchive archive, LoaderKind loaderType)
     {
         meta.LoaderType = loaderType;
         content = ForgeTomlReader.StripCommentLines(content);
@@ -205,7 +206,7 @@ public sealed partial class LocalModScanner
 
     private static void ParseLegacyMcModInfo(JsonElement root, LocalModMetadataBuilder meta)
     {
-        meta.LoaderType = LoaderForge;
+        meta.LoaderType = LoaderKind.Forge;
 
         // v1 為陣列；v2 為 {"modListVersion":2,"modList":[...]}
         JsonElement list = root.TryGetProperty("modList", JsonValueKind.Array, out var modList) ? modList : root;
@@ -320,9 +321,18 @@ public sealed partial class LocalModScanner
         return lines;
     }
 
+    private static readonly LoaderKind[] TextDetectionOrder =
+    [
+        LoaderKind.NeoForge,
+        LoaderKind.Fabric,
+        LoaderKind.Quilt,
+        LoaderKind.Forge,
+        LoaderKind.Paper,
+    ];
+
     private static void ParsePaperPluginYaml(string content, LocalModMetadataBuilder meta)
     {
-        meta.LoaderType = LoaderPaper;
+        meta.LoaderType = LoaderKind.Paper;
         PaperPluginYamlReader.PluginMetadata parsed = PaperPluginYamlReader.Parse(content);
         if (!string.IsNullOrWhiteSpace(parsed.Name))
         {
@@ -336,22 +346,22 @@ public sealed partial class LocalModScanner
         meta.SetMinecraftVersionIfValid(parsed.MinecraftVersion);
     }
 
-    private static string? DetectLoaderDisplayNameFromText(string text)
+    private static LoaderKind DetectLoaderFromText(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return null;
+            return LoaderKind.Unknown;
         }
 
         // NeoForge 須先於 Forge 判斷（名稱包含 forge）
-        foreach (string loader in KnownLoaderDisplayNames)
+        foreach (LoaderKind loader in TextDetectionOrder)
         {
-            if (text.Contains(loader, StringComparison.OrdinalIgnoreCase))
+            if (text.Contains(LoaderDescriptor.For(loader).DisplayName, StringComparison.OrdinalIgnoreCase))
             {
                 return loader;
             }
         }
 
-        return null;
+        return LoaderKind.Unknown;
     }
 }

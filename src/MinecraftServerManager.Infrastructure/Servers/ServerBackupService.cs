@@ -238,5 +238,5 @@ public sealed partial class ServerBackupService : IServerBackupService
 
     /// <summary>路徑是否位於伺服器存放目錄或其子目錄內（備份不得存放於此）</summary>
     private bool IsInsideServersRoot(string path) =>
-        SafeFileSystem.IsPathWithin(Path.GetFullPath(_resolvedServersRoot), Path.GetFullPath(path), strict: false);
+        SafeFileSystem.IsPathWithinOrUnsafe(Path.GetFullPath(_resolvedServersRoot), Path.GetFullPath(path), strict: false);
 }

@@ -103,14 +103,21 @@ public sealed partial class WinUiService
         RunOnUiAsync(async () =>
         {
             TDialog dialog = factory();
-            ContentDialogResult result = await ShowCreatedDialogAsync(dialog);
-            TResult value = selector(dialog, result);
-            if (dialog is IBindingTrackingDialog tracking)
+            try
             {
-                tracking.StopBindingTracking();
-            }
+                ContentDialogResult result = await ShowCreatedDialogAsync(dialog);
+                TResult value = selector(dialog, result);
+                if (dialog is IBindingTrackingDialog tracking)
+                {
+                    tracking.StopBindingTracking();
+                }
 
-            return value;
+                return value;
+            }
+            finally
+            {
+                (dialog as IDisposable)?.Dispose();
+            }
         });
 
     private Task<ContentDialogResult> ShowContentDialogAsync(Func<ContentDialog> factory) =>

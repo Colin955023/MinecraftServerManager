@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Logging;
 
@@ -9,7 +8,7 @@ public sealed class RotatingFileLoggerOptions
     private const long DefaultMaxFileBytes = 10 * 1024 * 1024; // 10 MiB
     private const int DefaultMaxArchiveFiles = 10;
 
-    public string LogDirectory { get; set; } = RuntimePaths.GetLogDir();
+    public string? LogDirectory { get; set; }
 
     public long MaxFileBytes { get; set; } = DefaultMaxFileBytes;
 

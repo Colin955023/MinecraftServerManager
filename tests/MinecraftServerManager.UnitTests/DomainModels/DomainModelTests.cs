@@ -279,4 +279,45 @@ public sealed class DomainModelTests
 
         Assert.Equal(@"C:\Java\jdk-21\bin\java.exe", plan.Config.JavaPath);
     }
+
+    [Fact]
+    public void ServerConfig_DerivedPropertiesAndWithJvmArgs_WorkCorrectly()
+    {
+        var config = new ServerConfig(
+            ServerName.Parse("Derived"),
+            MinecraftVersion.Parse("1.21.4"),
+            LoaderKind.Paper,
+            "100",
+            memoryMaxMb: 4096,
+            backupPath: @"C:\Backups",
+            javaPath: @"C:\Java\bin\java.exe",
+            backupIntervalHours: 6);
+
+        Assert.Equal(ServerDefaults.DefaultMemoryMinMb, config.EffectiveMinMemoryMb);
+        Assert.True(config.HasCustomJava);
+        Assert.True(config.HasBackupPath);
+        Assert.True(config.IsScheduledBackupEnabled);
+        Assert.Equal(ServerDefaults.PluginsDirectoryName, config.ContentDirectoryName);
+        Assert.True(config.SupportsCoreUpgrade);
+
+        var updated = config.WithJvmArgs(["-XX:+UseZGC", "-Dfoo=bar"]);
+        Assert.Equal(["-XX:+UseZGC", "-Dfoo=bar"], updated.JvmArgs);
+        Assert.NotEqual(config, updated);
+    }
+
+    [Fact]
+    public void LocalModInfo_DependenciesEqualityAndLoaderDescriptor_WorkCorrectly()
+    {
+        var a = new LocalModInfo { Id = "mod", LoaderType = LoaderKind.Fabric, Dependencies = ["dep-a", "dep-b"] };
+        var b = new LocalModInfo { Id = "mod", LoaderType = LoaderKind.Fabric, Dependencies = ["dep-a", "dep-b"] };
+        var c = new LocalModInfo { Id = "mod", LoaderType = LoaderKind.Fabric, Dependencies = ["dep-a", "dep-c"] };
+
+        Assert.Equal(a, b);
+        Assert.Equal(a.GetHashCode(), b.GetHashCode());
+        Assert.NotEqual(a, c);
+        Assert.Equal("Fabric", a.LoaderDisplayName);
+        Assert.Equal(5, LoaderDescriptor.CreatableLoaders.Count);
+        Assert.True(LoaderDescriptor.TryGetByMrpackDependencyKey("fabric-loader", out var desc));
+        Assert.Equal(LoaderKind.Fabric, desc.Kind);
+    }
 }

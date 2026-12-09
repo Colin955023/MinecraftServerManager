@@ -434,6 +434,32 @@ public sealed class LoaderInstallerServiceTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_serverDir, "server.jar")));
     }
 
+    [Theory]
+    [InlineData(LoaderKind.Vanilla)]
+    [InlineData(LoaderKind.Unknown)]
+    public async Task InstallLoaderAsync_UnsupportedLoader_ThrowsNotSupportedException(LoaderKind loader)
+    {
+        var http = CreateHttpPort();
+        var runner = new StubProcessRunner(0);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => InstallAsync(http, runner, loader, "1.20.4"));
+        Assert.Null(runner.LastCreatedProcess);
+    }
+
+    [Fact]
+    public async Task InstallLoaderAsync_DownloadRequests_EnforceLoaderSpecificRedirectWhitelist()
+    {
+        var http = CreateHttpPort();
+        var forgeRunner = CreateRunner("run.bat", "@echo off\n");
+        await InstallAsync(http, forgeRunner, LoaderKind.Forge, "49.0.1");
+
+        Assert.NotNull(http.LastTextRedirectPolicy);
+        Assert.NotNull(http.LastDownloadRedirectPolicy);
+        Assert.True(http.LastDownloadRedirectPolicy.IsAllowed(new Uri("https://files.minecraftforge.net/maven/forge.jar")));
+        Assert.False(http.LastDownloadRedirectPolicy.IsAllowed(new Uri("https://evil.example.com/forge.jar")));
+        Assert.False(http.LastDownloadRedirectPolicy.IsAllowed(new Uri("https://maven.fabricmc.net/fabric.jar")));
+    }
+
     private Task<string> InstallAsync(StubHttpPort http, StubProcessRunner runner, LoaderKind loader, string loaderVersion) =>
         new LoaderInstallerService(http, runner, _cacheDir, _versionCacheDir, TimeProvider.System)
             .InstallLoaderAsync(loader, "1.20.4", loaderVersion, _serverDir, "java.exe", cancellationToken: TestContext.Current.CancellationToken);

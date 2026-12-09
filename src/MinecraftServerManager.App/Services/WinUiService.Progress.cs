@@ -34,7 +34,7 @@ public sealed partial class WinUiService
     public IOperationProgress ShowOperationProgress(string title, string initialMessage)
     {
         var host = new ProgressDialogHost(this, title, initialMessage);
-        return new OperationProgressHandle(host, new CoalescingProgress<(int Current, int Total, string Message)>(_dispatcherQueue, report =>
+        return new OperationProgressHandle(host, new CoalescingProgress<(int Current, int Total, string Message)>(this, report =>
         {
             int percent = report.Total > 0 ? (int)Math.Round((double)report.Current / report.Total * 100) : 0;
             host.Update(percent, report.Message);
@@ -58,7 +58,7 @@ public sealed partial class WinUiService
     private ProgressSession<TReport> ShowProgressSession<TReport>(string heading, string initialMessage, Func<TReport, (int Percent, string Message)> map)
     {
         var host = new ProgressDialogHost(this, heading, initialMessage);
-        var progress = new CoalescingProgress<TReport>(_dispatcherQueue, report =>
+        var progress = new CoalescingProgress<TReport>(this, report =>
         {
             var (percent, message) = map(report);
             host.Update(percent, message);

@@ -36,7 +36,7 @@ pwsh -NoProfile -File scripts\dotnet_publish.ps1
 
 1. **簽章提交**：所有 Commit 均須經過 GPG 或 SSH 簽章驗證（Verified）。
 2. **線性歷史與 Squash 合併**：僅接受 Squash merge，PR 合併前須與 `master` 保持同步。
-3. **必要檢查全數通過**：包含 `C# Quality & Tests`、`NativeAOT 發布驗證`、`CodeQL` 與 `隱私與機密資訊檢查 (Betterleaks)`。
+3. **必要檢查全數通過**：包含 `C# Quality & Tests`、`NativeAOT 發布驗證`、`CodeQL (csharp)`、`CodeQL (actions)`、`CodeQL (javascript-typescript)` 與 `隱私與機密資訊檢查 (Betterleaks)`。
 4. **程式碼審查**：須通過 Code Owner 審查並解決所有審查討論串。
 
 ## 問題回報與安全漏洞

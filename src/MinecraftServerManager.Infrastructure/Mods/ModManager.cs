@@ -9,9 +9,9 @@ namespace MinecraftServerManager.Infrastructure.Mods;
 public sealed class ModManager : IModManager
 {
     private readonly ILocalModScanner _scanner;
-    private readonly ModFileInstaller _installer;
+    private readonly ModDownloadInstaller _installer;
 
-    public ModManager(ILocalModScanner scanner, ModFileInstaller installer)
+    public ModManager(ILocalModScanner scanner, ModDownloadInstaller installer)
     {
         ArgumentNullException.ThrowIfNull(scanner);
         ArgumentNullException.ThrowIfNull(installer);
@@ -38,21 +38,21 @@ public sealed class ModManager : IModManager
         LoaderKind loader = LoaderKind.Unknown,
         CancellationToken cancellationToken = default) =>
         // 啟停前置檔案檢查為同步 I/O，以 Task.Run 避免佔用呼叫端（UI）執行緒
-        Task.Run(() => ModFileInstaller.SetModStateAsync(ResolveModsDirectory(serverDirectory, loader), modId, enable, cancellationToken), cancellationToken);
+        Task.Run(() => LocalModFileMutator.SetModStateAsync(ResolveModsDirectory(serverDirectory, loader), modId, enable, cancellationToken), cancellationToken);
 
     public async Task<LocalModMutationResult> DeleteModsAsync(
         string serverDirectory,
         IReadOnlyList<string> modIds,
         LoaderKind loader = LoaderKind.Unknown,
         CancellationToken cancellationToken = default) =>
-        await ModFileInstaller.DeleteModsAsync(await ResolveModsDirectoryAsync(serverDirectory, loader, cancellationToken).ConfigureAwait(false), modIds, cancellationToken).ConfigureAwait(false);
+        await LocalModFileMutator.DeleteModsAsync(await ResolveModsDirectoryAsync(serverDirectory, loader, cancellationToken).ConfigureAwait(false), modIds, cancellationToken).ConfigureAwait(false);
 
     public async Task<LocalModMutationResult> ImportModAsync(
         string serverDirectory,
         string sourceFilePath,
         LoaderKind loader = LoaderKind.Unknown,
         CancellationToken cancellationToken = default) =>
-        await ModFileInstaller.ImportLocalModAsync(await ResolveModsDirectoryAsync(serverDirectory, loader, cancellationToken).ConfigureAwait(false), sourceFilePath, cancellationToken).ConfigureAwait(false);
+        await LocalModFileMutator.ImportLocalModAsync(await ResolveModsDirectoryAsync(serverDirectory, loader, cancellationToken).ConfigureAwait(false), sourceFilePath, cancellationToken).ConfigureAwait(false);
 
     public Task<ModFileOperationResult> InstallOnlineModAsync(
         string serverDirectory,

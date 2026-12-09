@@ -14,7 +14,7 @@ public static class ServerDefaults
 
     /// <summary>依伺服器載入器決定模組或外掛子資料夾名稱（Paper 使用 plugins，其餘使用 mods）</summary>
     public static string GetModsOrPluginsDirectoryName(LoaderKind loader) =>
-        loader == LoaderKind.Paper ? PluginsDirectoryName : ModsDirectoryName;
+        LoaderDescriptor.For(loader).ContentDirectoryName;
 
     /// <summary>伺服器預設最大記憶體配置 (MB)</summary>
     public const int DefaultMemoryMaxMb = 2048;
