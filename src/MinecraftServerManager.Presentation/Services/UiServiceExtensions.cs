@@ -101,13 +101,35 @@ public static class UiServiceExtensions
     {
         ArgumentNullException.ThrowIfNull(ui);
         ArgumentNullException.ThrowIfNull(serverManager);
-        var config = await serverManager.GetServerAsync(serverName);
+        var config = await serverManager.GetServerAsync(serverName).ConfigureAwait(false);
         if (config is null)
         {
             ui.Notify($"找不到伺服器「{serverName}」的設定，請重新整理清單", notificationType);
         }
 
         return config;
+    }
+
+    /// <summary>建立指定資料夾並以檔案總管開啟；失敗時記錄錯誤並顯示通知</summary>
+    public static Task EnsureDirectoryAndOpenFolderOrWarnAsync(
+        this INotificationService ui,
+        IExternalLauncher launcher,
+        ILocalFileSystem fileSystem,
+        string folderPath,
+        string folderLabel,
+        ComponentLogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(fileSystem);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
+        return ui.EnsureDirectoryAndOpenFolderOrWarnAsync(
+            launcher,
+            async () =>
+            {
+                await fileSystem.CreateDirectoryAsync(folderPath).ConfigureAwait(false);
+                return folderPath;
+            },
+            folderLabel,
+            logger);
     }
 
     /// <summary>確保資料夾存在後以檔案總管開啟；建立失敗時記錄錯誤並顯示通知</summary>
@@ -126,7 +148,7 @@ public static class UiServiceExtensions
         string folderPath;
         try
         {
-            folderPath = await ensureDirectoryAsync();
+            folderPath = await ensureDirectoryAsync().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

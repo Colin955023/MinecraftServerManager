@@ -51,19 +51,22 @@ public sealed partial class CreateServerViewModel
             return;
         }
 
-        AvailableMinecraftVersions.ReplaceAll(versions.Select(static v => v.Version));
-        if (AvailableMinecraftVersions.Contains(SelectedMinecraftVersion) && (!keepUserSelection || _isUserManuallySelectedVersion))
+        string previousSelection = SelectedMinecraftVersion;
+        _isProgrammaticVersionUpdate = true;
+        try
         {
-            return;
-        }
+            AvailableMinecraftVersions.ReplaceAll(versions.Select(static v => v.Version));
+            if (AvailableMinecraftVersions.Contains(previousSelection) && (!keepUserSelection || _isUserManuallySelectedVersion))
+            {
+                SelectedMinecraftVersion = previousSelection;
+                return;
+            }
 
-        if (keepUserSelection)
-        {
-            SetMinecraftVersionProgrammatically(AvailableMinecraftVersions[0]);
-        }
-        else
-        {
             SelectedMinecraftVersion = AvailableMinecraftVersions[0];
+        }
+        finally
+        {
+            _isProgrammaticVersionUpdate = false;
         }
     }
 
@@ -76,7 +79,7 @@ public sealed partial class CreateServerViewModel
             await Task.WhenAll(
                 RefreshLoaderVersionsAsync(token),
                 UpdateJvmArgsSummaryAsync(token),
-                RefreshJavaRequirementHintCoreAsync(token));
+                RefreshJavaRequirementHintAsync());
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

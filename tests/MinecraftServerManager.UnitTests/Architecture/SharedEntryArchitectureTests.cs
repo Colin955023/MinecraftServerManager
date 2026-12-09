@@ -103,7 +103,7 @@ public sealed partial class SharedEntryArchitectureTests
             ["var regex = new\n    Regex(pattern);", "Regex r = new(pattern);"], Multiline: true),
 
         new("A7", Src, A7Regex(), "UI 派送、檔案選取器、對話方塊、訊息框與計時器必須由 UI 介面（IDialogService／INotificationService／IPickerService／IProgressService／IUiDispatcher，實作為 WinUiService）統一管理；ViewModel 停用 DispatcherQueue",
-            [App + "Services/WinUiService.cs", App + "Services/WinUiService.Pickers.cs", App + "Services/WinUiService.CoalescingProgress.cs", App + "Services/WinUiService.WinUiTimer.cs", App + "MainWindow.xaml.cs", App + "MainWindow.Notifications.cs", App + "Controls/TableSortExtensions.cs"],
+            [App + "Services/WinUiService.cs", App + "Services/WinUiService.Pickers.cs", App + "Services/WinUiService.WinUiTimer.cs", App + "MainWindow.xaml.cs", App + "MainWindow.Notifications.cs", App + "Controls/TableSortExtensions.cs"],
             ["DispatcherQueue.TryEnqueue(Refresh);", "ContentDialog dialog = new();", "var dialog2 = new\n    ContentDialog();"], Multiline: true),
 
         new("A8", ["src", "tests"], A8Regex(), "專案全境嚴格禁止 unsafe 程式碼", [],
@@ -536,7 +536,7 @@ public sealed partial class SharedEntryArchitectureTests
     [GeneratedRegex(@"Enum\s*\.\s*(TryParse|Parse)\s*(<\s*LoaderKind\s*>|\([^;]*(typeof\s*\(\s*LoaderKind\s*\)|\bout\s+LoaderKind\b))")]
     private static partial Regex A28Regex();
 
-    [GeneratedRegex(@"(?<![\w\.])(SafeFileSystem|ModFileInstaller|ServersRootRelocator|PropertiesDocumentCodec|AtomicFileWriter|SafeZipArchive|RuntimePaths|StartScriptWriter|ServerTombstoneManager)\.")]
+    [GeneratedRegex(@"(?<![\w\.])(SafeFileSystem|LocalModFileMutator|ModDownloadInstaller|ServersRootRelocator|PropertiesDocumentCodec|AtomicFileWriter|SafeZipArchive|RuntimePaths|StartScriptWriter|ServerTombstoneManager)\.")]
     private static partial Regex A29Regex();
 
     [GeneratedRegex(@"(?i:\b_?\w*appwindow)\.(Resize|ResizeClient)\(")]

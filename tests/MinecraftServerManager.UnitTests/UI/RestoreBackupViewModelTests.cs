@@ -110,4 +110,27 @@ public sealed class RestoreBackupViewModelTests
         Assert.Contains("libraries", warningPrompt, StringComparison.Ordinal);
         Assert.Contains("quilt-server-launch.jar", warningPrompt, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task CancelCommand_WhileOperating_IsDisabled()
+    {
+        var backupService = new StubBackupService([
+            new ServerBackupInfo("backup.zip", "/backups/backup.zip", 1, DateTimeOffset.UtcNow)
+        ]);
+        RestoreBackupViewModel? vm = null;
+        bool cancelCanExecuteDuringOperation = true;
+        var ui = new ManualUiService
+        {
+            ConfirmResult = false,
+            OnConfirm = () => cancelCanExecuteDuringOperation = vm!.CancelCommand.CanExecute(null),
+        };
+        vm = new RestoreBackupViewModel(backupService, new FakeIntegrityService(), "TestServer", LoaderKind.Vanilla, ui, ui, ui, "/backups", static () => false);
+        await vm.RefreshBackupsAsync();
+
+        Assert.True(vm.CancelCommand.CanExecute(null));
+        await vm.RestoreAsync();
+
+        Assert.False(cancelCanExecuteDuringOperation);
+        Assert.True(vm.CancelCommand.CanExecute(null));
+    }
 }

@@ -364,23 +364,6 @@ function Save-VerifiedDownload
     }
 }
 
-function Sync-RemoteTags
-{
-    <#
-    .SYNOPSIS
-        強制同步遠端標籤，失敗即擲出例外。
-    #>
-    [CmdletBinding()]
-    param()
-
-    # 輸出導向主控台，避免混入呼叫端的回傳值
-    git fetch --tags --force | Out-Host
-    if ($LASTEXITCODE -ne 0)
-    {
-        throw "取得遠端標籤失敗（結束代碼 $LASTEXITCODE）"
-    }
-}
-
 function Get-HeadCommit
 {
     <#
@@ -398,11 +381,11 @@ function Get-HeadCommit
     return ([string]$commit).Trim()
 }
 
-function Get-TagCommit
+function Get-RemoteTagCommit
 {
     <#
     .SYNOPSIS
-        取得 tag 指向的 commit SHA（含 annotated tag）；tag 不存在則回傳 $null。
+        單點查詢遠端目標 tag 指向的 commit SHA（含 annotated tag 解引用）；tag 不存在則回傳 $null。
     #>
     [CmdletBinding()]
     param(
@@ -410,21 +393,68 @@ function Get-TagCommit
         [string]$Tag
     )
 
-    $commit = git rev-parse -q --verify "refs/tags/$Tag^{commit}" 2>$null
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($commit))
+    if ($env:GITHUB_ACTIONS -eq 'true' -and -not [string]::IsNullOrWhiteSpace($env:GITHUB_REPOSITORY) -and $null -ne (Get-Command gh -ErrorAction SilentlyContinue))
     {
-        # tag 不存在屬預期結果；清除退出碼，避免 CI 步驟結尾沿用 git 的非 0 值而失敗
-        $global:LASTEXITCODE = 0
-        return $null
+        $encodedTag = [System.Uri]::EscapeDataString($Tag)
+        $refJson = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$encodedTag" 2>&1
+        if ($LASTEXITCODE -ne 0)
+        {
+            if ("$refJson" -match '404|Not Found')
+            {
+                $global:LASTEXITCODE = 0
+                return $null
+            }
+            throw "透過 GitHub API 查詢標籤 $Tag 失敗：$refJson"
+        }
+
+        $refObj = $refJson | ConvertFrom-Json
+        if ($refObj.object.type -eq 'tag')
+        {
+            $tagJson = gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$($refObj.object.sha)" 2>&1
+            if ($LASTEXITCODE -ne 0)
+            {
+                throw "透過 GitHub API 解引用附註標籤 $Tag 失敗：$tagJson"
+            }
+            $tagObj = $tagJson | ConvertFrom-Json
+            return ([string]$tagObj.object.sha).Trim()
+        }
+        return ([string]$refObj.object.sha).Trim()
     }
-    return ([string]$commit).Trim()
+
+    $lsOutput = @(git ls-remote --tags origin "refs/tags/$Tag" "refs/tags/$Tag^{}")
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw "查詢遠端標籤 $Tag 失敗（結束代碼 $LASTEXITCODE）"
+    }
+
+    $peeledCommit = $null
+    $directCommit = $null
+    foreach ($line in $lsOutput)
+    {
+        if ($line -match '^([0-9a-fA-F]{40})\s+refs/tags/(.+)$')
+        {
+            $sha = $Matches[1].ToLowerInvariant()
+            $refName = $Matches[2]
+            if ($refName -eq "$Tag^{}")
+            {
+                $peeledCommit = $sha
+            }
+            elseif ($refName -eq $Tag)
+            {
+                $directCommit = $sha
+            }
+        }
+    }
+
+    $global:LASTEXITCODE = 0
+    return $(if ($null -ne $peeledCommit) { $peeledCommit } else { $directCommit })
 }
 
 function Test-ReleaseTagAtHead
 {
     <#
     .SYNOPSIS
-        同步遠端標籤後檢查發行標籤：已指向 HEAD 回傳 $true、尚未建立回傳 $false、指向其他 commit 擲出例外。
+        單點查詢遠端發行標籤並檢查是否指向 HEAD：已指向 HEAD 回傳 $true、尚未建立回傳 $false、指向其他 commit 擲出例外。
         正常結果一律將 $LASTEXITCODE 設為 0，避免 CI 步驟結尾沿用原生指令的結束代碼而失敗。
     #>
     [CmdletBinding()]
@@ -433,9 +463,8 @@ function Test-ReleaseTagAtHead
         [string]$Tag
     )
 
-    $null = Sync-RemoteTags
     $headCommit = Get-HeadCommit
-    $tagCommit = Get-TagCommit -Tag $Tag
+    $tagCommit = Get-RemoteTagCommit -Tag $Tag
     if ($null -ne $tagCommit -and $tagCommit -ne $headCommit)
     {
         throw "Tag $Tag 已存在且指向不同 commit [$tagCommit]，請更新版本號"

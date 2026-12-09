@@ -36,7 +36,7 @@ public sealed class ScheduledBackupServiceTests : IAsyncDisposable
         var created = await manager.CreateServerAsync(ServerCreationPlan.Create(
             name: ServerName.Parse(name),
             minecraftVersion: MinecraftVersion.Parse("1.21.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 1024), cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Completed);
         var updated = created.Config!.WithBackupPath(backupPath).WithBackupInterval(intervalHours);

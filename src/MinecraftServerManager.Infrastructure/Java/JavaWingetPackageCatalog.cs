@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Frozen;
+using MinecraftServerManager.Core.Errors;
 
 namespace MinecraftServerManager.Infrastructure.Java;
 
@@ -43,6 +44,11 @@ internal static class JavaWingetPackageCatalog
             ? resolver(majorVersion)
             : [];
     }
+
+    /// <summary>取得自動安裝指定 Java 主要版本時優先採用的 winget 套件識別碼；不支援時擲出 <see cref="JavaInstallException"/></summary>
+    public static string ResolveInstallPackageId(int majorVersion) =>
+        TryResolveInstallPackageId(majorVersion)
+        ?? throw new JavaInstallException($"不支援自動安裝 Java 主要版本 {majorVersion}，請手動前往官網下載");
 
     /// <summary>取得自動安裝指定 Java 主要版本時優先採用的 winget 套件識別碼</summary>
     public static string? TryResolveInstallPackageId(int majorVersion) => majorVersion switch

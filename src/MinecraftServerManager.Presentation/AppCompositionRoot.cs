@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Security;
+using System.Security.Authentication;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
@@ -79,6 +81,10 @@ public sealed class AppCompositionRoot : IAsyncDisposable
             // 自訂 ConnectCallback 直連目標並逐一檢查解析後位址；經代理時檢查的會是代理而非目標，故停用系統代理
             UseProxy = false,
             ConnectCallback = HttpUrlPolicy.ConnectAsync,
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            },
         };
         _sharedHttpClient = new HttpClient(_httpHandler, disposeHandler: false);
         _sharedProcessRunner = processRunner;
@@ -112,7 +118,7 @@ public sealed class AppCompositionRoot : IAsyncDisposable
         var propertiesStore = new ServerPropertiesStore(serversRoot);
 
         var modScanner = new LocalModScanner();
-        var modInstaller = new ModFileInstaller(httpPort);
+        var modInstaller = new ModDownloadInstaller(httpPort);
         var modManager = new ModManager(modScanner, modInstaller);
         var modrinthClient = new ModrinthClient(httpPort, TimeProvider.System);
         var dependencyPlanner = new ModDependencyPlanner(modrinthClient);
@@ -211,7 +217,7 @@ public sealed class AppCompositionRoot : IAsyncDisposable
         Logger.Information("啟動背景預熱完成（Java 候選與各載入器清單）");
     }
 
-    /// <summary>冪等處置：先取消預熱，再處置頁面、HTTP 與伺服器執行主機</summary>
+    /// <summary>冪等處置：先於 UI 執行緒處置頁面，再取消預熱、處置排程備份、HTTP 與伺服器執行主機</summary>
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -219,7 +225,10 @@ public sealed class AppCompositionRoot : IAsyncDisposable
             return;
         }
 
-        await _warmupCts.CancelAsync();
+#pragma warning disable CA2007 // 頁面處置（含 WinUiTimer 與監控視窗釋放）須於原本 UI 執行緒上下文執行
+        await _mainViewModel.DisposePagesAsync();
+#pragma warning restore CA2007
+        await _warmupCts.CancelAsync().ConfigureAwait(false);
         Task? warmupTask;
         lock (_warmupLock)
         {
@@ -232,7 +241,6 @@ public sealed class AppCompositionRoot : IAsyncDisposable
         }
 
         await _scheduledBackup.DisposeAsync().ConfigureAwait(false);
-        await _mainViewModel.DisposePagesAsync();
         _sharedHttpClient.Dispose();
         _httpHandler.Dispose();
         await _runtimeHost.DisposeAsync().ConfigureAwait(false);

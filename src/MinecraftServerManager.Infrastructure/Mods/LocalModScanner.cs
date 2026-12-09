@@ -4,6 +4,7 @@ using MinecraftServerManager.Core.Mods;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Mods;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -151,7 +152,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
 
             // 3. mcmod.info (Legacy Forge)
             var legacyEntry = archive.GetEntry("mcmod.info");
-            if (legacyEntry is not null && SafeZipArchive.ReadEntryTextBounded(legacyEntry, MaxMetadataEntryBytes) is { } legacyJson)
+            if (legacyEntry is not null && SafeZipArchive.ReadEntryUtf8Bounded(legacyEntry, MaxMetadataEntryBytes) is { } legacyJson)
             {
                 using var doc = JsonCodec.ParseDocument(legacyJson);
                 ParseLegacyMcModInfo(doc.RootElement, meta);
@@ -201,7 +202,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
                 {
                     if (string.IsNullOrWhiteSpace(meta.Version) && !string.IsNullOrWhiteSpace(manifestVersion))
                     {
-                        meta.Version = ModHelpers.StripColorAndFormattingCodes(manifestVersion);
+                        meta.SetVersion(manifestVersion);
                     }
 
                     return true;
@@ -224,72 +225,69 @@ public sealed partial class LocalModScanner : ILocalModScanner
         return false;
     }
 
+    private sealed record ModDescriptorRule(string EntryPath, Action<ZipArchiveEntry, LocalModMetadataBuilder, ZipArchive> Parse);
+
+    private static readonly ModDescriptorRule[] DescriptorRules =
+    [
+        new("fabric.mod.json", static (entry, meta, archive) =>
+        {
+            if (SafeZipArchive.ReadEntryUtf8Bounded(entry, MaxMetadataEntryBytes) is { } json)
+            {
+                using var doc = JsonCodec.ParseDocument(json);
+                ParseFabricJson(doc.RootElement, meta, archive);
+            }
+        }),
+        new("quilt.mod.json", static (entry, meta, archive) =>
+        {
+            if (SafeZipArchive.ReadEntryUtf8Bounded(entry, MaxMetadataEntryBytes) is { } json)
+            {
+                using var doc = JsonCodec.ParseDocument(json);
+                ParseQuiltJson(doc.RootElement, meta, archive);
+            }
+        }),
+        new("META-INF/neoforge.mods.toml", static (entry, meta, archive) =>
+        {
+            if (SafeZipArchive.ReadEntryTextBounded(entry, MaxMetadataEntryBytes) is { } toml)
+            {
+                ParseForgeToml(toml, meta, archive, LoaderKind.NeoForge);
+            }
+        }),
+        new("META-INF/mods.toml", static (entry, meta, archive) =>
+        {
+            if (SafeZipArchive.ReadEntryTextBounded(entry, MaxMetadataEntryBytes) is { } toml)
+            {
+                ParseForgeToml(toml, meta, archive, LoaderKind.Forge);
+            }
+        }),
+        new("paper-plugin.yml", static (entry, meta, _) =>
+        {
+            if (SafeZipArchive.ReadEntryTextBounded(entry, MaxMetadataEntryBytes) is { } yaml)
+            {
+                ParsePaperPluginYaml(yaml, meta);
+            }
+        }),
+        new("plugin.yml", static (entry, meta, _) =>
+        {
+            if (SafeZipArchive.ReadEntryTextBounded(entry, MaxMetadataEntryBytes) is { } yaml)
+            {
+                ParsePaperPluginYaml(yaml, meta);
+            }
+        }),
+    ];
+
     /// <summary>依序解析 fabric.mod.json、quilt.mod.json、neoforge.mods.toml、mods.toml、paper-plugin.yml、plugin.yml；成功解析任一者回傳 true</summary>
     private static bool TryParseModDescriptor(ZipArchive archive, LocalModMetadataBuilder meta)
     {
-        // JSON 描述檔直接以 UTF-8 位元組解析，省去字串轉換
-        if (archive.GetEntry("fabric.mod.json") is { } fabricEntry && SafeZipArchive.ReadEntryUtf8Bounded(fabricEntry, MaxMetadataEntryBytes) is { } fabricJson)
+        foreach (var rule in DescriptorRules)
         {
-            using var doc = JsonCodec.ParseDocument(fabricJson);
-            ParseFabricJson(doc.RootElement, meta, archive);
-            return true;
-        }
-
-        if (archive.GetEntry("quilt.mod.json") is { } quiltEntry && SafeZipArchive.ReadEntryUtf8Bounded(quiltEntry, MaxMetadataEntryBytes) is { } quiltJson)
-        {
-            using var doc = JsonCodec.ParseDocument(quiltJson);
-            ParseQuiltJson(doc.RootElement, meta, archive);
-            return true;
-        }
-
-        if (archive.GetEntry("META-INF/neoforge.mods.toml") is { } neoEntry && SafeZipArchive.ReadEntryTextBounded(neoEntry, MaxMetadataEntryBytes) is { } neoToml)
-        {
-            ParseForgeToml(neoToml, meta, archive, LoaderNeoForge);
-            return true;
-        }
-
-        if (archive.GetEntry("META-INF/mods.toml") is { } forgeEntry && SafeZipArchive.ReadEntryTextBounded(forgeEntry, MaxMetadataEntryBytes) is { } forgeToml)
-        {
-            ParseForgeToml(forgeToml, meta, archive, LoaderForge);
-            return true;
-        }
-
-        if (archive.GetEntry("paper-plugin.yml") is { } paperEntry && SafeZipArchive.ReadEntryTextBounded(paperEntry, MaxMetadataEntryBytes) is { } paperYaml)
-        {
-            ParsePaperPluginYaml(paperYaml, meta);
-            return true;
-        }
-
-        if (archive.GetEntry("plugin.yml") is { } pluginEntry && SafeZipArchive.ReadEntryTextBounded(pluginEntry, MaxMetadataEntryBytes) is { } pluginYaml)
-        {
-            ParsePaperPluginYaml(pluginYaml, meta);
-            return true;
-        }
-
-        return false;
-    }
-
-    // 載入器顯示名稱統一大小寫
-    private const string LoaderFabric = "Fabric";
-    private const string LoaderQuilt = "Quilt";
-    private const string LoaderForge = "Forge";
-    private const string LoaderNeoForge = "NeoForge";
-    private const string LoaderPaper = "Paper";
-
-    private static readonly string[] KnownLoaderDisplayNames = [LoaderNeoForge, LoaderFabric, LoaderQuilt, LoaderForge, LoaderPaper];
-
-    /// <summary>將載入器名稱正規化為統一大小寫的顯示名稱；未知名稱原樣回傳</summary>
-    private static string NormalizeLoaderDisplayName(string loader)
-    {
-        foreach (string known in KnownLoaderDisplayNames)
-        {
-            if (string.Equals(loader, known, StringComparison.OrdinalIgnoreCase))
+            if (archive.GetEntry(rule.EntryPath) is { } entry)
             {
-                return known;
+                rule.Parse(entry, meta, archive);
+                return true;
             }
         }
 
-        return loader;
+        return false;
     }
 
     private static string? ResolveJarVersion(string? version, ZipArchive archive) =>
@@ -351,10 +349,10 @@ public sealed partial class LocalModScanner : ILocalModScanner
             }
         }
 
-        if (string.IsNullOrWhiteSpace(meta.LoaderType))
+        if (meta.LoaderType == LoaderKind.Unknown)
         {
-            string? detected = DetectLoaderDisplayNameFromText(baseStem);
-            if (!string.IsNullOrEmpty(detected))
+            LoaderKind detected = DetectLoaderFromText(baseStem);
+            if (detected != LoaderKind.Unknown)
             {
                 meta.LoaderType = detected;
             }
@@ -367,7 +365,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
         public string Name { get; set; } = string.Empty;
         public string? Version { get; set; }
         public string? MinecraftVersion { get; set; }
-        public string? LoaderType { get; set; }
+        public LoaderKind LoaderType { get; set; } = LoaderKind.Unknown;
         public string Author { get; set; } = string.Empty;
         public string Description { get; set; } = string.Empty;
         public ModPlatform Platform { get; set; } = ModPlatform.Local;
@@ -435,7 +433,7 @@ public sealed partial class LocalModScanner : ILocalModScanner
             ["name"] = Name,
             ["version"] = Version ?? "未知",
             ["mc_version"] = MinecraftVersion ?? "未知",
-            ["loader_type"] = LoaderType ?? "未知",
+            ["loader_type"] = LoaderType == LoaderKind.Unknown ? "未知" : LoaderDescriptor.For(LoaderType).DisplayName,
             ["author"] = Author,
             ["description"] = Description,
             ["platform"] = Platform.ToString(),
@@ -447,7 +445,9 @@ public sealed partial class LocalModScanner : ILocalModScanner
             Name = dict.GetValueOrDefault("name", fallbackName),
             Version = NormalizeUnknown(dict.TryGetValue("version", out string? v) ? v : null),
             MinecraftVersion = NormalizeUnknown(dict.TryGetValue("mc_version", out string? mc) ? mc : null),
-            LoaderType = NormalizeUnknown(dict.TryGetValue("loader_type", out string? lt) ? lt : null) is { } loader ? NormalizeLoaderDisplayName(loader) : null,
+            LoaderType = NormalizeUnknown(dict.TryGetValue("loader_type", out string? lt) ? lt : null) is { } loader
+                ? LoaderKinds.ParseOrDefault(loader)
+                : LoaderKind.Unknown,
             Author = dict.GetValueOrDefault("author", string.Empty),
             Description = dict.GetValueOrDefault("description", string.Empty),
             Platform = Enum.TryParse<ModPlatform>(dict.GetValueOrDefault("platform", "Local"), ignoreCase: true, out var p) ? p : ModPlatform.Local,
@@ -470,20 +470,22 @@ public sealed partial class LocalModScanner : ILocalModScanner
             double fileMtime,
             bool isEnabled,
             string? cachedHash) =>
-            new(
-                id: string.IsNullOrWhiteSpace(Id) ? baseStem : Id,
-                name: string.IsNullOrWhiteSpace(Name) ? baseStem : Name,
-                fileName: fileName,
-                version: Version ?? "未知",
-                minecraftVersion: MinecraftVersion ?? "未知",
-                loaderType: LoaderType ?? "未知",
-                description: Description,
-                author: Author,
-                platform: Platform,
-                status: isEnabled ? ModStatus.Enabled : ModStatus.Disabled,
-                fileSize: fileSize,
-                fileMtime: fileMtime,
-                currentHash: cachedHash ?? string.Empty,
-                hashAlgorithm: string.IsNullOrEmpty(cachedHash) ? string.Empty : HashAlgorithmNames.Sha512);
+            new()
+            {
+                Id = string.IsNullOrWhiteSpace(Id) ? baseStem : Id,
+                Name = string.IsNullOrWhiteSpace(Name) ? baseStem : Name,
+                FileName = fileName,
+                Version = Version ?? "未知",
+                MinecraftVersion = MinecraftVersion ?? "未知",
+                LoaderType = LoaderType,
+                Description = Description,
+                Author = Author,
+                Platform = Platform,
+                Status = isEnabled ? ModStatus.Enabled : ModStatus.Disabled,
+                FileSize = fileSize,
+                FileMtime = fileMtime,
+                CurrentHash = cachedHash ?? string.Empty,
+                HashAlgorithm = string.IsNullOrEmpty(cachedHash) ? string.Empty : HashAlgorithmNames.Sha512,
+            };
     }
 }

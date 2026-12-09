@@ -664,4 +664,34 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         Assert.Equal(expectedHash, AppUpdateService.ParseExpectedSha256(text, AssetName));
     }
+
+    [Fact]
+    public void ApplyUpdateAndRestartCore_WhenRollbackPartiallyFails_RetainsBackupDirectory()
+    {
+        string currentExe = CreateInstallDir(out _);
+        string installDir = Path.GetDirectoryName(currentExe)!;
+        string backupDir = Path.Combine(installDir, AppUpdateService.BackupDirectoryName);
+        string packagePath = WritePackage(CreatePackageBytes(
+            (ExeName, CreateValidPeBytes(0x55)),
+            ("lib.dll", [0x55]),
+            ("sub/res.pri", [0x55])));
+
+        FileStream? lockStream = null;
+        try
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+                CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath), _ =>
+                {
+                    lockStream = new FileStream(Path.Combine(installDir, "lib.dll"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                    throw new InvalidOperationException("模擬啟動失敗");
+                }));
+        }
+        finally
+        {
+            lockStream?.Dispose();
+        }
+
+        Assert.True(Directory.Exists(backupDir));
+        Assert.True(File.Exists(Path.Combine(backupDir, "lib.dll")));
+    }
 }

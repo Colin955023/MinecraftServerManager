@@ -31,6 +31,7 @@
     <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <ControlFlowGuard>Guard</ControlFlowGuard>
     <DebugType>none</DebugType>
     <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
     <MetricsSupport>false</MetricsSupport>
@@ -42,6 +43,10 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <Http3Support>false</Http3Support>
     <UseSizeOptimizedLinq>true</UseSizeOptimizedLinq>
+    <EnableUnsafeUTF7Encoding>false</EnableUnsafeUTF7Encoding>
+    <NullabilityInfoContextSupport>false</NullabilityInfoContextSupport>
+    <StartupHookSupport>false</StartupHookSupport>
+    <CustomResourceTypesSupport>false</CustomResourceTypesSupport>
   </PropertyGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Release'">
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
@@ -102,6 +107,9 @@
     <Exec
       Command='"$(MakePriExeFullPath)" new /pr "$(_PriProjectRoot)" /cf "$(_PriSplitCfg)" /in "$(ProjectPriIndexName)" /of "$(_PriSplitOut)" /o'
       StandardOutputImportance="Low" />
+    <Error
+      Condition="!Exists('$(_PriSplitOut)') or !Exists('$(_PriSplitZhHant)')"
+      Text="PRI 語言拆分未產生預期檔案：$(_PriSplitOut) / $(_PriSplitZhHant)" />
     <ItemGroup>
       <_PriKept Include="$(_PriSplitFull)" Condition="Exists('$(_PriSplitOut)')" />
       <_PriKept Include="$(_PriSplitZhHantFull)" Condition="Exists('$(_PriSplitZhHant)')" />

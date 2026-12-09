@@ -124,6 +124,12 @@ public sealed partial class ServersRootViewModel : ViewModelBase
             return;
         }
 
+        // 確認與檢查期間使用者可能已啟動伺服器，搬移前再檢查一次
+        if (!_notifications.EnsureServerStopped(_runtimeHost.IsAnyRunning, "目前有伺服器正在執行中，請先停止伺服器後再修改存放路徑。", "無法修改路徑"))
+        {
+            return;
+        }
+
         try
         {
             IReadOnlyList<string> leftovers;
@@ -151,6 +157,12 @@ public sealed partial class ServersRootViewModel : ViewModelBase
     /// <summary>僅修改存放路徑設定（不搬移資料）並詢問是否重新啟動</summary>
     private async Task ApplySettingOnlyAsync(string normalizedNew, string message)
     {
+        // 確認與檢查期間使用者可能已啟動伺服器，搬移前再檢查一次
+        if (!_notifications.EnsureServerStopped(_runtimeHost.IsAnyRunning, "目前有伺服器正在執行中，請先停止伺服器後再修改存放路徑。", "無法修改路徑"))
+        {
+            return;
+        }
+
         try
         {
             await SaveServersRootAsync(normalizedNew);
@@ -181,6 +193,12 @@ public sealed partial class ServersRootViewModel : ViewModelBase
             UiMessageLevel.Information))
         {
             _notifications.Notify("新的伺服器存放路徑將於下次啟動應用程式後完整套用", NotificationType.Info);
+            return;
+        }
+
+        // 確認與檢查期間使用者可能已啟動伺服器，搬移前再檢查一次
+        if (!_notifications.EnsureServerStopped(_runtimeHost.IsAnyRunning, "目前有伺服器正在執行中，請先停止伺服器後再修改存放路徑。", "無法修改路徑"))
+        {
             return;
         }
 

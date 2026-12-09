@@ -6,11 +6,34 @@ namespace MinecraftServerManager.Presentation.ViewModels;
 public sealed class PageViewModelFactory
 {
     private readonly PageServices services;
+    private readonly ServerDialogFactory _dialogFactory;
 
     public PageViewModelFactory(PageServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
         this.services = services;
+        _dialogFactory = new ServerDialogFactory(
+            services.ServerManager,
+            services.BackupService,
+            services.UpgradeService,
+            services.IntegrityService,
+            services.LoaderCatalog,
+            services.PropertiesStore,
+            services.PlayerConfigStore,
+            services.LogReader,
+            services.RuntimeHost,
+            services.StopCoordinator,
+            services.FileSystem,
+            services.Launcher,
+            services.JavaDetector,
+            services.JavaRequirementService,
+            services.JavaInstaller,
+            services.Dialogs,
+            services.Notifications,
+            services.Pickers,
+            services.Progress,
+            services.Dispatcher,
+            runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, services.LaunchPlanner));
     }
 
     /// <summary>公開伺服器執行時期主機，供主導覽列監聽執行中台數</summary>
@@ -21,10 +44,8 @@ public sealed class PageViewModelFactory
 
     /// <summary>建立「建立新伺服器」頁面</summary>
     public CreateServerViewModel CreateCreatePage(Action<string, string?> navigate) => new(
-        services.FileSystem,
         services.Dialogs,
         services.Notifications,
-        services.Pickers,
         services.Progress,
         services.Dispatcher,
         services.JavaDetector,
@@ -34,9 +55,8 @@ public sealed class PageViewModelFactory
         launcher: services.Launcher,
         navigateCallback: navigate,
         javaRequirementService: services.JavaRequirementService,
-        javaInstaller: services.JavaInstaller,
         runtimeHost: services.RuntimeHost,
-        createInitializationWorkflow: runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, services.LaunchPlanner));
+        dialogFactory: _dialogFactory);
 
     /// <summary>建立「管理現有伺服器」頁面及其四個子 ViewModel</summary>
     public ManageServerViewModel CreateManagePage(Action<string> navigate)
@@ -63,16 +83,13 @@ public sealed class PageViewModelFactory
             services.StartPreflight,
             services.ServerInspector,
             services.LaunchPlanner,
-            services.LogReader,
-            services.PropertiesStore,
             services.FileSystem,
             list,
             services.Dialogs,
             services.Notifications,
-            services.Dispatcher,
             services.JavaDetector,
             services.JavaRequirementService,
-            services.Launcher);
+            _dialogFactory);
 
         var backup = new ServerBackupViewModel(
             services.ServerManager,
@@ -85,9 +102,9 @@ public sealed class PageViewModelFactory
             list,
             services.Dialogs,
             services.Notifications,
-            services.Pickers,
             services.Progress,
-            services.Launcher);
+            services.Launcher,
+            _dialogFactory);
 
         var serversRoot = new ServersRootViewModel(
             services.SettingsManager,
@@ -108,23 +125,14 @@ public sealed class PageViewModelFactory
             serversRoot,
             services.ServerManager,
             services.BackupService,
-            services.UpgradeService,
-            services.LoaderCatalog,
-            services.PropertiesStore,
-            services.PlayerConfigStore,
             services.ServerInspector,
             services.RuntimeHost,
             services.FileSystem,
             services.Launcher,
             services.Dialogs,
             services.Notifications,
-            services.Pickers,
             services.Progress,
-            services.Dispatcher,
-            services.JavaDetector,
-            services.JavaRequirementService,
-            services.JavaInstaller,
-            runtime => new Infrastructure.Servers.ServerInitializationWorkflow(runtime, services.LaunchPlanner),
+            _dialogFactory,
             navigate);
     }
 
@@ -158,5 +166,5 @@ public sealed class PageViewModelFactory
         services.AccentColorService);
 
     /// <summary>建立匯入伺服器對話方塊 ViewModel</summary>
-    public ImportServerViewModel CreateImportServerDialog() => new(services.ServerManager, services.Dialogs, services.Pickers, services.Progress);
+    public ImportServerViewModel CreateImportServerDialog() => _dialogFactory.CreateImportServer();
 }

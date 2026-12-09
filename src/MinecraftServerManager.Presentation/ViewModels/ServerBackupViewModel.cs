@@ -13,7 +13,6 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
 
     private readonly IDialogService _dialogs;
     private readonly INotificationService _notifications;
-    private readonly IPickerService _pickers;
     private readonly IProgressService _progress;
     private readonly IServerManager _serverManager;
     private readonly IServerBackupService _backupService;
@@ -23,6 +22,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
     private readonly IServerIntegrityService _integrityService;
     private readonly ILocalFileSystem _fileSystem;
     private readonly IExternalLauncher _launcher;
+    private readonly IServerDialogFactory _dialogFactory;
     private readonly ServerListViewModel _list;
 
     public ServerBackupViewModel(
@@ -36,14 +36,13 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         ServerListViewModel list,
         IDialogService dialogs,
         INotificationService notifications,
-        IPickerService pickers,
         IProgressService progress,
-        IExternalLauncher launcher)
+        IExternalLauncher launcher,
+        IServerDialogFactory dialogFactory)
     {
         ArgumentNullException.ThrowIfNull(launcher);
         ArgumentNullException.ThrowIfNull(dialogs);
         ArgumentNullException.ThrowIfNull(notifications);
-        ArgumentNullException.ThrowIfNull(pickers);
         ArgumentNullException.ThrowIfNull(progress);
         ArgumentNullException.ThrowIfNull(serverManager);
         ArgumentNullException.ThrowIfNull(backupService);
@@ -53,10 +52,10 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         ArgumentNullException.ThrowIfNull(integrityService);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(list);
+        ArgumentNullException.ThrowIfNull(dialogFactory);
 
         _dialogs = dialogs;
         _notifications = notifications;
-        _pickers = pickers;
         _progress = progress;
         _serverManager = serverManager;
         _backupService = backupService;
@@ -66,6 +65,7 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
         _integrityService = integrityService;
         _fileSystem = fileSystem;
         _launcher = launcher;
+        _dialogFactory = dialogFactory;
         _list = list;
         _list.RegisterDependentCommands(BackupServerCommand, RestoreBackupCommand, OpenBackupFolderCommand, ConfigureBackupSettingsCommand);
     }
@@ -211,17 +211,12 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
     {
         string serverName = selected.Name;
 
-        using var vm = new RestoreBackupViewModel(
-            _backupService,
-            _integrityService,
+        using var vm = _dialogFactory.CreateRestoreBackup(
             serverName,
             LoaderKinds.ParseOrDefault(selected.Loader),
-            _dialogs,
-            _notifications,
-            _progress,
             selected.BackupPath,
             // 每次還原前即時查詢，避免對話框開啟期間伺服器已啟動仍誤判為停止
-            isServerRunningCheck: () => _runtimeHost.IsRunning(serverName));
+            () => _runtimeHost.IsRunning(serverName));
         if (await _dialogs.ShowRestoreBackupAsync(vm) == true)
         {
             Logger.Information("伺服器「{Name}」備份已成功還原", serverName);
@@ -258,17 +253,12 @@ public sealed partial class ServerBackupViewModel : ViewModelBase
             return;
         }
 
-        var vm = new BackupSettingsViewModel(
-            config,
-            _backupService,
-            _fileSystem,
-            _pickers,
-            async (backupPath, intervalHours) =>
-            {
-                var updated = config.WithBackupPath(backupPath).WithBackupInterval(intervalHours);
-                var result = await _serverManager.UpdateServerAsync(updated);
-                return result.Success;
-            });
+        var vm = _dialogFactory.CreateBackupSettings(config, async (backupPath, intervalHours) =>
+        {
+            var updated = config.WithBackupPath(backupPath).WithBackupInterval(intervalHours);
+            var result = await _serverManager.UpdateServerAsync(updated);
+            return result.Success;
+        });
 
         if (await _dialogs.ShowBackupSettingsAsync(vm) == true)
         {

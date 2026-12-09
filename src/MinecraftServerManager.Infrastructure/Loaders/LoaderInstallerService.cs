@@ -9,6 +9,7 @@ using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
+using MinecraftServerManager.Infrastructure.Loaders.Drivers;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Infrastructure.Utilities;
@@ -30,18 +31,11 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
     private static readonly (string Name, int HexLength)[] HashAlgorithms = [(HashAlgorithmNames.Sha256, 64), (HashAlgorithmNames.Sha1, 40)];
     private static readonly FrozenSet<string> PaperDownloadHosts = TrustedHostPolicy.Hosts("fill-data.papermc.io", "api.papermc.io");
     private static readonly FrozenSet<string> VanillaDownloadHosts = TrustedHostPolicy.Hosts("piston-data.mojang.com", "launcher.mojang.com");
+    private static readonly RedirectHostPolicy MojangRedirectPolicy = RedirectHostPolicy.AllowHosts(
+        [.. VanillaDownloadHosts, .. MojangVersionCatalog.OfficialPackageHosts]);
     private static readonly SearchValues<char> VersionTokenChars =
         SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-_+");
     private static readonly TimeSpan OutputProgressInterval = TimeSpan.FromMilliseconds(200);
-
-    private static readonly FrozenDictionary<LoaderKind, InstallerPolicy> Policies =
-        new Dictionary<LoaderKind, InstallerPolicy>
-        {
-            [LoaderKind.Fabric] = new("fabric-installer-", ".jar", KeepCount: 1, new Uri("https://meta.fabricmc.net/v2/versions/installer"), TrustedHostPolicy.Hosts("maven.fabricmc.net"), PreferStable: true, ReadMetaHashes: false),
-            [LoaderKind.Quilt] = new("quilt-installer-", ".jar", KeepCount: 1, new Uri("https://meta.quiltmc.org/v3/versions/installer"), TrustedHostPolicy.Hosts("maven.quiltmc.org"), PreferStable: false, ReadMetaHashes: true),
-            [LoaderKind.Forge] = new("forge-", "-installer.jar", KeepCount: 5),
-            [LoaderKind.NeoForge] = new("neoforge-", "-installer.jar", KeepCount: 5)
-        }.ToFrozenDictionary();
 
     private readonly IHttpPort _httpPort;
     private readonly IProcessRunner _processRunner;
@@ -89,11 +83,12 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         ArgumentException.ThrowIfNullOrWhiteSpace(serverDirectory);
         cancellationToken.ThrowIfCancellationRequested();
 
+        ILoaderDriver driver = LoaderDriverRegistry.Default.GetRequired(loader);
         string stableServerDir = SafeFileSystem.ResolveStableDirectory(serverDirectory, create: true);
 
         if (loader == LoaderKind.Paper)
         {
-            return await InstallPaperAsync(minecraftVersion, loaderVersion, stableServerDir, progress, cancellationToken).ConfigureAwait(false);
+            return await InstallPaperAsync(minecraftVersion, loaderVersion, stableServerDir, driver.RedirectPolicy, progress, cancellationToken).ConfigureAwait(false);
         }
 
         // 版號會直接成為安裝器參數，下載前先以同一規則檢驗
@@ -110,8 +105,8 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             progress?.Report(new LoaderInstallProgress(phase, message, Math.Clamp(lastPct, 0, 100)));
         }
 
-        // 只有 Fabric 與 Quilt 需先準備原版 server.jar
-        if (loader is LoaderKind.Fabric or LoaderKind.Quilt)
+        // 只有需要原版 server.jar 的載入器（Fabric／Quilt）先準備原版核心
+        if (driver.RequiresVanillaServerJar)
         {
             SafeReport(LoaderInstallPhase.VanillaPrepare, "正在準備原版伺服器檔案...", 5);
             string serverJarPath = Path.Combine(stableServerDir, ServerDefaults.ServerJarFileName);
@@ -128,10 +123,10 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         }
 
         // 下載各 Loader Installer (35% ~ 50%)
-        bool isDynamic = Policies.TryGetValue(loader, out var policy) && policy.MetaUri is not null;
+        bool isDynamic = driver.InstallerSpec?.MetaUri is not null;
         SafeReport(LoaderInstallPhase.Downloading, isDynamic ? $"正在查詢 {loader} 最新安裝器版本..." : $"正在下載 {loader} 安裝器...", 36);
         string installerJarPath = await DownloadInstallerJarAsync(
-            loader,
+            driver,
             minecraftVersion,
             loaderVersion,
             () => SafeReport(LoaderInstallPhase.Downloading, $"正在下載 {loader} 安裝器...", 38),
@@ -140,7 +135,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
 
         // 組合啟動參數
         SafeReport(LoaderInstallPhase.Installing, $"正在執行 {loader} 伺服器安裝...", 52);
-        var spec = BuildProcessStartSpec(loader, minecraftVersion, loaderVersion, installerJarPath, stableServerDir, javaExecutablePath);
+        var spec = BuildProcessStartSpec(driver, minecraftVersion, loaderVersion, installerJarPath, stableServerDir, javaExecutablePath);
 
         // 執行安裝流程 (52% ~ 95%)：提前備妥處理常式避免漏接啟動首行輸出
         var tracker = new InstallerProgressEstimator();
@@ -208,7 +203,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         }
 
         // 探索主要啟動檔案（並確認 Fabric／Quilt 安裝器確實產生啟動 JAR，避免安裝器內部例外仍回傳 0）
-        if (loader is LoaderKind.Fabric or LoaderKind.Quilt)
+        if (driver.RequiresVanillaServerJar)
         {
             string expectedLauncherJar = LoaderLayout.For(loader).LauncherJarFileName;
             string expectedLauncherPath = Path.Combine(stableServerDir, expectedLauncherJar);
@@ -229,6 +224,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         string minecraftVersion,
         string loaderVersion,
         string serverDirectory,
+        RedirectHostPolicy redirectPolicy,
         IProgress<LoaderInstallProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -281,6 +277,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         await TrustedArtifactDownloader.DownloadVerifiedAsync(
             _httpPort,
             downloadUri,
+            redirectPolicy,
             targetJarPath,
             sha256,
             HashAlgorithmNames.Sha256,
@@ -360,6 +357,7 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         await TrustedArtifactDownloader.DownloadVerifiedAsync(
             _httpPort,
             serverDownloadUri,
+            MojangRedirectPolicy,
             targetJar,
             expectedSha1,
             HashAlgorithmNames.Sha1,
@@ -373,19 +371,10 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         return ServerDefaults.ServerJarFileName;
     }
 
-    private sealed record InstallerPolicy(
-        string Prefix,
-        string Suffix,
-        int KeepCount,
-        Uri? MetaUri = null,
-        FrozenSet<string>? AllowedHosts = null,
-        bool PreferStable = false,
-        bool ReadMetaHashes = false);
-
     private sealed record InstallerDescriptor(Uri Uri, string FileName, string? ExpectedHash = null, string? HashAlgorithm = null);
 
     private static ProcessStartSpec BuildProcessStartSpec(
-        LoaderKind loader,
+        ILoaderDriver driver,
         string minecraftVersion,
         string loaderVersion,
         string installerJarPath,
@@ -398,42 +387,14 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         args.Add("-jar");
         args.Add(installerJarPath);
 
-        switch (loader)
-        {
-            case LoaderKind.Fabric:
-                args.Add("server");
-                args.Add("-mcversion");
-                args.Add(minecraftVersion);
-                if (!string.IsNullOrWhiteSpace(loaderVersion))
-                {
-                    args.Add("-loader");
-                    args.Add(loaderVersion);
-                }
-                args.Add("-dir");
-                args.Add(serverDirectory);
-                break;
-            case LoaderKind.Quilt:
-                args.Add("install");
-                args.Add("server");
-                args.Add(minecraftVersion);
-                if (!string.IsNullOrWhiteSpace(loaderVersion))
-                {
-                    args.Add(loaderVersion);
-                }
-                // WorkingDirectory 已設為 serverDirectory；使用 "." 可避開 quilt-installer 以空白切割參數導致含空白路徑失敗
-                args.Add("--install-dir=.");
-                break;
-            case LoaderKind.Forge:
-            case LoaderKind.NeoForge:
-                args.Add("--installServer");
-                break;
-        }
+        driver.AppendInstallerArguments(args, minecraftVersion, loaderVersion, serverDirectory);
 
         return new ProcessStartSpec(
             FileName: javaExecutablePath,
             Arguments: args,
             WorkingDirectory: serverDirectory,
-            Environment: JvmOptionPolicy.CreateJavaProcessEnvironment());
+            Environment: JvmOptionPolicy.CreateJavaProcessEnvironment(),
+            KillOnParentExit: true);
     }
 
     private static (string? Url, string? Sha1) ExtractServerDownloadInfo(JsonDocument doc) =>

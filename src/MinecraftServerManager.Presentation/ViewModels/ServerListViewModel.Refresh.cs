@@ -212,6 +212,12 @@ public sealed partial class ServerListViewModel
     private void ApplyPendingSizes()
     {
         Volatile.Write(ref _sizeApplyScheduled, 0);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            _pendingSizes.Clear();
+            return;
+        }
+
         while (_pendingSizes.TryDequeue(out var item))
         {
             if (item.Token.IsCancellationRequested)
@@ -243,7 +249,7 @@ public sealed partial class ServerListViewModel
                         long bytes = await _directorySizeService.CalculateServerSizeAsync(target.Path, ct).ConfigureAwait(false);
                         string formatted = bytes <= 0 ? "-" : UnitFormatter.FormatBytes(bytes);
 
-                        _pendingSizes.Enqueue((target.Row, bytes, formatted, ct));
+                        _pendingSizes.Enqueue((target.Row, bytes, formatted, token));
                         if (Interlocked.Exchange(ref _sizeApplyScheduled, 1) == 0)
                         {
                             _dispatcher.PostToUi(ApplyPendingSizes);

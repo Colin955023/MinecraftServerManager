@@ -85,6 +85,26 @@ public static partial class ModalWindowHost
     {
         ArgumentNullException.ThrowIfNull(requester);
         ConfigureDialogWindow(window, title, widthDip, heightDip, stopBindings, closeOnEscape);
+
+        if (cancelClosing is not null)
+        {
+            var state = States.GetValue(window, static _ => new DialogWindowState());
+            state.CancelClosing = cancelClosing;
+            state.Logger = logger;
+
+            var appWindow = window.AppWindow;
+            appWindow.Closing += OnCancelClosing;
+            window.Closed += (_, _) => appWindow.Closing -= OnCancelClosing;
+
+            void OnCancelClosing(AppWindow _, AppWindowClosingEventArgs args)
+            {
+                if (ShouldCancelClosing(window))
+                {
+                    args.Cancel = true;
+                }
+            }
+        }
+
         BindRequestClose(window, requester, success => SetDialogResult(window, success), beforeClose);
 
         if (requester is IUnsavedChangesPrompt prompt)
@@ -98,25 +118,6 @@ public static partial class ModalWindowHost
                 logger);
         }
 
-        if (cancelClosing is not null)
-        {
-            var appWindow = window.AppWindow;
-            appWindow.Closing += OnCancelClosing;
-            window.Closed += (_, _) => appWindow.Closing -= OnCancelClosing;
-
-            void OnCancelClosing(AppWindow _, AppWindowClosingEventArgs args)
-            {
-                try
-                {
-                    args.Cancel = cancelClosing();
-                }
-                catch (Exception ex)
-                {
-                    logger?.Warning(ex, "視窗關閉攔截檢查失敗");
-                }
-            }
-        }
-
         if (sortTargets.Length > 0)
         {
             window.Closed += (_, _) =>
@@ -126,6 +127,34 @@ public static partial class ModalWindowHost
                     target?.Detach();
                 }
             };
+        }
+    }
+
+    /// <summary>共用的 ContentDialog 主按鈕非同步儲存延期輔助：失敗或擲出例外時記錄日誌並保持對話框開啟</summary>
+    public static async Task SaveOnPrimaryClickAsync(
+        Microsoft.UI.Xaml.Controls.ContentDialogButtonClickEventArgs args,
+        Func<Task<bool>> saveAsync,
+        ComponentLogger logger,
+        string failureAction)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(saveAsync);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentException.ThrowIfNullOrWhiteSpace(failureAction);
+
+        var deferral = args.GetDeferral();
+        try
+        {
+            args.Cancel = !await saveAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.Error(ex, "{Action}失敗", failureAction);
+            args.Cancel = true;
+        }
+        finally
+        {
+            deferral.Complete();
         }
     }
 
@@ -146,6 +175,11 @@ public static partial class ModalWindowHost
     public static void RequestClose(Window window)
     {
         ArgumentNullException.ThrowIfNull(window);
+        if (ShouldCancelClosing(window))
+        {
+            return;
+        }
+
         if (States.TryGetValue(window, out var state) && state.CloseRequestHandler is { } handler)
         {
             handler();
@@ -153,6 +187,24 @@ public static partial class ModalWindowHost
         else
         {
             CloseDeferred(window);
+        }
+    }
+
+    private static bool ShouldCancelClosing(Window window)
+    {
+        if (!States.TryGetValue(window, out var state) || state.CancelClosing is not { } cancelClosing)
+        {
+            return false;
+        }
+
+        try
+        {
+            return cancelClosing();
+        }
+        catch (Exception ex)
+        {
+            state.Logger?.Warning(ex, "視窗關閉攔截檢查失敗");
+            return false;
         }
     }
 
@@ -202,6 +254,11 @@ public static partial class ModalWindowHost
 
         void OnRequestClose(bool success)
         {
+            if (ShouldCancelClosing(window))
+            {
+                return;
+            }
+
             setResult(success);
             CloseDeferred(window, beforeClose);
         }
@@ -306,7 +363,11 @@ public static partial class ModalWindowHost
             }
         };
 
-        window.AppWindow.Closing += (sender, args) =>
+        var appWindow = window.AppWindow;
+        appWindow.Closing += OnClosing;
+        window.Closed += (_, _) => appWindow.Closing -= OnClosing;
+
+        void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
         {
             bool prompt;
             try
@@ -324,7 +385,7 @@ public static partial class ModalWindowHost
                 args.Cancel = true;
                 _ = PromptAsync();
             }
-        };
+        }
     }
 
     /// <summary>相對父視窗置中（無父視窗則置中於主螢幕），並夾限於工作區內</summary>
@@ -471,6 +532,8 @@ public static partial class ModalWindowHost
         public bool? DialogResult;
         public Action? CloseRequestHandler;
         public Action? StopBindings;
+        public Func<bool>? CancelClosing;
+        public ComponentLogger? Logger;
         private int _cleanupExecuted;
 
         /// <summary>解除 x:Bind 追蹤並釋放捕獲視窗與 ViewModel 的委派；DialogResult 保留供關閉後讀取</summary>
@@ -481,6 +544,8 @@ public static partial class ModalWindowHost
                 StopBindings?.Invoke();
                 StopBindings = null;
                 CloseRequestHandler = null;
+                CancelClosing = null;
+                Logger = null;
             }
         }
     }

@@ -15,6 +15,8 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModUpdateViewModel));
     private static readonly string[] HashAlgorithms = [HashAlgorithmNames.Sha512, HashAlgorithmNames.Sha1];
     private readonly IDialogService _dialogs;
+    private readonly IModDependencyPlanner _dependencyPlanner;
+    private readonly IModrinthClient _modrinthClient;
 
     public ModUpdateViewModel(
         ModsContext context,
@@ -26,10 +28,14 @@ public sealed partial class ModUpdateViewModel : ModQueueWorkflowViewModelBase
         IModManager modManager,
         IModrinthClient modrinthClient,
         IServerRuntimeHost runtimeHost)
-        : base(context, dependencyPlanner, modFileService, notifications, progress, modManager, modrinthClient, runtimeHost)
+        : base(context, modFileService, notifications, progress, modManager, runtimeHost)
     {
+        ArgumentNullException.ThrowIfNull(dependencyPlanner);
         ArgumentNullException.ThrowIfNull(dialogs);
+        ArgumentNullException.ThrowIfNull(modrinthClient);
+        _dependencyPlanner = dependencyPlanner;
         _dialogs = dialogs;
+        _modrinthClient = modrinthClient;
     }
 
     /// <summary>檢查指定本地模組之相容更新，經使用者確認後批次更新</summary>

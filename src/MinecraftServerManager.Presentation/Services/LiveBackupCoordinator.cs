@@ -95,7 +95,7 @@ public sealed partial class LiveBackupCoordinator
             var runtime = _runtimeHost.GetRuntime(serverName);
             if (!runtime.IsRunning)
             {
-                return await _backupService.CreateBackupAsync(serverName, BackupMode.Offline, destinationPath, progress: progress, cancellationToken: cancellationToken);
+                return await _backupService.CreateBackupAsync(serverName, BackupMode.Offline, destinationPath, progress: progress, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
             if (!runtime.IsReady)
@@ -103,7 +103,7 @@ public sealed partial class LiveBackupCoordinator
                 throw new InvalidOperationException($"伺服器「{serverName}」尚在啟動中，請待就緒後再備份");
             }
 
-            return await CreateLiveBackupAsync(serverName, runtime, destinationPath, progress, cancellationToken);
+            return await CreateLiveBackupAsync(serverName, runtime, destinationPath, progress, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -120,18 +120,18 @@ public sealed partial class LiveBackupCoordinator
         CancellationToken cancellationToken)
     {
         // 先寫入登記檔：管理器若在備份途中結束，下次啟動可提醒自動存檔可能仍關閉
-        await _registry.SetLiveBackupActiveAsync(serverName, true);
+        await _registry.SetLiveBackupActiveAsync(serverName, true).ConfigureAwait(false);
         try
         {
-            await FlushWorldAsync(runtime, cancellationToken);
+            await FlushWorldAsync(runtime, cancellationToken).ConfigureAwait(false);
             Logger.Information("伺服器「{Server}」已暫停自動存檔，開始執行中備份", serverName);
-            return await _backupService.CreateBackupAsync(serverName, BackupMode.Live, destinationPath, progress: progress, cancellationToken: cancellationToken);
+            return await _backupService.CreateBackupAsync(serverName, BackupMode.Live, destinationPath, progress: progress, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            if (await ResumeAutoSaveAsync(serverName, runtime))
+            if (await ResumeAutoSaveAsync(serverName, runtime).ConfigureAwait(false))
             {
-                await _registry.SetLiveBackupActiveAsync(serverName, false);
+                await _registry.SetLiveBackupActiveAsync(serverName, false).ConfigureAwait(false);
             }
         }
     }
@@ -143,14 +143,14 @@ public sealed partial class LiveBackupCoordinator
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            await SendAsync(runtime, "save-off", linked.Token);
+            await SendAsync(runtime, "save-off", linked.Token).ConfigureAwait(false);
             using var waiter = new SaveOutputWaiter(runtime);
-            await SendAsync(runtime, "save-all flush", linked.Token);
-            if (await waiter.WaitAsync(linked.Token) == SaveOutcome.UnknownCommand)
+            await SendAsync(runtime, "save-all flush", linked.Token).ConfigureAwait(false);
+            if (await waiter.WaitAsync(linked.Token).ConfigureAwait(false) == SaveOutcome.UnknownCommand)
             {
                 waiter.Reset();
-                await SendAsync(runtime, "save-all", linked.Token);
-                if (await waiter.WaitAsync(linked.Token) == SaveOutcome.UnknownCommand)
+                await SendAsync(runtime, "save-all", linked.Token).ConfigureAwait(false);
+                if (await waiter.WaitAsync(linked.Token).ConfigureAwait(false) == SaveOutcome.UnknownCommand)
                 {
                     throw new InvalidOperationException("伺服器不支援 save-all 指令，無法於執行中備份");
                 }
@@ -164,7 +164,7 @@ public sealed partial class LiveBackupCoordinator
 
     private static async Task SendAsync(IServerRuntime runtime, string command, CancellationToken cancellationToken)
     {
-        if (!await runtime.SendCommandAsync(command, cancellationToken))
+        if (!await runtime.SendCommandAsync(command, cancellationToken).ConfigureAwait(false))
         {
             throw new InvalidOperationException($"無法傳送 {command} 指令至伺服器");
         }
@@ -180,7 +180,7 @@ public sealed partial class LiveBackupCoordinator
 
         try
         {
-            if (await runtime.SendCommandAsync("save-on", CancellationToken.None))
+            if (await runtime.SendCommandAsync("save-on", CancellationToken.None).ConfigureAwait(false))
             {
                 Logger.Information("伺服器「{Server}」已恢復自動存檔", serverName);
                 return true;

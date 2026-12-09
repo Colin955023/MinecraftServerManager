@@ -98,9 +98,21 @@ public sealed partial class ServerBackupService
                 // 階段三：將 staging 中的還原內容搬移至伺服器目錄
                 progress?.Report(new ServerBackupProgressReport(80, "正在還原備份檔案至伺服器目錄..."));
 
+                string stagedBackupsDir = Path.Combine(stagingDir, ServerDefaults.BackupsDirectoryName);
                 SafeFileSystem.MoveChildren(
                     stagingDir,
                     serverDir,
+                    // 備份檔內若含舊版 backups/ 目錄，一律略過以保留伺服器現有歷史備份目錄
+                    skip: entry =>
+                    {
+                        if (!string.Equals(entry.FullPath, stagedBackupsDir, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return false;
+                        }
+
+                        Logger.Information("備份還原略過壓縮檔內的 {BackupsDir} 目錄，保留伺服器現有歷史備份", ServerDefaults.BackupsDirectoryName);
+                        return true;
+                    },
                     beforeMove: (entry, _) => SafeFileSystem.ClearReadOnlyAttribute(entry.FullPath));
 
                 // 階段四：將現場保留之診斷記錄檔安全合併移回伺服器目錄

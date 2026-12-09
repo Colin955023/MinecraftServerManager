@@ -16,19 +16,16 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
 
     private readonly IDialogService _dialogs;
     private readonly INotificationService _notifications;
-    private readonly IUiDispatcher _dispatcher;
     private readonly IServerManager _serverManager;
     private readonly IServerRuntimeHost _runtimeHost;
     private readonly ServerStopCoordinator _stopCoordinator;
     private readonly ServerStartPreflight _preflight;
     private readonly IServerInspector _serverInspector;
     private readonly IServerLaunchPlanner _launchPlanner;
-    private readonly IServerLogReader _logReader;
-    private readonly IServerPropertiesStore _propertiesStore;
     private readonly ILocalFileSystem _fileSystem;
-    private readonly IExternalLauncher _launcher;
     private readonly IJavaRuntimeDetector _javaDetector;
     private readonly IMinecraftJavaRequirementService _javaRequirementService;
+    private readonly IServerDialogFactory _dialogFactory;
     private readonly ServerListViewModel _list;
     private readonly Dictionary<string, (IMonitorWindow Window, ServerMonitorViewModel ViewModel, Action OnClosed)> _monitors = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _starting = new(StringComparer.OrdinalIgnoreCase);
@@ -40,20 +37,16 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
         ServerStartPreflight preflight,
         IServerInspector serverInspector,
         IServerLaunchPlanner launchPlanner,
-        IServerLogReader logReader,
-        IServerPropertiesStore propertiesStore,
         ILocalFileSystem fileSystem,
         ServerListViewModel list,
         IDialogService dialogs,
         INotificationService notifications,
-        IUiDispatcher dispatcher,
         IJavaRuntimeDetector javaDetector,
         IMinecraftJavaRequirementService javaRequirementService,
-        IExternalLauncher launcher)
+        IServerDialogFactory dialogFactory)
     {
         ArgumentNullException.ThrowIfNull(dialogs);
         ArgumentNullException.ThrowIfNull(notifications);
-        ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(javaDetector);
         ArgumentNullException.ThrowIfNull(javaRequirementService);
         ArgumentNullException.ThrowIfNull(serverManager);
@@ -62,27 +55,22 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
         ArgumentNullException.ThrowIfNull(preflight);
         ArgumentNullException.ThrowIfNull(serverInspector);
         ArgumentNullException.ThrowIfNull(launchPlanner);
-        ArgumentNullException.ThrowIfNull(logReader);
-        ArgumentNullException.ThrowIfNull(propertiesStore);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(list);
-        ArgumentNullException.ThrowIfNull(launcher);
+        ArgumentNullException.ThrowIfNull(dialogFactory);
 
         _dialogs = dialogs;
         _notifications = notifications;
-        _dispatcher = dispatcher;
         _serverManager = serverManager;
         _runtimeHost = runtimeHost;
         _stopCoordinator = stopCoordinator;
         _preflight = preflight;
         _serverInspector = serverInspector;
         _launchPlanner = launchPlanner;
-        _logReader = logReader;
-        _propertiesStore = propertiesStore;
         _fileSystem = fileSystem;
-        _launcher = launcher;
         _javaDetector = javaDetector;
         _javaRequirementService = javaRequirementService;
+        _dialogFactory = dialogFactory;
         _list = list;
         _list.RegisterDependentCommands(StartServerCommand, StopServerCommand, MonitorServerCommand);
     }
@@ -237,20 +225,12 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
             _monitors.Remove(serverName);
         }
 
-        var vm = new ServerMonitorViewModel(
+        var vm = _dialogFactory.CreateMonitor(
             _runtimeHost.GetRuntime(serverName),
-            _logReader,
-            _propertiesStore,
             serverName,
-            _dialogs,
-            _notifications,
-            _dispatcher,
             serverPath,
             mcVersion,
-            _stopCoordinator,
-            startRequestHandler: () => StartServerByNameAsync(serverName),
-            _fileSystem,
-            _launcher);
+            () => StartServerByNameAsync(serverName));
         var window = _dialogs.OpenServerMonitor(vm);
         Action? onClosed = null;
         onClosed = () =>
@@ -313,7 +293,7 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
                 return (null, null, $"伺服器指定的 Java 執行檔不存在：{trimmedPath}。請透過「變更 Java 環境」重新指定或還原自動偵測");
             }
 
-            var customRuntime = await FindRuntimeByPathAsync(trimmedPath).ConfigureAwait(false);
+            var customRuntime = await JavaResolutionHelper.FindRuntimeByPathAsync(_javaDetector, trimmedPath).ConfigureAwait(false);
             if (customRuntime is null)
             {
                 return (null, null, $"無法驗證伺服器指定的 Java 執行檔版本：{trimmedPath}。請透過「變更 Java 環境」重新指定或還原自動偵測");
@@ -346,19 +326,6 @@ public sealed partial class ServerLifecycleViewModel : ViewModelBase, IDisposabl
             runtime.MajorVersion);
 
         return (runtime.ExecutablePath, runtime.MajorVersion, null);
-    }
-
-    private async Task<JavaRuntimeInfo?> FindRuntimeByPathAsync(string executablePath)
-    {
-        var cached = await _javaDetector.DetectAsync(forceRefresh: false).ConfigureAwait(false);
-        var match = cached.FirstOrDefault(j => string.Equals(j.ExecutablePath, executablePath, StringComparison.OrdinalIgnoreCase));
-        if (match is not null)
-        {
-            return match;
-        }
-
-        var refreshed = await _javaDetector.DetectAsync(forceRefresh: true).ConfigureAwait(false);
-        return refreshed.FirstOrDefault(j => string.Equals(j.ExecutablePath, executablePath, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>啟動後等待行程至多一段時間；異常結束（非使用者主動停止）時回傳錯誤訊息</summary>

@@ -32,18 +32,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Renovate engines 要求 Node 26.13.0
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-
-      - name: Cache npm
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-renovate-${{ hashFiles('.github/workflows/validate-renovate.yml') }}
-
       - name: Validate renovate.json
         run: |
-          npx --yes --package renovate@45.4.0 -- renovate-config-validator ./.github/renovate.json --strict
+          docker run --rm --network=none -v "$PWD:/repo:ro" -w /repo ghcr.io/renovatebot/renovate:45.14.1@sha256:31c4c39e707401b3ae8ac0e895040f551bb986c142221de2c472f891a95ce7a7 renovate-config-validator ./.github/renovate.json --strict

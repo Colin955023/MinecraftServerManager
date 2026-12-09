@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
+using Microsoft.Win32.SafeHandles;
 using MinecraftServerManager.Core.Ports;
 
 namespace MinecraftServerManager.Infrastructure.Process;
@@ -19,6 +20,75 @@ public sealed partial class ProcessRunner
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool K32GetProcessMemoryInfo(SafeHandle process, ref ProcessMemoryCounters counters, uint cb);
 
+        [LibraryImport("kernel32.dll", EntryPoint = "CreateJobObjectW", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static partial SafeJobHandle CreateJobObjectW(nint lpJobAttributes, nint lpName);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool SetInformationJobObject(
+            SafeJobHandle hJob,
+            int jobObjectInfoClass,
+            ref JobObjectExtendedLimitInformation lpJobObjectInfo,
+            uint cbJobObjectInfoLength);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool AssignProcessToJobObject(SafeJobHandle hJob, SafeHandle hProcess);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool CloseHandle(nint hObject);
+
+        private const int JobObjectExtendedLimitInformationClass = 9;
+        private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+
+        internal sealed class SafeJobHandle : SafeHandleZeroOrMinusOneIsInvalid
+        {
+            public SafeJobHandle() : base(ownsHandle: true) { }
+
+            protected override bool ReleaseHandle() => CloseHandle(handle);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectBasicLimitInformation
+        {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public nuint MinimumWorkingSetSize;
+            public nuint MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public nuint Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IoCounters
+        {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectExtendedLimitInformation
+        {
+            public JobObjectBasicLimitInformation BasicLimitInformation;
+            public IoCounters IoInfo;
+            public nuint ProcessMemoryLimit;
+            public nuint JobMemoryLimit;
+            public nuint PeakProcessMemoryUsed;
+            public nuint PeakJobMemoryUsed;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct ProcessMemoryCounters
         {
@@ -35,6 +105,7 @@ public sealed partial class ProcessRunner
         }
 
         private readonly System.Diagnostics.Process _process;
+        private readonly SafeJobHandle? _jobHandle;
         private readonly int _pid;
 
         /// <summary>派送佇列；<see cref="DispatchItem.Output"/> 為 null 代表「有新訂閱者，請重播積壓輸出」的喚醒訊號</summary>
@@ -59,9 +130,10 @@ public sealed partial class ProcessRunner
         private Task<ProcessExitResult>? _exitTask;
         private ProcessExitResult? _exitResult;
 
-        public ManagedProcess(System.Diagnostics.Process process, Action<ProcessOutput>? outputLineObserved)
+        public ManagedProcess(System.Diagnostics.Process process, Action<ProcessOutput>? outputLineObserved, SafeJobHandle? jobHandle = null)
         {
             _process = process;
+            _jobHandle = jobHandle;
             _pid = process.Id;
             OutputLineObserved = outputLineObserved;
             _outputChannel = Channel.CreateBounded<DispatchItem>(
@@ -333,8 +405,55 @@ public sealed partial class ProcessRunner
             }
             finally
             {
+                _jobHandle?.Dispose();
                 _process.Dispose();
                 _inputGate.Dispose();
+            }
+        }
+
+        /// <summary>建立具 KILL_ON_JOB_CLOSE 屬性的 Job Object 並指派子行程；失敗時記警告並回傳 null</summary>
+        internal static SafeJobHandle? TryCreateKillOnCloseJob(System.Diagnostics.Process process)
+        {
+            SafeJobHandle? job = null;
+            try
+            {
+                job = CreateJobObjectW(0, 0);
+                if (job.IsInvalid)
+                {
+                    Logger.Warning("無法建立子行程 Job Object（Win32 錯誤 {Error}），將不套用父行程結束自動清理", Marshal.GetLastPInvokeError());
+                    job.Dispose();
+                    return null;
+                }
+
+                var info = new JobObjectExtendedLimitInformation
+                {
+                    BasicLimitInformation = new JobObjectBasicLimitInformation
+                    {
+                        LimitFlags = JobObjectLimitKillOnJobClose,
+                    },
+                };
+
+                if (!SetInformationJobObject(job, JobObjectExtendedLimitInformationClass, ref info, (uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>()))
+                {
+                    Logger.Warning("設定 Job Object KILL_ON_JOB_CLOSE 失敗（Win32 錯誤 {Error}）", Marshal.GetLastPInvokeError());
+                    job.Dispose();
+                    return null;
+                }
+
+                if (!AssignProcessToJobObject(job, process.SafeHandle))
+                {
+                    Logger.Warning("指派子行程 (PID: {Pid}) 至 Job Object 失敗（Win32 錯誤 {Error}）", process.Id, Marshal.GetLastPInvokeError());
+                    job.Dispose();
+                    return null;
+                }
+
+                return job;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.Warning(ex, "套用子行程 Job Object 失敗，降級不中斷執行");
+                job?.Dispose();
+                return null;
             }
         }
 

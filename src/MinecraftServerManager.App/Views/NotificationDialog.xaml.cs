@@ -9,7 +9,7 @@ using MinecraftServerManager.Presentation.Services;
 namespace MinecraftServerManager.App.Views;
 
 /// <summary>具備自主倒數的錯誤對話框；滑鼠停留或鍵盤焦點在內時暫停倒數</summary>
-public sealed partial class NotificationDialog : ContentDialog, INotifyPropertyChanged, INestableContentDialog
+public sealed partial class NotificationDialog : ContentDialog, INotifyPropertyChanged, INestableContentDialog, IDisposable
 {
     private static readonly PropertyChangedEventArgs ButtonTextChangedArgs = new(nameof(ButtonText));
 
@@ -20,6 +20,7 @@ public sealed partial class NotificationDialog : ContentDialog, INotifyPropertyC
     private bool _keyboardFocused;
     private bool _isClosing;
     private bool _temporarilyHidden;
+    private bool _disposed;
     private string _buttonText;
 
     public NotificationDialog(IUiDispatcher dispatcher, string title, string message)
@@ -89,6 +90,18 @@ public sealed partial class NotificationDialog : ContentDialog, INotifyPropertyC
     {
         _temporarilyHidden = true;
         Hide();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _autoCloseTimer.StopTimer();
+        _autoCloseTimer.Dispose();
     }
 
     private void OnDialogPointerEntered(object sender, PointerRoutedEventArgs e) => SetPauseState(ref _pointerInside, true);

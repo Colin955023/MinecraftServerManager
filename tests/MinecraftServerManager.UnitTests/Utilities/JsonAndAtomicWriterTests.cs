@@ -93,4 +93,27 @@ public sealed class JsonAndAtomicWriterTests
         Assert.True(AtomicFileWriter.WriteBytes(file, modifiedTail, durable: false, skipIfUnchanged: true));
         Assert.Equal(modifiedTail, File.ReadAllBytes(file));
     }
+
+    [Fact]
+    public void TryReadOrPreserveCorrupt_DistinguishesJsonCorruptionFromLockedIo()
+    {
+        using var directory = new TempDirectory("msm-json-corrupt-");
+        string corruptPath = Path.Combine(directory.FullName, "corrupt.json");
+        File.WriteAllText(corruptPath, "{ invalid json");
+
+        var corruptResult = JsonCodec.TryReadOrPreserveCorrupt<Dictionary<string, string>>(corruptPath);
+        Assert.Null(corruptResult);
+        Assert.True(File.Exists(corruptPath + ".bad"));
+
+        string lockedPath = Path.Combine(directory.FullName, "locked.json");
+        File.WriteAllText(lockedPath, "{\"ok\":\"1\"}");
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var lockedResult = JsonCodec.TryReadOrPreserveCorrupt<Dictionary<string, string>>(lockedPath);
+            Assert.Null(lockedResult);
+        }
+
+        Assert.True(File.Exists(lockedPath));
+        Assert.Empty(Directory.GetFiles(directory.FullName, "locked.json*.bad*"));
+    }
 }

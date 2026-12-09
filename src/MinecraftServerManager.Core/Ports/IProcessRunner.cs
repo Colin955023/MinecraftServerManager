@@ -17,7 +17,8 @@ public sealed record ProcessStartSpec(
     string? WorkingDirectory = null,
     IReadOnlyDictionary<string, string?>? Environment = null,
     bool CreateNoWindow = true,
-    bool UseShellExecute = false);
+    bool UseShellExecute = false,
+    bool KillOnParentExit = false);
 
 /// <summary>外部行程結束結果</summary>
 public sealed record ProcessExitResult(int ExitCode, bool WasForceStopped);

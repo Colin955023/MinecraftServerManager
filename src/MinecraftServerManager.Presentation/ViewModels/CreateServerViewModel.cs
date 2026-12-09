@@ -4,7 +4,6 @@ using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
-using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Presentation.Collections;
 using MinecraftServerManager.Presentation.Services;
 
@@ -25,18 +24,15 @@ public sealed partial class CreateServerViewModel : PageViewModel
 
     private readonly IDialogService _dialogs;
     private readonly INotificationService _notifications;
-    private readonly IPickerService _pickers;
     private readonly IProgressService _progress;
     private readonly IUiDispatcher _dispatcher;
     private readonly IJavaRuntimeDetector _javaDetector;
     private readonly IMinecraftJavaRequirementService _javaRequirementService;
-    private readonly IJavaInstaller _javaInstaller;
     private readonly IServerRuntimeHost _runtimeHost;
-    private readonly Func<IServerRuntime, ServerInitializationWorkflow> _createInitializationWorkflow;
-    private readonly ILocalFileSystem _fileSystem;
     private readonly IServerManager _serverManager;
     private readonly ILoaderCatalogService _loaderCatalog;
     private readonly IExternalLauncher _launcher;
+    private readonly IServerDialogFactory _dialogFactory;
     private readonly Action<string, string?> _navigateCallback;
     private readonly long _systemMemoryMb;
     private readonly SerialCancellation _versionFetch = new();
@@ -52,10 +48,8 @@ public sealed partial class CreateServerViewModel : PageViewModel
     private bool _isProgrammaticVersionUpdate;
 
     public CreateServerViewModel(
-        ILocalFileSystem fileSystem,
         IDialogService dialogs,
         INotificationService notifications,
-        IPickerService pickers,
         IProgressService progress,
         IUiDispatcher dispatcher,
         IJavaRuntimeDetector javaDetector,
@@ -65,15 +59,12 @@ public sealed partial class CreateServerViewModel : PageViewModel
         IExternalLauncher launcher,
         Action<string, string?> navigateCallback,
         IMinecraftJavaRequirementService javaRequirementService,
-        IJavaInstaller javaInstaller,
         IServerRuntimeHost runtimeHost,
-        Func<IServerRuntime, ServerInitializationWorkflow> createInitializationWorkflow)
-        : base("建立新伺服器")
+        IServerDialogFactory dialogFactory)
+        : base("建立新伺服器", PageKeys.Create)
     {
-        ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(dialogs);
         ArgumentNullException.ThrowIfNull(notifications);
-        ArgumentNullException.ThrowIfNull(pickers);
         ArgumentNullException.ThrowIfNull(progress);
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(javaDetector);
@@ -82,21 +73,17 @@ public sealed partial class CreateServerViewModel : PageViewModel
         ArgumentNullException.ThrowIfNull(launcher);
         ArgumentNullException.ThrowIfNull(navigateCallback);
         ArgumentNullException.ThrowIfNull(javaRequirementService);
-        ArgumentNullException.ThrowIfNull(javaInstaller);
         ArgumentNullException.ThrowIfNull(runtimeHost);
-        ArgumentNullException.ThrowIfNull(createInitializationWorkflow);
+        ArgumentNullException.ThrowIfNull(dialogFactory);
 
         _dialogs = dialogs;
         _notifications = notifications;
-        _pickers = pickers;
         _progress = progress;
         _dispatcher = dispatcher;
         _javaDetector = javaDetector;
         _javaRequirementService = javaRequirementService;
-        _javaInstaller = javaInstaller;
         _runtimeHost = runtimeHost;
-        _createInitializationWorkflow = createInitializationWorkflow;
-        _fileSystem = fileSystem;
+        _dialogFactory = dialogFactory;
         _serverManager = serverManager;
         _loaderCatalog = loaderCatalog;
         _launcher = launcher;
@@ -196,7 +183,7 @@ public sealed partial class CreateServerViewModel : PageViewModel
 
     private LoaderKind CurrentLoaderKind => LoaderKinds.ParseOrDefault(SelectedLoader);
 
-    private bool IsPaperSelected => CurrentLoaderKind == LoaderKind.Paper;
+    private bool IsPaperSelected => !LoaderDescriptor.For(CurrentLoaderKind).RequiresExplicitLoaderVersion && CurrentLoaderKind != LoaderKind.Unknown;
 
     private string DefaultServerName => string.IsNullOrWhiteSpace(SelectedMinecraftVersion) ? SelectedLoader : $"{SelectedLoader} {SelectedMinecraftVersion}";
 
@@ -223,6 +210,12 @@ public sealed partial class CreateServerViewModel : PageViewModel
 
     partial void OnSelectedMinecraftVersionChanged(string value)
     {
+        // WinUI ComboBox 在 ItemsSource 重設（Reset）時可能暫時回寫 null，忽略之避免誤標手動選取
+        if (value is null)
+        {
+            return;
+        }
+
         if (!_isProgrammaticVersionUpdate)
         {
             _isUserManuallySelectedVersion = true;
@@ -394,17 +387,7 @@ public sealed partial class CreateServerViewModel : PageViewModel
     [RelayCommand]
     public async Task OpenManageJavaAsync()
     {
-        using var vm = new ManageJavaViewModel(
-            _javaDetector,
-            _javaRequirementService,
-            _javaInstaller,
-            JavaPath,
-            SelectedMinecraftVersion,
-            _fileSystem,
-            _dialogs,
-            _notifications,
-            _pickers,
-            _runtimeHost);
+        using var vm = _dialogFactory.CreateManageJava(JavaPath, SelectedMinecraftVersion);
 
         string previousJavaPath = JavaPath;
         if (await _dialogs.ShowManageJavaAsync(vm) == true && !string.IsNullOrWhiteSpace(vm.ResultJavaPath))
@@ -423,7 +406,7 @@ public sealed partial class CreateServerViewModel : PageViewModel
     public async Task ConfigureJvmArgsAsync()
     {
         int? javaMajor = _javaRequirementService.GetCachedJavaMajor(SelectedMinecraftVersion);
-        var vm = new JvmArgsViewModel(javaMajor, ParsedMaxMemoryMb, CurrentLoaderKind, _customJvmArgs);
+        var vm = _dialogFactory.CreateJvmArgs(javaMajor, ParsedMaxMemoryMb, CurrentLoaderKind, _customJvmArgs);
         if (await _dialogs.ShowJvmArgsAsync(vm) == true)
         {
             var finalArgs = vm.GetFinalJvmArgs();

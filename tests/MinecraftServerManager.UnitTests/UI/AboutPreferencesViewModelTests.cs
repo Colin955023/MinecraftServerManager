@@ -339,10 +339,20 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
 
         public string? GetCustomAccentColor() => inner.GetCustomAccentColor();
 
+        public Func<Task>? OnBeforeSave { get; set; }
+
         public Task SetPreferencesAsync(UserPreferences preferences)
         {
             SaveCount++;
-            return inner.SetPreferencesAsync(preferences);
+            return OnBeforeSave is null
+                ? inner.SetPreferencesAsync(preferences)
+                : WaitAndSaveAsync(preferences);
+        }
+
+        private async Task WaitAndSaveAsync(UserPreferences preferences)
+        {
+            await OnBeforeSave!();
+            await inner.SetPreferencesAsync(preferences);
         }
     }
 
@@ -384,5 +394,48 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
 
         Assert.False(settings.IsAutoBackupBeforeStartEnabled());
         Assert.Equal(10, settings.GetBackupRetentionCount());
+    }
+
+    [Fact]
+    public async Task FlushPendingSaveAsync_WhenSaveInFlight_WaitsForCompletion()
+    {
+        var innerSettings = new SettingsManager(_testDir);
+        var saveStarted = new TaskCompletionSource();
+        var allowSaveFinish = new TaskCompletionSource();
+        var settings = new CountingSettings(innerSettings)
+        {
+            OnBeforeSave = async () =>
+            {
+                saveStarted.TrySetResult();
+                await allowSaveFinish.Task;
+            }
+        };
+        var ui = new ManualUiService();
+        var vm = new AboutPreferencesViewModel(
+            ui,
+            ui,
+            ui,
+            ui,
+            settings,
+            TestStopCoordinators.Create(ui, NoOp.Create<IServerRuntimeHost>()),
+            NoOp.Create<IUpdateCheckerService>(),
+            static _ => { },
+            static () => { },
+            NoOp.Create<IExternalLauncher>(),
+            NoOp.Create<IAppUpdateService>(),
+            NoOp.Create<IAccentColorService>())
+        {
+            IsAutoBackupBeforeStartEnabled = true
+        };
+        ui.TickRunningTimers();
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // 此時 _savePending 已為 false，但背景寫檔仍在進行，FlushPendingSaveAsync 仍須等待其完成
+        Task flushTask = vm.FlushPendingSaveAsync();
+        Assert.False(flushTask.IsCompleted);
+
+        allowSaveFinish.TrySetResult();
+        await flushTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(innerSettings.IsAutoBackupBeforeStartEnabled());
     }
 }

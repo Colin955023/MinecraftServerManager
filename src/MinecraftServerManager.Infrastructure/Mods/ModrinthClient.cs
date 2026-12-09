@@ -45,12 +45,12 @@ public sealed class ModrinthClient : IModrinthClient
 
         var facets = new List<string[]>
         {
-            loader == LoaderKind.Paper ? PluginProjectTypeFacet : ProjectTypeFacet,
+            LoaderDescriptor.For(loader ?? LoaderKind.Unknown).IsPluginEcosystem ? PluginProjectTypeFacet : ProjectTypeFacet,
             ServerSideFacet
         };
-        if (loader is { } loaderKind && loaderKind is not (LoaderKind.Unknown or LoaderKind.Vanilla))
+        if (loader is { } loaderKind && LoaderDescriptor.For(loaderKind).SupportsModsOrPlugins)
         {
-            facets.Add([$"categories:{LoaderKinds.ToModrinthId(loaderKind)}"]);
+            facets.Add([$"categories:{LoaderDescriptor.For(loaderKind).ModrinthId}"]);
         }
         if (MinecraftVersion.TryParse(minecraftVersion, out var parsedVersion))
         {
@@ -127,11 +127,11 @@ public sealed class ModrinthClient : IModrinthClient
         cancellationToken.ThrowIfCancellationRequested();
 
         var queryParams = new List<string>();
-        if (loader is { } loaderKind && loaderKind is not (LoaderKind.Unknown or LoaderKind.Vanilla))
+        if (loader is { } loaderKind && LoaderDescriptor.For(loaderKind).SupportsModsOrPlugins)
         {
-            string[] loaders = loaderKind == LoaderKind.Paper
+            string[] loaders = LoaderDescriptor.For(loaderKind).IsPluginEcosystem
                 ? PaperQueryLoaders
-                : [LoaderKinds.ToModrinthId(loaderKind)];
+                : [LoaderDescriptor.For(loaderKind).ModrinthId];
             queryParams.Add($"loaders={Uri.EscapeDataString(JsonCodec.Serialize(loaders))}");
         }
         if (MinecraftVersion.TryParse(minecraftVersion, out var parsedVersion))

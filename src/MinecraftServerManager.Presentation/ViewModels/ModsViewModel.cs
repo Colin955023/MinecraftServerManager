@@ -31,7 +31,7 @@ public sealed partial class ModsViewModel : PageViewModel
         ModUpdateViewModel updates,
         IServerManager serverManager,
         INotificationService notifications)
-        : base("模組管理")
+        : base("模組管理", PageKeys.Mods)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(local);
@@ -197,7 +197,7 @@ public sealed partial class ModsViewModel : PageViewModel
             string previous = SelectedServer;
             var allServers = await _serverManager.GetAllServersAsync();
             var serverNames = allServers
-                .Where(static s => s.LoaderType is LoaderKind.Fabric or LoaderKind.Forge or LoaderKind.NeoForge or LoaderKind.Quilt or LoaderKind.Paper)
+                .Where(static s => LoaderDescriptor.For(s.LoaderType).SupportsModsOrPlugins)
                 .Select(static s => s.Name.Value)
                 .ToList();
             if (serverNames.Count > 0)

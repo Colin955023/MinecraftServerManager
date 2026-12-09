@@ -186,7 +186,7 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
             timeoutCts.CancelAfter(ProbeTimeout);
 
             var process = await _processRunner.StartAsync(
-                new ProcessStartSpec(probeExecutable, VersionArgs),
+                new ProcessStartSpec(probeExecutable, VersionArgs, KillOnParentExit: true),
                 cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
             // 版本資訊只在前幾行，超過上限即捨棄

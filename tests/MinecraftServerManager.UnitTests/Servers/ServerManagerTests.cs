@@ -28,7 +28,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("Survival-1"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 4096,
             memoryMinMb: 2048);
 
@@ -48,12 +48,28 @@ public sealed class ServerManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateServerAsync_VanillaLoader_ReturnsFriendlyFailure()
+    {
+        var plan = ServerCreationPlan.Create(
+            name: ServerName.Parse("VanillaBlocked"),
+            minecraftVersion: MinecraftVersion.Parse("1.20.4"),
+            loaderType: LoaderKind.Vanilla,
+            memoryMaxMb: 2048);
+
+        var result = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.Completed);
+        Assert.Contains("僅支援 Paper、Fabric、Quilt、Forge、NeoForge", result.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_testRoot, "VanillaBlocked")));
+    }
+
+    [Fact]
     public async Task CreateServerAsync_JavaMajor21_ScriptUsesZgcFromResolvedJava()
     {
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("ZgcScript"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
 
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
@@ -70,7 +86,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("DuplicateServer"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
 
         var first = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
@@ -87,7 +103,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("UpdateTarget"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
 
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
@@ -148,7 +164,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("LockedScript"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(creation.Completed);
@@ -173,7 +189,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("LockedJava"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(creation.Completed);
@@ -200,7 +216,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("ArgsSync"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048,
             jvmArgs: ["-Dold.flag=1"]);
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
@@ -214,6 +230,9 @@ public sealed class ServerManagerTests : IDisposable
         Assert.True(result.Success);
         string script = await File.ReadAllTextAsync(scriptPath, TestContext.Current.CancellationToken);
         Assert.DoesNotContain("-Dold.flag=1", script);
+        Assert.Contains("-Dstdout.encoding=UTF-8", script);
+        Assert.Contains("-Dstderr.encoding=UTF-8", script);
+        Assert.Contains("-XX:+UseZGC", script);
         Assert.Contains("-Dnew.flag=2 \"-Dpath=C:\\a b\" -jar", script);
     }
 
@@ -227,7 +246,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("ArgsReject"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(creation.Completed);
@@ -276,7 +295,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("ToDelete"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
 
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
@@ -298,7 +317,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("KeepMe"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var creation = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(creation.Completed);
@@ -398,7 +417,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("RelocateSrv"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Completed);
@@ -448,10 +467,12 @@ public sealed class ServerManagerTests : IDisposable
         // 建立時即依解析到的 Java 主版本推薦 GC，與啟動腳本一致（不再退回未知版本的 G1）
         Assert.Contains("-XX:+UseZGC", content);
 
-        // user_jvm_args.txt 以空白分隔引數，含空白者須加引號
+        // user_jvm_args.txt 以空白分隔引數，含空白者須加引號，且仍應依實際 Java 21 維持 ZGC
         var updated = new ServerConfig(creation.Config!.Name, creation.Config.MinecraftVersion, creation.Config.LoaderType, creation.Config.LoaderVersion, 4096, 2048, path: serverDir, jvmArgs: ["-Dpath=C:\\a b"]);
         Assert.True((await _manager.UpdateServerAsync(updated, TestContext.Current.CancellationToken)).Success);
-        Assert.Contains("\"-Dpath=C:\\a b\"", await File.ReadAllTextAsync(jvmArgsFile, TestContext.Current.CancellationToken));
+        string updatedJvmArgs = await File.ReadAllTextAsync(jvmArgsFile, TestContext.Current.CancellationToken);
+        Assert.Contains("\"-Dpath=C:\\a b\"", updatedJvmArgs);
+        Assert.Contains("-XX:+UseZGC", updatedJvmArgs);
     }
 
     [Fact]
@@ -489,7 +510,7 @@ public sealed class ServerManagerTests : IDisposable
         var explicitPlan = ServerCreationPlan.Create(
             name: ServerName.Parse("ExplicitJava"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048,
             userJavaPath: customJava,
             javaPath: customJava);
@@ -502,7 +523,7 @@ public sealed class ServerManagerTests : IDisposable
         var autoPlan = ServerCreationPlan.Create(
             name: ServerName.Parse("AutoJava"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
 
         var autoResult = await _manager.CreateServerAsync(autoPlan, cancellationToken: TestContext.Current.CancellationToken);
@@ -516,7 +537,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("JavaPathTarget"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Completed);
@@ -541,7 +562,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("RestoreJavaTarget"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Completed);
@@ -583,7 +604,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("JavaRejectTarget"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Completed);
@@ -609,7 +630,7 @@ public sealed class ServerManagerTests : IDisposable
         var plan = ServerCreationPlan.Create(
             name: ServerName.Parse("UnmanagedScriptTarget"),
             minecraftVersion: MinecraftVersion.Parse("1.20.4"),
-            loaderType: LoaderKind.Vanilla,
+            loaderType: LoaderKind.Paper,
             memoryMaxMb: 2048);
         var created = await _manager.CreateServerAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Completed);

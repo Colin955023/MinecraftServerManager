@@ -2,7 +2,6 @@ using CommunityToolkit.Mvvm.Input;
 using MinecraftServerManager.Core.Ports;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.Logging;
-using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Presentation.Services;
 
 namespace MinecraftServerManager.Presentation.ViewModels;
@@ -14,23 +13,14 @@ public sealed partial class ManageServerViewModel : PageViewModel
 
     private readonly IDialogService _dialogs;
     private readonly INotificationService _notifications;
-    private readonly IPickerService _pickers;
     private readonly IProgressService _progress;
-    private readonly IUiDispatcher _dispatcher;
     private readonly IServerManager _serverManager;
     private readonly IServerBackupService _backupService;
-    private readonly IServerUpgradeService _upgradeService;
-    private readonly ILoaderCatalogService _loaderCatalog;
-    private readonly IServerPropertiesStore _propertiesStore;
-    private readonly IServerPlayerConfigStore _playerConfigStore;
     private readonly IServerInspector _serverInspector;
     private readonly IServerRuntimeHost _runtimeHost;
     private readonly ILocalFileSystem _fileSystem;
     private readonly IExternalLauncher _launcher;
-    private readonly IJavaRuntimeDetector _javaDetector;
-    private readonly IMinecraftJavaRequirementService _javaRequirementService;
-    private readonly IJavaInstaller _javaInstaller;
-    private readonly Func<IServerRuntime, ServerInitializationWorkflow> _createInitializationWorkflow;
+    private readonly IServerDialogFactory _dialogFactory;
     private readonly Action<string> _navigateCallback;
 
     public ManageServerViewModel(
@@ -40,25 +30,16 @@ public sealed partial class ManageServerViewModel : PageViewModel
         ServersRootViewModel serversRoot,
         IServerManager serverManager,
         IServerBackupService backupService,
-        IServerUpgradeService upgradeService,
-        ILoaderCatalogService loaderCatalog,
-        IServerPropertiesStore propertiesStore,
-        IServerPlayerConfigStore playerConfigStore,
         IServerInspector serverInspector,
         IServerRuntimeHost runtimeHost,
         ILocalFileSystem fileSystem,
         IExternalLauncher launcher,
         IDialogService dialogs,
         INotificationService notifications,
-        IPickerService pickers,
         IProgressService progress,
-        IUiDispatcher dispatcher,
-        IJavaRuntimeDetector javaDetector,
-        IMinecraftJavaRequirementService javaRequirementService,
-        IJavaInstaller javaInstaller,
-        Func<IServerRuntime, ServerInitializationWorkflow> createInitializationWorkflow,
+        IServerDialogFactory dialogFactory,
         Action<string> navigateCallback)
-        : base("管理現有伺服器")
+        : base("管理現有伺服器", PageKeys.Manage)
     {
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(lifecycle);
@@ -66,23 +47,14 @@ public sealed partial class ManageServerViewModel : PageViewModel
         ArgumentNullException.ThrowIfNull(serversRoot);
         ArgumentNullException.ThrowIfNull(serverManager);
         ArgumentNullException.ThrowIfNull(backupService);
-        ArgumentNullException.ThrowIfNull(upgradeService);
-        ArgumentNullException.ThrowIfNull(loaderCatalog);
-        ArgumentNullException.ThrowIfNull(propertiesStore);
-        ArgumentNullException.ThrowIfNull(playerConfigStore);
         ArgumentNullException.ThrowIfNull(serverInspector);
         ArgumentNullException.ThrowIfNull(runtimeHost);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(launcher);
         ArgumentNullException.ThrowIfNull(dialogs);
         ArgumentNullException.ThrowIfNull(notifications);
-        ArgumentNullException.ThrowIfNull(pickers);
         ArgumentNullException.ThrowIfNull(progress);
-        ArgumentNullException.ThrowIfNull(dispatcher);
-        ArgumentNullException.ThrowIfNull(javaDetector);
-        ArgumentNullException.ThrowIfNull(javaRequirementService);
-        ArgumentNullException.ThrowIfNull(javaInstaller);
-        ArgumentNullException.ThrowIfNull(createInitializationWorkflow);
+        ArgumentNullException.ThrowIfNull(dialogFactory);
         ArgumentNullException.ThrowIfNull(navigateCallback);
 
         List = list;
@@ -91,23 +63,14 @@ public sealed partial class ManageServerViewModel : PageViewModel
         ServersRoot = serversRoot;
         _serverManager = serverManager;
         _backupService = backupService;
-        _upgradeService = upgradeService;
-        _loaderCatalog = loaderCatalog;
-        _propertiesStore = propertiesStore;
-        _playerConfigStore = playerConfigStore;
         _serverInspector = serverInspector;
         _runtimeHost = runtimeHost;
         _fileSystem = fileSystem;
         _launcher = launcher;
         _dialogs = dialogs;
         _notifications = notifications;
-        _pickers = pickers;
         _progress = progress;
-        _dispatcher = dispatcher;
-        _javaDetector = javaDetector;
-        _javaRequirementService = javaRequirementService;
-        _javaInstaller = javaInstaller;
-        _createInitializationWorkflow = createInitializationWorkflow;
+        _dialogFactory = dialogFactory;
         _navigateCallback = navigateCallback;
 
         List.RegisterDependentCommands(
@@ -147,7 +110,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(HasSelectedServer))]
     public Task ConfigureServerAsync() => List.RunForSelectedServerAsync(async selected =>
     {
-        using var vm = new ServerPropertiesViewModel(_propertiesStore, selected.Name, dialogs: _dialogs);
+        using var vm = _dialogFactory.CreateProperties(selected.Name);
         if (await _dialogs.ShowServerPropertiesAsync(vm) == true)
         {
             _notifications.Notify($"伺服器「{selected.Name}」屬性設定已更新", NotificationType.Success);
@@ -162,12 +125,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
             return;
         }
 
-        using var vm = new PlayerManagementViewModel(
-            serverName: selected.Name,
-            serverPath: selected.Path,
-            configStore: _playerConfigStore,
-            dialogs: _dialogs,
-            dispatcher: _dispatcher);
+        using var vm = _dialogFactory.CreatePlayerManagement(selected.Name, selected.Path);
 
         if (await _dialogs.ShowPlayerManagementAsync(vm) == true)
         {
@@ -286,11 +244,11 @@ public sealed partial class ManageServerViewModel : PageViewModel
         }
 
         var serverManager = _serverManager;
-        var vm = new ServerMemoryViewModel(config, async (max, min) =>
+        var vm = _dialogFactory.CreateServerMemory(config, async (max, min) =>
         {
             var res = await serverManager.UpdateServerAsync(config.WithMemory(max, min));
             return res.Success;
-        }, notifications: _notifications, systemMemoryMb: Core.Utilities.MemoryHelpers.GetTotalSystemMemoryMb());
+        }, Core.Utilities.MemoryHelpers.GetTotalSystemMemoryMb());
 
         if (await _dialogs.ShowServerMemoryAsync(vm) == true)
         {
@@ -302,6 +260,13 @@ public sealed partial class ManageServerViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(HasSelectedServer))]
     public Task UpgradeServerAsync() => List.RunForSelectedServerAsync(async selected =>
     {
+        var selectedLoader = LoaderKinds.ParseOrDefault(selected.Loader);
+        if (selectedLoader != LoaderKind.Unknown && !LoaderDescriptor.For(selectedLoader).SupportsUpgrade)
+        {
+            _notifications.Notify("核心升級僅支援 Paper、Fabric、Quilt、Forge、NeoForge，原版伺服器不支援此功能", NotificationType.Warning);
+            return;
+        }
+
         if (!_notifications.EnsureServerStopped(_runtimeHost, selected.Name, "升級核心"))
         {
             return;
@@ -318,6 +283,12 @@ public sealed partial class ManageServerViewModel : PageViewModel
             return;
         }
 
+        if (!config.SupportsCoreUpgrade)
+        {
+            _notifications.Notify("核心升級僅支援 Paper、Fabric、Quilt、Forge、NeoForge，原版伺服器不支援此功能", NotificationType.Warning);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(config.BackupPath))
         {
             _notifications.Notify("升級核心前必須先建立安全備份，請先設定外部備份資料夾", "請先設定備份路徑", NotificationType.Warning);
@@ -329,19 +300,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
             }
         }
 
-        using var vm = new UpgradeServerViewModel(
-            config,
-            _upgradeService,
-            _backupService,
-            _loaderCatalog,
-            _javaRequirementService,
-            _javaDetector,
-            _runtimeHost,
-            _createInitializationWorkflow,
-            _dialogs,
-            _notifications,
-            _progress,
-            _dispatcher);
+        using var vm = _dialogFactory.CreateUpgrade(config);
 
         if (await _dialogs.ShowUpgradeServerAsync(vm) == true && vm.UpgradeSucceeded)
         {
@@ -370,17 +329,7 @@ public sealed partial class ManageServerViewModel : PageViewModel
             return;
         }
 
-        using var vm = new ManageJavaViewModel(
-            _javaDetector,
-            _javaRequirementService,
-            _javaInstaller,
-            config.JavaPath,
-            config.MinecraftVersion.Value,
-            _fileSystem,
-            _dialogs,
-            _notifications,
-            _pickers,
-            _runtimeHost);
+        using var vm = _dialogFactory.CreateManageJava(config.JavaPath, config.MinecraftVersion.Value);
 
         if (await _dialogs.ShowManageJavaAsync(vm) != true || string.IsNullOrWhiteSpace(vm.ResultJavaPath))
         {

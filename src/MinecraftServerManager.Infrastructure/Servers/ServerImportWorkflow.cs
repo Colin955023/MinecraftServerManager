@@ -259,7 +259,7 @@ internal sealed class ServerImportWorkflow
                 }
 
                 string serverPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(server.Path));
-                if (SafeFileSystem.IsPathWithin(serverPath, source, strict: false) || SafeFileSystem.IsPathWithin(source, serverPath, strict: false))
+                if (SafeFileSystem.IsPathWithinOrUnsafe(serverPath, source, strict: false) || SafeFileSystem.IsPathWithinOrUnsafe(source, serverPath, strict: false))
                 {
                     return $"遷移模式的來源不可與已註冊的伺服器「{server.Name.Value}」目錄重疊";
                 }

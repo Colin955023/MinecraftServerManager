@@ -529,7 +529,7 @@ public sealed class ModDependencyPlanner : IModDependencyPlanner
             return true;
         }
 
-        if (serverLoader == LoaderKind.Paper)
+        if (LoaderDescriptor.For(serverLoader).IsPluginEcosystem)
         {
             for (int i = 0; i < targetLoaders.Count; i++)
             {

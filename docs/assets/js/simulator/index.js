@@ -225,11 +225,12 @@ export function initWinUiSimulator() {
     return state.servers.find((s) => s.id === state.selectedServerId) || null;
   }
 
-  function ensureSelectedServerForModal() {
+  function ensureSelectedServerForModal(preferStopped = false) {
     if (getSelectedServer()) return getSelectedServer();
     if (state.servers.length === 0) return null;
-    state.selectedServerId = state.servers[0].id;
-    return state.servers[0];
+    const picked = (preferStopped && state.servers.find((s) => !s.running)) || state.servers[0];
+    state.selectedServerId = picked.id;
+    return picked;
   }
 
   // 右鍵選單為 popover="auto"：原生處理點選外部與 Esc 關閉，並位於頂層
@@ -1596,6 +1597,7 @@ export function initWinUiSimulator() {
   });
 
   setInterval(() => {
+    if (document.hidden) return;
     const now = Date.now();
     backupSchedules.forEach((next, id) => {
       if (now < next) return;
@@ -1617,6 +1619,9 @@ export function initWinUiSimulator() {
 
   function pushConsole(srv, line) {
     srv.consoleLogs.push(line);
+    if (srv.consoleLogs.length > 500) {
+      srv.consoleLogs.splice(0, srv.consoleLogs.length - 500);
+    }
     state.activeModal?.refreshMonitor?.();
   }
 
@@ -2717,6 +2722,7 @@ export function initWinUiSimulator() {
 
   function openPlayerManagementDialog(srv) {
     if (!srv) return;
+    if (!ensureServerStopped(srv, "管理伺服器名單")) return;
 
     const draft = {
       ops: srv.ops.map((x) => ({ ...x })),
@@ -3997,12 +4003,12 @@ export function initWinUiSimulator() {
   });
   quickModalBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const srv = ensureSelectedServerForModal();
+      const m = btn.dataset.simOpenModal;
+      const srv = ensureSelectedServerForModal(m === "players");
       if (!srv) {
         showInfoBar("沒有可用伺服器", "請先於建立伺服器頁面新增一台伺服器。", "warn");
         return;
       }
-      const m = btn.dataset.simOpenModal;
       if (m === "monitor") openServerMonitorWindow(srv);
       else if (m === "players") openPlayerManagementDialog(srv);
       else if (m === "properties") openServerPropertiesDialog(srv);
@@ -4153,6 +4159,8 @@ export function initWinUiSimulator() {
                 primaryDanger: true
               });
             if (decision === null) return;
+            backupSchedules.delete(srv.id);
+            delete state.modsByServer[srv.name];
             state.servers = state.servers.filter((s) => s.id !== srv.id);
             state.selectedServerId = null;
             updateRunningBadge();
@@ -4287,6 +4295,7 @@ export function initWinUiSimulator() {
             primaryText: "確定"
           });
           if (!ok) return;
+          showInfoBar("已重設視窗大小", "主視窗大小與位置已重設為預設值。", "info");
           break;
         }
         case "reset-accent-color":

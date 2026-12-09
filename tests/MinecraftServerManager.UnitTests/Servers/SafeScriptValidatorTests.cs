@@ -129,4 +129,21 @@ public sealed class SafeScriptValidatorTests : IDisposable
 
         Assert.False(SafeScriptValidator.ValidateScriptContent(script, dir));
     }
+
+    [Theory]
+    [InlineData(@"\\attacker\share\java.exe")]
+    [InlineData("//attacker/share/java.exe")]
+    [InlineData(@"\\?\C:\Java\bin\java.exe")]
+    [InlineData(@"\\.\C:\Java\bin\java.exe")]
+    public void ValidateScriptContent_UncAndDevicePaths_Rejects(string exePath)
+    {
+        string dir = Path.Combine(_temp.FullName, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string script = Path.Combine(dir, "start_server.bat");
+        File.WriteAllText(script, $"@echo off\r\n\"{exePath}\" -jar server.jar nogui\r\n");
+
+        Assert.False(SafeScriptValidator.ValidateScriptContent(script, dir));
+        Assert.False(SafeScriptValidator.IsLocalDriveAbsolutePath(exePath));
+        Assert.Throws<InvalidOperationException>(() => SafeScriptValidator.ValidateJavaPath(exePath));
+    }
 }

@@ -486,4 +486,27 @@ public sealed class ServerBackupServiceTests : IDisposable
         Assert.Equal("world-data", File.ReadAllText(Path.Combine(worldDir, "level.dat")));
         Assert.Equal("@echo off", File.ReadAllText(Path.Combine(_serverDir, "start_server.bat")));
     }
+
+    [Fact]
+    public async Task RestoreBackupAsync_ArchiveContainingLegacyBackupsDir_SkipsAndPreservesExistingBackups()
+    {
+        var backup = (await _backupService.CreateBackupAsync("TestServer", BackupMode.Offline, destinationPath: _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken)).Backup;
+        string backupPath = Path.Combine(_externalBackupsDir, backup.FileName);
+        using (var zipStream = new FileStream(backupPath, FileMode.Open, FileAccess.ReadWrite))
+        using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Update))
+        {
+            using var writer = new StreamWriter(archive.CreateEntry("backups/old-from-archive.zip").Open());
+            writer.Write("archived-backup");
+        }
+
+        string existingBackupsDir = Path.Combine(_serverDir, "backups");
+        Directory.CreateDirectory(existingBackupsDir);
+        File.WriteAllText(Path.Combine(existingBackupsDir, "keep-me.zip"), "live-backup");
+
+        bool restored = await _backupService.RestoreBackupAsync("TestServer", backup.FileName, _externalBackupsDir, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(restored);
+        Assert.Equal("live-backup", File.ReadAllText(Path.Combine(existingBackupsDir, "keep-me.zip")));
+        Assert.False(File.Exists(Path.Combine(existingBackupsDir, "old-from-archive.zip")));
+    }
 }

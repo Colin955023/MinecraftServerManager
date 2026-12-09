@@ -23,7 +23,7 @@ public static partial class SafeZipArchive
         private readonly long _maxTotalBytes;
         private readonly long _maxMemberBytes;
         private readonly PathCollisionTracker _collisions = new();
-        private readonly byte[] _buffer = ArrayPool<byte>.Shared.Rent(81920);
+        private readonly byte[] _buffer;
         private string? _readRoot;
         private string? _canonicalReadRoot;
         private long _totalBytes;
@@ -52,6 +52,7 @@ public static partial class SafeZipArchive
                     FileOptions.None);
                 _archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
                 _stream = stream;
+                _buffer = ArrayPool<byte>.Shared.Rent(81920);
             }
             catch (Exception)
             {

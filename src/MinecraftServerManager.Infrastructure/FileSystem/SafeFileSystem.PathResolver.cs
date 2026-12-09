@@ -144,6 +144,49 @@ public static partial class SafeFileSystem
         }
     }
 
+    /// <summary>
+    /// 負向邊界檢查專用：判斷 <paramref name="targetPath"/> 是否位於 <paramref name="baseDirectory"/> 之內，
+    /// 或因路徑異常／包含 reparse point／I/O 存取失敗而無法確認安全（Fail-closed 一律回傳 <see langword="true"/>）。
+    /// </summary>
+    public static bool IsPathWithinOrUnsafe(string baseDirectory, string targetPath, bool strict = true)
+    {
+        try
+        {
+            string lexicalBase = GetFullPath(baseDirectory);
+            string lexicalTarget = GetFullPath(targetPath);
+            if (IsSameOrDescendant(lexicalBase, lexicalTarget))
+            {
+                return true;
+            }
+
+            string basePath = ResolveStableDirectory(baseDirectory);
+            if (IsSameOrDescendant(basePath, lexicalTarget))
+            {
+                return true;
+            }
+
+            if (strict && !Path.Exists(lexicalTarget))
+            {
+                return true;
+            }
+
+            string? existingParent = Path.Exists(lexicalTarget)
+                ? lexicalTarget
+                : Path.GetDirectoryName(lexicalTarget);
+            if (existingParent is null)
+            {
+                return true;
+            }
+
+            EnsureNoReparseAlongPath(existingParent, basePath);
+            return false;
+        }
+        catch (Exception ex) when (ex is SafeFileSystemException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return true;
+        }
+    }
+
     private static bool IsSameOrDescendant(string root, string candidate)
     {
         string relative = Path.GetRelativePath(root, candidate);

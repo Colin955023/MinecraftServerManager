@@ -102,6 +102,14 @@ public sealed partial class BulkObservableCollection<T> : ObservableCollection<T
 
         if (Count + incoming.Count <= maxCount)
         {
+            if (incoming.Count >= 32)
+            {
+                CheckReentrancy();
+                AddRangeToItems(incoming, 0);
+                RaiseReset();
+                return;
+            }
+
             for (int i = 0; i < incoming.Count; i++)
             {
                 Add(incoming[i]);

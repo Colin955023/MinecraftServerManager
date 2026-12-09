@@ -205,6 +205,22 @@ public sealed class PlayerManagementViewModelTests
     }
 
     [Fact]
+    public async Task InitializeAsync_CorruptEditableConfigWithRealStore_KeepsIsLoadedFalseAndDisablesSave()
+    {
+        using var serverDir = new TempDirectory("msm-player-corrupt-");
+        await File.WriteAllTextAsync(Path.Combine(serverDir.FullName, "ops.json"), "{ invalid-json", TestContext.Current.CancellationToken);
+        var realStore = new Infrastructure.Servers.ServerPlayerConfigStore();
+        var ui = new ManualUiService();
+        var vm = new PlayerManagementViewModel("TestServer", serverDir.FullName, realStore, ui, ui);
+
+        await vm.InitializeAsync();
+
+        Assert.False(vm.IsLoaded);
+        Assert.False(vm.SaveCommand.CanExecute(null));
+        Assert.Contains("讀取失敗：", vm.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AddWhitelist_EmptyUuid_DedupesByName()
     {
         var offline = new ServerUserCacheEntry("Alex", string.Empty, "2026-01-01");

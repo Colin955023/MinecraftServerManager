@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using MinecraftServerManager.App.Controls;
 using MinecraftServerManager.App.Services;
 using MinecraftServerManager.App.Views;
@@ -31,6 +32,7 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
     private ISettingsManager? _settings;
     private WinUiService? _uiService;
     private RectInt32? _restoredBounds;
+    private ElementTheme? _appliedTheme;
     private bool _shutdownInProgress;
     private bool _shutdownCompleted;
     private int _disposed;
@@ -112,21 +114,18 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
             _ => ElementTheme.Default
         };
 
+        if (_appliedTheme == targetTheme)
+        {
+            return;
+        }
+
+        _appliedTheme = targetTheme;
         RootGrid.RequestedTheme = targetTheme;
         // 由 WinUiService 統一同步全部視窗內容與標題列
         _uiService?.CurrentTheme = targetTheme;
 
         Logger.Information("主視窗套用主題模式：{Mode}（{TargetTheme}）", mode, targetTheme);
     }
-
-    private static string? GetPageKey(PageViewModel page) => page switch
-    {
-        CreateServerViewModel => PageKeys.Create,
-        ManageServerViewModel => PageKeys.Manage,
-        ModsViewModel => PageKeys.Mods,
-        AboutPreferencesViewModel => PageKeys.AboutPreferences,
-        _ => null
-    };
 
     private void UpdateCurrentPage(PageViewModel? page)
     {
@@ -135,10 +134,8 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
             return;
         }
 
-        string? key = GetPageKey(page);
-        PageContentHost.Content = key is null
-            ? new TextBlock { Text = page.Title, Margin = new Thickness(20) }
-            : GetOrCreateView(key, page);
+        string key = page.PageKey;
+        PageContentHost.Content = GetOrCreateView(key, page);
 
         // 程式設定 SelectedItem 不會觸發 ItemInvoked
         NavView.SelectedItem = NavView.MenuItems.Concat(NavView.FooterMenuItems)
@@ -255,12 +252,29 @@ public sealed partial class MainWindow : Window, IAsyncDisposable
         {
             if (_compositionRoot is not null)
             {
-                await _compositionRoot.DisposeAsync().ConfigureAwait(false);
+                await _compositionRoot.DisposeAsync();
             }
         }
         finally
         {
             _closingCts.Dispose();
+        }
+    }
+
+    private void OnNavShortcutInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        string? pageKey = sender.Key switch
+        {
+            Windows.System.VirtualKey.Number1 => PageKeys.Create,
+            Windows.System.VirtualKey.Number2 => PageKeys.Manage,
+            Windows.System.VirtualKey.Number3 => PageKeys.Mods,
+            Windows.System.VirtualKey.Number4 => PageKeys.AboutPreferences,
+            _ => null
+        };
+        if (pageKey is not null)
+        {
+            _viewModel?.Navigate(pageKey);
+            args.Handled = true;
         }
     }
 

@@ -11,7 +11,7 @@
 
 Windows 11 的 Minecraft 伺服器管理工具，以 C#、.NET 10 與 WinUI 3 開發。系統需求見[使用手冊](docs/USER_GUIDE.md#系統需求)。
 
-**[下載最新版 MinecraftServerManager-win-x64.zip](https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager-win-x64.zip)**（[所有版本與更新紀錄](https://github.com/Colin955023/MinecraftServerManager/releases)）
+**[下載最新版 MinecraftServerManager-win-x64.zip](https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager-win-x64.zip)**（[所有版本與更新紀錄](https://github.com/Colin955023/MinecraftServerManager/releases) · [互動展示網站](https://colin955023.github.io/MinecraftServerManager/)）
 
 ## 主要特色
 

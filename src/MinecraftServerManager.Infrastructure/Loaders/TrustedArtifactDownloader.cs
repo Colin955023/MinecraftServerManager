@@ -12,6 +12,7 @@ internal static class TrustedArtifactDownloader
     public static async Task DownloadVerifiedAsync(
         IHttpPort httpPort,
         Uri downloadUri,
+        RedirectHostPolicy redirectPolicy,
         string destinationFilePath,
         string expectedHash,
         string hashAlgorithm,
@@ -21,12 +22,13 @@ internal static class TrustedArtifactDownloader
         string artifactDisplayName,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(redirectPolicy);
         progress?.Report(new LoaderInstallProgress(LoaderInstallPhase.Downloading, $"正在下載 {artifactDisplayName}...", minProgressPct));
 
         var downloadResult = await VerifiedDownloadHelper.DownloadAsync(
             httpPort,
             downloadUri,
-            RedirectHostPolicy.PublicOnly,
+            redirectPolicy,
             destinationFilePath,
             expectedHash,
             hashAlgorithm,

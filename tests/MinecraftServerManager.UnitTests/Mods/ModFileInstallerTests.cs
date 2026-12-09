@@ -26,13 +26,13 @@ public sealed class ModFileInstallerTests : IDisposable
         File.WriteAllText(activeJar, "dummy content");
 
         // 停用
-        var disableResult = await ModFileInstaller.SetModStateAsync(_modsDir, "testmod", enable: false, cancellationToken: TestContext.Current.CancellationToken);
+        var disableResult = await LocalModFileMutator.SetModStateAsync(_modsDir, "testmod", enable: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(disableResult.Completed);
         Assert.False(File.Exists(activeJar));
         Assert.True(File.Exists(Path.Combine(_modsDir, "testmod.jar.disabled")));
 
         // 啟用
-        var enableResult = await ModFileInstaller.SetModStateAsync(_modsDir, "testmod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
+        var enableResult = await LocalModFileMutator.SetModStateAsync(_modsDir, "testmod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(enableResult.Completed);
         Assert.True(File.Exists(activeJar));
         Assert.False(File.Exists(Path.Combine(_modsDir, "testmod.jar.disabled")));
@@ -47,7 +47,7 @@ public sealed class ModFileInstallerTests : IDisposable
         File.WriteAllText(disabledJar, "version 2");
 
         // 當兩者都存在且內容不同，啟用操作應備份來源
-        var result = await ModFileInstaller.SetModStateAsync(_modsDir, "conflictmod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.SetModStateAsync(_modsDir, "conflictmod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Completed);
         Assert.True(File.Exists(activeJar));
         string[] backupFiles = Directory.GetFiles(_modsDir, "conflictmod.conflict*.bak");
@@ -62,7 +62,7 @@ public sealed class ModFileInstallerTests : IDisposable
         content[^1] = 1;
         File.WriteAllBytes(Path.Combine(_modsDir, "tailmod.jar.disabled"), content);
 
-        var result = await ModFileInstaller.SetModStateAsync(_modsDir, "tailmod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.SetModStateAsync(_modsDir, "tailmod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Completed);
         Assert.Single(Directory.GetFiles(_modsDir, "tailmod.conflict*.bak"));
@@ -79,7 +79,7 @@ public sealed class ModFileInstallerTests : IDisposable
         File.WriteAllBytes(Path.Combine(_modsDir, "samemod.jar"), content);
         File.WriteAllBytes(disabledJar, content);
 
-        var result = await ModFileInstaller.SetModStateAsync(_modsDir, "samemod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.SetModStateAsync(_modsDir, "samemod", enable: true, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Completed);
         Assert.False(File.Exists(disabledJar));
@@ -95,7 +95,7 @@ public sealed class ModFileInstallerTests : IDisposable
         LocalModMutationResult result;
         using (new FileStream(activeJar, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            result = await ModFileInstaller.SetModStateAsync(_modsDir, "lockedmod", enable: false, cancellationToken: TestContext.Current.CancellationToken);
+            result = await LocalModFileMutator.SetModStateAsync(_modsDir, "lockedmod", enable: false, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         Assert.False(result.Completed);
@@ -111,7 +111,7 @@ public sealed class ModFileInstallerTests : IDisposable
         File.WriteAllText(mod1, "content1");
         File.WriteAllText(mod2, "content2");
 
-        var result = await ModFileInstaller.DeleteModsAsync(_modsDir, ["mod1", "mod2", "mod3"], TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.DeleteModsAsync(_modsDir, ["mod1", "mod2", "mod3"], TestContext.Current.CancellationToken);
         Assert.True(result.Completed);
         Assert.Equal(2, result.AffectedCount);
         Assert.Contains("1 個未找到", result.Message);
@@ -127,7 +127,7 @@ public sealed class ModFileInstallerTests : IDisposable
         File.WriteAllText(extra, "a");
         File.WriteAllText(fabric, "b");
 
-        var result = await ModFileInstaller.DeleteModsAsync(_modsDir, ["sodium"], TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.DeleteModsAsync(_modsDir, ["sodium"], TestContext.Current.CancellationToken);
 
         Assert.Equal(0, result.AffectedCount);
         Assert.True(File.Exists(extra));
@@ -142,7 +142,7 @@ public sealed class ModFileInstallerTests : IDisposable
         File.WriteAllText(exact, "a");
         File.WriteAllText(extra, "b");
 
-        var result = await ModFileInstaller.DeleteModsAsync(_modsDir, ["sodium"], TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.DeleteModsAsync(_modsDir, ["sodium"], TestContext.Current.CancellationToken);
 
         Assert.Equal(1, result.AffectedCount);
         Assert.False(File.Exists(exact));
@@ -157,7 +157,7 @@ public sealed class ModFileInstallerTests : IDisposable
         File.WriteAllText(enabled, "a");
         File.WriteAllText(disabled, "b");
 
-        var result = await ModFileInstaller.DeleteModsAsync(_modsDir, ["dup"], TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.DeleteModsAsync(_modsDir, ["dup"], TestContext.Current.CancellationToken);
 
         Assert.Equal(1, result.AffectedCount);
         Assert.False(File.Exists(enabled));
@@ -170,7 +170,7 @@ public sealed class ModFileInstallerTests : IDisposable
         string jar = Path.Combine(_modsDir, "inplace.jar");
         File.WriteAllText(jar, "jar content");
 
-        var result = await ModFileInstaller.ImportLocalModAsync(_modsDir, jar, TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.ImportLocalModAsync(_modsDir, jar, TestContext.Current.CancellationToken);
 
         Assert.True(result.Completed);
         Assert.Equal("jar content", File.ReadAllText(jar));
@@ -183,7 +183,7 @@ public sealed class ModFileInstallerTests : IDisposable
         string textFile = Path.Combine(_testDir, "test.txt");
         File.WriteAllText(textFile, "not a jar");
 
-        var result = await ModFileInstaller.ImportLocalModAsync(_modsDir, textFile, TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.ImportLocalModAsync(_modsDir, textFile, TestContext.Current.CancellationToken);
         Assert.True(result.Failed);
     }
 
@@ -193,7 +193,7 @@ public sealed class ModFileInstallerTests : IDisposable
         string jarFile = Path.Combine(_testDir, "imported.jar");
         File.WriteAllText(jarFile, "jar content");
 
-        var result = await ModFileInstaller.ImportLocalModAsync(_modsDir, jarFile, TestContext.Current.CancellationToken);
+        var result = await LocalModFileMutator.ImportLocalModAsync(_modsDir, jarFile, TestContext.Current.CancellationToken);
         Assert.True(result.Completed);
         Assert.True(File.Exists(Path.Combine(_modsDir, "imported.jar")));
         Assert.Single(Directory.GetFiles(_modsDir));
@@ -208,7 +208,7 @@ public sealed class ModFileInstallerTests : IDisposable
     public async Task InstallRemoteModAsync_DownloadFails_RollsBack()
     {
         var fakeHttp = StubHttpPort.WithDownloadFailure("網路連線失敗");
-        var installer = new ModFileInstaller(fakeHttp);
+        var installer = new ModDownloadInstaller(fakeHttp);
 
         var result = await installer.InstallRemoteModAsync(
             _modsDir,
@@ -228,7 +228,7 @@ public sealed class ModFileInstallerTests : IDisposable
     [InlineData("https://cdn.modrinth.com/data/ABC/versions/1.0/mod.jar", null)]
     public async Task InstallRemoteModAsync_UnofficialUrlOrMissingHash_Rejects(string url, string? expectedHash)
     {
-        var installer = new ModFileInstaller(StubHttpPort.WithDownloadContent("downloaded content"));
+        var installer = new ModDownloadInstaller(StubHttpPort.WithDownloadContent("downloaded content"));
 
         var result = await installer.InstallRemoteModAsync(_modsDir, url, "mod.jar", expectedHash, "sha512", cancellationToken: TestContext.Current.CancellationToken);
 
@@ -255,7 +255,7 @@ public sealed class ModFileInstallerTests : IDisposable
                 return new HttpResult(true, null, ValidContent.Length);
             }
         };
-        var installer = new ModFileInstaller(httpPort);
+        var installer = new ModDownloadInstaller(httpPort);
 
         ModFileOperationResult[] results = await Task.WhenAll(
             installer.InstallRemoteModAsync(_modsDir, "https://cdn.modrinth.com/data/A/versions/1/first.jar", "first.jar", ValidSha512, "sha512", cancellationToken: TestContext.Current.CancellationToken),
@@ -281,7 +281,7 @@ public sealed class ModFileInstallerTests : IDisposable
     [InlineData("not a url", false)]
     public void IsOfficialModrinthSource_VariousUrls_ValidatesHost(string? url, bool expected)
     {
-        bool actual = ModFileInstaller.IsOfficialModrinthSource(url);
+        bool actual = ModDownloadInstaller.IsOfficialModrinthSource(url);
         Assert.Equal(expected, actual);
     }
 
@@ -292,8 +292,8 @@ public sealed class ModFileInstallerTests : IDisposable
     [InlineData("../outside")]
     public async Task SetModStateAndDeleteMods_EmptyStemModId_RejectsWithoutBypassingBoundary(string invalidModId)
     {
-        var stateResult = await ModFileInstaller.SetModStateAsync(_modsDir, invalidModId, enable: false, TestContext.Current.CancellationToken);
-        var deleteResult = await ModFileInstaller.DeleteModsAsync(_modsDir, [invalidModId], TestContext.Current.CancellationToken);
+        var stateResult = await LocalModFileMutator.SetModStateAsync(_modsDir, invalidModId, enable: false, TestContext.Current.CancellationToken);
+        var deleteResult = await LocalModFileMutator.DeleteModsAsync(_modsDir, [invalidModId], TestContext.Current.CancellationToken);
 
         Assert.True(stateResult.Failed);
         Assert.True(deleteResult.Failed);

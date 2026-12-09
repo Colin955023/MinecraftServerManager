@@ -232,15 +232,18 @@
             <Button Content="{x:Bind ViewModel.QuarterMemoryPresetLabel}"
               Padding="10,4"
               Command="{x:Bind ViewModel.ApplyMaxMemoryPresetCommand}"
-              CommandParameter="1/4" />
+              CommandParameter="1/4"
+              ToolTipService.ToolTip="將最大記憶體設為系統記憶體的 1/4" />
             <Button Content="{x:Bind ViewModel.HalfMemoryPresetLabel}"
               Padding="10,4"
               Command="{x:Bind ViewModel.ApplyMaxMemoryPresetCommand}"
-              CommandParameter="1/2" />
+              CommandParameter="1/2"
+              ToolTipService.ToolTip="將最大記憶體設為系統記憶體的 1/2" />
             <Button Content="{x:Bind ViewModel.ThreeQuarterMemoryPresetLabel}"
               Padding="10,4"
               Command="{x:Bind ViewModel.ApplyMaxMemoryPresetCommand}"
-              CommandParameter="3/4" />
+              CommandParameter="3/4"
+              ToolTipService.ToolTip="將最大記憶體設為系統記憶體的 3/4" />
           </controls:WrapPanel>
           <TextBlock Style="{StaticResource SecondaryCaptionTextStyle}"
             Text="最小記憶體選填，若留空由 Java 決定" />

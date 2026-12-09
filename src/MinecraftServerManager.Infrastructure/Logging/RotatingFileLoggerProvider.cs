@@ -53,17 +53,20 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     private bool _isWriting;
     private volatile bool _isDisposed;
 
-    // 輪替後待清理舊檔（1＝待清理）；於 _syncRoot 外執行，避免刪檔拖慢寫入
+    // 輪替後待清理舊檔（1＝待清理）；於 _syncRoot 外背景執行，避免刪檔拖慢呼叫端
     private int _rolloverPrunePending;
+    private int _pruneTaskRunning;
+    private Task _pruneTask = Task.CompletedTask;
 
     public RotatingFileLoggerProvider(RotatingFileLoggerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentException.ThrowIfNullOrWhiteSpace(options.LogDirectory);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxFileBytes);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxArchiveFiles, 1);
 
-        _logDirectory = options.LogDirectory;
+        _logDirectory = string.IsNullOrWhiteSpace(options.LogDirectory)
+            ? RuntimePaths.GetLogDir()
+            : options.LogDirectory;
         _maxFileBytes = options.MaxFileBytes;
         _nextRolloverThresholdBytes = options.MaxFileBytes;
         _maxArchiveFiles = options.MaxArchiveFiles;
@@ -109,10 +112,11 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
         try
         {
             _drainTask.Wait(DisposeDrainTimeout);
+            Volatile.Read(ref _pruneTask).Wait(DisposeDrainTimeout);
         }
         catch (AggregateException)
         {
-            // 背景工作已自行吞下寫入失敗；此處僅防護非預期中止
+            // 背景工作已自行吞下寫入或清理失敗；此處僅防護非預期中止
         }
 
         lock (_syncRoot)
@@ -120,6 +124,8 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
             DrainQueueLocked();
             CloseWriter();
         }
+
+        PruneAfterRollover();
     }
 
     internal bool IsEnabled(LogLevel logLevel) => !_isDisposed && logLevel != LogLevel.None && logLevel >= _minimumLevel;
@@ -175,7 +181,35 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
             FlushLocked();
         }
 
-        PruneAfterRollover();
+        SchedulePruneAfterRollover();
+    }
+
+    private void SchedulePruneAfterRollover()
+    {
+        if (_isDisposed || Volatile.Read(ref _rolloverPrunePending) == 0)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _pruneTaskRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _pruneTask, Task.Run(() =>
+        {
+            try
+            {
+                while (!_isDisposed && Volatile.Read(ref _rolloverPrunePending) == 1)
+                {
+                    PruneAfterRollover();
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _pruneTaskRunning, 0);
+            }
+        }));
     }
 
     /// <summary>背景工作：等待佇列有資料後整批寫入，批次結束排清一次</summary>
@@ -199,7 +233,7 @@ public sealed class RotatingFileLoggerProvider : ILoggerProvider
     {
         if (Interlocked.Exchange(ref _rolloverPrunePending, 0) == 1)
         {
-            PruneLogs(Path.GetDirectoryName(Volatile.Read(ref _currentFilePath))!, _maxArchiveFiles - 1);
+            PruneLogs(Path.GetDirectoryName(Volatile.Read(ref _currentFilePath))!, _maxArchiveFiles);
         }
     }
 

@@ -142,8 +142,8 @@ Invoke-DotnetStep "Release 建置（品質與未使用定義檢驗）" @(
     "build", $solutionPath, "-c", "Release", "--no-restore"
 )
 
-$minimumLineCoveragePercent = 84.0
-$minimumBranchCoveragePercent = 75.0
+$minimumLineCoveragePercent = 84.5
+$minimumBranchCoveragePercent = 77.0
 
 # 結合「原始碼靜態下限」與「xUnit 預先列舉展開數」計算期望測試總數，避免低估 [MemberData]/[ClassData]
 function Get-ExpectedTestCount
@@ -238,6 +238,10 @@ function Get-ExpectedTestCount
 
 $minimumExpectedTests = Get-ExpectedTestCount
 $testResultsDir = Join-Path $solutionDir "TestResults"
+if (Test-Path -LiteralPath $testResultsDir)
+{
+    Remove-Item -LiteralPath $testResultsDir -Recurse -Force
+}
 $testArguments = @(
     "test", $solutionPath, "-c", "Release", "--no-build",
     "--minimum-expected-tests", $minimumExpectedTests,
@@ -256,7 +260,8 @@ function Assert-CoverageThreshold
     param(
         [string]$ResultsDirectory,
         [double]$MinimumLinePercent,
-        [double]$MinimumBranchPercent
+        [double]$MinimumBranchPercent,
+        [int]$ExpectedTestCount = 0
     )
 
     $reports = @()
@@ -314,6 +319,21 @@ function Assert-CoverageThreshold
     $branchPercent = if ($branchesValid -gt 0) { 100.0 * $branchesCovered / $branchesValid } else { 0.0 }
     Write-Host ("涵蓋率：行 {0:N1}%（{1}／{2}，門檻 {3:N1}%），分支 {4:N1}%（{5}／{6}，門檻 {7:N1}%）" -f $linePercent, $linesCovered, $linesValid, $MinimumLinePercent, $branchPercent, $branchesCovered, $branchesValid, $MinimumBranchPercent)
 
+    if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY))
+    {
+        $summaryLines = @(
+            "### C# 品質門禁與覆蓋率摘要"
+            ""
+            "| 項目 | 實測 | 門檻 |"
+            "| :--- | :---: | :---: |"
+            "| 測試數量 | $ExpectedTestCount | >= $ExpectedTestCount |"
+            ("| 行覆蓋率 | {0:N1}% ({1}/{2}) | >= {3:N1}% |" -f $linePercent, $linesCovered, $linesValid, $MinimumLinePercent)
+            ("| 分支覆蓋率 | {0:N1}% ({1}/{2}) | >= {3:N1}% |" -f $branchPercent, $branchesCovered, $branchesValid, $MinimumBranchPercent)
+            ""
+        )
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($summaryLines -join "`n") -Encoding UTF8
+    }
+
     if ($linePercent -lt $MinimumLinePercent)
     {
         throw ("C# 門禁失敗：行涵蓋率 {0:N1}% 低於門檻 {1:N1}%" -f $linePercent, $MinimumLinePercent)
@@ -327,7 +347,7 @@ function Assert-CoverageThreshold
 try
 {
     Invoke-DotnetStep "測試" $testArguments
-    Assert-CoverageThreshold -ResultsDirectory $testResultsDir -MinimumLinePercent $minimumLineCoveragePercent -MinimumBranchPercent $minimumBranchCoveragePercent
+    Assert-CoverageThreshold -ResultsDirectory $testResultsDir -MinimumLinePercent $minimumLineCoveragePercent -MinimumBranchPercent $minimumBranchCoveragePercent -ExpectedTestCount $minimumExpectedTests
 }
 finally
 {

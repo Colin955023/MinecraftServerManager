@@ -4,13 +4,14 @@ using MinecraftServerManager.Domain.Mods;
 using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Http;
+using MinecraftServerManager.Infrastructure.Loaders.Drivers;
 using MinecraftServerManager.Infrastructure.Utilities;
 
 namespace MinecraftServerManager.Infrastructure.Loaders;
 
 public sealed partial class LoaderInstallerService
 {
-    private async Task<string?> TryFindLatestIntactCacheAsync(InstallerPolicy policy, CancellationToken cancellationToken)
+    private async Task<string?> TryFindLatestIntactCacheAsync(LoaderInstallerSpec policy, CancellationToken cancellationToken)
     {
         IReadOnlyList<FileSystemEntry> entries;
         try
@@ -43,7 +44,7 @@ public sealed partial class LoaderInstallerService
 
     private void CleanupOldInstallers(LoaderKind loader, string currentJarPath)
     {
-        if (!Policies.TryGetValue(loader, out var policy))
+        if (!LoaderDriverRegistry.Default.TryGet(loader, out var driver) || driver.InstallerSpec is not { } policy)
         {
             return;
         }
@@ -127,16 +128,16 @@ public sealed partial class LoaderInstallerService
         }
     }
 
-    private static bool IsInstallerFileName(string name, InstallerPolicy policy) =>
+    private static bool IsInstallerFileName(string name, LoaderInstallerSpec policy) =>
         ModHelpers.IsJarFileName(name) &&
         name.StartsWith(policy.Prefix, StringComparison.OrdinalIgnoreCase) &&
         name.EndsWith(policy.Suffix, StringComparison.OrdinalIgnoreCase) &&
         name.Length > policy.Prefix.Length + policy.Suffix.Length;
 
     /// <summary>取得遠端雜湊檔內容；無檔、格式不符或連線失敗回傳 null</summary>
-    private async Task<string?> TryFetchInstallerHashAsync(string hashUrl, int hexLength, CancellationToken cancellationToken)
+    private async Task<string?> TryFetchInstallerHashAsync(string hashUrl, RedirectHostPolicy redirectPolicy, int hexLength, CancellationToken cancellationToken)
     {
-        string? text = await _httpPort.TryGetTextAsync(new Uri(hashUrl), RedirectHostPolicy.PublicOnly, Logger, "取得安裝器雜湊檔失敗: {Url}", cancellationToken).ConfigureAwait(false);
+        string? text = await _httpPort.TryGetTextAsync(new Uri(hashUrl), redirectPolicy, Logger, "取得安裝器雜湊檔失敗: {Url}", cancellationToken).ConfigureAwait(false);
         return ExtractValidHexHash(text, hexLength);
     }
 

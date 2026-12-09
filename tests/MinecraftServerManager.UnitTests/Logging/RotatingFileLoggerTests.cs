@@ -200,4 +200,31 @@ public sealed class RotatingFileLoggerTests
         string[] lines = File.ReadAllLines(item);
         Assert.Equal(50, lines.Length);
     }
+
+    [Fact]
+    public void Log_Rollover_RetainsExactMaxArchiveFilesCount()
+    {
+        using var tempDirTemp = new TempDirectory("msm-log-rollover-");
+        string tempDir = tempDirTemp.FullName;
+        var options = new RotatingFileLoggerOptions
+        {
+            LogDirectory = tempDir,
+            MaxFileBytes = 256,
+            MaxArchiveFiles = 2,
+            MinimumLevel = LogLevel.Warning,
+            ProcessId = 2222,
+        };
+
+        using (var provider = new RotatingFileLoggerProvider(options))
+        {
+            var logger = provider.CreateLogger("RolloverTest");
+            for (int i = 0; i < 20; i++)
+            {
+                logger.LogWarning("輪替保留份數驗證訊息第 {Index} 筆：填滿單檔大小上限以觸發多次輪替", i);
+            }
+        }
+
+        string[] files = Directory.GetFiles(tempDir, "*.log*");
+        Assert.Equal(2, files.Length);
+    }
 }

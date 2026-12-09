@@ -55,7 +55,7 @@ public sealed class JavaWingetInstaller : IJavaInstaller
         try
         {
             var process = await _processRunner.StartAsync(
-                new ProcessStartSpec("winget", WingetVersionArgs),
+                new ProcessStartSpec("winget", WingetVersionArgs, KillOnParentExit: true),
                 cancellationToken: timeoutCts.Token).ConfigureAwait(false);
             await using (process.ConfigureAwait(false))
             {
@@ -88,7 +88,7 @@ public sealed class JavaWingetInstaller : IJavaInstaller
         CancellationToken cancellationToken = default)
     {
         await EnsureWingetAvailableAsync(cancellationToken).ConfigureAwait(false);
-        string packageId = ResolvePackageId(majorVersion);
+        string packageId = JavaWingetPackageCatalog.ResolveInstallPackageId(majorVersion);
 
         return await RunInteractivePackageCommandAsync(
             verb: "install",
@@ -167,7 +167,8 @@ public sealed class JavaWingetInstaller : IJavaInstaller
                     "winget",
                     [verb, "--id", packageId, "--exact", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"],
                     CreateNoWindow: false,
-                    UseShellExecute: true),
+                    UseShellExecute: true,
+                    KillOnParentExit: true),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             await using (process.ConfigureAwait(false))
             {
@@ -417,7 +418,8 @@ public sealed class JavaWingetInstaller : IJavaInstaller
                     "winget",
                     ["list", "--id", packageId, "--exact", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"],
                     CreateNoWindow: true,
-                    UseShellExecute: false),
+                    UseShellExecute: false,
+                    KillOnParentExit: true),
                 cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
             var (result, text) = await ProcessOutputCapture.WaitForExitWithOutputAsync(
@@ -456,10 +458,6 @@ public sealed class JavaWingetInstaller : IJavaInstaller
         WingetErrorMessages.TryGetValue(unsignedCode, out string? message)
             ? $"{message} ({hexCode})"
             : $"結束代碼: {hexCode}";
-
-    internal static string ResolvePackageId(int majorVersion) =>
-        JavaWingetPackageCatalog.TryResolveInstallPackageId(majorVersion)
-        ?? throw new JavaInstallException($"不支援自動安裝 Java 主要版本 {majorVersion}，請手動前往官網下載");
 
     private readonly record struct WingetQueryOutcome(JavaWingetListEntry? Entry, string? ErrorMessage)
     {

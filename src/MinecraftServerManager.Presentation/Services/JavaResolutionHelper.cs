@@ -74,6 +74,16 @@ public static class JavaResolutionHelper
         return "無";
     }
 
+    /// <summary>依指定執行檔路徑於既有的偵測清單中比對 Java 環境資訊（不分大小寫）；找不到時回傳 null</summary>
+    public static JavaRuntimeInfo? MatchByExecutablePath(IReadOnlyList<JavaRuntimeInfo> detected, string? executablePath)
+    {
+        ArgumentNullException.ThrowIfNull(detected);
+        string? trimmed = executablePath?.Trim();
+        return string.IsNullOrEmpty(trimmed)
+            ? null
+            : detected.FirstOrDefault(j => string.Equals(j.ExecutablePath, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>依指定執行檔路徑於本機偵測清單中比對對應的 Java 環境資訊；找不到時回傳 null</summary>
     public static async Task<JavaRuntimeInfo?> FindByExecutablePathAsync(
         IJavaRuntimeDetector detector,
@@ -88,6 +98,29 @@ public static class JavaResolutionHelper
         }
 
         var detected = await detector.DetectAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
-        return detected.FirstOrDefault(j => string.Equals(j.ExecutablePath, trimmed, StringComparison.OrdinalIgnoreCase));
+        return MatchByExecutablePath(detected, trimmed);
+    }
+
+    /// <summary>依指定執行檔路徑比對 Java 環境資訊；快取找不到時自動強制重新偵測一次</summary>
+    public static async Task<JavaRuntimeInfo?> FindRuntimeByPathAsync(
+        IJavaRuntimeDetector detector,
+        string? executablePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(detector);
+        string? trimmed = executablePath?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return null;
+        }
+
+        var cached = await detector.DetectAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
+        if (MatchByExecutablePath(cached, trimmed) is { } match)
+        {
+            return match;
+        }
+
+        var refreshed = await detector.DetectAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false);
+        return MatchByExecutablePath(refreshed, trimmed);
     }
 }

@@ -349,11 +349,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
         await _notifications.EnsureDirectoryAndOpenFolderOrWarnAsync(
             _launcher,
-            async () =>
-            {
-                await _fileSystem.CreateDirectoryAsync(path);
-                return path;
-            },
+            _fileSystem,
+            path,
             "伺服器資料夾",
             Logger);
     }

@@ -49,7 +49,6 @@ public partial class App : Application
         }
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "主視窗生命週期等同應用程式，由視窗關閉流程釋放")]
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         base.OnLaunched(args);
@@ -100,20 +99,31 @@ public partial class App : Application
         // 最後註冊：其他結束處理常式寫完記錄後再排清並釋放記錄檔
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => AppLogging.Shutdown();
 
+        AccentColorService? accentColorService = null;
+        WinUiService? uiService = null;
+        AppCompositionRoot? compositionRoot = null;
         MainWindow? mainWindow = null;
+        bool windowEventsBound = false;
+        bool rootTransferredToWindow = false;
         try
         {
             var (settingsManager, serversRoot) = await settingsTask;
 
             // 4. 先套用強調色再建立視窗，使控制項一開始就解析到可就地更新的筆刷
             var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-            var accentColorService = new AccentColorService(action => dispatcherQueue.TryEnqueue(() => action()));
+#pragma warning disable CA2000 // 所有權於註冊 mainWindow.Closed 後移交視窗關閉流程，之前發生例外由 catch 釋放
+            accentColorService = new AccentColorService(action => dispatcherQueue.TryEnqueue(() => action()));
+#pragma warning restore CA2000
             accentColorService.ApplyAccentColor(settingsManager.GetCustomAccentColor());
 
             var audioFeedback = new AudioFeedback(settingsManager);
+#pragma warning disable CA2000 // 主視窗生命週期等同應用程式，由視窗關閉或 DisposeUninitializedAsync 釋放
             mainWindow = new MainWindow(audioFeedback);
+#pragma warning restore CA2000
             var processRunner = new ProcessRunner();
-            var uiService = new WinUiService(dispatcherQueue, processRunner, accentColorService, audioFeedback);
+#pragma warning disable CA2000 // 所有權於註冊 mainWindow.Closed 後移交視窗關閉流程，之前發生例外由 catch 釋放
+            uiService = new WinUiService(dispatcherQueue, processRunner, accentColorService, audioFeedback);
+#pragma warning restore CA2000
             uiService.RegisterMainWindow(mainWindow);
 
             // 再次啟動時由重新導向的啟用事件喚醒既有主視窗，關閉時解除訂閱避免洩漏
@@ -129,6 +139,7 @@ public partial class App : Application
                 // 服務釋放時仍可能寫日誌，最後才關閉日誌
                 AppLogging.Shutdown();
             };
+            windowEventsBound = true;
 
             // 5. 先還原位置；若已有有效伺服器目錄則與開窗並行初始化組合根與背景預熱，僅首次啟動才等待 Loaded 彈引導對話框
             mainWindow.PrepareForActivation(settingsManager, uiService);
@@ -141,14 +152,19 @@ public partial class App : Application
                 {
                     Logger.Information("使用者未選取伺服器目錄或選擇結束，正常關閉應用程式");
                     await mainWindow.DisposeAsync();
+                    uiService.Dispose();
+                    accentColorService.Dispose();
                     uiService.ShutdownApplication(0);
                     return;
                 }
             }
 
             // 6. 建構組合根並載入主畫面，既有目錄情境於 Activate 前即完成初始化與啟動預熱
-            var compositionRoot = new AppCompositionRoot(serversRoot, uiService, uiService, uiService, uiService, uiService, settingsManager, processRunner, new ShellLauncher(ShellLauncher.StartShellProcess), accentColorService);
+#pragma warning disable CA2000 // 所有權於 InitializeViewModel 移交 MainWindow.DisposeAsync
+            compositionRoot = new AppCompositionRoot(serversRoot, uiService, uiService, uiService, uiService, uiService, settingsManager, processRunner, new ShellLauncher(ShellLauncher.StartShellProcess), accentColorService);
+#pragma warning restore CA2000
             mainWindow.InitializeViewModel(compositionRoot);
+            rootTransferredToWindow = true;
             mainWindow.Activate();
 
             if (IsSmokeTest)
@@ -168,21 +184,34 @@ public partial class App : Application
         catch (OperationCanceledException)
         {
             Logger.Information("應用程式啟動初始化流程已取消");
-            if (mainWindow is not null)
-            {
-                await mainWindow.DisposeAsync();
-            }
+            await DisposeUninitializedAsync();
         }
         catch (Exception ex)
         {
             Logger.Error(ex, "應用程式啟動初始化流程發生例外");
+            await DisposeUninitializedAsync();
+
+            ShowNativeErrorMessageBox("應用程式啟動失敗", ex);
+            Environment.Exit(1);
+        }
+
+        async ValueTask DisposeUninitializedAsync()
+        {
+            if (!rootTransferredToWindow && compositionRoot is not null)
+            {
+                await compositionRoot.DisposeAsync();
+            }
+
             if (mainWindow is not null)
             {
                 await mainWindow.DisposeAsync();
             }
 
-            ShowNativeErrorMessageBox("應用程式啟動失敗", ex);
-            Environment.Exit(1);
+            if (!windowEventsBound)
+            {
+                uiService?.Dispose();
+                accentColorService?.Dispose();
+            }
         }
     }
 

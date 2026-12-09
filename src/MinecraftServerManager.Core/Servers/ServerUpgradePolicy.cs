@@ -30,6 +30,11 @@ public static class ServerUpgradePolicy
             return "無法辨識伺服器的載入器類型，請先重新偵測伺服器後再升級";
         }
 
+        if (!LoaderDescriptor.For(loader).SupportsUpgrade)
+        {
+            return "核心升級僅支援 Paper、Fabric、Quilt、Forge、NeoForge，原版伺服器不支援此功能";
+        }
+
         if (string.IsNullOrWhiteSpace(targetMinecraftVersion))
         {
             return "請選擇目標 Minecraft 版本";
@@ -43,13 +48,6 @@ public static class ServerUpgradePolicy
         if (mcComparison < 0)
         {
             return $"不支援將 Minecraft 從 {currentMinecraftVersion} 降版至 {targetMinecraftVersion}";
-        }
-
-        if (loader == LoaderKind.Vanilla)
-        {
-            return mcComparison == 0
-                ? $"伺服器已是 Minecraft {currentMinecraftVersion}，請選擇較新的版本"
-                : null;
         }
 
         if (string.IsNullOrWhiteSpace(targetLoaderVersion))

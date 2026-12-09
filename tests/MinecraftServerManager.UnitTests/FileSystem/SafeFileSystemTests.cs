@@ -577,4 +577,19 @@ public sealed class SafeFileSystemTests
         Assert.Equal(expectedTotal, reports[^1].Copied);
         Assert.Equal(9 * 1024 * 1024, new FileInfo(temp.Combine("dst", "world", "big.mca")).Length);
     }
+
+    [Fact]
+    public void IsPathWithinOrUnsafe_InsideOrReparseOrInvalid_FailsClosed()
+    {
+        using var temp = new TempDirectory("msm-within-unsafe-");
+        string baseDir = temp.CreateSubdirectory("base");
+        string outsideDir = temp.CreateSubdirectory("outside");
+        string linkedBase = temp.Combine("linked-base");
+        using var junction = new TestJunction(linkedBase, outsideDir);
+
+        Assert.True(SafeFileSystem.IsPathWithinOrUnsafe(baseDir, Path.Combine(baseDir, "child"), strict: false));
+        Assert.True(SafeFileSystem.IsPathWithinOrUnsafe(linkedBase, Path.Combine(outsideDir, "child"), strict: false));
+        Assert.True(SafeFileSystem.IsPathWithinOrUnsafe(baseDir, "relative\0bad", strict: false));
+        Assert.False(SafeFileSystem.IsPathWithinOrUnsafe(baseDir, Path.Combine(outsideDir, "safe-child"), strict: false));
+    }
 }

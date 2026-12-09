@@ -22,8 +22,6 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     private static readonly TimeSpan InactiveFlushInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan SearchDebounceInterval = TimeSpan.FromMilliseconds(200);
     private const int MaxCommandHistory = 100;
-    private const int DefaultMaxPlayers = 20;
-
     private static readonly string[] LogLevelFiltersCache = ["全部", "資訊", "警告", "錯誤"];
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ServerMonitorViewModel));
 
@@ -43,25 +41,18 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
     private readonly IUiTimer _inactiveStatsTimer;
     private readonly UiDebouncer _searchDebouncer;
 
-    // 超過高水位即修剪至低水位，緩衝只需比高水位多一行即可觸發修剪；項目於背景執行緒解析完成
-    private readonly LogLineBuffer<ConsoleLogEntry> _logBuffer = new(DisplayedLogsHighWatermark + 1);
-    private readonly List<ConsoleLogEntry> _allLogs = [];
-    private readonly List<ConsoleLogEntry> _flushBatch = [];
-    private readonly List<ConsoleLogEntry> _filteredBatch = [];
+    private readonly ConsoleLogStreamModel _logStream;
+    private readonly OnlinePlayerTracker _playerTracker;
     private readonly ConsoleCommandHistory _commandHistory = new(MaxCommandHistory);
     private readonly string _serverPath;
     private readonly string _serverName;
     private long? _startTimestamp;
     private bool _serverReadyNotified;
     private int _logSessionId;
-    private int _maxPlayers = DefaultMaxPlayers;
     private volatile bool _disposed;
     private int _memoryProbePending;
     private int _flushTimerActive;
     private int _flushWakePending;
-
-    // 篩選用的搜尋字串，每次重建篩選時 Trim 一次
-    private string _logQuery = string.Empty;
 
     public ServerMonitorViewModel(
         IServerRuntime serverRuntime,
@@ -102,6 +93,8 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _launcher = launcher;
         _serverName = serverName;
         _serverPath = serverPath;
+        _logStream = new(Logs, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark);
+        _playerTracker = new(OnlinePlayers);
 
         OnlinePlayers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoOnlinePlayers));
         MinecraftVersionText = string.IsNullOrWhiteSpace(mcVersion) ? "未知" : mcVersion;
@@ -138,7 +131,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         {
             if (!_disposed)
             {
-                RebuildFilteredLogs();
+                _logStream.SetFilter(SelectedLogLevelFilter, LogSearchText);
             }
         });
         if (IsServerRunning)
@@ -249,7 +242,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        RebuildFilteredLogs();
+        _logStream.SetFilter(SelectedLogLevelFilter, LogSearchText);
     }
 
     /// <summary>啟動畫面更新計時器；日誌計時器採隨需啟動（有待排出資料時才開啟），已處置後不再啟動</summary>
@@ -275,7 +268,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
             _inactiveStatsTimer.StartTimer();
         }
 
-        if (_logBuffer.Count > 0 || Volatile.Read(ref _flushTimerActive) != 0)
+        if (_logStream.PendingCount > 0 || Volatile.Read(ref _flushTimerActive) != 0)
         {
             StartActiveFlushTimer();
         }
@@ -323,11 +316,11 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         RunOnUiIfAlive(() =>
         {
             Volatile.Write(ref _flushWakePending, 0);
-            if (IsServerRunning && _logBuffer.Count > 0)
+            if (IsServerRunning && _logStream.PendingCount > 0)
             {
                 StartActiveFlushTimer();
             }
-            else if (!IsServerRunning && _logBuffer.Count > 0)
+            else if (!IsServerRunning && _logStream.PendingCount > 0)
             {
                 OnFlushTimerTick();
             }
@@ -565,8 +558,7 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         {
             IsServerRunning = false;
             SelectedPlayer = null;
-            OnlinePlayers.Clear();
-            UpdateOnlinePlayersText();
+            OnlinePlayersText = _playerTracker.Clear();
             MemoryUsageText = "-";
             UptimeText = "00:00:00";
             _startTimestamp = null;
@@ -602,7 +594,6 @@ public sealed partial class ServerMonitorViewModel : ViewModelBase, IDisposable
         _serverRuntime.ServerReady -= OnServerReady;
 
         // 繫結中的 Logs／OnlinePlayers 隨 ViewModel 釋放；僅清除未繫結的大型緩衝，避免關閉中視窗收到集合變更
-        _logBuffer.Clear();
-        _allLogs.Clear();
+        _logStream.ClearInternalBuffers();
     }
 }

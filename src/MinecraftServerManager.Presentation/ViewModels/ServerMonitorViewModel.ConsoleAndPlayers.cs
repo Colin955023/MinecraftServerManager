@@ -91,6 +91,9 @@ public sealed partial class ServerMonitorViewModel
     [RelayCommand(CanExecute = nameof(CanZoomOutLogs))]
     private void ZoomOutLogs() => AdjustLogFontSize(-1);
 
+    [RelayCommand]
+    private void ResetLogsZoom() => LogFontSize = DefaultLogFontSize;
+
     /// <summary>依增量調整日誌字型大小並限制於合法範圍內</summary>
     public void AdjustLogFontSize(double delta) =>
         LogFontSize = Math.Clamp(LogFontSize + delta, MinLogFontSize, MaxLogFontSize);
@@ -145,25 +148,8 @@ public sealed partial class ServerMonitorViewModel
                 return;
             }
 
-            List<ConsoleLogEntry> combined = new(history.Count + _allLogs.Count);
-            foreach (string line in history)
-            {
-                combined.Add(ConsoleLogEntry.Parse(line));
-            }
-
-            combined.AddRange(_allLogs);
-            _allLogs.Clear();
-            if (combined.Count > DisplayedLogsHighWatermark)
-            {
-                _allLogs.AddRange(combined.GetRange(combined.Count - DisplayedLogsLowWatermark, DisplayedLogsLowWatermark));
-            }
-            else
-            {
-                _allLogs.AddRange(combined);
-            }
-
-            RebuildFilteredLogs();
-            Logger.Information("已載入歷史 latest.log，共 {Count} 行", _allLogs.Count);
+            _logStream.PrependHistory(history);
+            Logger.Information("已載入歷史 latest.log，共 {Count} 行", _logStream.TotalCount);
         });
     }
 
@@ -171,9 +157,9 @@ public sealed partial class ServerMonitorViewModel
     [RelayCommand]
     private void CopyAllLogs()
     {
-        if (_allLogs.Count > 0)
+        if (_logStream.TotalCount > 0)
         {
-            _dispatcher.CopyToClipboard(string.Join(Environment.NewLine, _allLogs.Select(static e => e.Text)));
+            _dispatcher.CopyToClipboard(_logStream.ExportAllText());
             Logger.Information("已將主控台全部紀錄複製至剪貼簿");
         }
     }
@@ -182,9 +168,7 @@ public sealed partial class ServerMonitorViewModel
     public void ClearLogs()
     {
         Interlocked.Increment(ref _logSessionId);
-        _logBuffer.Clear();
-        _allLogs.Clear();
-        Logs.Clear();
+        _logStream.Clear();
     }
 
     /// <summary>於背景執行緒接收輸出；不讀取 UI 屬性，改以執行階段狀態判斷</summary>
@@ -197,7 +181,7 @@ public sealed partial class ServerMonitorViewModel
 
         string cleaned = ModHelpers.StripColorAndFormattingCodes(rawLine).TrimEnd('\r', '\n');
         ProcessPlayerEvents(cleaned);
-        _logBuffer.Post(ConsoleLogEntry.Parse(cleaned));
+        _logStream.Post(ConsoleLogEntry.Parse(cleaned));
 
         // 停止瞬間的尾端日誌也走節流派送，不逐行排入 UI 佇列
         EnsureFlushTimerRunning();
@@ -210,92 +194,20 @@ public sealed partial class ServerMonitorViewModel
             return;
         }
 
-        _flushBatch.Clear();
-        if (_logBuffer.DrainLatest(_flushBatch, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark) == 0)
+        if (!_logStream.FlushPending())
         {
             StopFlushTimers();
             // 停表瞬間若有新日誌進入，立即重啟避免遺漏
-            if (IsServerRunning && _logBuffer.Count > 0)
+            if (IsServerRunning && _logStream.PendingCount > 0)
             {
                 StartActiveFlushTimer();
             }
-
-            return;
         }
-
-        try
-        {
-            _filteredBatch.Clear();
-            foreach (var entry in _flushBatch)
-            {
-                _allLogs.Add(entry);
-                if (MatchesLogFilter(entry))
-                {
-                    _filteredBatch.Add(entry);
-                }
-            }
-
-            if (_allLogs.Count > DisplayedLogsHighWatermark)
-            {
-                _allLogs.RemoveRange(0, _allLogs.Count - DisplayedLogsLowWatermark);
-
-                // 未篩選時顯示清單與完整日誌相同，直接追加並修剪即可，免重建整份清單
-                if (IsLogFilterActive)
-                {
-                    RebuildFilteredLogs();
-                }
-                else
-                {
-                    Logs.AppendAndTrim(_filteredBatch, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark);
-                }
-            }
-            else if (_filteredBatch.Count > 0)
-            {
-                Logs.AppendAndTrim(_filteredBatch, DisplayedLogsHighWatermark, DisplayedLogsLowWatermark);
-            }
-        }
-        finally
-        {
-            _flushBatch.Clear();
-            _filteredBatch.Clear();
-        }
-    }
-
-    private bool IsLogFilterActive =>
-        _logQuery.Length > 0 || !string.Equals(SelectedLogLevelFilter, "全部", StringComparison.Ordinal);
-
-    private void RebuildFilteredLogs()
-    {
-        _logQuery = LogSearchText.Trim();
-        if (!IsLogFilterActive)
-        {
-            Logs.ReplaceAll(_allLogs);
-            return;
-        }
-
-        Logs.ReplaceAll(_allLogs.Where(MatchesLogFilter));
-    }
-
-    private bool MatchesLogFilter(ConsoleLogEntry entry)
-    {
-        bool levelMatches = SelectedLogLevelFilter switch
-        {
-            "資訊" => entry.Level == ConsoleLogLevel.Info,
-            "警告" => entry.Level == ConsoleLogLevel.Warn,
-            "錯誤" => entry.Level == ConsoleLogLevel.Error,
-            _ => true,
-        };
-        if (!levelMatches)
-        {
-            return false;
-        }
-
-        return _logQuery.Length == 0 || entry.Text.Contains(_logQuery, StringComparison.OrdinalIgnoreCase);
     }
 
     private void AddLogLine(string line)
     {
-        _logBuffer.Post(ConsoleLogEntry.Parse(line));
+        _logStream.Post(ConsoleLogEntry.Parse(line));
         if (IsServerRunning)
         {
             StartActiveFlushTimer();
@@ -419,57 +331,17 @@ public sealed partial class ServerMonitorViewModel
 
     private void ProcessPlayerEvents(string line)
     {
-        if (ServerPlayerLogParser.TryParsePlayerList(line) is { } list)
+        if (OnlinePlayerTracker.Parse(line) is not { } evt)
         {
-            RunOnUiIfAlive(() =>
-            {
-                if (list.MaxPlayers is int value)
-                {
-                    _maxPlayers = value;
-                }
+            return;
+        }
 
-                OnlinePlayersText = $"{list.OnlineCount} / {_maxPlayers}";
-                OnlinePlayers.ReplaceAll(list.Players);
-            });
-        }
-        else if (ServerPlayerLogParser.TryParseJoin(line) is { } player)
+        RunOnUiIfAlive(() =>
         {
-            RunOnUiIfAlive(() =>
+            if (_playerTracker.Apply(evt) is { } summary)
             {
-                if (IndexOfPlayer(player) < 0)
-                {
-                    OnlinePlayers.Add(player);
-                    UpdateOnlinePlayersText();
-                }
-            });
-        }
-        else if (ServerPlayerLogParser.TryParseLeave(line) is { } leftPlayer)
-        {
-            RunOnUiIfAlive(() =>
-            {
-                int index = IndexOfPlayer(leftPlayer);
-                if (index >= 0)
-                {
-                    OnlinePlayers.RemoveAt(index);
-                    UpdateOnlinePlayersText();
-                }
-            });
-        }
-    }
-
-    /// <summary>玩家名稱不分大小寫比對</summary>
-    private int IndexOfPlayer(string player)
-    {
-        for (int i = 0; i < OnlinePlayers.Count; i++)
-        {
-            if (string.Equals(OnlinePlayers[i], player, StringComparison.OrdinalIgnoreCase))
-            {
-                return i;
+                OnlinePlayersText = summary;
             }
-        }
-
-        return -1;
+        });
     }
-
-    private void UpdateOnlinePlayersText() => OnlinePlayersText = $"{OnlinePlayers.Count} / {_maxPlayers}";
 }

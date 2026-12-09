@@ -39,7 +39,7 @@ public static class ServersRootRelocator
                 return RelocationPathCheckResult.SameAsCurrent;
             }
 
-            if (normalizedNew.StartsWith(Path.TrimEndingDirectorySeparator(normalizedCurrent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || (SafeFileSystem.DirectoryExists(normalizedCurrent) && SafeFileSystem.IsPathWithin(normalizedCurrent, normalizedNew, strict: false)))
+            if (normalizedNew.StartsWith(Path.TrimEndingDirectorySeparator(normalizedCurrent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || (SafeFileSystem.DirectoryExists(normalizedCurrent) && SafeFileSystem.IsPathWithinOrUnsafe(normalizedCurrent, normalizedNew, strict: false)))
             {
                 return RelocationPathCheckResult.SubdirectoryOfCurrent;
             }

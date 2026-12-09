@@ -18,7 +18,7 @@ internal static class LocalModRowMapper
         FileName = mod.FileName,
         FileSize = mod.FileSize > 0 ? UnitFormatter.FormatBytes(mod.FileSize) : "-",
         Author = string.IsNullOrWhiteSpace(mod.Author) ? "-" : mod.Author,
-        LoaderType = string.IsNullOrWhiteSpace(mod.LoaderType) ? "-" : mod.LoaderType,
+        LoaderType = string.IsNullOrWhiteSpace(mod.LoaderDisplayName) ? "-" : mod.LoaderDisplayName,
         MinecraftVersion = string.IsNullOrWhiteSpace(mod.MinecraftVersion) ? "-" : mod.MinecraftVersion,
         RawFileSize = mod.FileSize,
         ModifiedTime = FormatModTime(mod.FileMtime),

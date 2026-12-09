@@ -23,6 +23,11 @@ public static class JvmOptionPolicy
         "-Xbootclasspath",
         "-XX:ErrorFile=",
         "-Djava.system.class.loader=",
+        "-XX:LogFile=",
+        "-XX:HeapDumpPath=",
+        "-XX:CompileCommandFile=",
+        "-XX:ArchiveClassesAtExit=",
+        "-XX:StartFlightRecording=",
     ];
 
     private static readonly FrozenSet<string> KnownGcOptions = FrozenSet.Create(
@@ -70,7 +75,28 @@ public static class JvmOptionPolicy
     }
 
     /// <summary>java 啟動器會自動讀入的選項環境變數；啟動伺服器與安裝器時一律清除，避免繞過 JVM 參數檢查</summary>
-    private static readonly string[] InjectedJavaOptionVariables = ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"];
+    private static readonly string[] InjectedJavaOptionVariables =
+    [
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+        "IBM_JAVA_OPTIONS",
+        "OPENJ9_JAVA_OPTIONS",
+    ];
+
+    private static readonly string[] SensitiveInheritedEnvironmentPrefixes = ["MSM_", "AWS_"];
+
+    private static readonly string[] SensitiveInheritedEnvironmentNames =
+    [
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "AZURE_CLIENT_SECRET",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "NPM_TOKEN",
+        "NUGET_API_KEY",
+    ];
 
     /// <summary>建立清除選項環境變數的 java 行程環境；<paramref name="overrides"/> 指定的變數優先</summary>
     public static IReadOnlyDictionary<string, string?> CreateJavaProcessEnvironment(IReadOnlyDictionary<string, string?>? overrides = null)
@@ -92,6 +118,35 @@ public static class JvmOptionPolicy
         return environment;
     }
 
+    /// <summary>建立 Minecraft 伺服器子行程環境：清除注入選項與敏感憑證環境變數</summary>
+    public static IReadOnlyDictionary<string, string?> CreateServerProcessEnvironment(IReadOnlyDictionary<string, string?>? overrides = null)
+    {
+        var environment = new Dictionary<string, string?>(CreateJavaProcessEnvironment(overrides), StringComparer.OrdinalIgnoreCase);
+        foreach (string name in SensitiveInheritedEnvironmentNames)
+        {
+            environment.TryAdd(name, null);
+        }
+
+        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            if (entry.Key is not string envKey)
+            {
+                continue;
+            }
+
+            foreach (string prefix in SensitiveInheritedEnvironmentPrefixes)
+            {
+                if (envKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    environment.TryAdd(envKey, null);
+                    break;
+                }
+            }
+        }
+
+        return environment;
+    }
+
     private static readonly SearchValues<char> ScriptUnsafeChars = SearchValues.Create("\r\n\0&|<>^%\"");
 
     /// <summary>參數是否為可執行任意外部命令、載入原生程式庫或引用參數檔的 JVM 選項；引號未閉合亦視為無效輸入</summary>
@@ -101,7 +156,9 @@ public static class JvmOptionPolicy
         if (!trimmed.ContainsAny('"', '\''))
         {
             // @argfile 會由 java 啟動器展開為任意參數
-            return trimmed.StartsWith('@') || MatchesBlockedPrefix(trimmed, matchSubstring: false);
+            return trimmed.StartsWith('@')
+                || MatchesBlockedPrefix(trimmed, matchSubstring: false)
+                || IsUnsafeXlogOption(trimmed);
         }
 
         if (HasUnbalancedQuotes(trimmed))
@@ -110,7 +167,9 @@ public static class JvmOptionPolicy
         }
 
         string unquoted = StripQuotes(trimmed);
-        return unquoted.StartsWith('@') || MatchesBlockedPrefix(unquoted, matchSubstring: false);
+        return unquoted.StartsWith('@')
+            || MatchesBlockedPrefix(unquoted, matchSubstring: false)
+            || IsUnsafeXlogOption(unquoted);
     }
 
     /// <summary>參數是否含換行、NUL 或批次特殊字元，或含空白且以反斜線結尾（加雙引號後變成 \" 會破壞引號邊界）</summary>
@@ -122,8 +181,58 @@ public static class JvmOptionPolicy
         ContainsScriptUnsafeChars(argument) || IsCommandExecutionOption(argument);
 
     /// <summary>命令列文字中是否含有可執行任意外部命令的 JVM 選項（供啟動腳本逐行檢查）</summary>
-    public static bool ContainsCommandExecutionOption(ReadOnlySpan<char> commandLine) =>
-        MatchesBlockedPrefix(commandLine.ContainsAny('"', '\'') ? StripQuotes(commandLine) : commandLine, matchSubstring: true);
+    public static bool ContainsCommandExecutionOption(ReadOnlySpan<char> commandLine)
+    {
+        string normalized = commandLine.ContainsAny('"', '\'') ? StripQuotes(commandLine) : commandLine.ToString();
+        if (MatchesBlockedPrefix(normalized, matchSubstring: true))
+        {
+            return true;
+        }
+
+        foreach (string token in NormalizeJvmArgs(normalized))
+        {
+            if (IsUnsafeXlogOption(token))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>僅放行未指定 output 或 output 為 stdout／stderr 且不含 file= 與路徑分隔符的 -Xlog: 選項</summary>
+    private static bool IsUnsafeXlogOption(ReadOnlySpan<char> option)
+    {
+        const string prefix = "-Xlog:";
+        if (!option.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (option.Contains("file=", StringComparison.OrdinalIgnoreCase) || option.ContainsAny('\\', '/'))
+        {
+            return true;
+        }
+
+        ReadOnlySpan<char> rest = option[prefix.Length..];
+        int firstColon = rest.IndexOf(':');
+        if (firstColon < 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> afterSelections = rest[(firstColon + 1)..];
+        int secondColon = afterSelections.IndexOf(':');
+        ReadOnlySpan<char> output = secondColon >= 0 ? afterSelections[..secondColon] : afterSelections;
+        if (output.IsEmpty
+            || output.Equals("stdout", StringComparison.OrdinalIgnoreCase)
+            || output.Equals("stderr", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
+    }
 
     /// <summary>將自訂 JVM 參數依引號規則切為清單（含空白的引號路徑視為單一參數）；引號未閉合之剩餘內容保留原文為單一參數，由 <see cref="IsCommandExecutionOption"/> 拒絕</summary>
     public static IReadOnlyList<string> NormalizeJvmArgs(string? rawArgs)
@@ -283,7 +392,7 @@ public static class JvmOptionPolicy
             args.Add(("--enable-native-access=ALL-UNNAMED", "允許未命名模組呼叫原生方法消除 Java 22+ 警告"));
         }
 
-        if (loaderType is LoaderKind.Forge or LoaderKind.NeoForge)
+        if (LoaderDescriptor.For(loaderType).UsesUserJvmArgsFile)
         {
             args.Add(("-Dfml.readTimeout=120", "增加 FML 讀取逾時至 120 秒避免大型模組包斷線"));
             args.Add(("-Dfml.queryResult=confirm", "自動確認 FML 模組變更警告避免啟動卡住"));

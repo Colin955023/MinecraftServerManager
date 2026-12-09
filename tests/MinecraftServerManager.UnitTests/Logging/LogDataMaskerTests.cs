@@ -71,4 +71,17 @@ public sealed class LogDataMaskerTests
 
         Assert.Equal(input, masked);
     }
+
+    [Theory]
+    [InlineData("auth=my-secret-value", "my-secret-value")]
+    [InlineData("token ghp_abcdefghijklmnopqrstuvwxyz123456", "ghp_abcdefghijklmnopqrstuvwxyz123456")]
+    [InlineData("github_pat_11ABCDEFG0123456789_abcdefghijklmnop", "github_pat_11ABCDEFG0123456789_abcdefghijklmnop")]
+    [InlineData("gho_1234567890abcdefghijklmnop", "gho_1234567890abcdefghijklmnop")]
+    public void Mask_AuthAndGitHubTokens_RedactsSecrets(string input, string secret)
+    {
+        string masked = LogDataMasker.Mask(input);
+
+        Assert.DoesNotContain(secret, masked, StringComparison.Ordinal);
+        Assert.Contains("***", masked, StringComparison.Ordinal);
+    }
 }

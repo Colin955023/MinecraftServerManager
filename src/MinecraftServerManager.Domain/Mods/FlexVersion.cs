@@ -56,7 +56,7 @@ public sealed class FlexVersion : IComparable<FlexVersion>
         _sections = ParseSections(_raw);
     }
 
-    /// <summary>比較兩個模組版本字串之新舊先後關係</summary>
+    /// <summary>比較兩個模組版本字串之新舊先後關係（零堆積配置）</summary>
     public static int Compare(string? a, string? b)
     {
         if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
@@ -64,9 +64,25 @@ public sealed class FlexVersion : IComparable<FlexVersion>
             return 0;
         }
 
-        var vA = new FlexVersion(NormalizeModVersionString(a));
-        var vB = new FlexVersion(NormalizeModVersionString(b));
-        return vA.CompareTo(vB);
+        ReadOnlySpan<char> spanA = NormalizeModVersionSpan(a);
+        ReadOnlySpan<char> spanB = NormalizeModVersionSpan(b);
+        int idxA = 0;
+        int idxB = 0;
+        while (true)
+        {
+            bool hasA = TryReadNextSection(spanA, ref idxA, out SectionType typeA, out ReadOnlySpan<char> valA);
+            bool hasB = TryReadNextSection(spanB, ref idxB, out SectionType typeB, out ReadOnlySpan<char> valB);
+            if (!hasA && !hasB)
+            {
+                return 0;
+            }
+
+            int cmp = CompareSection(typeA, valA, typeB, valB);
+            if (cmp != 0)
+            {
+                return cmp;
+            }
+        }
     }
 
     /// <summary>正規化模組版本字串（去除 v/V 與 mc1.x- 等常見前綴）</summary>
@@ -75,6 +91,18 @@ public sealed class FlexVersion : IComparable<FlexVersion>
         if (string.IsNullOrWhiteSpace(raw))
         {
             return string.Empty;
+        }
+
+        ReadOnlySpan<char> span = NormalizeModVersionSpan(raw);
+        // 未裁切時直接沿用原字串，免配置
+        return span.Length == raw.Length ? raw : span.ToString();
+    }
+
+    private static ReadOnlySpan<char> NormalizeModVersionSpan(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return ReadOnlySpan<char>.Empty;
         }
 
         ReadOnlySpan<char> span = raw.AsSpan().Trim();
@@ -108,8 +136,7 @@ public sealed class FlexVersion : IComparable<FlexVersion>
             }
         }
 
-        // 未裁切時直接沿用原字串，免配置
-        return span.Length == raw.Length ? raw : span.ToString();
+        return span;
     }
 
     /// <summary>判斷是否為 Minecraft 正式版號：1.x（x ≥ 2）或 26.x 以後之年份版號，最多三段純數字</summary>
@@ -128,24 +155,36 @@ public sealed class FlexVersion : IComparable<FlexVersion>
     {
         var sections = new List<Section>();
         ReadOnlySpan<char> span = raw.AsSpan();
-        int len = span.Length;
-
-        for (int i = 0; i < len;)
+        int index = 0;
+        while (TryReadNextSection(span, ref index, out SectionType type, out ReadOnlySpan<char> value))
         {
-            char c = span[i];
+            int start = index - value.Length;
+            sections.Add(new Section(type, start, value.Length));
+        }
+
+        return sections;
+    }
+
+    private static bool TryReadNextSection(ReadOnlySpan<char> span, ref int index, out SectionType type, out ReadOnlySpan<char> value)
+    {
+        int len = span.Length;
+        while (index < len)
+        {
+            char c = span[index];
             if (c == '+')
             {
                 // 依照 FlexVer 規範：忽略 '+' 之後的建置中繼資料 (Build Metadata)
+                index = len;
                 break;
             }
 
-            var type = SectionType.Textual;
-            int start = i;
+            type = SectionType.Textual;
+            int start = index;
 
             if (c is '-' or ' ')
             {
-                i++;
-                if (i < len && !char.IsAsciiDigit(span[i]))
+                index++;
+                if (index < len && !char.IsAsciiDigit(span[index]))
                 {
                     type = SectionType.PreRelease;
                 }
@@ -155,19 +194,19 @@ public sealed class FlexVersion : IComparable<FlexVersion>
                 type = SectionType.Numeric;
             }
 
-            while (i < len)
+            while (index < len)
             {
-                char r = span[i];
+                char r = span[index];
                 if (char.IsAsciiDigit(r) != (type == SectionType.Numeric)
                     || (r is '-' or ' ' && type != SectionType.PreRelease)
                     || r == '+')
                 {
                     break;
                 }
-                i++;
+                index++;
             }
 
-            int length = i - start;
+            int length = index - start;
             if (type == SectionType.Numeric)
             {
                 // 消除前導零
@@ -180,36 +219,39 @@ public sealed class FlexVersion : IComparable<FlexVersion>
 
             if (length > 0 || type == SectionType.Numeric)
             {
-                sections.Add(new Section(type, start, length));
+                value = span.Slice(start, length);
+                return true;
             }
         }
 
-        return sections;
+        type = SectionType.Null;
+        value = ReadOnlySpan<char>.Empty;
+        return false;
     }
 
-    private int CompareSection(Section a, FlexVersion other, Section b)
-    {
-        ReadOnlySpan<char> valueA = _raw.AsSpan(a.Start, a.Length);
-        ReadOnlySpan<char> valueB = other._raw.AsSpan(b.Start, b.Length);
+    private int CompareSection(Section a, FlexVersion other, Section b) =>
+        CompareSection(a.Type, _raw.AsSpan(a.Start, a.Length), b.Type, other._raw.AsSpan(b.Start, b.Length));
 
-        if (a.Type == SectionType.Numeric && b.Type == SectionType.Numeric)
+    private static int CompareSection(SectionType typeA, ReadOnlySpan<char> valueA, SectionType typeB, ReadOnlySpan<char> valueB)
+    {
+        if (typeA == SectionType.Numeric && typeB == SectionType.Numeric)
         {
             return NumericSegmentComparer.Compare(valueA, valueB);
         }
 
-        if (a.Type == SectionType.Null && b.Type == SectionType.Null)
+        if (typeA == SectionType.Null && typeB == SectionType.Null)
         {
             return 0;
         }
 
         // 正式版 (Null) 優先於 PreRelease 版
-        if (a.Type == SectionType.Null)
+        if (typeA == SectionType.Null)
         {
-            return b.Type == SectionType.PreRelease ? 1 : -1;
+            return typeB == SectionType.PreRelease ? 1 : -1;
         }
-        if (b.Type == SectionType.Null)
+        if (typeB == SectionType.Null)
         {
-            return a.Type == SectionType.PreRelease ? -1 : 1;
+            return typeA == SectionType.PreRelease ? -1 : 1;
         }
 
         return valueA.CompareTo(valueB, StringComparison.OrdinalIgnoreCase);

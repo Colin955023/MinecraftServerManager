@@ -56,6 +56,8 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
 
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(ModInstallQueueViewModel));
     private readonly IDialogService _dialogs;
+    private readonly IModDependencyPlanner _dependencyPlanner;
+    private readonly IModrinthClient _modrinthClient;
     private bool _disposed;
 
     public ModInstallQueueViewModel(
@@ -68,10 +70,14 @@ public sealed partial class ModInstallQueueViewModel : ModQueueWorkflowViewModel
         IModManager modManager,
         IModrinthClient modrinthClient,
         IServerRuntimeHost runtimeHost)
-        : base(context, dependencyPlanner, modFileService, notifications, progress, modManager, modrinthClient, runtimeHost)
+        : base(context, modFileService, notifications, progress, modManager, runtimeHost)
     {
+        ArgumentNullException.ThrowIfNull(dependencyPlanner);
         ArgumentNullException.ThrowIfNull(dialogs);
+        ArgumentNullException.ThrowIfNull(modrinthClient);
+        _dependencyPlanner = dependencyPlanner;
         _dialogs = dialogs;
+        _modrinthClient = modrinthClient;
         _context.ServerChanged += OnServerChanged;
     }
 

@@ -340,7 +340,7 @@ jobs:
           }
 
           # 草稿無法以 tags 端點查詢，改由清單比對 tag_name；資產 digest 由 GitHub 於上傳後計算
-          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          $releases = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw '無法查詢 Release 清單' }
           $release = @($releases | Where-Object { $_.tag_name -eq $tag -and $_.draft })
           if ($release.Count -ne 1) { throw "找不到草稿 Release $tag" }
@@ -375,6 +375,11 @@ jobs:
           Invoke-WithRetry -Description "驗證發布 ZIP 的 SBOM Attestation" -Action {
               gh attestation verify $zip --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml" --predicate-type 'https://spdx.dev/Document/v2.2'
           }
+          $zipBundle = "$zip.intoto.jsonl"
+          Invoke-WithRetry -Description "驗證發布 ZIP 的離線 SLSA Attestation Bundle" -Action {
+              gh attestation verify $zip --bundle $zipBundle --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml"
+          }
+          Write-Host " [離線 Bundle 驗證通過] $(Split-Path -Leaf $zipBundle)"
           Write-Host "=== 草稿 Release 資產驗證全數通過 ==="
 
       - name: Publish Verified Release

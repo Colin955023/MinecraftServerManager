@@ -72,7 +72,7 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
 
     /// <summary>還原或刪除進行中；期間鎖定操作避免重複執行</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RestoreCommand), nameof(DeleteCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestoreCommand), nameof(DeleteCommand), nameof(CancelCommand))]
     public partial bool IsOperating { get; private set; }
 
     [ObservableProperty]
@@ -81,6 +81,8 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
     public BulkObservableCollection<BackupDisplayItem> Backups { get; }
 
     private bool CanOperate => !IsOperating && SelectedBackup is not null;
+
+    private bool CanCancel => !IsOperating;
 
     public async Task RefreshBackupsAsync()
     {
@@ -191,7 +193,7 @@ public sealed partial class RestoreBackupViewModel : DialogViewModelBase
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanCancel))]
     public void Cancel() => Close(false);
 
     private bool EnsureStoppedForRestore()

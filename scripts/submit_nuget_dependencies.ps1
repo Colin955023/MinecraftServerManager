@@ -55,13 +55,15 @@ foreach ($lockFile in $lockFiles)
 
     $resolved = [ordered]@{}
 
+    # 先彙整整份 packages.lock.json 全 TFM／RID 節點的套件 -> PURL 對照表（不分大小寫），避免跨 RID 節點相依邊遺失
+    $globalPurls = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $nodePurlsByKey = @{}
     foreach ($tfmEntry in $lockData['dependencies'].GetEnumerator())
     {
         $packages = $tfmEntry.Value
         if ($null -eq $packages) { continue }
 
-        # 建立此目標框架下的外部 NuGet 套件名稱 -> PURL 對照表（不分大小寫）
-        $tfmPurls = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $nodePurls = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($pkgEntry in $packages.GetEnumerator())
         {
             $pkgName = [string]$pkgEntry.Key
@@ -72,16 +74,29 @@ foreach ($lockFile in $lockFiles)
             {
                 continue
             }
-            $tfmPurls[$pkgName] = ConvertTo-NuGetPurl -Name $pkgName -Version ([string]$pkgInfo['resolved'])
+            $purl = ConvertTo-NuGetPurl -Name $pkgName -Version ([string]$pkgInfo['resolved'])
+            $nodePurls[$pkgName] = $purl
+            if (-not $globalPurls.ContainsKey($pkgName))
+            {
+                $globalPurls[$pkgName] = $purl
+            }
         }
+        $nodePurlsByKey[[string]$tfmEntry.Key] = $nodePurls
+    }
 
+    foreach ($tfmEntry in $lockData['dependencies'].GetEnumerator())
+    {
+        $packages = $tfmEntry.Value
+        if ($null -eq $packages) { continue }
+
+        $nodePurls = $nodePurlsByKey[[string]$tfmEntry.Key]
         foreach ($pkgEntry in $packages.GetEnumerator())
         {
             $pkgName = [string]$pkgEntry.Key
-            if (-not $tfmPurls.ContainsKey($pkgName)) { continue }
+            if (-not $nodePurls.ContainsKey($pkgName)) { continue }
 
             $pkgInfo = $pkgEntry.Value
-            $purl = $tfmPurls[$pkgName]
+            $purl = $nodePurls[$pkgName]
             $relationship = if ([string]$pkgInfo['type'] -eq 'Direct') { 'direct' } else { 'indirect' }
 
             $childDeps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
@@ -89,9 +104,14 @@ foreach ($lockFile in $lockFiles)
             {
                 foreach ($depName in $pkgInfo['dependencies'].Keys)
                 {
-                    if ($tfmPurls.ContainsKey([string]$depName))
+                    $depKey = [string]$depName
+                    if ($nodePurls.ContainsKey($depKey))
                     {
-                        $null = $childDeps.Add($tfmPurls[[string]$depName])
+                        $null = $childDeps.Add($nodePurls[$depKey])
+                    }
+                    elseif ($globalPurls.ContainsKey($depKey))
+                    {
+                        $null = $childDeps.Add($globalPurls[$depKey])
                     }
                 }
             }

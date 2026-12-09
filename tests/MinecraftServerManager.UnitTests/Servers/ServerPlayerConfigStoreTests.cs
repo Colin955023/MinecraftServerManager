@@ -102,4 +102,50 @@ public sealed class ServerPlayerConfigStoreTests : IDisposable
         Assert.StartsWith("[", opsJson.Trim(), StringComparison.Ordinal);
         Assert.Contains("\"bypassesPlayerLimit\": false", opsJson, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("ops.json")]
+    [InlineData("whitelist.json")]
+    [InlineData("banned-players.json")]
+    [InlineData("banned-ips.json")]
+    public async Task LoadBundleAsync_CorruptRequiredJson_BacksUpBadAndThrowsInvalidDataException(string fileName)
+    {
+        string path = Path.Combine(_testDir, fileName);
+        await File.WriteAllTextAsync(path, "{ broken json", TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _store.LoadBundleAsync(_testDir, TestContext.Current.CancellationToken));
+
+        Assert.True(File.Exists(path + ".bad"));
+    }
+
+    [Theory]
+    [InlineData("ops.json")]
+    [InlineData("whitelist.json")]
+    [InlineData("banned-players.json")]
+    [InlineData("banned-ips.json")]
+    public async Task LoadBundleAsync_LockedRequiredJson_ThrowsIOException(string fileName)
+    {
+        string path = Path.Combine(_testDir, fileName);
+        await File.WriteAllTextAsync(path, "[]", TestContext.Current.CancellationToken);
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await Assert.ThrowsAsync<IOException>(() =>
+                _store.LoadBundleAsync(_testDir, TestContext.Current.CancellationToken));
+        }
+    }
+
+    [Fact]
+    public async Task LoadBundleAsync_ZeroByteRequiredAndCorruptUserCache_ReturnsEmpty()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_testDir, "ops.json"), string.Empty, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(_testDir, "usercache.json"), "{ invalid", TestContext.Current.CancellationToken);
+
+        var bundle = await _store.LoadBundleAsync(_testDir, TestContext.Current.CancellationToken);
+
+        Assert.Empty(bundle.Operators);
+        Assert.Empty(bundle.UserCache);
+        Assert.Single(Directory.GetFiles(_testDir, "usercache.json*.bad*"));
+    }
 }

@@ -442,6 +442,74 @@ public sealed class SafeZipArchiveTests
         Assert.True(entry.CompressedLength < entry.Length);
     }
 
+    [Fact]
+    public void Extract_FileAndDirectoryNameCollision_Rejects()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-collision-");
+        string archivePath = rootTemp.Combine("collision.zip");
+        using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        {
+            using (var w1 = new StreamWriter(archive.CreateEntry("conflict").Open()))
+            {
+                w1.Write("file");
+            }
+            using var w2 = new StreamWriter(archive.CreateEntry("conflict/inner.txt").Open());
+            w2.Write("nested");
+        }
+
+        Assert.Throws<SafeArchiveException>(() =>
+            SafeZipArchive.Extract(archivePath, rootTemp.Combine("out"), cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void Extract_CaseInsensitivePathCollision_Rejects()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-case-");
+        string archivePath = rootTemp.Combine("case.zip");
+        TestZip.Create(archivePath, ("Mods/Mod.jar", "a"), ("mods/mod.jar", "b"));
+
+        Assert.Throws<SafeArchiveException>(() =>
+            SafeZipArchive.Extract(archivePath, rootTemp.Combine("out"), cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void OpenRead_WindowsReparsePointExternalAttributes_Rejects()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-reparse-");
+        string archivePath = rootTemp.Combine("reparse.zip");
+        using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        {
+            var entry = archive.CreateEntry("junction.txt");
+            entry.ExternalAttributes = (int)FileAttributes.ReparsePoint;
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write("target");
+        }
+
+        Assert.Throws<SafeArchiveException>(() => SafeZipArchive.OpenRead(archivePath));
+    }
+
+    [Fact]
+    public void ExtractSubtree_ExtractsOnlyMatchingPrefixAndRejectsTraversal()
+    {
+        using var rootTemp = new TempDirectory("msm-zip-subtree-");
+        string archivePath = rootTemp.Combine("pack.zip");
+        string dest = rootTemp.Combine("dest");
+        TestZip.Create(
+            archivePath,
+            ("overrides/config/a.txt", "ok"),
+            ("client-overrides/config/b.txt", "skip"));
+
+        SafeZipArchive.ExtractSubtree(archivePath, "overrides", dest, TestContext.Current.CancellationToken);
+
+        Assert.True(File.Exists(Path.Combine(dest, "config", "a.txt")));
+        Assert.False(File.Exists(Path.Combine(dest, "config", "b.txt")));
+
+        string evilArchive = rootTemp.Combine("evil.zip");
+        TestZip.Create(evilArchive, ("overrides/../escape.txt", "evil"));
+        Assert.Throws<SafeArchiveException>(() =>
+            SafeZipArchive.ExtractSubtree(evilArchive, "overrides", rootTemp.Combine("dest2"), TestContext.Current.CancellationToken));
+    }
+
     private static string ReadEntry(ZipArchive archive, string name)
     {
         using var reader = new StreamReader(archive.GetEntry(name)!.Open());

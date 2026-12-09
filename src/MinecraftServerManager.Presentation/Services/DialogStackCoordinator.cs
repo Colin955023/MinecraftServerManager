@@ -13,6 +13,7 @@ public sealed class DialogStackCoordinator
     // 以串列保存堆疊：任一層（含中間層）結束時都能移除自身節點，不會殘留而攔截恢復訊號
     private readonly LinkedList<DialogEntry> _stack = new();
     private readonly Lock _lock = new();
+    private DialogEntry? _currentlyShowing;
 
     /// <summary>排隊顯示對話框；已有顯示中的對話框時先暫時隱藏，本對話框關閉後恢復</summary>
     /// <typeparam name="TResult">對話框傳回之結果型別</typeparam>
@@ -27,25 +28,25 @@ public sealed class DialogStackCoordinator
         ArgumentNullException.ThrowIfNull(hideAction);
 
         DialogEntry currentEntry = new(hideAction);
-        DialogEntry? previousActive = null;
+        DialogEntry? showingToHide;
         LinkedListNode<DialogEntry> node;
         lock (_lock)
         {
             if (_stack.Last is { } last)
             {
-                previousActive = last.Value;
-                previousActive.MarkInterrupted();
+                last.Value.MarkInterrupted();
             }
 
+            showingToHide = _currentlyShowing;
             node = _stack.AddLast(currentEntry);
         }
 
         try
         {
-            if (previousActive is not null)
+            if (showingToHide is not null)
             {
-                // 等前一個對話框真正關閉後才顯示（同時只能開一個 ContentDialog）
-                await HidePreviousAsync(previousActive);
+                // 等目前實際顯示中的對話框真正關閉後才顯示（同時只能開一個 ContentDialog）
+                await HidePreviousAsync(showingToHide);
             }
 
             while (true)
@@ -63,6 +64,7 @@ public sealed class DialogStackCoordinator
                     else
                     {
                         currentEntry.MarkShowing();
+                        _currentlyShowing = currentEntry;
                     }
                 }
 
@@ -79,7 +81,14 @@ public sealed class DialogStackCoordinator
                 }
                 finally
                 {
-                    currentEntry.MarkHidden();
+                    lock (_lock)
+                    {
+                        currentEntry.MarkHidden();
+                        if (ReferenceEquals(_currentlyShowing, currentEntry))
+                        {
+                            _currentlyShowing = null;
+                        }
+                    }
                 }
 
                 lock (_lock)

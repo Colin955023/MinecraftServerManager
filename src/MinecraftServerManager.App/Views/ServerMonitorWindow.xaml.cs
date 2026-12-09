@@ -38,6 +38,7 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
         WindowLayoutHelper.ResizeToDip(this, 1050, 680);
         WindowLayoutHelper.SetMinimumSizeDip(this, 720, 480);
         WindowChromeService.Apply(this, AppTitleBar);
+        RegisterLogZoomAccelerators();
 
         if (WindowLayoutHelper.GetOverlappedPresenter(AppWindow) is { } presenter)
         {
@@ -174,5 +175,28 @@ public sealed partial class ServerMonitorWindow : Window, IDisposable
         Dispose();
         Bindings.StopTracking();
         Logger.Information("伺服器監控視窗已關閉");
+    }
+
+    private void RegisterLogZoomAccelerators()
+    {
+        AddCtrlAccelerator((VirtualKey)187, () => _viewModel.ZoomInLogsCommand.TryExecute());
+        AddCtrlAccelerator((VirtualKey)189, () => _viewModel.ZoomOutLogsCommand.TryExecute());
+        AddCtrlAccelerator(VirtualKey.Number0, () => _viewModel.ResetLogsZoomCommand.TryExecute());
+        AddCtrlAccelerator(VirtualKey.NumberPad0, () => _viewModel.ResetLogsZoomCommand.TryExecute());
+
+        void AddCtrlAccelerator(VirtualKey key, Action action)
+        {
+            var accelerator = new KeyboardAccelerator
+            {
+                Modifiers = VirtualKeyModifiers.Control,
+                Key = key,
+            };
+            accelerator.Invoked += (_, args) =>
+            {
+                action();
+                args.Handled = true;
+            };
+            RootGrid.KeyboardAccelerators.Add(accelerator);
+        }
     }
 }

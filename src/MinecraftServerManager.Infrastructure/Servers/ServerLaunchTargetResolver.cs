@@ -110,7 +110,8 @@ internal static partial class ServerLaunchTargetResolver
     }
 
     /// <summary>具 win_args.txt 函式庫之載入器（依序搜尋）</summary>
-    private static readonly LoaderKind[] WinArgsLoaderKinds = [LoaderKind.Forge, LoaderKind.NeoForge];
+    private static readonly LoaderKind[] WinArgsLoaderKinds =
+        [.. LoaderDescriptor.CreatableLoaders.Where(static d => d.UsesWinArgsLibrary).Select(static d => d.Kind)];
 
     internal static string? FindLibraryWinArgs(string directory)
     {

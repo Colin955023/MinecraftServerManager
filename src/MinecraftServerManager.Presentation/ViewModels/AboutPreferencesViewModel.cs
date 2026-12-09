@@ -47,7 +47,7 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel
         IExternalLauncher launcher,
         IAppUpdateService appUpdateService,
         IAccentColorService accentColorService)
-        : base("關於與設定")
+        : base("關於與設定", PageKeys.AboutPreferences)
     {
         ArgumentNullException.ThrowIfNull(dialogs);
         ArgumentNullException.ThrowIfNull(notifications);
@@ -293,7 +293,12 @@ public sealed partial class AboutPreferencesViewModel : PageViewModel
         if (_savePending)
         {
             await SaveNowAsync();
+            return;
         }
+
+        // 若防抖已觸發 SaveNowAsync() 正在寫檔，等待該次寫入完成才返回
+        await _saveGate.WaitAsync();
+        _saveGate.Release();
     }
 
     /// <summary>於 UI 執行緒擷取欄位快照，背景執行緒一次寫入全部偏好設定；失敗時記錄並通知</summary>

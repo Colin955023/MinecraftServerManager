@@ -1,4 +1,5 @@
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Domain.Servers;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Servers;
 using MinecraftServerManager.Presentation.Services;
@@ -20,7 +21,10 @@ public sealed class ServerListConcurrencyTests : IDisposable
         string[] serverNames = Enumerable.Range(0, 12).Select(static index => $"server-{index:D2}").ToArray();
         foreach (string name in serverNames)
         {
-            await serverManager.CreateVanillaServerAsync(name, cancellationToken: TestContext.Current.CancellationToken);
+            var created = await serverManager.CreateServerAsync(
+                new ServerCreationPlan(TestServerConfigs.Create(name, "1.21.4", LoaderKind.Paper, memoryMaxMb: 2048)),
+                cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Completed);
         }
         string[] expectedOrder = (await serverManager.GetAllServersAsync(TestContext.Current.CancellationToken))
             .Select(static server => server.Name.Value)
