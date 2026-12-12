@@ -9,6 +9,8 @@
     <!-- .NET SDK 內建的預設投影套件 10.0.26100.57 會在 NativeAOT 裁剪時產生 IL2104 警告，指定較新的投影套件版本 -->
     <WindowsSdkPackageVersion>10.0.26100.87</WindowsSdkPackageVersion>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- 允許非 Windows 環境（如 Renovate Linux 執行器）還原相依套件並更新 packages.lock.json，避免 NETSDK1100 -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- 還原時稽核直接與遞移相依套件的已知弱點 -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
