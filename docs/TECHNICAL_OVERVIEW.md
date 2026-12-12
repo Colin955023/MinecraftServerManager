@@ -149,7 +149,7 @@ tests/
   - `AppUpdateService` 要求版本嚴格大於目前版本，`.sha256` 逐行比對檔名，驗證 SHA-256 與 ZIP 內容；套用時解壓縮到 `update_staging\`，舊檔移到 `update_backup\` 再搬入新檔並啟動，失敗即還原；更新 ZIP 頂層不得含這兩個資料夾名稱；新版啟動後由 `WarmupAsync` 刪除這兩個資料夾，並清除超過 7 天未套用的更新下載檔。
   - 啟動檢查由 `MainViewModel` 直接呼叫 `IUpdateCheckerService`，有新版本才建立「關於與設定」頁處理詢問與套用。
   - 執行檔未簽章，需要時以 `gh attestation verify MinecraftServerManager-win-x64.zip --repo Colin955023/MinecraftServerManager` 手動驗證來源。
-- **Renovate**：.NET 與 Windows App SDK 不跨 major，新版滿 3 天才建 PR，每週維護鎖定檔。
+- **Renovate**：.NET 與 Windows App SDK 不跨 major，新版滿 3 天才建 PR（安全警報、鎖定檔維護與離線驗證用 Renovate CLI 除外），每週維護鎖定檔、每月 1 日更新 Renovate CLI。
 
 ### 11. 共用入口與架構規則（A1～A45）
 
