@@ -144,7 +144,7 @@
       "updateNotScheduled": false
     },
     {
-      "description": "Renovate 發版極頻繁且僅用於驗證設定，改為每月 1 日 00:00–05:59（台北時間）單獨更新",
+      "description": "Renovate 發版極頻繁且僅用於離線驗證設定，改為每月 1 日 00:00–05:59（台北時間）單獨更新，並排除 minimumReleaseAge 以避免因發版間隔短於冷卻期而永久卡在 pending",
       "groupName": "Renovate CLI",
       "matchDepNames": [
         "ghcr.io/renovatebot/renovate"
@@ -152,7 +152,8 @@
       "schedule": [
         "* 0-5 1 * *"
       ],
-      "updateNotScheduled": false
+      "updateNotScheduled": false,
+      "minimumReleaseAge": null
     },
     {
       "matchDepNames": [
