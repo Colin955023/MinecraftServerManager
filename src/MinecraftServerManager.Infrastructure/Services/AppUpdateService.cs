@@ -70,12 +70,12 @@ public sealed partial class AppUpdateService : IAppUpdateService
             throw new InvalidOperationException("更新資訊中缺少有效的下載位址。");
         }
 
-        if (!GitHubReleaseTrustPolicy.IsTrustedAssetUrl(update.DownloadUrl))
+        if (!GitHubReleaseTrustPolicy.IsTrustedAssetUrl(update.DownloadUrl, update.LatestVersion))
         {
             throw new InvalidDataException("更新檔下載位址不是本專案官方 GitHub Release，已拒絕自動更新。");
         }
 
-        if (!GitHubReleaseTrustPolicy.IsTrustedAssetUrl(update.Sha256ChecksumUrl)
+        if (!GitHubReleaseTrustPolicy.IsTrustedAssetUrl(update.Sha256ChecksumUrl, update.LatestVersion)
             || !Uri.TryCreate(update.Sha256ChecksumUrl, UriKind.Absolute, out var checksumUri))
         {
             throw new InvalidDataException("更新資訊缺少有效的官方 SHA-256 雜湊檔網址，已拒絕自動更新。");

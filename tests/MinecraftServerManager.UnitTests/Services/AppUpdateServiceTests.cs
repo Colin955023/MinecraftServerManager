@@ -287,6 +287,9 @@ public sealed class AppUpdateServiceTests : IDisposable
     [InlineData("https://github.com/Other/Repo/releases/download/v99.0.0/MinecraftServerManager-win-x64.zip")]
     [InlineData("https://github.com:8443/Colin955023/MinecraftServerManager/releases/download/v99.0.0/MinecraftServerManager-win-x64.zip")]
     [InlineData("https://user:pass@github.com/Colin955023/MinecraftServerManager/releases/download/v99.0.0/MinecraftServerManager-win-x64.zip")]
+    [InlineData("https://github.com/Colin955023/MinecraftServerManager/releases/download/v98.0.0/MinecraftServerManager-win-x64.zip")]
+    [InlineData("https://github.com/Colin955023/MinecraftServerManager/releases/download/v99.0.0/MinecraftServerManager-win-x64.zip?token=1")]
+    [InlineData("https://github.com/Colin955023/MinecraftServerManager/releases/download/v99.0.0/MinecraftServerManager-win-x64.zip#frag")]
     public async Task DownloadAndVerifyUpdateAsync_WhenDownloadUrlNotOfficialRelease_RejectsDownload(string downloadUrl)
     {
         var fakeHttp = CreateHttpPort(new string('a', 64), CreateValidPackageBytes());

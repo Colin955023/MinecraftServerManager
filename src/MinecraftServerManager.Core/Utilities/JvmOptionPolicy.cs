@@ -28,6 +28,13 @@ public static class JvmOptionPolicy
         "-XX:CompileCommandFile=",
         "-XX:ArchiveClassesAtExit=",
         "-XX:StartFlightRecording=",
+        "-Djava.library.path=",
+        "--patch-module",
+        "--upgrade-module-path",
+        "-XX:SharedArchiveFile=",
+        "-XX:ReplayDataFile=",
+        "-XX:DumpLoadedClassList=",
+        "-XX:FlightRecorderOptions=",
     ];
 
     private static readonly FrozenSet<string> KnownGcOptions = FrozenSet.Create(

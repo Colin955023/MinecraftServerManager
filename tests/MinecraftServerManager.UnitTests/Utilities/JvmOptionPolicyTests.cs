@@ -94,6 +94,19 @@ public sealed class JvmOptionPolicyTests
         Assert.Equal(["-Xmx4G", "-Dfoo=\"bar baz"], tokens);
         Assert.True(JvmOptionPolicy.IsCommandExecutionOption(tokens[1]));
     }
+
+    [Theory]
+    [InlineData("-Djava.library.path=C:\\evil")]
+    [InlineData("--patch-module")]
+    [InlineData("--patch-module=java.base=C:\\evil")]
+    [InlineData("--upgrade-module-path")]
+    [InlineData("--upgrade-module-path=C:\\evil")]
+    [InlineData("-XX:SharedArchiveFile=C:\\evil.jsa")]
+    [InlineData("-XX:ReplayDataFile=C:\\evil.log")]
+    [InlineData("-XX:DumpLoadedClassList=C:\\evil.txt")]
+    [InlineData("-XX:FlightRecorderOptions=repository=C:\\evil")]
+    public void IsCommandExecutionOption_ExtendedDangerousPrefixes_ReturnsTrue(string option) =>
+        Assert.True(JvmOptionPolicy.IsCommandExecutionOption(option));
 }
 
 [Collection("EnvironmentVariableCollection")]

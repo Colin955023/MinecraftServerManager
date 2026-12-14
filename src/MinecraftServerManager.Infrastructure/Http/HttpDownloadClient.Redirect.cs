@@ -34,6 +34,11 @@ public sealed partial class HttpDownloadClient
         string? ifRangeTag = null,
         string? ifNoneMatch = null)
     {
+        if (!redirectHostPolicy.IsAllowed(initialUri))
+        {
+            throw new HttpSecurityException($"HTTP 請求主機不在允許的白名單內：{initialUri.Host}");
+        }
+
         var currentUri = initialUri;
         for (int redirect = 0; ; redirect++)
         {

@@ -343,22 +343,33 @@ function Save-VerifiedDownload
         [string]$Description
     )
 
+    [Uri]$parsedUri = $null
+    if (-not [Uri]::TryCreate($Uri, [UriKind]::Absolute, [ref]$parsedUri) -or
+        $parsedUri.Scheme -ne 'https' -or
+        -not [string]::IsNullOrEmpty($parsedUri.UserInfo))
+    {
+        throw "$Description 下載位址必須為不含帳密的 HTTPS 網址：$Uri"
+    }
+
     $targetPath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutFile)
+    $tempPath = "$targetPath.$([Guid]::NewGuid().ToString('N')).part"
     $expected = $ExpectedSha256.ToLowerInvariant()
     try
     {
-        Invoke-WithRetry -Description "下載 $Description" -Action { Invoke-WebRequest -Uri $Uri -OutFile $targetPath }
-        $actual = Get-Sha256Hex -LiteralPath $targetPath
+        Invoke-WithRetry -Description "下載 $Description" -Action { Invoke-WebRequest -Uri $parsedUri.AbsoluteUri -OutFile $tempPath }
+        $actual = Get-Sha256Hex -LiteralPath $tempPath
         if ($actual -ne $expected)
         {
             throw "$Description SHA-256 不符：預期 $expected，實際 $actual"
         }
+
+        [System.IO.File]::Move($tempPath, $targetPath, $true)
     }
     catch
     {
-        if (Test-Path -LiteralPath $targetPath)
+        if (Test-Path -LiteralPath $tempPath)
         {
-            Remove-Item -LiteralPath $targetPath -Force
+            Remove-Item -LiteralPath $tempPath -Force
         }
         throw
     }

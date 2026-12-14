@@ -21,6 +21,8 @@ public sealed class ModFileVariantsTests : IDisposable
         Assert.True(ModFileVariants.TryGetPaths(modsDir, "sodium", out _, out _, requireModExtension: false));
         Assert.False(ModFileVariants.TryGetPaths(modsDir, "", out _, out _, requireModExtension: false));
         Assert.False(ModFileVariants.TryGetPaths(modsDir, ".jar", out _, out _));
+        Assert.False(ModFileVariants.TryGetPaths(modsDir, "foo:bar.jar", out _, out _));
+        Assert.False(ModFileVariants.TryGetPaths(modsDir, "CON.jar", out _, out _));
     }
 
     [Fact]

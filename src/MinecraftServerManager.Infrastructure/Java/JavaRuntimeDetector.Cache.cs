@@ -148,7 +148,7 @@ public sealed partial class JavaRuntimeDetector
             // runtimes 已由 Normalize 去重排序
             var entries = runtimes
                 .Where(static r => !string.IsNullOrWhiteSpace(r.ExecutablePath) &&
-                            Path.IsPathFullyQualified(r.ExecutablePath))
+                            SafeScriptValidator.IsLocalDriveAbsolutePath(r.ExecutablePath))
                 .Select(static r =>
                 {
                     long lastWriteTicks = 0;

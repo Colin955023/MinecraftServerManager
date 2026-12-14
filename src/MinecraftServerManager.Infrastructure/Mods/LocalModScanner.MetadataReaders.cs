@@ -306,16 +306,31 @@ public sealed partial class LocalModScanner
     private static List<string> UnfoldManifestLines(string text)
     {
         var lines = new List<string>();
+        var current = new StringBuilder();
+        bool hasCurrent = false;
+
         foreach (ReadOnlySpan<char> line in text.AsSpan().EnumerateLines())
         {
-            if (line.StartsWith(' ') && lines.Count > 0)
+            if (line.StartsWith(' ') && hasCurrent)
             {
-                lines[^1] = string.Concat(lines[^1], line[1..]);
+                current.Append(line[1..]);
             }
             else if (!line.IsEmpty)
             {
-                lines.Add(line.ToString());
+                if (hasCurrent)
+                {
+                    lines.Add(current.ToString());
+                    current.Clear();
+                }
+
+                current.Append(line);
+                hasCurrent = true;
             }
+        }
+
+        if (hasCurrent)
+        {
+            lines.Add(current.ToString());
         }
 
         return lines;

@@ -78,6 +78,7 @@ public sealed class AppCompositionRoot : IAsyncDisposable
             ConnectTimeout = TimeSpan.FromSeconds(20),
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
             AllowAutoRedirect = false,
+            UseCookies = false,
             // 自訂 ConnectCallback 直連目標並逐一檢查解析後位址；經代理時檢查的會是代理而非目標，故停用系統代理
             UseProxy = false,
             ConnectCallback = HttpUrlPolicy.ConnectAsync,

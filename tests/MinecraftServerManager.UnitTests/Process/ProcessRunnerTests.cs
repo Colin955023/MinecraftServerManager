@@ -279,4 +279,19 @@ public sealed class ProcessRunnerTests
 
         Assert.Equal(0, result.ExitCode);
     }
+
+    [Theory]
+    [InlineData("a;b")]
+    [InlineData("a,b")]
+    [InlineData("a=b")]
+    public async Task StartAsync_BatchArgumentWithCmdDelimiter_Rejects(string dangerousArg)
+    {
+        using var temp = new TempDirectory("msm-proc-bat-delim-");
+        string batPath = temp.Combine("run.bat");
+        File.WriteAllText(batPath, "@echo off\r\n");
+        var runner = new ProcessRunner();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            runner.StartAsync(new ProcessStartSpec(batPath, [dangerousArg]), cancellationToken: TestContext.Current.CancellationToken));
+    }
 }

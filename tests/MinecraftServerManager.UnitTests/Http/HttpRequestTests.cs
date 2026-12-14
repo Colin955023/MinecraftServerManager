@@ -138,6 +138,20 @@ public sealed class HttpRequestTests
     }
 
     [Fact]
+    public async Task GetTextAsync_InitialUriNotInAllowlist_RejectsBeforeSending()
+    {
+        using var fixture = new DownloadFixture(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("secret", Encoding.UTF8, "text/plain") });
+        var (handler, http) = fixture;
+        var policy = RedirectHostPolicy.AllowHosts("trusted.example.com");
+
+        string? text = await http.GetTextAsync(new Uri("https://untrusted.example.com/text"), policy, TestContext.Current.CancellationToken);
+
+        Assert.Null(text);
+        Assert.Equal(0, handler.RequestCount);
+    }
+
+    [Fact]
     public async Task GetJsonDocumentAsync_InvalidJson_ReturnsFailure()
     {
         using var fixture = new DownloadFixture(new HttpResponseMessage(HttpStatusCode.OK)

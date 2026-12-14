@@ -42,9 +42,9 @@ Write-Host "成功提取發行說明至：$resolvedOutput"
 
 if ($env:GITHUB_OUTPUT)
 {
-    if ($version -match '[\r\n]')
+    if ($version -notmatch '\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z')
     {
-        throw "版本字串含換行字元，拒絕寫入 GITHUB_OUTPUT"
+        throw "版本字串不符合 SemVer 格式，拒絕寫入 GITHUB_OUTPUT：$version"
     }
     "tag_name=$tag" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
     "version=$version" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append

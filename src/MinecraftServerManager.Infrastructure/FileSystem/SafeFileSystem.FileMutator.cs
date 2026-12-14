@@ -406,6 +406,11 @@ public static partial class SafeFileSystem
                 // 目的端與來源端一致，經穩定路徑與控制代碼邊界檢查（不得含 reparse point）
                 if (entry.IsDirectory)
                 {
+                    if (!IsSameOrDescendant(resolvedDestRoot, GetFullPath(target)))
+                    {
+                        throw new SafeFileSystemException($"複製目標目錄超出邊界：{target}");
+                    }
+
                     ResolveStableDirectory(target, create: true);
                 }
                 else

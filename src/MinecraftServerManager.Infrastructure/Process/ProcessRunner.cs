@@ -303,6 +303,6 @@ public sealed partial class ProcessRunner : IProcessRunner, IProcessInspector
         return string.Equals(expectedParent, actualParent, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static readonly SearchValues<char> CmdMetaChars = SearchValues.Create("&|<>^%!()\"\r\n\0");
+    private static readonly SearchValues<char> CmdMetaChars = SearchValues.Create("&|<>^%!()\";,=\r\n\0");
     private static readonly string CmdPath = Path.Combine(RuntimePaths.GetSystemDir(), "cmd.exe");
 }

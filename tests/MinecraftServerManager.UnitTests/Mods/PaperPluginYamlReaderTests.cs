@@ -101,4 +101,15 @@ public sealed class PaperPluginYamlReaderTests
     [InlineData("api-version: ''\n", null)]
     public void Parse_ApiVersion_ExtractsMinecraftVersionOrNull(string content, string? expected) =>
         Assert.Equal(expected, PaperPluginYamlReader.Parse(content).MinecraftVersion);
+
+    [Fact]
+    public void Parse_ExcessiveAuthors_CapsAtMaxAuthors()
+    {
+        string yaml = "authors:\n" + string.Concat(Enumerable.Range(1, 150).Select(i => $"  - Author{i}\n"));
+
+        var result = PaperPluginYamlReader.Parse(yaml);
+
+        Assert.NotNull(result.Authors);
+        Assert.Equal(100, result.Authors.Split(", ").Length);
+    }
 }

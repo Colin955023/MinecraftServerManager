@@ -23,13 +23,23 @@ internal static class ModFileVariants
         }
 
         string stem = ModHelpers.ModFilenameStem(name);
-        if (string.IsNullOrWhiteSpace(stem))
+        if (string.IsNullOrWhiteSpace(stem) || stem.Contains(':'))
         {
             return false;
         }
 
-        string enabled = Path.Combine(modsDir, ModHelpers.ToEnabledModFileName(stem));
-        string disabled = Path.Combine(modsDir, ModHelpers.ToDisabledModFileName(stem));
+        string enabledName = ModHelpers.ToEnabledModFileName(stem);
+        string disabledName = ModHelpers.ToDisabledModFileName(stem);
+        if (!SafeFileSystem.TrySanitizeRelativePath(enabledName, allowTrailingSeparator: false, out string safeEnabledName)
+            || !SafeFileSystem.TrySanitizeRelativePath(disabledName, allowTrailingSeparator: false, out string safeDisabledName)
+            || safeEnabledName.Contains(Path.DirectorySeparatorChar)
+            || safeDisabledName.Contains(Path.DirectorySeparatorChar))
+        {
+            return false;
+        }
+
+        string enabled = Path.Combine(modsDir, safeEnabledName);
+        string disabled = Path.Combine(modsDir, safeDisabledName);
         if (!SafeFileSystem.IsPathWithin(modsDir, enabled, strict: false) || !SafeFileSystem.IsPathWithin(modsDir, disabled, strict: false))
         {
             return false;

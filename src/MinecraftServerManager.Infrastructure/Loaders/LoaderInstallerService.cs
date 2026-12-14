@@ -86,16 +86,16 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
         ILoaderDriver driver = LoaderDriverRegistry.Default.GetRequired(loader);
         string stableServerDir = SafeFileSystem.ResolveStableDirectory(serverDirectory, create: true);
 
+        // 版號會成為 API 路徑與安裝器參數，下載前一律以同一規則檢驗
+        minecraftVersion = ValidateVersionToken(minecraftVersion, nameof(minecraftVersion));
+        if (!string.IsNullOrWhiteSpace(loaderVersion))
+        {
+            loaderVersion = ValidateVersionToken(loaderVersion, nameof(loaderVersion));
+        }
+
         if (loader == LoaderKind.Paper)
         {
             return await InstallPaperAsync(minecraftVersion, loaderVersion, stableServerDir, driver.RedirectPolicy, progress, cancellationToken).ConfigureAwait(false);
-        }
-
-        // 版號會直接成為安裝器參數，下載前先以同一規則檢驗
-        ValidateVersionToken(minecraftVersion, nameof(minecraftVersion));
-        if (!string.IsNullOrWhiteSpace(loaderVersion))
-        {
-            ValidateVersionToken(loaderVersion, nameof(loaderVersion));
         }
 
         int lastPct = 0;
@@ -264,9 +264,16 @@ public sealed partial class LoaderInstallerService : ILoaderInstallerService
             throw new InvalidOperationException($"PaperMC {minecraftVersion} 缺少有效 SHA-256，已拒絕下載");
         }
 
-        // API 回傳檔名不可信任：僅取檔名部分且須為 .jar，並確認位於伺服器目錄內
+        // API 回傳檔名不可信任：僅接受無路徑段、無保留裝置名／ADS 冒號之單一 .jar 檔名
         string? apiJarName = string.IsNullOrWhiteSpace(fileName) ? null : Path.GetFileName(fileName);
-        string targetJarName = apiJarName is not null && ModHelpers.IsJarFileName(apiJarName) ? apiJarName : "paper.jar";
+        string targetJarName = apiJarName is not null
+            && SafeFileSystem.TrySanitizeRelativePath(apiJarName, allowTrailingSeparator: false, out string sanitizedJarName)
+            && !sanitizedJarName.Contains(Path.DirectorySeparatorChar)
+            && !sanitizedJarName.Contains(Path.AltDirectorySeparatorChar)
+            && ModHelpers.IsJarFileName(sanitizedJarName)
+            && !string.IsNullOrWhiteSpace(ModHelpers.ModFilenameStem(sanitizedJarName))
+            ? sanitizedJarName
+            : "paper.jar";
         string stableServerDir = SafeFileSystem.ResolveStableDirectory(serverDirectory, create: true);
         string targetJarPath = Path.Combine(stableServerDir, targetJarName);
         if (!SafeFileSystem.IsPathWithin(stableServerDir, targetJarPath, strict: false))

@@ -109,7 +109,7 @@ public sealed partial class LoaderInstallerService
             throw new ArgumentException($"版本格式無效：{value}", paramName);
         }
 
-        return Uri.EscapeDataString(trimmed);
+        return trimmed;
     }
 
     private async Task DownloadAndVerifyAsync(

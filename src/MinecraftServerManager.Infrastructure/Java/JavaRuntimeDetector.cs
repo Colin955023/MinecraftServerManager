@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using MinecraftServerManager.Core.Ports;
+using MinecraftServerManager.Core.Utilities;
 using MinecraftServerManager.Infrastructure.FileSystem;
 using MinecraftServerManager.Infrastructure.Logging;
 using MinecraftServerManager.Infrastructure.Process;
@@ -186,7 +187,11 @@ public sealed partial class JavaRuntimeDetector : IJavaRuntimeDetector
             timeoutCts.CancelAfter(ProbeTimeout);
 
             var process = await _processRunner.StartAsync(
-                new ProcessStartSpec(probeExecutable, VersionArgs, KillOnParentExit: true),
+                new ProcessStartSpec(
+                    probeExecutable,
+                    VersionArgs,
+                    Environment: JvmOptionPolicy.CreateJavaProcessEnvironment(),
+                    KillOnParentExit: true),
                 cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
             // 版本資訊只在前幾行，超過上限即捨棄

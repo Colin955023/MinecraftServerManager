@@ -187,26 +187,24 @@ public static partial class SafeScriptValidator
         return true;
     }
 
-    /// <summary>java 會展開引數檔內容為參數，須同樣排除可執行外部命令的選項</summary>
+    /// <summary>java 會展開引數檔內容為參數，須依 JEP 293 詞法解析並排除可執行外部命令的選項</summary>
     private static bool IsArgumentFileSafe(string argumentFilePath)
     {
         try
         {
-            foreach (string rawLine in SafeFileSystem.ReadAllLines(argumentFilePath, Encoding.UTF8, MaxArgumentFileBytes))
+            string content = SafeFileSystem.ReadAllText(argumentFilePath, Encoding.UTF8, MaxArgumentFileBytes);
+            if (!TryTokenizeJavaArgumentFile(content, out List<string> tokens))
             {
-                ReadOnlySpan<char> line = rawLine.AsSpan().Trim();
-                if (line.IsEmpty || line[0] == '#')
-                {
-                    continue;
-                }
+                Logger.Warning("引數檔語法無效或含未閉合引號: {Path}", argumentFilePath);
+                return false;
+            }
 
-                foreach (string token in JvmOptionPolicy.NormalizeJvmArgs(line.ToString()))
+            foreach (string token in tokens)
+            {
+                if (JvmOptionPolicy.IsCommandExecutionOption(token))
                 {
-                    if (JvmOptionPolicy.IsCommandExecutionOption(token))
-                    {
-                        Logger.Warning("引數檔包含不允許的 JVM 選項: {Path}: {Option}", argumentFilePath, token);
-                        return false;
-                    }
+                    Logger.Warning("引數檔包含不允許的 JVM 選項: {Path}: {Option}", argumentFilePath, token);
+                    return false;
                 }
             }
 
@@ -216,6 +214,140 @@ public static partial class SafeScriptValidator
         {
             Logger.Warning(ex, "讀取引數檔失敗: {Path}", argumentFilePath);
             return false;
+        }
+    }
+
+    /// <summary>依 OpenJDK JEP 293 (@argfile / libjli/args.c) 規則解析引數檔，還原引號內反斜線逸出與跨行續行；未閉合引號回傳 false</summary>
+    internal static bool TryTokenizeJavaArgumentFile(string content, out List<string> tokens)
+    {
+        tokens = [];
+        if (string.IsNullOrEmpty(content))
+        {
+            return true;
+        }
+
+        var current = new StringBuilder();
+        bool inToken = false;
+        char quote = '\0';
+
+        for (int i = 0; i < content.Length; i++)
+        {
+            char c = content[i];
+
+            if (quote != '\0')
+            {
+                if (c == quote)
+                {
+                    quote = '\0';
+                    continue;
+                }
+
+                if (c == '\\')
+                {
+                    if (i + 1 >= content.Length)
+                    {
+                        tokens.Clear();
+                        return false;
+                    }
+
+                    char next = content[++i];
+                    switch (next)
+                    {
+                        case 'n':
+                            current.Append('\n');
+                            break;
+                        case 'r':
+                            current.Append('\r');
+                            break;
+                        case 't':
+                            current.Append('\t');
+                            break;
+                        case 'f':
+                            current.Append('\f');
+                            break;
+                        case '\r':
+                            if (i + 1 < content.Length && content[i + 1] == '\n')
+                            {
+                                i++;
+                            }
+
+                            SkipLeadingHorizontalWhitespace(content, ref i);
+                            break;
+                        case '\n':
+                            SkipLeadingHorizontalWhitespace(content, ref i);
+                            break;
+                        default:
+                            current.Append(next);
+                            break;
+                    }
+
+                    continue;
+                }
+
+                // 依 JEP 293，未經行尾反斜線續行的換行會直接結束引號；採 Fail-closed 拒絕避免與 java.exe 脫鉤
+                if (c is '\r' or '\n')
+                {
+                    tokens.Clear();
+                    return false;
+                }
+
+                current.Append(c);
+                continue;
+            }
+
+            if (c is ' ' or '\t' or '\r' or '\n' or '\f')
+            {
+                if (inToken)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                    inToken = false;
+                }
+
+                continue;
+            }
+
+            // 引號外且位於權杖起始處的 # 視為整行註解
+            if (c == '#' && !inToken)
+            {
+                while (i + 1 < content.Length && content[i + 1] is not ('\r' or '\n'))
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (c is '"' or '\'')
+            {
+                quote = c;
+                inToken = true;
+                continue;
+            }
+
+            current.Append(c);
+            inToken = true;
+        }
+
+        if (quote != '\0')
+        {
+            tokens.Clear();
+            return false;
+        }
+
+        if (inToken)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return true;
+    }
+
+    private static void SkipLeadingHorizontalWhitespace(string content, ref int index)
+    {
+        while (index + 1 < content.Length && content[index + 1] is ' ' or '\t')
+        {
+            index++;
         }
     }
 }
