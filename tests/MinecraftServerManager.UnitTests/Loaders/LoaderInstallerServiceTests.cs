@@ -460,6 +460,28 @@ public sealed class LoaderInstallerServiceTests : IDisposable
         Assert.False(http.LastDownloadRedirectPolicy.IsAllowed(new Uri("https://maven.fabricmc.net/fabric.jar")));
     }
 
+    [Fact]
+    public async Task InstallLoaderAsync_DynamicMetaContainsNtfsAdsColon_RejectsUrl()
+    {
+        await SeedVanillaJarAsync();
+        const string adsMetaJson = """
+            [
+                {
+                    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-installer/1.0/fabric-installer-1.0:stream.jar",
+                    "stable": true
+                }
+            ]
+            """;
+        var http = CreateHttpPort(customGetText: uri =>
+            uri.Host.Equals("meta.fabricmc.net", StringComparison.OrdinalIgnoreCase) ? adsMetaJson : null);
+        var runner = new StubProcessRunner(0);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => InstallAsync(http, runner, LoaderKind.Fabric, "0.15.7"));
+
+        Assert.Equal(0, http.DownloadCount);
+        Assert.False(File.Exists(Path.Combine(_cacheDir, "fabric-installer-1.0")));
+    }
+
     private Task<string> InstallAsync(StubHttpPort http, StubProcessRunner runner, LoaderKind loader, string loaderVersion) =>
         new LoaderInstallerService(http, runner, _cacheDir, _versionCacheDir, TimeProvider.System)
             .InstallLoaderAsync(loader, "1.20.4", loaderVersion, _serverDir, "java.exe", cancellationToken: TestContext.Current.CancellationToken);

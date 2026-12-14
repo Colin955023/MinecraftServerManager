@@ -126,6 +126,42 @@ public sealed partial class BulkObservableCollection<T> : ObservableCollection<T
         RaiseReset();
     }
 
+    /// <summary>自前端移除指定筆數並於尾端附加項目；無須移除且筆數少時逐筆附加，否則只發一次 Reset</summary>
+    public void TrimFrontAndAppend(int removeFrontCount, IReadOnlyList<T> items)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(removeFrontCount);
+        ArgumentNullException.ThrowIfNull(items);
+
+        int actualRemove = Math.Min(removeFrontCount, Count);
+        if (actualRemove == 0 && items.Count == 0)
+        {
+            return;
+        }
+
+        if (actualRemove == 0)
+        {
+            if (items.Count >= 32)
+            {
+                CheckReentrancy();
+                AddRangeToItems(items, 0);
+                RaiseReset();
+                return;
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                Add(items[i]);
+            }
+
+            return;
+        }
+
+        CheckReentrancy();
+        RemoveFromFront(actualRemove);
+        AddRangeToItems(items, 0);
+        RaiseReset();
+    }
+
     private void RemoveFromFront(int count)
     {
         if (count <= 0)

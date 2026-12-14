@@ -127,7 +127,7 @@ tests/
 `scripts/dotnet_publish.ps1` 產出 `output\MinecraftServerManager\` 與同內容的 `output\MinecraftServerManager-win-x64.zip`（不含外層資料夾）。發布設定都在 `App.csproj`，不用第三方加殼。
 
 - **屬性**：`PublishAot`、`TrimMode=full` 不分組態，Debug 也跑同樣的分析器；Release 啟用 Control Flow Guard（`<ControlFlowGuard>Guard</ControlFlowGuard>`）與裁剪開關（`EnableUnsafeUTF7Encoding=false`、`NullabilityInfoContextSupport=false`、`StartupHookSupport=false`、`CustomResourceTypesSupport=false`）；與預設相同的值也明寫，避免預設變動。不啟用 `UseSystemResourceKeys`（否則錯誤訊息只剩資源鍵）。非測試專案設 `IsAotCompatible`。
-- **最佳化**：`OptimizationPreference=Speed`；GC `ConserveMemory=5`。
+- **最佳化**：`OptimizationPreference=Size`、`StackTraceSupport=true`；GC `ConserveMemory` 預設 `5`（可透過 MSBuild 屬性 `MsmGcConserveMemory` 覆寫）。
 - **AOT 注意事項**：不能用 `Presenter is OverlappedPresenter`（恆為 false），改用 `WindowLayoutHelper.GetOverlappedPresenter`；`ItemsSource` 屬性要宣告成具體陣列；`--smoke-test` 會檢查這些項目。
 - **`_UnusedPayload`**：只列不會載入的檔案，升級 Windows App SDK 後須重新確認；另移除 `.pdb`、`.winmd`、`.xaml`。不可移除：`Microsoft.UI.pri`、`Microsoft.WindowsAppRuntime.pri`（檔案選取器與 ColorPicker 資源）、`Microsoft.UI.Xaml.Phone.dll`（`NavigationView` 動態載入）、`Microsoft.ui.xaml.resources.19h1.dll`（以資料檔載入，缺檔即 0xC000027B）、`WinUIEdit.dll`（文字輸入）、`Microsoft.DirectManipulation.dll`（捲動引擎）與 `Microsoft.UI.Xaml.Internal.dll`（由 `Microsoft.ui.xaml.dll` 動態參照）。
 - **語系**：只保留 `zh-TW` `.mui`，並於 Release 透過 `PrunePriUnusedLanguages` 將 `MinecraftServerManager.pri` 內 86 種語系裁剪為僅保留 XBF、`en-US` 與 `zh-TW`；其他語系 Windows 的系統控制項文字退回英文。

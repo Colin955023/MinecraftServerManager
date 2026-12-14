@@ -63,6 +63,9 @@ internal sealed class StubHttpPort : IHttpPort
     /// <summary>條件式 JSON 請求的回應；未設定或回傳 null 時忽略 ETag 改走一般 GET</summary>
     public Func<Uri, string?, HttpJsonResponse<JsonDocument>?>? ConditionalHandler { get; init; }
 
+    /// <summary>非同步條件式 JSON 請求的回應；優先於 <see cref="ConditionalHandler"/></summary>
+    public Func<Uri, string?, CancellationToken, Task<HttpJsonResponse<JsonDocument>?>>? ConditionalAsyncHandler { get; init; }
+
     /// <summary>最後一次條件式請求帶入的 ETag</summary>
     public string? LastIfNoneMatch { get; private set; }
 
@@ -85,6 +88,12 @@ internal sealed class StubHttpPort : IHttpPort
     public async Task<HttpJsonResponse<JsonDocument>> GetJsonDocumentIfChangedAsync(Uri uri, string? etag, CancellationToken cancellationToken = default)
     {
         LastIfNoneMatch = etag;
+        if (ConditionalAsyncHandler is not null && await ConditionalAsyncHandler(uri, etag, cancellationToken).ConfigureAwait(false) is { } asyncResponse)
+        {
+            Interlocked.Increment(ref _requestCount);
+            return asyncResponse;
+        }
+
         if (ConditionalHandler?.Invoke(uri, etag) is { } response)
         {
             Interlocked.Increment(ref _requestCount);

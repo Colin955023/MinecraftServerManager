@@ -263,14 +263,18 @@ public sealed partial class LoaderInstallerService
         }
 
         string candidateName = Path.GetFileName(parsed.AbsolutePath);
-        if (!IsInstallerFileName(candidateName, policy) ||
-            !SafeFileSystem.IsPathWithin(_cacheDir, Path.Combine(_cacheDir, candidateName), strict: false))
+        if (!SafeFileSystem.TrySanitizeRelativePath(candidateName, allowTrailingSeparator: false, out string sanitizedName)
+            || sanitizedName.Contains(Path.DirectorySeparatorChar)
+            || sanitizedName.Contains(Path.AltDirectorySeparatorChar)
+            || sanitizedName.Contains(':')
+            || !IsInstallerFileName(sanitizedName, policy)
+            || !SafeFileSystem.IsPathWithin(_cacheDir, Path.Combine(_cacheDir, sanitizedName), strict: false))
         {
             return false;
         }
 
         uri = parsed;
-        fileName = candidateName;
+        fileName = sanitizedName;
         return true;
     }
 }

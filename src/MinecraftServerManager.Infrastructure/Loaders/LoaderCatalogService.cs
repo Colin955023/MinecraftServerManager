@@ -15,6 +15,7 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
     private static readonly ComponentLogger Logger = AppLogging.CreateComponentLogger(nameof(LoaderCatalogService));
     private static readonly LoaderKind[] ReloadableLoaders = [LoaderKind.Fabric, LoaderKind.Quilt, LoaderKind.Forge, LoaderKind.NeoForge];
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(12);
+    private const int MaxMemoryLoaderCacheEntries = 128;
 
     private readonly IHttpPort _httpPort;
     private readonly string _cacheDir;
@@ -22,6 +23,7 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
     private readonly ConcurrentDictionary<(LoaderKind, string), MemoryEntry> _memoryLoaderCache = new();
     private volatile MemoryEntry? _memoryMinecraftVersions;
     private volatile MemoryEntry? _memoryPaperMinecraftVersions;
+    private readonly SingleFlight<bool, IReadOnlyList<LoaderVersion>> _minecraftVersionsSingleFlight = new();
     private readonly SingleFlight<(LoaderKind, string), IReadOnlyList<LoaderVersion>> _loaderVersionsSingleFlight = new();
     private readonly SingleFlight<LoaderKind, IReadOnlyList<LoaderVersion>> _loaderCatalogSingleFlight = new();
     private readonly TimeProvider _timeProvider;
@@ -45,9 +47,9 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
     private MemoryEntry CreateMemoryEntry(IEnumerable<LoaderVersion> versions) =>
         new([.. versions], _timeProvider.GetUtcNow() + CacheTtl);
 
-    private bool TryGetFresh(MemoryEntry? entry, out IReadOnlyList<LoaderVersion> versions)
+    private bool TryGetFresh(MemoryEntry? entry, out IReadOnlyList<LoaderVersion> versions, bool allowEmpty = false)
     {
-        if (entry is not null && entry.Versions.Count > 0 && _timeProvider.GetUtcNow() < entry.ExpiresAtUtc)
+        if (entry is not null && (allowEmpty || entry.Versions.Count > 0) && _timeProvider.GetUtcNow() < entry.ExpiresAtUtc)
         {
             versions = entry.Versions;
             return true;
@@ -56,6 +58,8 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
         versions = [];
         return false;
     }
+
+    internal int MemoryLoaderCacheCount => _memoryLoaderCache.Count;
 
     internal async Task<IReadOnlyList<LoaderVersion>> GetMinecraftVersionsAsync(
         bool includeSnapshots = false,
@@ -80,56 +84,78 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
             }
         }
 
-        // 快取檔存在時帶 ETag 條件請求；304 即延長快取期限，不重新下載整份清單
-        string etagFile = MojangVersionCatalog.GetManifestETagPath(cacheFile);
-        string? etag = !includeSnapshots && SafeFileSystem.FileExists(cacheFile) ? MojangVersionCatalog.TryReadETag(etagFile) : null;
-        var fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag, cancellationToken).ConfigureAwait(false);
-        if (fetch.NotModified)
-        {
-            var unchanged = LoadValidatedCache(cacheFile, IsStableOfficialRelease);
-            if (unchanged.Count > 0)
+        return await _minecraftVersionsSingleFlight.WaitAsync(
+            includeSnapshots,
+            async snapshots =>
             {
-                ExtendCacheLifetime(cacheFile);
-                var filtered = FilterMinecraftVersions(unchanged, includeSnapshots: false);
-                _memoryMinecraftVersions = CreateMemoryEntry(filtered);
-                return filtered;
-            }
-
-            fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag: null, cancellationToken).ConfigureAwait(false);
-        }
-
-        var parsed = fetch.Versions;
-        if (parsed is { Count: > 0 })
-        {
-            // 寫回時保留快取既有的 JavaMajor，避免每次重抓清單都需重新查詢
-            List<LoaderVersion> withJavaMajor = parsed;
-            MojangVersionCatalog.UpdateCachedVersions(cacheFile, current =>
-            {
-                var knownJavaMajors = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                foreach (var cached in current)
+                if (!snapshots && TryGetFresh(_memoryMinecraftVersions, out var freshMemory))
                 {
-                    if (cached.JavaMajor is > 0 and int javaMajor)
+                    return freshMemory;
+                }
+
+                if (!snapshots && IsCacheFresh(cacheFile))
+                {
+                    var validCached = LoadValidatedCache(cacheFile, IsStableOfficialRelease);
+                    if (validCached.Count > 0)
                     {
-                        knownJavaMajors[cached.Version] = javaMajor;
+                        var filtered = FilterMinecraftVersions(validCached, includeSnapshots: false);
+                        _memoryMinecraftVersions = CreateMemoryEntry(filtered);
+                        return filtered;
                     }
                 }
 
-                withJavaMajor = [.. parsed.Select(v => v.JavaMajor is null && knownJavaMajors.TryGetValue(v.Version, out int major)
-                    ? v with { JavaMajor = major }
-                    : v)];
-                return [.. withJavaMajor.Where(IsStableOfficialRelease)];
-            });
-            MojangVersionCatalog.SaveETag(etagFile, fetch.ETag);
+                // 快取檔存在時帶 ETag 條件請求；304 即延長快取期限，不重新下載整份清單
+                string etagFile = MojangVersionCatalog.GetManifestETagPath(cacheFile);
+                string? etag = !snapshots && SafeFileSystem.FileExists(cacheFile) ? MojangVersionCatalog.TryReadETag(etagFile) : null;
+                var fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag, CancellationToken.None).ConfigureAwait(false);
+                if (fetch.NotModified)
+                {
+                    var unchanged = LoadValidatedCache(cacheFile, IsStableOfficialRelease);
+                    if (unchanged.Count > 0)
+                    {
+                        ExtendCacheLifetime(cacheFile);
+                        var filtered = FilterMinecraftVersions(unchanged, includeSnapshots: false);
+                        _memoryMinecraftVersions = CreateMemoryEntry(filtered);
+                        return filtered;
+                    }
 
-            var stable = FilterMinecraftVersions(withJavaMajor, includeSnapshots: false);
-            _memoryMinecraftVersions = CreateMemoryEntry(stable);
-            return includeSnapshots ? withJavaMajor : stable;
-        }
+                    fetch = await MojangVersionCatalog.FetchManifestIfChangedAsync(_httpPort, etag: null, CancellationToken.None).ConfigureAwait(false);
+                }
 
-        // 遠端失敗時嘗試過期快取；降級結果不寫入記憶體快取，也不回寫快取檔以保留其過期時間
-        Logger.Warning("抓取 Mojang 版本清單失敗，改用過期快取");
-        List<LoaderVersion> validStale = [.. MojangVersionCatalog.LoadCachedVersions(cacheFile).Where(IsStableOfficialRelease)];
-        return validStale.Count == 0 ? [] : FilterMinecraftVersions(validStale, includeSnapshots);
+                var parsed = fetch.Versions;
+                if (parsed is { Count: > 0 })
+                {
+                    // 寫回時保留快取既有的 JavaMajor，避免每次重抓清單都需重新查詢
+                    List<LoaderVersion> withJavaMajor = parsed;
+                    MojangVersionCatalog.UpdateCachedVersions(cacheFile, current =>
+                    {
+                        var knownJavaMajors = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var cached in current)
+                        {
+                            if (cached.JavaMajor is > 0 and int javaMajor)
+                            {
+                                knownJavaMajors[cached.Version] = javaMajor;
+                            }
+                        }
+
+                        withJavaMajor = [.. parsed.Select(v => v.JavaMajor is null && knownJavaMajors.TryGetValue(v.Version, out int major)
+                            ? v with { JavaMajor = major }
+                            : v)];
+                        return [.. withJavaMajor.Where(IsStableOfficialRelease)];
+                    });
+                    MojangVersionCatalog.SaveETag(etagFile, fetch.ETag);
+
+                    var stable = FilterMinecraftVersions(withJavaMajor, includeSnapshots: false);
+                    _memoryMinecraftVersions = CreateMemoryEntry(stable);
+                    return snapshots ? withJavaMajor : stable;
+                }
+
+                // 遠端失敗時嘗試過期快取；降級結果不寫入記憶體快取，也不回寫快取檔以保留其過期時間
+                Logger.Warning("抓取 Mojang 版本清單失敗，改用過期快取");
+                List<LoaderVersion> validStale = [.. MojangVersionCatalog.LoadCachedVersions(cacheFile).Where(IsStableOfficialRelease)];
+                return validStale.Count == 0 ? [] : FilterMinecraftVersions(validStale, snapshots);
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<LoaderVersion>> GetMinecraftVersionsForLoaderAsync(
@@ -203,9 +229,14 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
         cancellationToken.ThrowIfCancellationRequested();
 
         var memoryKey = (loader, minecraftVersion);
-        if (_memoryLoaderCache.TryGetValue(memoryKey, out var memoryEntry) && TryGetFresh(memoryEntry, out var memoryVersions))
+        if (_memoryLoaderCache.TryGetValue(memoryKey, out var memoryEntry))
         {
-            return memoryVersions;
+            if (TryGetFresh(memoryEntry, out var memoryVersions, allowEmpty: true))
+            {
+                return memoryVersions;
+            }
+
+            _memoryLoaderCache.TryRemove(new KeyValuePair<(LoaderKind, string), MemoryEntry>(memoryKey, memoryEntry));
         }
 
         if (loader == LoaderKind.Paper)
@@ -218,7 +249,7 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
                 if (match is not null)
                 {
                     List<LoaderVersion> builds = [new LoaderVersion(match.Build!, Stable: true, MinecraftVersion: minecraftVersion)];
-                    _memoryLoaderCache[memoryKey] = CreateMemoryEntry(builds);
+                    SetLoaderMemoryCache(memoryKey, CreateMemoryEntry(builds));
                     return builds;
                 }
             }
@@ -230,7 +261,7 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
                     var fetched = await FetchPaperBuildsAsync(minecraftVersion, CancellationToken.None).ConfigureAwait(false);
                     if (fetched.Count > 0)
                     {
-                        _memoryLoaderCache[memoryKey] = CreateMemoryEntry(fetched);
+                        SetLoaderMemoryCache(memoryKey, CreateMemoryEntry(fetched));
                         return fetched;
                     }
                 }
@@ -268,7 +299,7 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
                     var filtered = FilterLoaderByMcVersion(pruned, loader, minecraftVersion);
                     if (filtered.Count > 0)
                     {
-                        _memoryLoaderCache[memoryKey] = CreateMemoryEntry(filtered);
+                        SetLoaderMemoryCache(memoryKey, CreateMemoryEntry(filtered));
                     }
 
                     return filtered;
@@ -305,8 +336,40 @@ public sealed partial class LoaderCatalogService : ILoaderCatalogService
 
         // 空結果同樣快取（受記憶體 TTL 限制），避免無對應版本時每次重讀
         var filtered = FilterLoaderByMcVersion(cached, loader, minecraftVersion);
-        _memoryLoaderCache[memoryKey] = CreateMemoryEntry(filtered);
+        SetLoaderMemoryCache(memoryKey, CreateMemoryEntry(filtered));
         return filtered;
+    }
+
+    private void SetLoaderMemoryCache((LoaderKind, string) key, MemoryEntry entry)
+    {
+        _memoryLoaderCache[key] = entry;
+        if (_memoryLoaderCache.Count > MaxMemoryLoaderCacheEntries)
+        {
+            PruneLoaderMemoryCache();
+        }
+    }
+
+    private void PruneLoaderMemoryCache()
+    {
+        var now = _timeProvider.GetUtcNow();
+        foreach (var kv in _memoryLoaderCache)
+        {
+            if (now >= kv.Value.ExpiresAtUtc)
+            {
+                _memoryLoaderCache.TryRemove(kv);
+            }
+        }
+
+        if (_memoryLoaderCache.Count <= MaxMemoryLoaderCacheEntries)
+        {
+            return;
+        }
+
+        int toEvict = _memoryLoaderCache.Count - MaxMemoryLoaderCacheEntries;
+        foreach (var kv in _memoryLoaderCache.OrderBy(static pair => pair.Value.ExpiresAtUtc).Take(toEvict))
+        {
+            _memoryLoaderCache.TryRemove(kv);
+        }
     }
 
     private static IReadOnlyList<LoaderVersion> PruneVersionsForCache(LoaderKind loader, IReadOnlyList<LoaderVersion> versions) =>

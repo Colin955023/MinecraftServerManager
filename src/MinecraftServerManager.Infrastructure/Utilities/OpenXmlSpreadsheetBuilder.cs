@@ -186,7 +186,7 @@ public static class OpenXmlSpreadsheetBuilder
     }
 
     /// <summary>移除 XML 1.0 不允許的字元，保留合法代理字對</summary>
-    private static string RemoveInvalidXmlRunes(string text)
+    internal static string RemoveInvalidXmlRunes(string text)
     {
         int firstInvalid = IndexOfInvalidXmlRune(text);
         if (firstInvalid < 0)

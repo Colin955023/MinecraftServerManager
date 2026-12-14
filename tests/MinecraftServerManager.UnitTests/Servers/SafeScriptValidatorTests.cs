@@ -184,8 +184,29 @@ public sealed class SafeScriptValidatorTests : IDisposable
         string dir = Path.Combine(_temp.FullName, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         string argFile = Path.Combine(dir, "win_args.txt");
-        File.WriteAllText(argFile, "# Forge args\n-DlibraryDirectory=\"libraries\\\\net\\\\minecraftforge\"\n-Xmx4G\n");
+        File.WriteAllText(argFile, "# Forge args\n-DlibraryDirectory=\"libraries\\\\net\\\\minecraftforge\"\n-p libraries/a.jar;libraries/*\n-jar server.jar\n-Xmx4G\n");
 
         Assert.True(SafeScriptValidator.ValidateCommandInputs(dir, ["@win_args.txt"]));
+    }
+
+    [Theory]
+    [InlineData("-cp \\\\127.0.0.1\\share\\evil.jar\n")]
+    [InlineData("-classpath ..\\outside.jar\n")]
+    [InlineData("--class-path=libraries\\ok.jar;..\\outside.jar\n")]
+    [InlineData("-p C:\\Windows\\Temp\\evilmod\n")]
+    [InlineData("--module-path=//attacker/share/mod\n")]
+    [InlineData("-jar ..\\outside.jar\n")]
+    [InlineData("-jar\n")]
+    [InlineData("@nested.txt\n")]
+    [InlineData("-Xmx64M\u000b-XX:OnError=calc.exe\n")]
+    [InlineData("-Xmx64M\u0000-jar server.jar\n")]
+    public void ValidateCommandInputs_ArgfileWithUnsafePathNestedOrControlChar_Rejects(string argfileContent)
+    {
+        string dir = Path.Combine(_temp.FullName, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string argFile = Path.Combine(dir, "win_args.txt");
+        File.WriteAllText(argFile, argfileContent);
+
+        Assert.False(SafeScriptValidator.ValidateCommandInputs(dir, ["@win_args.txt"]));
     }
 }

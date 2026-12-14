@@ -137,9 +137,13 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
             _runtimes.Clear();
         }
 
+        if (runtimes.Length > 0)
+        {
+            await Task.WhenAll(runtimes.Select(static entry => DisposeRuntimeCoreAsync(entry.Key, entry.Value))).ConfigureAwait(false);
+        }
+
         foreach (var (name, runtime) in runtimes)
         {
-            await runtime.DisposeAsync().ConfigureAwait(false);
             if (runtime.HasExited)
             {
                 // 處置後確認行程已結束才移除登記，避免異常未終止行程被從清單中抹除
@@ -152,5 +156,17 @@ public sealed class ServerRuntimeHost : IServerRuntimeHost
         }
 
         await _registry.FlushAsync().ConfigureAwait(false);
+    }
+
+    private static async Task DisposeRuntimeCoreAsync(string name, ServerRuntime runtime)
+    {
+        try
+        {
+            await runtime.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "處置伺服器「{Server}」行程時發生例外", name);
+        }
     }
 }

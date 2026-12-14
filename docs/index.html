@@ -9,7 +9,7 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <script src="assets/js/theme-init.js"></script>
-  <title data-app-version>Minecraft 伺服器管理器 v2.3.1 — Windows 11 原生管理工具</title>
+  <title data-app-version>Minecraft 伺服器管理器 v2.3.2 — Windows 11 原生管理工具</title>
   <meta name="description"
     content="以 C# 14、.NET 10 與原生 WinUI 3 打造的 Windows 11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中備份與排程定時備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理，以及 winget Java 管理與更新。">
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
@@ -39,7 +39,7 @@
         "alternateName": "Minecraft Server Manager",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "Windows 11 x64",
-        "softwareVersion": "2.3.1",
+        "softwareVersion": "2.3.2",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
         "url": "https://colin955023.github.io/MinecraftServerManager/",
         "downloadUrl": "https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager-win-x64.zip",
@@ -123,7 +123,7 @@
           <use href="#icon-gear" />
         </svg>
         <span>Minecraft 伺服器管理器</span>
-        <span class="brand-version" data-app-version>v2.3.1</span>
+        <span class="brand-version" data-app-version>v2.3.2</span>
       </a>
 
       <nav class="site-nav" aria-label="主導覽">
@@ -612,7 +612,7 @@
                     <div>
                       <div class="winui-page-title winui-title-md">Minecraft Server Manager</div>
                       <div class="winui-sub-label mt-1">Minecraft 伺服器管理器</div>
-                      <div class="winui-sub-label" data-app-version>版本 2.3.1</div>
+                      <div class="winui-sub-label" data-app-version>版本 2.3.2</div>
                     </div>
 
                     <div class="winui-card">
@@ -865,10 +865,8 @@
           </li>
           <li class="spec-item">
             <h3>安全啟動與行程偵測</h3>
-            <p>統一產生含絕對路徑 Java 的 <code>start_server.bat</code>，並主動排除
-              <code>@argfile</code>、<code>-XX:OnError</code>、<code>-XX:OnOutOfMemoryError</code>、<code>-XX:VMOptionsFile</code>、<code>-XX:OptionsFile</code>、<code>-XX:Flags</code>、<code>-javaagent:</code>、<code>-agentpath</code>、<code>-agentlib</code>、<code>-Xrun</code>
-              、<code>-Xbootclasspath</code>、<code>-XX:ErrorFile=</code> 與 <code>-Djava.system.class.loader=</code>
-              等參數，並在啟動時忽略 <code>JAVA_TOOL_OPTIONS</code> 等環境變數；程式會登記執行中 PID 與時間戳記以便重開後清理遺留行程。
+            <p>統一產生含本機磁碟絕對路徑 Java 的 <code>start_server.bat</code>，以 JEP 293 詞法檢驗引數檔並主動排除
+              <code>@argfile</code>、<code>-XX:OnError</code>、<code>-XX:OnOutOfMemoryError</code>、<code>-XX:VMOptionsFile</code>、<code>-javaagent:</code>、<code>-agentpath</code>、<code>-Xbootclasspath</code>、<code>-XX:ErrorFile=</code>、<code>-Djava.system.class.loader=</code>、<code>-Djava.library.path=</code>、<code>--patch-module</code> 與寫檔型 <code>-XX:</code> 等高風險參數；啟動伺服器與探測 Java 時均隔離 <code>JAVA_TOOL_OPTIONS</code> 等注入環境變數，並以 PID 與啟動時間戳記管理遺留行程，主程式明確宣告 <code>asInvoker</code> 權限並啟用 Control Flow Guard。
             </p>
           </li>
           <li class="spec-item">
@@ -1097,7 +1095,7 @@ pwsh -NoProfile -File scripts\dotnet_publish.ps1</code></pre>
   <footer class="site-footer">
     <div class="container footer-flex">
       <div>
-        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v2.3.1</span> · Copyright (C) 2025-2026 Colin955023 ·
+        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v2.3.2</span> · Copyright (C) 2025-2026 Colin955023 ·
         <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/LICENSE" target="_blank"
           rel="noopener noreferrer">GPL-3.0-only<span class="visually-hidden">（開啟新分頁）</span></a>
       </div>

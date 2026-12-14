@@ -113,4 +113,30 @@ public sealed class BulkObservableCollectionTests
 
         Assert.Equal([1, 2, 3], col);
     }
+
+    [Fact]
+    public void TrimFrontAndAppend_RemovesFrontAndAppendsWithSingleReset()
+    {
+        var col = new BulkObservableCollection<int> { 1, 2, 3, 4 };
+        var actions = new List<NotifyCollectionChangedAction>();
+        col.CollectionChanged += (_, e) => actions.Add(e.Action);
+
+        col.TrimFrontAndAppend(2, [5, 6]);
+
+        Assert.Equal([3, 4, 5, 6], col);
+        Assert.Equal([NotifyCollectionChangedAction.Reset], actions);
+    }
+
+    [Fact]
+    public void TrimFrontAndAppend_NoRemovalSmallBatch_AddsIncrementally()
+    {
+        var col = new BulkObservableCollection<int> { 1 };
+        var actions = new List<NotifyCollectionChangedAction>();
+        col.CollectionChanged += (_, e) => actions.Add(e.Action);
+
+        col.TrimFrontAndAppend(0, [2, 3]);
+
+        Assert.Equal([1, 2, 3], col);
+        Assert.Equal([NotifyCollectionChangedAction.Add, NotifyCollectionChangedAction.Add], actions);
+    }
 }

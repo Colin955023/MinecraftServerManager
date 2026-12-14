@@ -21,8 +21,8 @@
     <TrimMode>full</TrimMode>
     <PublishSingleFile>false</PublishSingleFile>
     <PublishReadyToRun>false</PublishReadyToRun>
-    <!-- 以執行速度優先：記憶體用量與介面反應較佳 -->
-    <OptimizationPreference>Speed</OptimizationPreference>
+    <!-- 以體積優先（經 Speed/Size 實測：主程式縮減 22.5%，熱啟動與高頻日誌尖峰 RAM 表現較佳） -->
+    <OptimizationPreference>Size</OptimizationPreference>
     <StackTraceSupport>true</StackTraceSupport>
     <UseSystemResourceKeys>false</UseSystemResourceKeys>
     <InvariantGlobalization>false</InvariantGlobalization>
@@ -47,9 +47,11 @@
     <NullabilityInfoContextSupport>false</NullabilityInfoContextSupport>
     <StartupHookSupport>false</StartupHookSupport>
     <CustomResourceTypesSupport>false</CustomResourceTypesSupport>
+    <MsmGcConserveMemory Condition="'$(MsmGcConserveMemory)' == ''">5</MsmGcConserveMemory>
   </PropertyGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Release'">
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory"
+      Value="$(MsmGcConserveMemory)" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />

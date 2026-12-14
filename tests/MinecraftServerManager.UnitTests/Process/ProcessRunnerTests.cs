@@ -163,7 +163,7 @@ public sealed class ProcessRunnerTests
     {
         using var temp = new TempDirectory("msm-proc-output-flood-");
         string script = Path.Combine(temp.FullName, "flood.bat");
-        File.WriteAllText(script, "@echo off\r\nfor /L %%i in (1,1,1200) do echo flood-%%i\r\necho Done (1s)\r\n");
+        File.WriteAllText(script, "@echo off\r\nfor /L %%i in (1,1,2600) do echo flood-%%i\r\necho Done (1s)\r\n");
 
         var observed = new System.Collections.Concurrent.ConcurrentQueue<ProcessOutput>();
         var runner = new ProcessRunner();

@@ -14,7 +14,7 @@
     <!-- 還原時稽核直接與遞移相依套件的已知弱點 -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
-    <Version>2.3.1</Version>
+    <Version>2.3.2</Version>
     <!-- 主程式以 NativeAOT 發布：非測試專案一律開啟裁剪與 AOT 相容性分析器 -->
     <IsAotCompatible Condition="!$(MSBuildProjectName.EndsWith('Tests'))">true</IsAotCompatible>
     <Nullable>enable</Nullable>

@@ -178,7 +178,7 @@ public static partial class SafeScriptValidator
                 continue;
             }
 
-            if (isArgumentFile && !IsArgumentFileSafe(targetFullPath))
+            if (isArgumentFile && !IsArgumentFileSafe(stableServerDir, targetFullPath))
             {
                 return false;
             }
@@ -187,24 +187,52 @@ public static partial class SafeScriptValidator
         return true;
     }
 
-    /// <summary>java 會展開引數檔內容為參數，須依 JEP 293 詞法解析並排除可執行外部命令的選項</summary>
-    private static bool IsArgumentFileSafe(string argumentFilePath)
+    /// <summary>java 會展開引數檔內容為參數，須依 JEP 293 詞法解析、排除可執行外部命令的選項，並驗證路徑選項皆位於伺服器目錄內</summary>
+    private static bool IsArgumentFileSafe(string stableServerDir, string argumentFilePath)
     {
         try
         {
             string content = SafeFileSystem.ReadAllText(argumentFilePath, Encoding.UTF8, MaxArgumentFileBytes);
             if (!TryTokenizeJavaArgumentFile(content, out List<string> tokens))
             {
-                Logger.Warning("引數檔語法無效或含未閉合引號: {Path}", argumentFilePath);
+                Logger.Warning("引數檔語法無效或含未閉合引號／非法控制字元: {Path}", argumentFilePath);
                 return false;
             }
 
-            foreach (string token in tokens)
+            for (int i = 0; i < tokens.Count; i++)
             {
+                string token = tokens[i];
                 if (JvmOptionPolicy.IsCommandExecutionOption(token))
                 {
                     Logger.Warning("引數檔包含不允許的 JVM 選項: {Path}: {Option}", argumentFilePath, token);
                     return false;
+                }
+
+                // 拒絕嵌套引數檔，避免透過多層展開繞過邊界檢驗
+                if (token.StartsWith('@') && token.Length > 1)
+                {
+                    Logger.Warning("引數檔不允許嵌套引用其他引數檔: {Path}: {Option}", argumentFilePath, token);
+                    return false;
+                }
+
+                if (string.Equals(token, "-jar", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 >= tokens.Count || !IsArgumentPathWithinServer(stableServerDir, tokens[++i], allowWildcard: false))
+                    {
+                        Logger.Warning("引數檔之 -jar 路徑無效或超出伺服器目錄邊界: {Path}", argumentFilePath);
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                if (TryExtractPathListOptionValue(tokens, ref i, out string? pathList))
+                {
+                    if (pathList is null || !ArePathListEntriesWithinServer(stableServerDir, pathList))
+                    {
+                        Logger.Warning("引數檔之類別／模組路徑無效或超出伺服器目錄邊界: {Path}: {Option}", argumentFilePath, token);
+                        return false;
+                    }
                 }
             }
 
@@ -215,6 +243,111 @@ public static partial class SafeScriptValidator
             Logger.Warning(ex, "讀取引數檔失敗: {Path}", argumentFilePath);
             return false;
         }
+    }
+
+    private static bool TryExtractPathListOptionValue(List<string> tokens, ref int index, out string? pathList)
+    {
+        string token = tokens[index];
+        if (string.Equals(token, "-cp", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(token, "-classpath", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(token, "--class-path", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(token, "-p", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(token, "--module-path", StringComparison.OrdinalIgnoreCase))
+        {
+            pathList = index + 1 < tokens.Count ? tokens[++index] : null;
+            return true;
+        }
+
+        if (TryTrimOptionPrefix(token, "--class-path=", out pathList)
+            || TryTrimOptionPrefix(token, "--module-path=", out pathList)
+            || TryTrimOptionPrefix(token, "-cp=", out pathList)
+            || TryTrimOptionPrefix(token, "-classpath=", out pathList)
+            || TryTrimOptionPrefix(token, "-p=", out pathList))
+        {
+            return true;
+        }
+
+        pathList = null;
+        return false;
+    }
+
+    private static bool TryTrimOptionPrefix(string token, string prefix, out string? value)
+    {
+        if (token.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            value = token[prefix.Length..];
+            return true;
+        }
+
+        value = null;
+        return false;
+    }
+
+    private static bool ArePathListEntriesWithinServer(string stableServerDir, string rawPathList)
+    {
+        if (string.IsNullOrWhiteSpace(rawPathList))
+        {
+            return false;
+        }
+
+        string[] entries = rawPathList.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (entries.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (string entry in entries)
+        {
+            if (!IsArgumentPathWithinServer(stableServerDir, entry, allowWildcard: true))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsArgumentPathWithinServer(string stableServerDir, string rawTarget, bool allowWildcard)
+    {
+        string target = rawTarget.Trim().Trim('"');
+        if (string.IsNullOrEmpty(target)
+            || target.StartsWith(@"\\", StringComparison.Ordinal)
+            || target.StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (allowWildcard)
+        {
+            if (target == "*")
+            {
+                return true;
+            }
+
+            if (target.EndsWith(@"\*", StringComparison.Ordinal) || target.EndsWith("/*", StringComparison.Ordinal))
+            {
+                target = target[..^2];
+            }
+        }
+
+        if (target.StartsWith(ScriptDirectoryToken, StringComparison.OrdinalIgnoreCase))
+        {
+            target = target[ScriptDirectoryToken.Length..];
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(target, stableServerDir);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            Logger.Warning(ex, "引數檔引用之檔案路徑無效: {Target}", target);
+            return false;
+        }
+
+        return SafeFileSystem.IsPathWithin(stableServerDir, fullPath, strict: false)
+            && !SafeFileSystem.IsReparsePoint(fullPath);
     }
 
     /// <summary>依 OpenJDK JEP 293 (@argfile / libjli/args.c) 規則解析引數檔，還原引號內反斜線逸出與跨行續行；未閉合引號回傳 false</summary>
@@ -233,6 +366,13 @@ public static partial class SafeScriptValidator
         for (int i = 0; i < content.Length; i++)
         {
             char c = content[i];
+
+            // 拒絕非標準空白之 C0 控制字元（含 \0、\v 0x0B），避免不同 JDK 實作詞法解析脫鉤
+            if (c is < (char)0x20 and not ('\t' or '\r' or '\n' or '\f'))
+            {
+                tokens.Clear();
+                return false;
+            }
 
             if (quote != '\0')
             {
