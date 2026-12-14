@@ -16,10 +16,9 @@ public interface IAppUpdateService
         IProgress<(int Percentage, string StatusMessage)>? progress = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>備份舊檔、解壓縮覆蓋並啟動新版；失敗時還原</summary>
+    /// <summary>備份舊檔、解壓縮覆蓋並啟動新版；失敗時還原（呼叫端須於覆蓋前先釋放單一執行個體鎖）</summary>
     /// <param name="update">已驗證的 ZIP</param>
-    /// <param name="launchReplacement">包裝啟動動作（如先釋放單一執行個體鎖、失敗時取回）</param>
-    public void ApplyUpdateAndRestart(VerifiedUpdate update, Action<Action> launchReplacement);
+    public void ApplyUpdateAndRestart(VerifiedUpdate update);
 
     /// <summary>刪除前次更新的備份與暫存資料夾</summary>
     public void CleanupPreviousUpdateBackup();

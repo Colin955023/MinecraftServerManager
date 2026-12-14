@@ -187,7 +187,7 @@ public sealed class AboutPreferencesViewModelTests : IDisposable
             return Task.FromResult(new VerifiedUpdate("C:\\fake\\path.exe", new string('a', 64)));
         }
 
-        public void ApplyUpdateAndRestart(VerifiedUpdate update, Action<Action> launchReplacement) => ApplyInvoked = true;
+        public void ApplyUpdateAndRestart(VerifiedUpdate update) => ApplyInvoked = true;
 
         public void CleanupPreviousUpdateBackup()
         {

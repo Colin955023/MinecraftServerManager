@@ -247,25 +247,34 @@ public sealed partial class WinUiService : IDialogService, INotificationService,
         string? exePath = Environment.ProcessPath;
         if (!string.IsNullOrWhiteSpace(exePath))
         {
-            LaunchReplacementInstance(() => _processRunner.StartDetached(new ProcessStartSpec(
-                exePath,
-                [],
-                WorkingDirectory: Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory,
-                CreateNoWindow: false)));
+            App.ReleaseSingleInstanceLock();
+            try
+            {
+                _processRunner.StartDetached(new ProcessStartSpec(
+                    exePath,
+                    [],
+                    WorkingDirectory: Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory,
+                    CreateNoWindow: false));
+            }
+            catch (Exception)
+            {
+                App.ReacquireSingleInstanceLock();
+                throw;
+            }
         }
 
         ShutdownApplication(0);
     }
 
-    public void LaunchReplacementInstance(Action launch)
+    public async Task RunWithReleasedSingleInstanceAsync(Func<Task> action)
     {
-        ArgumentNullException.ThrowIfNull(launch);
+        ArgumentNullException.ThrowIfNull(action);
 
-        // 新行程需先取得單一實體金鑰，故啟動前釋放；啟動失敗時取回
+        // 須於覆蓋安裝目錄檔案前先在 UI 執行緒釋放單一實體鎖，避免替換 WindowsAppRuntime.dll 後呼叫 WinRT API 觸發 0xc0000409 FastFail
         App.ReleaseSingleInstanceLock();
         try
         {
-            launch();
+            await action();
         }
         catch (Exception)
         {

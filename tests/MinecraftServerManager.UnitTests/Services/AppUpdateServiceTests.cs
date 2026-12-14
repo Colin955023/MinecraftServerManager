@@ -120,7 +120,8 @@ public sealed class AppUpdateServiceTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(installDir, AppUpdateService.StagingDirectoryName)));
     }
 
-    private AppUpdateService CreateService() => new(CreateHttpPort(null, null), _testDir, NoOp.Create<IProcessRunner>(), TimeProvider.System);
+    private AppUpdateService CreateService(IProcessRunner? processRunner = null) =>
+        new(CreateHttpPort(null, null), _testDir, processRunner ?? NoOp.Create<IProcessRunner>(), TimeProvider.System);
 
     /// <summary>建立最小 PE 標頭位元組，可指定架構與 DLL 旗標</summary>
     private static byte[] CreateMinimalPeBytes(Machine machine, ushort optionalMagic, ushort characteristics = 0x0002, int minLength = 512)
@@ -311,7 +312,7 @@ public sealed class AppUpdateServiceTests : IDisposable
         var service = new AppUpdateService(fakeHttp, _testDir, NoOp.Create<IProcessRunner>(), TimeProvider.System);
 
         Assert.Throws<FileNotFoundException>(() =>
-            service.ApplyUpdateAndRestart(new VerifiedUpdate(Path.Combine(_testDir, "non_existent.zip"), new string('a', 64)), static launch => launch()));
+            service.ApplyUpdateAndRestart(new VerifiedUpdate(Path.Combine(_testDir, "non_existent.zip"), new string('a', 64))));
     }
 
     [Fact]
@@ -467,16 +468,13 @@ public sealed class AppUpdateServiceTests : IDisposable
             ("lib.dll", [0x7A]),
             ("sub/res.pri", [0x7A]),
             ("sub/new_asset.bin", [0x7B])));
-        bool launched = false;
+        var runner = new StubProcessRunner();
 
-        CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath), launch =>
-        {
-            launched = true;
-            launch();
-        });
+        CreateService(runner).ApplyUpdateAndRestartCore(currentExe, Verified(packagePath));
 
         string backupDir = Path.Combine(installDir, AppUpdateService.BackupDirectoryName);
-        Assert.True(launched);
+        Assert.NotNull(runner.LastDetachedSpecification);
+        Assert.Equal(currentExe, runner.LastDetachedSpecification.FileName);
         Assert.Equal(CreateValidPeBytes(0x7A), File.ReadAllBytes(currentExe));
         Assert.Equal([0x7A], File.ReadAllBytes(Path.Combine(installDir, "lib.dll")));
         Assert.Equal([0x7A], File.ReadAllBytes(Path.Combine(installDir, "sub", "res.pri")));
@@ -504,7 +502,7 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         string packagePath = WritePackage(CreateValidPackageBytes(0x7A));
 
-        CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath), static launch => launch());
+        CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath));
 
         Assert.False(File.Exists(staleBackup));
         Assert.False(File.Exists(Path.Combine(installDir, "stale.dll")));
@@ -522,8 +520,10 @@ public sealed class AppUpdateServiceTests : IDisposable
             ("sub/res.pri", [0x55]),
             ("added.dll", [0x55])));
 
+        var runner = new StubProcessRunner { OnStartDetached = static _ => throw new InvalidOperationException("啟動失敗") };
+
         Assert.Throws<InvalidOperationException>(() =>
-            CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath), static _ => throw new InvalidOperationException("啟動失敗")));
+            CreateService(runner).ApplyUpdateAndRestartCore(currentExe, Verified(packagePath)));
 
         AssertOldVersionIntact(installDir, oldExe);
         Assert.False(File.Exists(Path.Combine(installDir, "added.dll")));
@@ -537,16 +537,16 @@ public sealed class AppUpdateServiceTests : IDisposable
         string currentExe = CreateInstallDir(out byte[] oldExe);
         string installDir = Path.GetDirectoryName(currentExe)!;
         string packagePath = WritePackage(CreateValidPackageBytes(0x66));
-        bool launched = false;
+        var runner = new StubProcessRunner();
 
         // 模擬主程式目錄內檔案無法移動（被其他程式獨占開啟）
         using (new FileStream(Path.Combine(installDir, "sub", "res.pri"), FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Assert.Throws<InvalidOperationException>(() =>
-                CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath), _ => launched = true));
+                CreateService(runner).ApplyUpdateAndRestartCore(currentExe, Verified(packagePath)));
         }
 
-        Assert.False(launched);
+        Assert.Null(runner.LastDetachedSpecification);
         AssertOldVersionIntact(installDir, oldExe);
         Assert.True(File.Exists(packagePath));
     }
@@ -566,12 +566,12 @@ public sealed class AppUpdateServiceTests : IDisposable
             _ => CreatePackageBytes(("lib.dll", [0x01])),
         };
         string packagePath = WritePackage(package);
-        bool launched = false;
+        var runner = new StubProcessRunner();
 
         Assert.Throws<InvalidDataException>(() =>
-            CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath), _ => launched = true));
+            CreateService(runner).ApplyUpdateAndRestartCore(currentExe, Verified(packagePath)));
 
-        Assert.False(launched);
+        Assert.Null(runner.LastDetachedSpecification);
         AssertOldVersionIntact(installDir, oldExe);
     }
 
@@ -585,12 +585,12 @@ public sealed class AppUpdateServiceTests : IDisposable
 
         // 驗證後檔案遭替換為另一個結構合法的發布 ZIP
         File.WriteAllBytes(packagePath, CreateValidPackageBytes(0x42));
-        bool launched = false;
+        var runner = new StubProcessRunner();
 
         Assert.Throws<InvalidDataException>(() =>
-            CreateService().ApplyUpdateAndRestartCore(currentExe, verified, _ => launched = true));
+            CreateService(runner).ApplyUpdateAndRestartCore(currentExe, verified));
 
-        Assert.False(launched);
+        Assert.Null(runner.LastDetachedSpecification);
         AssertOldVersionIntact(installDir, oldExe);
         Assert.False(Directory.Exists(Path.Combine(installDir, AppUpdateService.BackupDirectoryName)));
     }
@@ -601,7 +601,7 @@ public sealed class AppUpdateServiceTests : IDisposable
         string packagePath = WritePackage(CreateValidPackageBytes());
 
         Assert.Throws<InvalidOperationException>(() =>
-            CreateService().ApplyUpdateAndRestartCore(Path.Combine(_testDir, "missing", ExeName), Verified(packagePath), static launch => launch()));
+            CreateService().ApplyUpdateAndRestartCore(Path.Combine(_testDir, "missing", ExeName), Verified(packagePath)));
     }
 
     [Fact]
@@ -680,14 +680,18 @@ public sealed class AppUpdateServiceTests : IDisposable
             ("sub/res.pri", [0x55])));
 
         FileStream? lockStream = null;
+        var runner = new StubProcessRunner
+        {
+            OnStartDetached = _ =>
+            {
+                lockStream = new FileStream(Path.Combine(installDir, "lib.dll"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                throw new InvalidOperationException("模擬啟動失敗");
+            }
+        };
         try
         {
             Assert.Throws<InvalidOperationException>(() =>
-                CreateService().ApplyUpdateAndRestartCore(currentExe, Verified(packagePath), _ =>
-                {
-                    lockStream = new FileStream(Path.Combine(installDir, "lib.dll"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                    throw new InvalidOperationException("模擬啟動失敗");
-                }));
+                CreateService(runner).ApplyUpdateAndRestartCore(currentExe, Verified(packagePath)));
         }
         finally
         {
