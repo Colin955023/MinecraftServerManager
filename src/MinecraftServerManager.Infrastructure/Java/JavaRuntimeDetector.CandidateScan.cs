@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using MinecraftServerManager.Infrastructure.FileSystem;
+using MinecraftServerManager.Infrastructure.Servers;
 
 namespace MinecraftServerManager.Infrastructure.Java;
 
@@ -35,7 +36,7 @@ public sealed partial class JavaRuntimeDetector
         builder.AppendLine(_sources.GetEnvironmentVariable("JAVA_HOME"));
         foreach (string folder in EnumeratePathDirectories())
         {
-            bool exists = Path.IsPathFullyQualified(folder) && SafeFileSystem.FileExists(Path.Combine(folder, "java.exe"));
+            bool exists = SafeScriptValidator.IsLocalDriveAbsolutePath(folder) && SafeFileSystem.FileExists(Path.Combine(folder, "java.exe"));
             builder.Append(folder).Append('|').Append(exists ? '1' : '0').AppendLine();
         }
 
@@ -162,7 +163,7 @@ public sealed partial class JavaRuntimeDetector
 
     private static void AddCandidate(HashSet<string> candidates, string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+        if (string.IsNullOrWhiteSpace(path) || !SafeScriptValidator.IsLocalDriveAbsolutePath(path))
         {
             return;
         }
@@ -178,7 +179,7 @@ public sealed partial class JavaRuntimeDetector
     /// <summary>有效候選回傳完整路徑；FileExists 經穩定路徑檢查，路徑或任一上層為 reparse point 時視為無效</summary>
     private static string? TryNormalizeCandidate(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+        if (string.IsNullOrWhiteSpace(path) || !SafeScriptValidator.IsLocalDriveAbsolutePath(path))
         {
             return null;
         }

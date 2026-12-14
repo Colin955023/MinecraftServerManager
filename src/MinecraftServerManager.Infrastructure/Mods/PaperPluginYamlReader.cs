@@ -25,6 +25,7 @@ internal static class PaperPluginYamlReader
         string? description = null;
         string? apiVersion = null;
         var authors = new List<string>();
+        var seenAuthors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool inAuthorsList = false;
         bool inBlockDescription = false;
         StringBuilder? blockDesc = null;
@@ -71,7 +72,7 @@ internal static class PaperPluginYamlReader
                 if (trimmed[0] == '-' && (trimmed.Length == 1 || char.IsWhiteSpace(trimmed[1])))
                 {
                     ReadOnlySpan<char> itemSpan = trimmed.Length > 1 ? trimmed[1..].Trim() : ReadOnlySpan<char>.Empty;
-                    AddAuthorIfValid(ParseScalar(itemSpan), authors);
+                    AddAuthorIfValid(ParseScalar(itemSpan), authors, seenAuthors);
                     continue;
                 }
 
@@ -123,7 +124,7 @@ internal static class PaperPluginYamlReader
             }
             else if (key.Equals("author", StringComparison.OrdinalIgnoreCase))
             {
-                AddAuthorIfValid(Unquote(cleanVal), authors);
+                AddAuthorIfValid(Unquote(cleanVal), authors, seenAuthors);
             }
             else if (key.Equals("authors", StringComparison.OrdinalIgnoreCase))
             {
@@ -133,11 +134,11 @@ internal static class PaperPluginYamlReader
                 }
                 else if (cleanVal.Length >= 2 && cleanVal[0] == '[' && cleanVal[^1] == ']')
                 {
-                    ParseInlineList(cleanVal[1..^1], authors);
+                    ParseInlineList(cleanVal[1..^1], authors, seenAuthors);
                 }
                 else
                 {
-                    AddAuthorIfValid(Unquote(cleanVal), authors);
+                    AddAuthorIfValid(Unquote(cleanVal), authors, seenAuthors);
                 }
             }
         }
@@ -154,19 +155,13 @@ internal static class PaperPluginYamlReader
         return new PluginMetadata(name, version, description, authorText, mcVersion);
     }
 
-    private static void AddAuthorIfValid(string value, List<string> authors)
+    private const int MaxAuthors = 100;
+
+    private static void AddAuthorIfValid(string value, List<string> authors, HashSet<string> seenAuthors)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || authors.Count >= MaxAuthors || !seenAuthors.Add(value))
         {
             return;
-        }
-
-        foreach (string existing in authors)
-        {
-            if (string.Equals(existing, value, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
         }
 
         authors.Add(value);
@@ -299,7 +294,7 @@ internal static class PaperPluginYamlReader
         return value.ToString();
     }
 
-    private static void ParseInlineList(ReadOnlySpan<char> inner, List<string> target)
+    private static void ParseInlineList(ReadOnlySpan<char> inner, List<string> target, HashSet<string> seenAuthors)
     {
         var state = QuoteState.None;
         int start = 0;
@@ -317,11 +312,11 @@ internal static class PaperPluginYamlReader
             }
             else if (c == ',')
             {
-                AddAuthorIfValid(ParseScalar(inner[start..i]), target);
+                AddAuthorIfValid(ParseScalar(inner[start..i]), target, seenAuthors);
                 start = i + 1;
             }
         }
 
-        AddAuthorIfValid(ParseScalar(inner[start..]), target);
+        AddAuthorIfValid(ParseScalar(inner[start..]), target, seenAuthors);
     }
 }

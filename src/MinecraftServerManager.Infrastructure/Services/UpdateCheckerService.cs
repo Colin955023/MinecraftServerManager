@@ -53,19 +53,25 @@ public sealed class UpdateCheckerService : IUpdateCheckerService
                 VersionValue.TryParse(currentVersionStr, out var currentVer) &&
                 latestVer > currentVer;
 
-            // 僅接受 GitHub 標記為不可變更的 Release，避免發布後資產遭替換
+            // 僅接受正式發布（非草稿／非預覽）且 GitHub 標記為不可變更的 Release
+            if (hasUpdate && (release.Draft == true || release.Prerelease == true))
+            {
+                Logger.Warning("最新 Release {Tag} 為草稿或預覽版，不提供更新", tagName);
+                return Unavailable("無法驗證更新來源", "最新 Release 為草稿或預覽版，已略過此更新");
+            }
+
             if (hasUpdate && release.Immutable != true)
             {
                 Logger.Warning("最新 Release {Tag} 未標記為不可變更，不提供更新", tagName);
                 return Unavailable("無法驗證更新來源", "最新 Release 未標記為不可變更，已略過此更新");
             }
 
-            // 只接受發布 ZIP 與其 .sha256
+            // 只接受發布 ZIP 與其 .sha256，且下載位址須綁定至該 Release 標籤
             List<GitHubReleaseAsset> assets = release.Assets ?? [];
             string? FindTrustedAssetUrl(string name) => assets
                 .FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrWhiteSpace(a.BrowserDownloadUrl)
-                    && GitHubReleaseTrustPolicy.IsTrustedAssetUrl(a.BrowserDownloadUrl))
+                    && GitHubReleaseTrustPolicy.IsTrustedAssetUrl(a.BrowserDownloadUrl, tagName))
                 ?.BrowserDownloadUrl;
 
             string? downloadUrl = FindTrustedAssetUrl(GitHubReleaseTrustPolicy.ReleaseZipName);
@@ -97,7 +103,9 @@ internal sealed record GitHubReleasePayload(
     [property: JsonPropertyName("body")] string? Body,
     [property: JsonPropertyName("html_url")] string? HtmlUrl,
     [property: JsonPropertyName("assets")] List<GitHubReleaseAsset>? Assets,
-    [property: JsonPropertyName("immutable")] bool? Immutable);
+    [property: JsonPropertyName("immutable")] bool? Immutable,
+    [property: JsonPropertyName("draft")] bool? Draft = null,
+    [property: JsonPropertyName("prerelease")] bool? Prerelease = null);
 
 /// <summary>GitHub Release 附件</summary>
 internal sealed record GitHubReleaseAsset(

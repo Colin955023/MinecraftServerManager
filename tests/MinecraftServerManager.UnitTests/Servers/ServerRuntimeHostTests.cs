@@ -12,12 +12,16 @@ public sealed class ServerRuntimeHostTests : IDisposable
 
     private sealed class RecordingRegistry : IRunningServerRegistry
     {
-        public List<(string Name, int Pid)> Recorded { get; } = [];
-        public List<string> Removed { get; } = [];
+        private readonly Lock _gate = new();
+        private readonly List<(string Name, int Pid)> _recorded = [];
+        private readonly List<string> _removed = [];
 
-        public void Record(string serverName, int pid) => Recorded.Add((serverName, pid));
+        public IReadOnlyList<(string Name, int Pid)> Recorded { get { lock (_gate) { return [.. _recorded]; } } }
+        public IReadOnlyList<string> Removed { get { lock (_gate) { return [.. _removed]; } } }
 
-        public void Remove(string serverName) => Removed.Add(serverName);
+        public void Record(string serverName, int pid) { lock (_gate) { _recorded.Add((serverName, pid)); } }
+
+        public void Remove(string serverName) { lock (_gate) { _removed.Add(serverName); } }
 
         public Task SetLiveBackupActiveAsync(string serverName, bool active) => Task.CompletedTask;
 
@@ -135,5 +139,97 @@ public sealed class ServerRuntimeHostTests : IDisposable
 
         Assert.NotSame(idle, host.GetRuntime("Idle"));
         Assert.Same(running, host.GetRuntime("Running"));
+    }
+
+    [Fact]
+    public async Task DisposeAsync_MultipleServers_DisposesAllAndUpdatesRegistryAccordingly()
+    {
+        var registry = new RecordingRegistry();
+        int index = 0;
+        var host = new ServerRuntimeHost(
+            new StubProcessRunner(_ => new StubManagedProcess(interactive: true)
+            {
+                SurvivesDispose = Interlocked.Increment(ref index) == 2
+            }),
+            registry);
+
+        await host.GetRuntime("Alpha").StartAsync(CreatePlan("Alpha"), TestContext.Current.CancellationToken);
+        await host.GetRuntime("Beta").StartAsync(CreatePlan("Beta"), TestContext.Current.CancellationToken);
+        await host.GetRuntime("Gamma").StartAsync(CreatePlan("Gamma"), TestContext.Current.CancellationToken);
+
+        await host.DisposeAsync();
+
+        Assert.Contains("Alpha", registry.Removed);
+        Assert.DoesNotContain("Beta", registry.Removed);
+        Assert.Contains("Gamma", registry.Removed);
+    }
+
+    private sealed class CoordinatedDisposeProcess(
+        TaskCompletionSource enteredDispose,
+        Task allowFinish) : IManagedProcess
+    {
+        private volatile bool _exited;
+        private readonly TaskCompletionSource<ProcessExitResult> _exitTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Pid => 9999;
+        public bool HasExited => _exited;
+        public int? ExitCode => _exited ? 0 : null;
+        public long DroppedOutputLines => 0;
+        public long? GetWorkingSet64() => null;
+
+        public event Action<ProcessOutput>? OutputReceived { add { } remove { } }
+        public event Action<ProcessOutput>? OutputLineObserved { add { } remove { } }
+
+        public Task WriteLineAsync(string line, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<ProcessExitResult> WaitForExitAsync(CancellationToken cancellationToken = default) => _exitTcs.Task.WaitAsync(cancellationToken);
+        public Task<ProcessExitResult> StopAsync(TimeSpan gracefulTimeout, CancellationToken cancellationToken = default) => WaitForExitAsync(cancellationToken);
+
+        public async ValueTask DisposeAsync()
+        {
+            enteredDispose.TrySetResult();
+            await allowFinish.ConfigureAwait(false);
+            _exited = true;
+            _exitTcs.TrySetResult(new ProcessExitResult(0, true));
+        }
+    }
+
+    private sealed class CoordinatedProcessRunner(Func<IManagedProcess> factory) : IProcessRunner
+    {
+        public Task<IManagedProcess> StartAsync(
+            ProcessStartSpec specification,
+            Action<ProcessOutput>? outputLineObserved = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(factory());
+
+        public void StartDetached(ProcessStartSpec specification) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task DisposeAsync_MultipleServers_DisposesInParallel()
+    {
+        var enteredA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int created = 0;
+
+        var registry = new RecordingRegistry();
+        var host = new ServerRuntimeHost(
+            new CoordinatedProcessRunner(() => Interlocked.Increment(ref created) == 1
+                ? new CoordinatedDisposeProcess(enteredA, allowFinish.Task)
+                : new CoordinatedDisposeProcess(enteredB, allowFinish.Task)),
+            registry);
+
+        await host.GetRuntime("Alpha").StartAsync(CreatePlan("Alpha"), TestContext.Current.CancellationToken);
+        await host.GetRuntime("Beta").StartAsync(CreatePlan("Beta"), TestContext.Current.CancellationToken);
+
+        Task disposeTask = host.DisposeAsync().AsTask();
+
+        // 若為序列處置，Beta 永遠不會在 Alpha 完成前進入 DisposeAsync，此處必逾時
+        await Task.WhenAll(enteredA.Task, enteredB.Task).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        allowFinish.TrySetResult();
+        await disposeTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Alpha", registry.Removed);
+        Assert.Contains("Beta", registry.Removed);
     }
 }

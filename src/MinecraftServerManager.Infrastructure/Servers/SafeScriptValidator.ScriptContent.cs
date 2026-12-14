@@ -9,8 +9,10 @@ public static partial class SafeScriptValidator
 {
     private static readonly SearchValues<char> StrictForbiddenBatchChars = SearchValues.Create("&|<>^\0");
 
-    // cmd.exe 解析命令名稱時的分隔符；未加引號的執行檔路徑出現非空白分隔符時解析結果與本檢驗不一致
-    private static readonly SearchValues<char> CmdSeparators = SearchValues.Create(" \t,;=");
+    // cmd.exe 解析命令名稱時的分隔符；未加引號的執行檔路徑出現非空白分隔符（含 / 開關分隔符）時解析結果與本檢驗不一致
+    private static readonly SearchValues<char> CmdSeparators = SearchValues.Create(" \t,;=/");
+
+    private static readonly SearchValues<char> UnquotedExecutableForbiddenChars = SearchValues.Create("\"'()");
 
     /// <summary>批次腳本內容是否安全合規（防範批次注入、路徑超出邊界、任意命令執行）</summary>
     public static bool ValidateScriptContent(string scriptPath, string serverDirectory)
@@ -226,14 +228,21 @@ public static partial class SafeScriptValidator
         int separatorIndex = span.IndexOfAny(CmdSeparators);
         if (separatorIndex >= 0 && span[separatorIndex] is not (' ' or '\t'))
         {
-            // 未加引號之 , ; = 會被 cmd.exe 視為命令名稱結尾
+            // 未加引號之 , ; = / 會被 cmd.exe 視為命令名稱結尾
             return false;
         }
 
-        ReadOnlySpan<char> rawTarget = separatorIndex >= 0 ? span[..separatorIndex] : span;
-        exePath = rawTarget.Trim().ToString();
+        ReadOnlySpan<char> rawTarget = (separatorIndex >= 0 ? span[..separatorIndex] : span).Trim();
+        if (rawTarget.IsEmpty
+            || rawTarget.ContainsAny(UnquotedExecutableForbiddenChars)
+            || (rawTarget.Length > 2 && rawTarget[2..].Contains(':')))
+        {
+            return false;
+        }
+
+        exePath = rawTarget.ToString();
         arguments = separatorIndex >= 0 ? span[separatorIndex..].Trim().ToString() : string.Empty;
-        return !string.IsNullOrWhiteSpace(exePath);
+        return true;
     }
 
     private static bool HasUnsafePercentUsage(ReadOnlySpan<char> span)

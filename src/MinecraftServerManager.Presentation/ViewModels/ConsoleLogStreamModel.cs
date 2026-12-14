@@ -1,3 +1,4 @@
+using System.Text;
 using MinecraftServerManager.Presentation.Collections;
 
 namespace MinecraftServerManager.Presentation.ViewModels;
@@ -55,30 +56,68 @@ public sealed class ConsoleLogStreamModel
         try
         {
             _filteredBatch.Clear();
-            foreach (var entry in _flushBatch)
-            {
-                _allLogs.Add(entry);
-                if (MatchesFilter(entry))
-                {
-                    _filteredBatch.Add(entry);
-                }
-            }
+            int previousCount = _allLogs.Count;
+            int totalAfterAdd = previousCount + _flushBatch.Count;
 
-            if (_allLogs.Count > _highWatermark)
+            if (totalAfterAdd > _highWatermark)
             {
-                _allLogs.RemoveRange(0, _allLogs.Count - _lowWatermark);
+                int removeCount = totalAfterAdd - _lowWatermark;
+                int removeFromOld = Math.Min(removeCount, previousCount);
+                int skipFromNew = Math.Max(0, removeCount - previousCount);
+
+                int removeDisplayedCount;
                 if (IsFilterActive)
                 {
-                    RebuildFiltered();
+                    removeDisplayedCount = 0;
+                    for (int i = 0; i < removeFromOld; i++)
+                    {
+                        if (MatchesFilter(_allLogs[i]))
+                        {
+                            removeDisplayedCount++;
+                        }
+                    }
+
+                    _allLogs.RemoveRange(0, removeFromOld);
+                    for (int i = skipFromNew; i < _flushBatch.Count; i++)
+                    {
+                        var entry = _flushBatch[i];
+                        _allLogs.Add(entry);
+                        if (MatchesFilter(entry))
+                        {
+                            _filteredBatch.Add(entry);
+                        }
+                    }
                 }
                 else
                 {
-                    DisplayedLogs.AppendAndTrim(_filteredBatch, _highWatermark, _lowWatermark);
+                    removeDisplayedCount = removeFromOld;
+                    _allLogs.RemoveRange(0, removeFromOld);
+                    for (int i = skipFromNew; i < _flushBatch.Count; i++)
+                    {
+                        var entry = _flushBatch[i];
+                        _allLogs.Add(entry);
+                        _filteredBatch.Add(entry);
+                    }
                 }
+
+                DisplayedLogs.TrimFrontAndAppend(removeDisplayedCount, _filteredBatch);
             }
-            else if (_filteredBatch.Count > 0)
+            else
             {
-                DisplayedLogs.AppendAndTrim(_filteredBatch, _highWatermark, _lowWatermark);
+                bool filterActive = IsFilterActive;
+                foreach (var entry in _flushBatch)
+                {
+                    _allLogs.Add(entry);
+                    if (!filterActive || MatchesFilter(entry))
+                    {
+                        _filteredBatch.Add(entry);
+                    }
+                }
+
+                if (_filteredBatch.Count > 0)
+                {
+                    DisplayedLogs.TrimFrontAndAppend(0, _filteredBatch);
+                }
             }
 
             return true;
@@ -143,10 +182,33 @@ public sealed class ConsoleLogStreamModel
     }
 
     /// <summary>匯出目前保存的所有日誌純文字</summary>
-    public string ExportAllText() =>
-        _allLogs.Count == 0
-            ? string.Empty
-            : string.Join(Environment.NewLine, _allLogs.Select(static e => e.Text));
+    public string ExportAllText()
+    {
+        if (_allLogs.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        string newLine = Environment.NewLine;
+        int estimatedLength = (_allLogs.Count - 1) * newLine.Length;
+        for (int i = 0; i < _allLogs.Count; i++)
+        {
+            estimatedLength += _allLogs[i].Text.Length;
+        }
+
+        var builder = new StringBuilder(estimatedLength);
+        for (int i = 0; i < _allLogs.Count; i++)
+        {
+            if (i > 0)
+            {
+                builder.Append(newLine);
+            }
+
+            builder.Append(_allLogs[i].Text);
+        }
+
+        return builder.ToString();
+    }
 
     private void RebuildFiltered()
     {

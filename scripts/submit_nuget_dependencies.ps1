@@ -212,6 +212,12 @@ if ($DryRun)
     exit 0
 }
 
+$repoSegments = $repo -split '/'
+if ($repo -notmatch '\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z' -or $repoSegments[0] -in @('.', '..') -or $repoSegments[1] -in @('.', '..'))
+{
+    throw "無效的 GitHub 儲存庫識別碼，拒絕呼叫 gh api：$repo"
+}
+
 Invoke-WithRetry -Description "提交 NuGet 相依圖快照至 GitHub Dependency Graph" -Action {
     $response = $json | gh api --method POST "repos/$repo/dependency-graph/snapshots" `
         -H "Accept: application/vnd.github+json" `

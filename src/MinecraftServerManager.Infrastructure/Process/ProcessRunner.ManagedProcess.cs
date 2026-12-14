@@ -10,7 +10,7 @@ public sealed partial class ProcessRunner
 {
     private sealed partial class ManagedProcess : IManagedProcess
     {
-        private const int MaxPendingOutputLines = 256;
+        private const int MaxPendingOutputLines = 2048;
         private const int ReadBufferSize = 8192;
         private static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(5);
 

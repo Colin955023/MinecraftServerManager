@@ -163,7 +163,7 @@ public sealed class ProcessRunnerTests
     {
         using var temp = new TempDirectory("msm-proc-output-flood-");
         string script = Path.Combine(temp.FullName, "flood.bat");
-        File.WriteAllText(script, "@echo off\r\nfor /L %%i in (1,1,1200) do echo flood-%%i\r\necho Done (1s)\r\n");
+        File.WriteAllText(script, "@echo off\r\nfor /L %%i in (1,1,2600) do echo flood-%%i\r\necho Done (1s)\r\n");
 
         var observed = new System.Collections.Concurrent.ConcurrentQueue<ProcessOutput>();
         var runner = new ProcessRunner();
@@ -278,5 +278,20 @@ public sealed class ProcessRunnerTests
         var result = await process.WaitForExitAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(0, result.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("a;b")]
+    [InlineData("a,b")]
+    [InlineData("a=b")]
+    public async Task StartAsync_BatchArgumentWithCmdDelimiter_Rejects(string dangerousArg)
+    {
+        using var temp = new TempDirectory("msm-proc-bat-delim-");
+        string batPath = temp.Combine("run.bat");
+        File.WriteAllText(batPath, "@echo off\r\n");
+        var runner = new ProcessRunner();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            runner.StartAsync(new ProcessStartSpec(batPath, [dangerousArg]), cancellationToken: TestContext.Current.CancellationToken));
     }
 }

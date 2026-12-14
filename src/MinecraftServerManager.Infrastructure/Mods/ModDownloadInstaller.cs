@@ -51,10 +51,14 @@ public sealed class ModDownloadInstaller
             return ModFileOperationResult.Fail("線上模組缺少驗證用雜湊值，已拒絕下載");
         }
 
-        string safeFileName = Path.GetFileName(fileName);
-        if (!ModHelpers.IsJarFileName(safeFileName))
+        string rawFileName = Path.GetFileName(fileName);
+        if (!SafeFileSystem.TrySanitizeRelativePath(rawFileName, allowTrailingSeparator: false, out string safeFileName)
+            || safeFileName.Contains(Path.DirectorySeparatorChar)
+            || safeFileName.Contains(Path.AltDirectorySeparatorChar)
+            || !ModHelpers.IsJarFileName(safeFileName)
+            || string.IsNullOrWhiteSpace(ModHelpers.ModFilenameStem(safeFileName)))
         {
-            return ModFileOperationResult.Fail("僅支援 .jar 格式模組檔案");
+            return ModFileOperationResult.Fail("模組檔名無效或非 .jar 格式");
         }
 
         string stableModsDir = SafeFileSystem.ResolveStableDirectory(modsDirectory, create: true);

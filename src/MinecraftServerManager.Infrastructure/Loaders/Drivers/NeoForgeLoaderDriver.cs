@@ -48,8 +48,11 @@ internal sealed class NeoForgeLoaderDriver : ILoaderDriver
             .Take(4)];
     }
 
-    public Uri BuildStaticInstallerUri(string minecraftVersion, string loaderVersion) =>
-        new($"https://maven.neoforged.net/releases/net/neoforged/neoforge/{loaderVersion}/neoforge-{loaderVersion}-installer.jar");
+    public Uri BuildStaticInstallerUri(string minecraftVersion, string loaderVersion)
+    {
+        string escapedLoader = Uri.EscapeDataString(loaderVersion);
+        return new($"https://maven.neoforged.net/releases/net/neoforged/neoforge/{escapedLoader}/neoforge-{escapedLoader}-installer.jar");
+    }
 
     public void AppendInstallerArguments(List<string> args, string minecraftVersion, string loaderVersion, string serverDirectory) =>
         args.Add("--installServer");

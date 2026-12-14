@@ -12,11 +12,16 @@ public sealed class ShellLauncherTests
         return (new ShellLauncher(started.Add), started);
     }
 
-    [Fact]
-    public void OpenFile_DangerousExtension_RejectsWithoutShellExecution()
+    [Theory]
+    [InlineData("reject.exe")]
+    [InlineData("report.html")]
+    [InlineData("report.htm")]
+    [InlineData("export.xlsx")]
+    [InlineData("config.xml")]
+    public void OpenFile_DangerousExtension_RejectsWithoutShellExecution(string fileName)
     {
         using var temp = new TempDirectory("msm-reject-");
-        string tempFile = temp.Combine("reject.exe");
+        string tempFile = temp.Combine(fileName);
         File.WriteAllText(tempFile, "dummy");
         var (launcher, started) = CreateRecordingLauncher();
 

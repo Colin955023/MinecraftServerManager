@@ -146,6 +146,8 @@ public sealed class ModListExporterTests : IDisposable
     [InlineData("=SUM(A1)", "'=SUM(A1)")]
     [InlineData("  =cmd", "'  =cmd")]
     [InlineData("\nline", "'\nline")]
+    [InlineData("\u0001=1+1", "'=1+1")]
+    [InlineData(" \u0001+cmd", "' +cmd")]
     [InlineData("-1", "'-1")]
     [InlineData("Sodium", "Sodium")]
     [InlineData("   ", "   ")]
@@ -203,7 +205,7 @@ public sealed class ModListExporterTests : IDisposable
         string filePath = Path.Combine(_testDir, "formula.xlsx");
 
         await new ModListExporter().ExportAsync(
-            [Row("=HYPERLINK(\"http://x\")", "+cmd|' /C calc'!A0", "@SUM(A1)")],
+            [Row("=HYPERLINK(\"http://x\")", "+cmd|' /C calc'!A0", "@SUM(A1)"), Row("\u0001=1+1")],
             ModListExportFormat.Xlsx, filePath, LoaderKind.Fabric, TestContext.Current.CancellationToken);
 
         using var archive = ZipFile.OpenRead(filePath);
@@ -216,6 +218,7 @@ public sealed class ModListExporterTests : IDisposable
         Assert.Contains("'=HYPERLINK", sheet, StringComparison.Ordinal);
         Assert.Contains("'+cmd", sheet, StringComparison.Ordinal);
         Assert.Contains("'@SUM(A1)", sheet, StringComparison.Ordinal);
+        Assert.Contains("'=1+1", sheet, StringComparison.Ordinal);
         Assert.DoesNotContain("<f>", sheet, StringComparison.Ordinal);
     }
 

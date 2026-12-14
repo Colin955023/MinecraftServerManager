@@ -22,10 +22,41 @@ internal static class GitHubReleaseTrustPolicy
     /// <summary>Release 清單頁</summary>
     public static string DefaultReleasePageUrl { get; } = AppInfo.RepositoryUrl + "/releases";
 
-    /// <summary>是否為本專案 Release 附件下載位址</summary>
-    public static bool IsTrustedAssetUrl(string? url) =>
-        TryParseTrusted(url, out Uri? uri) &&
-        uri.AbsolutePath.StartsWith(AssetPathPrefix, StringComparison.OrdinalIgnoreCase);
+    /// <summary>是否為本專案指定標籤的 Release 附件下載位址（禁止 Query／Fragment 與跨標籤或巢狀路徑）</summary>
+    public static bool IsTrustedAssetUrl(string? url, string? expectedTagName)
+    {
+        if (string.IsNullOrWhiteSpace(expectedTagName)
+            || !TryParseTrusted(url, out Uri? uri)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || !uri.AbsolutePath.StartsWith(AssetPathPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string remainder = uri.AbsolutePath[AssetPathPrefix.Length..];
+        int slashIndex = remainder.IndexOf('/');
+        if (slashIndex <= 0 || slashIndex == remainder.Length - 1 || remainder.IndexOf('/', slashIndex + 1) >= 0)
+        {
+            return false;
+        }
+
+        string urlTag = remainder[..slashIndex];
+        return MatchesExpectedTag(urlTag, expectedTagName.Trim());
+    }
+
+    private static bool MatchesExpectedTag(string urlTag, string expectedTag)
+    {
+        string escapedTag = Uri.EscapeDataString(expectedTag);
+        if (string.Equals(urlTag, escapedTag, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return !expectedTag.StartsWith('v')
+            && !expectedTag.StartsWith('V')
+            && string.Equals(urlTag, "v" + escapedTag, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>是否為本專案 Release 頁面（清單或單一版本頁）</summary>
     public static bool IsTrustedReleasePageUrl(string? url) =>

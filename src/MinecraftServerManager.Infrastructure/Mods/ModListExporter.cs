@@ -148,7 +148,7 @@ public sealed class ModListExporter : IModListExporter
         return OpenXmlSpreadsheetBuilder.BuildWorkbook($"{term}清單", table);
     }
 
-    /// <summary>略過前導空白後以公式字元或控制字元開頭時加上單引號，避免試算表執行公式</summary>
+    /// <summary>先清除無效 XML 1.0 字元，再於略過前導空白後以公式字元或控制字元開頭時加上單引號，避免試算表執行公式</summary>
     internal static string SanitizeSpreadsheetFormula(string value)
     {
         if (string.IsNullOrEmpty(value))
@@ -156,13 +156,19 @@ public sealed class ModListExporter : IModListExporter
             return string.Empty;
         }
 
-        ReadOnlySpan<char> trimmed = value.AsSpan().TrimStart(' ');
-        if (trimmed.IsEmpty)
+        string cleaned = OpenXmlSpreadsheetBuilder.RemoveInvalidXmlRunes(value);
+        if (string.IsNullOrEmpty(cleaned))
         {
-            return value;
+            return string.Empty;
         }
 
-        return trimmed[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n' ? "'" + value : value;
+        ReadOnlySpan<char> trimmed = cleaned.AsSpan().TrimStart(' ');
+        if (trimmed.IsEmpty)
+        {
+            return cleaned;
+        }
+
+        return trimmed[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n' ? "'" + cleaned : cleaned;
     }
 
     private static string BuildText(IReadOnlyList<ModListExportRow> rows, string term)

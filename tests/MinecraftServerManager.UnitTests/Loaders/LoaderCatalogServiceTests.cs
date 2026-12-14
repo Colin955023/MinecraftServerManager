@@ -605,4 +605,79 @@ public sealed class LoaderCatalogServiceTests : IDisposable
         string cleanedJson = await File.ReadAllTextAsync(cacheFile, TestContext.Current.CancellationToken);
         Assert.DoesNotContain("24w05a", cleanedJson);
     }
+
+    [Fact]
+    public async Task GetMinecraftVersionsAsync_ConcurrentCallers_CoalescesIntoSingleRequest()
+    {
+        int requestCount = 0;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var http = new StubHttpPort((string?)null)
+        {
+            ConditionalAsyncHandler = async (_, _, _) =>
+            {
+                Interlocked.Increment(ref requestCount);
+                entered.TrySetResult();
+                await gate.Task.ConfigureAwait(false);
+                return new HttpJsonResponse<System.Text.Json.JsonDocument>(
+                    200,
+                    System.Text.Json.JsonDocument.Parse("""{"versions":[{"id":"1.21.4","type":"release","url":"https://piston-meta.mojang.com/v1/packages/test/1.21.4.json"}]}"""),
+                    string.Empty,
+                    "\"v1\"");
+            }
+        };
+
+        var service = CreateService(http);
+        var t1 = service.GetMinecraftVersionsAsync(includeSnapshots: false, TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var t2 = service.GetMinecraftVersionsAsync(includeSnapshots: false, TestContext.Current.CancellationToken);
+        gate.TrySetResult();
+
+        var results = await Task.WhenAll(t1, t2);
+        Assert.Equal(1, requestCount);
+        Assert.Equal("1.21.4", Assert.Single(results[0]).Version);
+        Assert.Equal("1.21.4", Assert.Single(results[1]).Version);
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialUtc;
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public void Advance(TimeSpan delta) => _utcNow += delta;
+    }
+
+    [Fact]
+    public async Task GetLoaderVersionsAsync_MemoryCacheExpiresAndEnforcesCapacityLimit()
+    {
+        var clock = new MutableTimeProvider(DateTimeOffset.UtcNow);
+        string forgeXml = MavenVersionsXml("1.20.4-49.0.1");
+        var http = new StubHttpPort(forgeXml);
+        var service = new LoaderCatalogService(http, _cacheDir, clock);
+
+        // 先寫入新鮮磁碟快取，驗證空結果（無對應版本）也能命中記憶體快取不重讀
+        var matched = await service.GetLoaderVersionsAsync(LoaderKind.Forge, "1.20.4", TestContext.Current.CancellationToken);
+        Assert.Single(matched);
+        int requestsAfterFirst = http.RequestCount;
+
+        var empty1 = await service.GetLoaderVersionsAsync(LoaderKind.Forge, "1.99.9", TestContext.Current.CancellationToken);
+        var empty2 = await service.GetLoaderVersionsAsync(LoaderKind.Forge, "1.99.9", TestContext.Current.CancellationToken);
+        Assert.Empty(empty1);
+        Assert.Empty(empty2);
+        Assert.Equal(requestsAfterFirst, http.RequestCount);
+
+        // 填入超過 128 組鍵值，驗證記憶體快取受容量上限（128）約束
+        for (int i = 0; i < 140; i++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            _ = await service.GetLoaderVersionsAsync(LoaderKind.Forge, $"1.99.{i}", TestContext.Current.CancellationToken);
+        }
+
+        Assert.InRange(service.MemoryLoaderCacheCount, 1, 128);
+
+        // 推進超過 12 小時 TTL，驗證過期後會重新向遠端抓取並更新快取
+        clock.Advance(TimeSpan.FromHours(13));
+        var refreshed = await service.GetLoaderVersionsAsync(LoaderKind.Forge, "1.20.4", TestContext.Current.CancellationToken);
+        Assert.Single(refreshed);
+        Assert.True(http.RequestCount > requestsAfterFirst);
+    }
 }

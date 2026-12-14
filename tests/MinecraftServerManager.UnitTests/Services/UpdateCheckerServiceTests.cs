@@ -151,4 +151,40 @@ public sealed class UpdateCheckerServiceTests
         Assert.Null(result.DownloadUrl);
         Assert.Null(result.Sha256ChecksumUrl);
     }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CheckForUpdateAsync_DraftOrPrerelease_Rejects(bool draft, bool prerelease)
+    {
+        var root = JsonNode.Parse(BuildReleasePayload(
+            "v99.0.0",
+            (ZipName, $"{RepoUrl}/releases/download/v99.0.0/{ZipName}"),
+            (ZipShaName, $"{RepoUrl}/releases/download/v99.0.0/{ZipShaName}")))!.AsObject();
+        root["draft"] = draft;
+        root["prerelease"] = prerelease;
+
+        var result = await new UpdateCheckerService(new StubHttpPort(root.ToJsonString())).CheckForUpdateAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(result.HasUpdate);
+        Assert.Null(result.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData("v98.0.0", "")]
+    [InlineData("v99.0.0", "?token=1")]
+    [InlineData("v99.0.0", "#frag")]
+    public async Task CheckForUpdateAsync_MismatchedTagOrQueryOrFragmentAssetUrl_Ignores(string urlTag, string suffix)
+    {
+        string json = BuildReleasePayload(
+            "v99.0.0",
+            (ZipName, $"{RepoUrl}/releases/download/{urlTag}/{ZipName}{suffix}"),
+            (ZipShaName, $"{RepoUrl}/releases/download/{urlTag}/{ZipShaName}{suffix}"));
+
+        var result = await new UpdateCheckerService(new StubHttpPort(json)).CheckForUpdateAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(result.HasUpdate);
+        Assert.Null(result.DownloadUrl);
+        Assert.Null(result.Sha256ChecksumUrl);
+    }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.3.2 - 2026-12-14
+
+### 改善
+- **主控台與多伺服器效能**：開啟等級或關鍵字篩選且大量輸出日誌時改以增量修剪更新清單，減少介面重繪卡頓；提高子行程輸出緩衝容量至 2,048 行以降低高頻啟動輸出掉行風險；同時關閉多台伺服器改為並行處置，縮短結束等候時間。
+- **版本清單與發布體積**：Minecraft 版本清單查詢補上併發去重，載入器記憶體快取加入過期清除與容量上限控管；NativeAOT 發布改採體積最佳化（`OptimizationPreference=Size`），主程式執行檔顯著縮減且維持既有反應速度。
+
+### 安全性
+- **啟動腳本與 JVM 參數防護**：擴充封鎖 `-Djava.library.path=`、`--patch-module`、`--upgrade-module-path`、`-XX:SharedArchiveFile=`、`-XX:ReplayDataFile=`、`-XX:DumpLoadedClassList=` 與 `-XX:FlightRecorderOptions=` 等高風險參數；批次腳本檢驗拒絕未加引號之 `/` 分隔符與非法引號／括號，並改採 JEP 293 詞法解析器驗證 `@argfile` 引數檔（同步驗證展開後 `-jar`／`-cp`／`-p` 路徑位於伺服器目錄內、禁止嵌套引數檔與非法控制字元）；Java 版本探測同步隔離注入型環境變數。
+- **下載、匯出與執行權限防護**：HTTP 用戶端停用 Cookie 並於發送初始請求前驗證重導向主機白名單，動態載入器安裝器檔名補上路徑消毒與 NTFS 替換資料流冒號檢查；自動更新限定本專案指定標籤（不含 Query／Fragment）且非草稿、非預覽之不可變更 Release 資產；模組清單匯出 XLSX 前先清除無效 XML 字元再執行公式轉義；強化 Java 掃描、Paper 外掛 YAML 與模組中繼資料安全邊界，並於應用程式清單明確宣告 `asInvoker` 執行權限。
+
 ## v2.3.1 - 2026-12-08
 
 ### 改善

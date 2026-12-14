@@ -38,8 +38,12 @@ internal sealed class ForgeLoaderDriver : ILoaderDriver
             .OrderByDescending(LoaderDriverHelpers.VersionSortKey)
             .Take(4)];
 
-    public Uri BuildStaticInstallerUri(string minecraftVersion, string loaderVersion) =>
-        new($"https://maven.minecraftforge.net/net/minecraftforge/forge/{minecraftVersion}-{loaderVersion}/forge-{minecraftVersion}-{loaderVersion}-installer.jar");
+    public Uri BuildStaticInstallerUri(string minecraftVersion, string loaderVersion)
+    {
+        string escapedMc = Uri.EscapeDataString(minecraftVersion);
+        string escapedLoader = Uri.EscapeDataString(loaderVersion);
+        return new($"https://maven.minecraftforge.net/net/minecraftforge/forge/{escapedMc}-{escapedLoader}/forge-{escapedMc}-{escapedLoader}-installer.jar");
+    }
 
     public void AppendInstallerArguments(List<string> args, string minecraftVersion, string loaderVersion, string serverDirectory) =>
         args.Add("--installServer");

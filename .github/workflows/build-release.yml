@@ -242,9 +242,18 @@ jobs:
       - name: Extract release notes
         run: ./scripts/extract_release_notes.ps1
 
+      # release-tags-protection 已啟用 Restrict creations，僅允許專屬 GitHub App（由 release Environment Secrets 換發）建立 v* 標籤
+      - name: Mint release tag App token
+        id: release_app_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Create release tag
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
         run: |
           . ./scripts/lib/Common.ps1
           $tag = $env:RELEASE_TAG

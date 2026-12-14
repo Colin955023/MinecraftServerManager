@@ -39,6 +39,17 @@ public sealed class SafeScriptValidatorTests : IDisposable
     [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" -jar \"C:\\Other\\server.jar\"\r\n")]
     [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" @C:\\Other\\args.txt\r\n")]
     [InlineData("@echo off\r\nC:\\Java\\bin\\java.exe=calc -jar server.jar\r\n")]
+    [InlineData("@echo off\r\nC:\\Windows\\System32\\whoami.exe/java.exe -jar server.jar\r\n")]
+    [InlineData("@echo off\r\nC:\\Java\\bin/java.exe -jar server.jar\r\n")]
+    [InlineData("@echo off\r\nC:\\Windows\\System32\\whoami.exe\"\"\\java.exe -jar server.jar\r\n")]
+    [InlineData("@echo off\r\nC:\\Java\\bin\\(java.exe) -jar server.jar\r\n")]
+    [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" -Djava.library.path=C:\\evil -jar \"server.jar\" nogui\r\n")]
+    [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" --patch-module java.base=C:\\evil -jar \"server.jar\" nogui\r\n")]
+    [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" --upgrade-module-path=C:\\evil -jar \"server.jar\" nogui\r\n")]
+    [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" -XX:SharedArchiveFile=C:\\evil.jsa -jar \"server.jar\" nogui\r\n")]
+    [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" -XX:ReplayDataFile=C:\\evil.log -jar \"server.jar\" nogui\r\n")]
+    [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" -XX:DumpLoadedClassList=C:\\evil.txt -jar \"server.jar\" nogui\r\n")]
+    [InlineData("@echo off\r\n\"C:\\Java\\bin\\java.exe\" -XX:FlightRecorderOptions=repository=C:\\evil -jar \"server.jar\" nogui\r\n")]
     public void ValidateScriptContent_RejectCases_ReturnsFalse(string scriptContent)
     {
         string subDir = Path.Combine(_temp.FullName, Guid.NewGuid().ToString("N"));
@@ -145,5 +156,57 @@ public sealed class SafeScriptValidatorTests : IDisposable
         Assert.False(SafeScriptValidator.ValidateScriptContent(script, dir));
         Assert.False(SafeScriptValidator.IsLocalDriveAbsolutePath(exePath));
         Assert.Throws<InvalidOperationException>(() => SafeScriptValidator.ValidateJavaPath(exePath));
+    }
+
+    [Theory]
+    [InlineData("\"-X\\X:OnError=calc.exe\"\n")]
+    [InlineData("'-java\\agent:evil.jar'\n")]
+    [InlineData("\"-X\\log:all:file=evil.log\"\n")]
+    [InlineData("\"-a\\gentpath:C:\\\\evil.dll\"\n")]
+    [InlineData("\"-Dfoo=\\\"\n# \" -XX:OnError=calc.exe\n")]
+    [InlineData("\"-XX:On\\\n  Error=calc.exe\"\n")]
+    [InlineData("\"-Dfoo=bar\n-XX:OnError=calc.exe \"\n")]
+    [InlineData("\"-Dfoo=\\")]
+    [InlineData("\"-Xmx4G\n")]
+    public void ValidateCommandInputs_ArgfileJep293EscapeOrUnclosedQuote_Rejects(string argfileContent)
+    {
+        string dir = Path.Combine(_temp.FullName, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string argFile = Path.Combine(dir, "win_args.txt");
+        File.WriteAllText(argFile, argfileContent);
+
+        Assert.False(SafeScriptValidator.ValidateCommandInputs(dir, ["@win_args.txt"]));
+    }
+
+    [Fact]
+    public void ValidateCommandInputs_ArgfileWithValidQuotedBackslashPath_Accepts()
+    {
+        string dir = Path.Combine(_temp.FullName, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string argFile = Path.Combine(dir, "win_args.txt");
+        File.WriteAllText(argFile, "# Forge args\n-DlibraryDirectory=\"libraries\\\\net\\\\minecraftforge\"\n-p libraries/a.jar;libraries/*\n-jar server.jar\n-Xmx4G\n");
+
+        Assert.True(SafeScriptValidator.ValidateCommandInputs(dir, ["@win_args.txt"]));
+    }
+
+    [Theory]
+    [InlineData("-cp \\\\127.0.0.1\\share\\evil.jar\n")]
+    [InlineData("-classpath ..\\outside.jar\n")]
+    [InlineData("--class-path=libraries\\ok.jar;..\\outside.jar\n")]
+    [InlineData("-p C:\\Windows\\Temp\\evilmod\n")]
+    [InlineData("--module-path=//attacker/share/mod\n")]
+    [InlineData("-jar ..\\outside.jar\n")]
+    [InlineData("-jar\n")]
+    [InlineData("@nested.txt\n")]
+    [InlineData("-Xmx64M\u000b-XX:OnError=calc.exe\n")]
+    [InlineData("-Xmx64M\u0000-jar server.jar\n")]
+    public void ValidateCommandInputs_ArgfileWithUnsafePathNestedOrControlChar_Rejects(string argfileContent)
+    {
+        string dir = Path.Combine(_temp.FullName, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string argFile = Path.Combine(dir, "win_args.txt");
+        File.WriteAllText(argFile, argfileContent);
+
+        Assert.False(SafeScriptValidator.ValidateCommandInputs(dir, ["@win_args.txt"]));
     }
 }

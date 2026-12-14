@@ -14,7 +14,7 @@ public sealed class ShellLauncher : IExternalLauncher
 
     private static readonly FrozenSet<string> AllowedOpenFileExtensions = FrozenSet.Create(
         StringComparer.OrdinalIgnoreCase,
-        ".txt", ".log", ".json", ".toml", ".properties", ".yml", ".yaml", ".ini", ".cfg", ".md", ".csv", ".html", ".htm", ".xlsx", ".xml");
+        ".txt", ".log", ".json", ".toml", ".properties", ".yml", ".yaml", ".ini", ".cfg", ".md", ".csv");
 
     private static readonly string ExplorerPath = Path.Combine(RuntimePaths.GetWindowsDir(), "explorer.exe");
 
