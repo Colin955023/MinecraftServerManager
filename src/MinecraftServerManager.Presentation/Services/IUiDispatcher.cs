@@ -11,8 +11,8 @@ public interface IUiDispatcher
 
     public void RestartApplication();
 
-    /// <summary>釋放單一實體鎖後啟動取代本程式的新行程；啟動失敗時取回鎖並重新擲回例外，可於任何執行緒呼叫</summary>
-    public void LaunchReplacementInstance(Action launch);
+    /// <summary>於 UI 執行緒釋放單一實體鎖後執行取代作業（如套用更新並啟動新版）；失敗時取回鎖並重新擲回例外</summary>
+    public Task RunWithReleasedSingleInstanceAsync(Func<Task> action);
 
     /// <summary>以非阻塞方式於 UI 執行緒執行動作；非 UI 環境時不執行</summary>
     public void PostToUi(Action action, bool afterLayout = false);

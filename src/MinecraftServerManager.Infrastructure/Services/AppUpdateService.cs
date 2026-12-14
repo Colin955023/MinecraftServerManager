@@ -146,10 +146,9 @@ public sealed partial class AppUpdateService : IAppUpdateService
         return new VerifiedUpdate(targetFilePath, expectedSha256);
     }
 
-    public void ApplyUpdateAndRestart(VerifiedUpdate update, Action<Action> launchReplacement)
+    public void ApplyUpdateAndRestart(VerifiedUpdate update)
     {
         ArgumentNullException.ThrowIfNull(update);
-        ArgumentNullException.ThrowIfNull(launchReplacement);
 
         string? currentExePath = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(currentExePath) || !SafeFileSystem.FileExists(currentExePath))
@@ -157,17 +156,16 @@ public sealed partial class AppUpdateService : IAppUpdateService
             throw new InvalidOperationException("無法判斷目前應用程式的執行檔路徑，無法套用自動更新。");
         }
 
-        ApplyUpdateAndRestartCore(currentExePath, update, launchReplacement);
+        ApplyUpdateAndRestartCore(currentExePath, update);
     }
 
     /// <summary>解壓縮、備份舊檔、搬入新檔並啟動；失敗即還原</summary>
-    internal void ApplyUpdateAndRestartCore(string currentExePath, VerifiedUpdate update, Action<Action> launchReplacement)
+    internal void ApplyUpdateAndRestartCore(string currentExePath, VerifiedUpdate update)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(currentExePath);
         ArgumentNullException.ThrowIfNull(update);
         ArgumentException.ThrowIfNullOrWhiteSpace(update.FilePath);
         string verifiedPackagePath = update.FilePath;
-        ArgumentNullException.ThrowIfNull(launchReplacement);
 
         if (!SafeFileSystem.FileExists(verifiedPackagePath))
         {
@@ -225,11 +223,11 @@ public sealed partial class AppUpdateService : IAppUpdateService
                 }
 
                 string newExePath = Path.Combine(installDir, PackageExecutableName);
-                launchReplacement(() => _processRunner.StartDetached(new ProcessStartSpec(
+                _processRunner.StartDetached(new ProcessStartSpec(
                     newExePath,
                     [],
                     WorkingDirectory: installDir,
-                    CreateNoWindow: false)));
+                    CreateNoWindow: false));
             }
             catch (Exception swapEx)
             {

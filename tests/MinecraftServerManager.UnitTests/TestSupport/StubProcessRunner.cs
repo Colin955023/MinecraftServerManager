@@ -7,7 +7,9 @@ internal sealed class StubProcessRunner : IProcessRunner
     private readonly Func<ProcessStartSpec, Action<ProcessOutput>?, IManagedProcess> _factory;
 
     public ProcessStartSpec? LastSpecification { get; private set; }
+    public ProcessStartSpec? LastDetachedSpecification { get; private set; }
     public StubManagedProcess? LastCreatedProcess { get; private set; }
+    public Action<ProcessStartSpec>? OnStartDetached { get; init; }
 
     public StubProcessRunner(
         int exitCode = 0,
@@ -56,9 +58,11 @@ internal sealed class StubProcessRunner : IProcessRunner
         return Task.FromResult(_factory(specification, outputLineObserved));
     }
 
-    public void StartDetached(ProcessStartSpec specification) =>
-        // 測試不啟動獨立行程；呼叫端的啟動行為由其他測試驗證
-        _ = specification;
+    public void StartDetached(ProcessStartSpec specification)
+    {
+        LastDetachedSpecification = specification;
+        OnStartDetached?.Invoke(specification);
+    }
 }
 
 /// <summary>測試用受控外部行程替身：支援立即完成模式與互動式等待模式</summary>

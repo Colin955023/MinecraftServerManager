@@ -98,9 +98,10 @@ public sealed partial class AboutPreferencesViewModel
                 return;
             }
 
-            // 先儲存設定，解壓縮與覆蓋在背景執行；啟動新版前釋放單一執行個體鎖，失敗時取回
+            // 先儲存設定並於覆蓋安裝目錄檔案前先釋放單一執行個體鎖，避免替換 WindowsAppRuntime.dll 後呼叫 WinRT API 觸發 FastFail；失敗時於還原後取回鎖
             await FlushPendingSaveAsync();
-            await Task.Run(() => _appUpdateService.ApplyUpdateAndRestart(verifiedUpdate, _dispatcher.LaunchReplacementInstance), cancellationToken);
+            await _dispatcher.RunWithReleasedSingleInstanceAsync(
+                () => Task.Run(() => _appUpdateService.ApplyUpdateAndRestart(verifiedUpdate), cancellationToken));
             _dispatcher.ShutdownApplication(0);
         }
         catch (OperationCanceledException)

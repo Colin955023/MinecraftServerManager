@@ -39,7 +39,7 @@ internal class NoOpUiService : IDialogService, INotificationService, IPickerServ
 
     public virtual void RestartApplication() { }
 
-    public virtual void LaunchReplacementInstance(Action launch) => launch();
+    public virtual Task RunWithReleasedSingleInstanceAsync(Func<Task> action) => action();
 
     public virtual void PostToUi(Action action, bool afterLayout = false) { }
 
