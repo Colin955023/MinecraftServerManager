@@ -38,6 +38,10 @@ function initSiteThemeSwitcher() {
       m.content = themeColors[saved ?? own];
     }
     toggleBtn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
+    const labelEl = toggleBtn.querySelector("span");
+    if (labelEl) {
+      labelEl.textContent = effective === "dark" ? "深色主題" : "淺色主題";
+    }
   }
 
   toggleBtn.addEventListener("click", () => {
@@ -269,7 +273,7 @@ function loadStylesheet(href) {
   });
 }
 
-// 模擬器（約 200 KB）僅在接近視窗時才動態載入 CSS 與 JS，不阻塞首屏
+// 模擬器僅在接近視窗時才動態載入 CSS 與 JS，不阻塞首屏
 const simulatorSection = document.getElementById("simulator");
 if (simulatorSection) {
   const observer = new IntersectionObserver(
@@ -277,17 +281,17 @@ if (simulatorSection) {
       if (!entry.isIntersecting) return;
       observer.disconnect();
       try {
-        const [, { initWinUiSimulator }] = await Promise.all([
+        const [, { initSimulator }] = await Promise.all([
           loadStylesheet("assets/css/simulator.css"),
           import("./simulator/index.js")
         ]);
-        initWinUiSimulator();
+        initSimulator();
       } catch (err) {
         console.error("模擬器載入失敗", err);
-        const host = document.getElementById("winui-infobar-host");
+        const host = document.getElementById("sim-toast-host");
         if (host) {
           const alert = document.createElement("div");
-          alert.className = "winui-infobar panel-box";
+          alert.className = "sim-toast";
           alert.dataset.level = "error";
           alert.setAttribute("role", "alert");
           alert.textContent = "互動模擬器載入失敗，請重新整理頁面後再試。";

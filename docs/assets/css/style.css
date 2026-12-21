@@ -678,7 +678,8 @@
   }
 
   dialog.lightbox[open]::backdrop {
-    background-color: rgb(8 10 15 / 0.72);
+    background-color: rgb(8 10 15 / 0.88);
+    backdrop-filter: blur(6px);
 
     @starting-style {
       background-color: rgb(8 10 15 / 0);
@@ -876,31 +877,35 @@
     }
 
     .data-table tbody td {
-      display: grid;
-      grid-template-columns: 6.5rem minmax(0, 1fr);
-      gap: 0.5rem;
-      padding: 0.3rem 0;
+      display: block;
+      padding: 0.35rem 0;
       border-block-end: none;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
     }
 
-    .data-table tbody td>* {
-      min-inline-size: 0;
+    .data-table tbody td code {
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
 
     .data-table tbody td:nth-child(2)::before {
-      content: var(--label-2, "") ": ";
+      content: var(--label-2, "") "：";
+      display: inline;
       font-weight: 700;
       color: var(--text-primary);
     }
 
     .data-table tbody td:nth-child(3)::before {
-      content: var(--label-3, "") ": ";
+      content: var(--label-3, "") "：";
+      display: inline;
       font-weight: 700;
       color: var(--text-primary);
     }
 
     .data-table tbody td:nth-child(4)::before {
-      content: var(--label-4, "") ": ";
+      content: var(--label-4, "") "：";
+      display: inline;
       font-weight: 700;
       color: var(--text-primary);
     }
@@ -1248,14 +1253,6 @@
 
   .mt-1 {
     margin-block-start: 0.5rem;
-  }
-
-  .mt-2 {
-    margin-block-start: 1rem;
-  }
-
-  .mb-1 {
-    margin-block-end: 0.5rem;
   }
 
   .mb-2 {
