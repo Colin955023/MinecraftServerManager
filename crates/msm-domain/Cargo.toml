@@ -1,0 +1,6 @@
+[package]
+name = "msm-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MinecraftServerManager 純領域模型與規則（無系統相依）"
