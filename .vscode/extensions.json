@@ -1,8 +1,8 @@
 {
   "recommendations": [
-    "ms-dotnettools.csdevkit",
-    "ms-dotnettools.csharp",
-    "redhat.vscode-xml",
+    "rust-lang.rust-analyzer",
+    "Slint.slint",
+    "tamasfe.even-better-toml",
     "redhat.vscode-yaml",
     "ms-vscode.powershell",
     "editorconfig.editorconfig"

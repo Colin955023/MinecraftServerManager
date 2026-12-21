@@ -31,12 +31,9 @@ secrets*.json
 # Binaries
 *.exe
 
-# .NET / Visual Studio
-[Bb]in/
-[Oo]bj/
-.vs/
-TestResults/
-*.user
+# Rust 建置產物
+/target/
+*.pdb
 output/
 
 # Claude Code 本機設定
