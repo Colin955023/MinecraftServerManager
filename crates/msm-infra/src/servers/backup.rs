@@ -1,0 +1,551 @@
+//! 伺服器離線／即時備份、輪替清理與保留 logs/、crash-reports/ 之安全還原。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use msm_core::{BackupMode, CoreError, CoreResult, ZipWriteSummary};
+use msm_domain::ServerDefaults;
+use msm_win32::{SleepInhibitor, clear_readonly_attribute, get_disk_free_space_bytes};
+
+use crate::fs::{SafeFileSystem, SafeZipArchive};
+
+/// 備份建立結果。
+#[derive(Debug, Clone)]
+pub struct BackupResult {
+    pub archive_path: PathBuf,
+    pub file_name: String,
+    pub summary: ZipWriteSummary,
+    pub pruned_files: Vec<String>,
+    /// 即時備份中因鎖定而略過的重要核心／設定檔相對路徑。
+    pub critical_skipped: Vec<String>,
+}
+
+/// 伺服器備份與還原服務。
+pub struct ServerBackupService {
+    servers_root: PathBuf,
+}
+
+impl ServerBackupService {
+    pub fn new(servers_root: &Path) -> Self {
+        Self {
+            servers_root: servers_root.to_path_buf(),
+        }
+    }
+
+    /// 驗證備份目錄嚴格位於伺服器目錄之外（避免遞迴壓縮自己）。
+    pub fn validate_external_backup_dir(
+        server_dir: &Path,
+        backup_dir: &Path,
+    ) -> CoreResult<PathBuf> {
+        if backup_dir.as_os_str().is_empty() {
+            return Err(CoreError::backup(
+                "未指定備份目標路徑。備份必須存放於伺服器目錄以外之外部資料夾。",
+            ));
+        }
+        let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
+        let stable_backup = SafeFileSystem::resolve_stable_directory(backup_dir, true)?;
+        if SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_server) {
+            return Err(CoreError::backup(
+                "備份目錄必須位於伺服器目錄以外之外部資料夾",
+            ));
+        }
+        Ok(stable_backup)
+    }
+
+    /// 驗證備份目錄同時不得位於 servers/ 根目錄或其任何子目錄內。
+    pub fn validate_outside_servers_root(
+        &self,
+        server_dir: &Path,
+        backup_dir: &Path,
+    ) -> CoreResult<PathBuf> {
+        let stable_backup = Self::validate_external_backup_dir(server_dir, backup_dir)?;
+        if self.servers_root.exists()
+            && let Ok(stable_root) =
+                SafeFileSystem::resolve_stable_directory(&self.servers_root, false)
+            && SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_root)
+        {
+            return Err(CoreError::backup(
+                "備份路徑不得位於伺服器根目錄 (servers/) 或其子目錄內，請選擇其他儲存位置",
+            ));
+        }
+        Ok(stable_backup)
+    }
+
+    /// 嚴格驗證備份目錄：不得為空、不得位於伺服器目錄內、不得位於 servers/ 根目錄內，
+    /// 且嚴禁位於程式資料目錄（如 %LOCALAPPDATA%\Programs\MinecraftServerManager）內。
+    pub fn validate_strict_backup_dir(
+        &self,
+        server_dir: &Path,
+        backup_dir: &Path,
+        app_data_dir: &Path,
+    ) -> CoreResult<PathBuf> {
+        let stable_backup = self.validate_outside_servers_root(server_dir, backup_dir)?;
+        if !app_data_dir.as_os_str().is_empty()
+            && let Ok(stable_app) = SafeFileSystem::resolve_stable_directory(app_data_dir, false)
+            && SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_app)
+        {
+            return Err(CoreError::backup(
+                r"備份路徑嚴禁位於程式資料目錄（%LOCALAPPDATA%\Programs\MinecraftServerManager）內，請選擇其他外部磁碟或資料夾",
+            ));
+        }
+        Ok(stable_backup)
+    }
+
+    /// 建立離線或即時備份並依 retention_count 輪替舊檔。
+    pub fn create_backup(
+        &self,
+        server_name: &str,
+        server_dir: &Path,
+        backup_dir: &Path,
+        mode: BackupMode,
+        retention_count: Option<u32>,
+    ) -> CoreResult<BackupResult> {
+        let _sleep_guard = SleepInhibitor::acquire();
+        let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
+        let stable_backup = self.validate_outside_servers_root(&stable_server, backup_dir)?;
+
+        // 單次列舉備份項目並以未壓縮總量預檢目標磁碟可用空間，避免重複掃描目錄
+        let (backup_entries, estimated_bytes) =
+            SafeZipArchive::enumerate_backup_entries(&stable_server)?;
+        if let Ok(free_bytes) = get_disk_free_space_bytes(&stable_backup)
+            && free_bytes < estimated_bytes
+        {
+            let need_mb = estimated_bytes.div_ceil(1024 * 1024);
+            let free_mb = free_bytes / (1024 * 1024);
+            return Err(CoreError::backup(format!(
+                "目標磁碟可用空間不足（需要約 {need_mb} MB，目前僅剩 {free_mb} MB），已中止備份"
+            )));
+        }
+
+        let file_name = build_backup_file_name(server_name);
+        let archive_path = stable_backup.join(&file_name);
+        let skip_locked = matches!(mode, BackupMode::Live);
+
+        let summary = SafeZipArchive::create_backup_archive_from_entries(
+            &backup_entries,
+            &archive_path,
+            skip_locked,
+        )?;
+        let critical_skipped: Vec<String> = summary
+            .skipped_locked_files
+            .iter()
+            .filter(|p| is_critical_backup_relative_path(p))
+            .cloned()
+            .collect();
+        if !critical_skipped.is_empty() {
+            crate::AppLogger::warn(
+                "backup",
+                format!(
+                    "伺服器「{server_name}」執行中備份略過 {} 個重要檔案：{}",
+                    critical_skipped.len(),
+                    critical_skipped.join(", ")
+                ),
+            );
+        }
+
+        let pruned_files = if let Some(limit) = retention_count {
+            let keep = limit.max(ServerDefaults::MIN_BACKUP_RETENTION_COUNT) as usize;
+            self.prune_old_backups(server_name, &stable_backup, keep)?
+        } else {
+            Vec::new()
+        };
+
+        Ok(BackupResult {
+            archive_path,
+            file_name,
+            summary,
+            pruned_files,
+            critical_skipped,
+        })
+    }
+
+    /// 列出屬於指定伺服器的所有備份壓縮檔（由新到舊排序）。
+    pub fn list_backups(&self, server_name: &str, backup_dir: &Path) -> CoreResult<Vec<PathBuf>> {
+        if !backup_dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let prefix = format!("{server_name}_backup_").to_ascii_lowercase();
+        let mut files: Vec<(PathBuf, Option<SystemTime>)> = Vec::new();
+        for entry in fs::read_dir(backup_dir)
+            .map_err(|e| CoreError::backup(format!("讀取備份目錄失敗：{e}")))?
+        {
+            let entry = entry.map_err(|e| CoreError::backup(format!("列舉備份檔失敗：{e}")))?;
+            let path = entry.path();
+            let meta = entry.metadata().ok();
+            if !meta.as_ref().is_some_and(fs::Metadata::is_file) {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with(&prefix) && lower.ends_with(".zip") {
+                let modified = meta.and_then(|m| m.modified().ok());
+                files.push((path, modified));
+            }
+        }
+        files.sort_by(|(pa, ma), (pb, mb)| {
+            mb.cmp(ma).then_with(|| pb.file_name().cmp(&pa.file_name()))
+        });
+        Ok(files.into_iter().map(|(p, _)| p).collect())
+    }
+
+    /// 安全刪除指定伺服器的單一備份壓縮檔。
+    pub fn delete_backup(
+        &self,
+        server_name: &str,
+        backup_file_name: &str,
+        backup_dir: &Path,
+    ) -> CoreResult<()> {
+        let safe_name = SafeFileSystem::sanitize_single_file_name(backup_file_name)
+            .map_err(|_| CoreError::backup("備份檔名無效或包含非法路徑字元"))?;
+        let expected_prefix = format!("{server_name}_backup_").to_ascii_lowercase();
+        let lower = safe_name.to_ascii_lowercase();
+        if !lower.starts_with(&expected_prefix) || !lower.ends_with(".zip") {
+            return Err(CoreError::backup("備份檔名不屬於此伺服器或副檔名錯誤"));
+        }
+        let target = backup_dir.join(&safe_name);
+        if !target.is_file() {
+            return Err(CoreError::backup(format!("找不到備份檔案：{safe_name}")));
+        }
+        clear_readonly_attribute(&target);
+        fs::remove_file(&target).map_err(|e| CoreError::backup(format!("刪除備份失敗：{e}")))?;
+        Ok(())
+    }
+
+    /// 安全還原備份（5 階段：暫存現場診斷日誌 → 解壓至 staging → 現況快照至 rollback → 移入 staging → 合併移回 logs/ 與 crash-reports/）。
+    pub fn restore_backup(
+        &self,
+        server_name: &str,
+        backup_file_name: &str,
+        backup_dir: &Path,
+        server_dir: &Path,
+    ) -> CoreResult<()> {
+        let _sleep_guard = SleepInhibitor::acquire();
+        if backup_dir.as_os_str().is_empty() {
+            return Err(CoreError::backup(
+                "未指定備份資料夾路徑。備份必須位於伺服器目錄以外之外部資料夾。",
+            ));
+        }
+        if Path::new(backup_file_name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            != Some(backup_file_name)
+        {
+            return Err(CoreError::backup("備份檔名不可包含路徑分隔字元"));
+        }
+        let expected_prefix = format!("{server_name}_backup_").to_ascii_lowercase();
+        if !backup_file_name
+            .to_ascii_lowercase()
+            .starts_with(&expected_prefix)
+            || !backup_file_name.to_ascii_lowercase().ends_with(".zip")
+        {
+            return Err(CoreError::backup(format!(
+                "拒絕還原非該伺服器之備份檔：{backup_file_name}"
+            )));
+        }
+
+        let stable_root = SafeFileSystem::resolve_stable_directory(&self.servers_root, true)?;
+        let stable_backup = SafeFileSystem::resolve_stable_directory(backup_dir, false)?;
+        let backup_path = stable_backup.join(backup_file_name);
+        if !backup_path.is_file() {
+            return Err(CoreError::backup(format!(
+                "找不到備份檔：{backup_file_name}"
+            )));
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let staging_dir = stable_root.join(format!(
+            "{}restore-staging-{nonce}",
+            ServerDefaults::INTERNAL_PREFIX
+        ));
+        let rollback_dir = stable_root.join(format!(
+            "{}restore-rollback-{nonce}",
+            ServerDefaults::INTERNAL_PREFIX
+        ));
+        let preserved_dir = stable_root.join(format!(
+            "{}restore-logs-{nonce}",
+            ServerDefaults::INTERNAL_PREFIX
+        ));
+
+        let server_existed = server_dir.is_dir();
+        let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
+        let mut snapshot_done = false;
+        let mut has_preserved = false;
+
+        let result = (|| -> CoreResult<()> {
+            // 階段 0：清除唯讀屬性並暫存現場 logs/ 與 crash-reports/
+            clear_readonly_recursive(&stable_server);
+            for diag in [ServerDefaults::LOGS_DIR, ServerDefaults::CRASH_REPORTS_DIR] {
+                let src = stable_server.join(diag);
+                if src.is_dir() {
+                    let dst = preserved_dir.join(diag);
+                    SafeFileSystem::copy_tree_bounded(&src, &dst, 100_000, 64)?;
+                    has_preserved = true;
+                }
+            }
+
+            // 階段 1：先於 staging 解壓縮驗證完整性（失敗時原伺服器完全未動）
+            SafeZipArchive::extract_to_directory(&backup_path, &staging_dir)?;
+            clear_readonly_recursive(&staging_dir);
+
+            // 階段 2：建立 rollback 快照（略過既有 backups/）
+            SafeFileSystem::resolve_stable_directory(&rollback_dir, true)?;
+            move_children(
+                &stable_server,
+                &rollback_dir,
+                Some(ServerDefaults::BACKUPS_DIR),
+            )?;
+            snapshot_done = true;
+
+            // 階段 3：將 staging 內容移入伺服器目錄（略過備份內的 backups/）
+            move_children(
+                &staging_dir,
+                &stable_server,
+                Some(ServerDefaults::BACKUPS_DIR),
+            )?;
+
+            // 階段 4：安全合併移回現場暫存的 logs/ 與 crash-reports/（latest.log 若已存在則保留為 latest.log.pre-restore）
+            if has_preserved {
+                merge_preserved_diagnostics(&preserved_dir, &stable_server)?;
+            }
+            Ok(())
+        })();
+
+        let mut rollback_succeeded = true;
+        if result.is_err() && snapshot_done {
+            remove_restored_leftovers(&stable_server);
+            if move_children(
+                &rollback_dir,
+                &stable_server,
+                Some(ServerDefaults::BACKUPS_DIR),
+            )
+            .is_err()
+            {
+                rollback_succeeded = false;
+                crate::AppLogger::error(
+                    "backup",
+                    format!(
+                        "還原失敗後嘗試復原現場檔案時發生錯誤，保留快照目錄供人工復原：{}",
+                        rollback_dir.display()
+                    ),
+                );
+            }
+        }
+
+        if rollback_succeeded {
+            let _ = fs::remove_dir_all(&rollback_dir);
+            if result.is_err()
+                && !server_existed
+                && stable_server.is_dir()
+                && fs::read_dir(&stable_server)
+                    .map(|mut d| d.next().is_none())
+                    .unwrap_or(false)
+            {
+                let _ = fs::remove_dir(&stable_server);
+            }
+        }
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = fs::remove_dir_all(&preserved_dir);
+
+        result
+    }
+
+    fn prune_old_backups(
+        &self,
+        server_name: &str,
+        backup_dir: &Path,
+        keep: usize,
+    ) -> CoreResult<Vec<String>> {
+        let backups = self.list_backups(server_name, backup_dir)?;
+        let mut pruned = Vec::new();
+        for old in backups.into_iter().skip(keep) {
+            if let Some(name) = old.file_name().and_then(|s| s.to_str()) {
+                pruned.push(name.to_owned());
+            }
+            clear_readonly_attribute(&old);
+            let _ = fs::remove_file(&old);
+        }
+        Ok(pruned)
+    }
+}
+
+/// 產生與 C# 相容的備份檔名：{server}_backup_{YYYYMMDD_HHMMSS}_{6hex}.zip。
+fn build_backup_file_name(server_name: &str) -> String {
+    let dur = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = dur.as_secs();
+    let (year, month, day, hour, minute, second) = unix_secs_to_utc_ymdhms(secs);
+    let hex6 = (dur.subsec_nanos() ^ (secs as u32).wrapping_mul(2654435761)) & 0x00FF_FFFF;
+    format!(
+        "{server_name}_backup_{year:04}{month:02}{day:02}_{hour:02}{minute:02}{second:02}_{hex6:06x}.zip"
+    )
+}
+
+/// 將 Unix 秒數轉為 UTC (year, month, day, hour, minute, second)（Howard Hinnant 演算法）。
+fn unix_secs_to_utc_ymdhms(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = (secs / 86_400) as i64;
+    let rem = (secs % 86_400) as u32;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    (year, m, d, hour, minute, second)
+}
+
+/// 判斷執行中備份略過的相對路徑是否屬於重要核心、函式庫或關鍵設定檔案。
+fn is_critical_backup_relative_path(relative_path: &str) -> bool {
+    let normalized = relative_path.replace('\\', "/");
+    let trimmed = normalized.trim_start_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with(&format!("{}/", ServerDefaults::LIBRARIES_DIR)) {
+        return true;
+    }
+    let file_name = lower.rsplit('/').next().unwrap_or("");
+    file_name.ends_with(".jar")
+        || file_name == ServerDefaults::EULA_FILE
+        || file_name == ServerDefaults::SERVER_PROPERTIES_FILE
+        || file_name == ServerDefaults::START_SERVER_BAT_FILE
+        || file_name == ServerDefaults::RUN_BAT_FILE
+        || file_name == ServerDefaults::USER_JVM_ARGS_FILE
+        || file_name == "win_args.txt"
+}
+
+fn clear_readonly_recursive(dir: &Path) {
+    if let Ok(entries) = SafeFileSystem::enumerate_tree_bounded(dir, 100_000, 64) {
+        for entry in entries {
+            clear_readonly_attribute(&entry.full_path);
+        }
+    }
+}
+
+fn remove_restored_leftovers(server_dir: &Path) {
+    let Ok(entries) = fs::read_dir(server_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name
+            .to_string_lossy()
+            .eq_ignore_ascii_case(ServerDefaults::BACKUPS_DIR)
+        {
+            continue;
+        }
+        let path = entry.path();
+        clear_readonly_attribute(&path);
+        if path.is_dir() {
+            clear_readonly_recursive(&path);
+            let _ = fs::remove_dir_all(&path);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+fn merge_preserved_diagnostics(preserved_dir: &Path, server_dir: &Path) -> CoreResult<()> {
+    let crash_src = preserved_dir.join(ServerDefaults::CRASH_REPORTS_DIR);
+    if crash_src.is_dir() {
+        merge_missing_files(
+            &crash_src,
+            &server_dir.join(ServerDefaults::CRASH_REPORTS_DIR),
+            false,
+        )?;
+    }
+    let logs_src = preserved_dir.join(ServerDefaults::LOGS_DIR);
+    if logs_src.is_dir() {
+        merge_missing_files(&logs_src, &server_dir.join(ServerDefaults::LOGS_DIR), true)?;
+    }
+    Ok(())
+}
+
+fn merge_missing_files(
+    source_dir: &Path,
+    target_dir: &Path,
+    preserve_latest_log_conflict: bool,
+) -> CoreResult<()> {
+    SafeFileSystem::resolve_stable_directory(target_dir, true)?;
+    let entries = SafeFileSystem::enumerate_tree_bounded(source_dir, 100_000, 64)?;
+    for entry in entries {
+        if entry.is_reparse_point {
+            continue;
+        }
+        let dst = target_dir.join(&entry.relative_path);
+        if entry.is_dir {
+            SafeFileSystem::resolve_stable_directory(&dst, true)?;
+            continue;
+        }
+        if let Some(parent) = dst.parent() {
+            SafeFileSystem::resolve_stable_directory(parent, true)?;
+        }
+        if !dst.exists() {
+            let _ = fs::copy(&entry.full_path, &dst);
+        } else if preserve_latest_log_conflict
+            && dst
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(ServerDefaults::LATEST_LOG_FILE))
+        {
+            let parent = dst.parent().unwrap_or(target_dir);
+            let mut pre_restore = parent.join("latest.log.pre-restore");
+            if pre_restore.exists() {
+                let secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let (y, m, d, h, min, s) = unix_secs_to_utc_ymdhms(secs);
+                pre_restore = parent.join(format!(
+                    "latest.log.pre-restore-{y:04}{m:02}{d:02}_{h:02}{min:02}{s:02}"
+                ));
+            }
+            if !pre_restore.exists() {
+                let _ = fs::copy(&entry.full_path, &pre_restore);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn move_children(src: &Path, dst: &Path, skip_name: Option<&str>) -> CoreResult<()> {
+    SafeFileSystem::resolve_stable_directory(dst, true)?;
+    for entry in fs::read_dir(src)
+        .map_err(|e| CoreError::backup(format!("讀取目錄失敗 {}：{e}", src.display())))?
+    {
+        let entry = entry.map_err(|e| CoreError::backup(format!("列舉項目失敗：{e}")))?;
+        let name = entry.file_name();
+        if let Some(skip) = skip_name
+            && name.to_string_lossy().eq_ignore_ascii_case(skip)
+        {
+            continue;
+        }
+        let from = entry.path();
+        clear_readonly_attribute(&from);
+        let to = dst.join(&name);
+        if to.exists() {
+            clear_readonly_attribute(&to);
+            if to.is_dir() {
+                clear_readonly_recursive(&to);
+                let _ = fs::remove_dir_all(&to);
+            } else {
+                let _ = fs::remove_file(&to);
+            }
+        }
+        fs::rename(&from, &to)
+            .map_err(|e| CoreError::backup(format!("搬移 {} 失敗：{e}", from.display())))?;
+    }
+    Ok(())
+}

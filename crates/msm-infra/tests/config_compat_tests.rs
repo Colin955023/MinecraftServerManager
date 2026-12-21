@@ -1,0 +1,203 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use msm_core::{
+    CoreResult, ProcessInspectorPort, ProcessResourceSnapshot, ProcessStartTimeStatus,
+    RunningServerRegistryPort, ServerRegistryPort,
+};
+use msm_domain::{LoaderKind, ServerName};
+use msm_infra::{
+    RunningServerRegistry, ServerPropertiesStore, ServerRegistryStore, SettingsManager,
+    StartScriptWriter, UserSettings,
+};
+
+fn make_temp_dir(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("msm_cfg_{label}_{nanos}"));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+struct FakeInspector {
+    ticks: i64,
+}
+
+impl ProcessInspectorPort for FakeInspector {
+    fn query_start_time(&self, pid: u32) -> ProcessStartTimeStatus {
+        if pid == 4242 {
+            ProcessStartTimeStatus::Found(self.ticks)
+        } else {
+            ProcessStartTimeStatus::NotFound
+        }
+    }
+
+    fn query_resources(&self, _pid: u32) -> CoreResult<ProcessResourceSnapshot> {
+        Ok(ProcessResourceSnapshot::default())
+    }
+
+    fn kill_process_tree(
+        &self,
+        _pid: u32,
+        _expected_start_ticks: i64,
+        _tolerance_ticks: i64,
+    ) -> CoreResult<bool> {
+        Ok(true)
+    }
+}
+
+#[test]
+fn user_settings_round_trip_and_corrupt_backup() {
+    let root = make_temp_dir("settings");
+    let manager = SettingsManager::new(&root);
+    let legacy_json = r##"{
+  "servers_root": "D:\\MC",
+  "auto_update_enabled": false,
+  "window_preferences": {
+    "main_window": { "width": 1280, "height": 720, "x": 10, "y": 20, "maximized": true },
+    "theme_mode": "dark",
+    "custom_accent_color": "#0078D4"
+  },
+  "auto_backup_before_start": true,
+  "backup_retention_count": 5,
+  "sound_effects_enabled": false
+}"##;
+    fs::write(manager.file_path(), legacy_json).unwrap();
+
+    let loaded = manager.load().unwrap();
+    assert_eq!(loaded.servers_root, "D:\\MC");
+    assert!(!loaded.auto_update_enabled);
+    assert_eq!(loaded.window_preferences.main_window.width, 1280);
+    assert_eq!(loaded.window_preferences.theme_mode, "dark");
+    assert_eq!(loaded.backup_retention_count, 5);
+    assert_eq!(loaded.sound_effects_enabled, Some(false));
+
+    manager.save(&loaded).unwrap();
+    assert_eq!(manager.load().unwrap(), loaded);
+
+    fs::write(manager.file_path(), "{broken").unwrap();
+    let fallback = manager.load().unwrap();
+    assert_eq!(fallback, UserSettings::default());
+    assert!(root.join("user_settings.json.bad").exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn server_registry_reads_camel_case_json_and_protects_corrupt_file() {
+    let root = make_temp_dir("servers");
+    let store = ServerRegistryStore::new(&root);
+    let legacy = r#"{
+  "Survival": {
+    "name": "Survival",
+    "minecraftVersion": "1.21.4",
+    "loaderType": "Paper",
+    "loaderVersion": "100",
+    "memoryMaxMb": 4096,
+    "memoryMinMb": 2048,
+    "path": "C:\\Servers\\Survival",
+    "jvmArgs": ["-XX:+UseG1GC"],
+    "backupPath": "C:\\Backups",
+    "backupIntervalHours": 6
+  }
+}"#;
+    fs::write(store.file_path(), legacy).unwrap();
+
+    let found = store
+        .find(&ServerName::parse("survival").unwrap())
+        .unwrap()
+        .expect("應不分大小寫找到 Survival");
+    assert_eq!(found.memory_max_mb(), 4096);
+    assert_eq!(found.backup_interval_hours(), 6);
+
+    store.set(&found.with_backup_path("D:\\Backups")).unwrap();
+    let reloaded = store
+        .find(&ServerName::parse("Survival").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(reloaded.backup_path(), "D:\\Backups");
+    let raw = fs::read_to_string(store.file_path()).unwrap();
+    assert!(raw.contains("\"minecraftVersion\""));
+    assert!(!raw.contains("\"javaPath\""));
+
+    fs::write(store.file_path(), "not-json").unwrap();
+    let _ = store.get_all().unwrap();
+    assert!(root.join("servers.json.bad").exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn running_server_registry_detects_orphans_with_pascal_case_json() {
+    let root = make_temp_dir("running");
+    let inspector = Arc::new(FakeInspector {
+        ticks: 638_000_000_000_000_000,
+    });
+    let registry = RunningServerRegistry::new(&root, inspector);
+    let legacy = r#"[
+  { "ServerName": "Alpha", "Pid": 4242, "StartTimeUtcTicks": 638000000000000000, "LiveBackupActive": true },
+  { "ServerName": "Dead", "Pid": 9999, "StartTimeUtcTicks": 100, "LiveBackupActive": false }
+]"#;
+    fs::write(registry.file_path(), legacy).unwrap();
+
+    let orphans = registry.find_orphans().unwrap();
+    assert_eq!(orphans.len(), 1);
+    assert_eq!(orphans[0].server_name, "Alpha");
+    assert!(orphans[0].live_backup_active);
+
+    let saved = fs::read_to_string(registry.file_path()).unwrap();
+    assert!(saved.contains("\"ServerName\""));
+    assert!(!saved.contains("\"Dead\""));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn properties_store_and_start_scripts_validate_and_write() {
+    let root = make_temp_dir("scripts");
+    let mut props = BTreeMap::new();
+    props.insert("server-port".to_owned(), "25565".to_owned());
+    props.insert("online-mode".to_owned(), "true".to_owned());
+    ServerPropertiesStore::save(&root, &props, true).unwrap();
+    let loaded = ServerPropertiesStore::load(&root).unwrap();
+    assert_eq!(loaded.get("server-port").map(String::as_str), Some("25565"));
+
+    props.insert("server-port".to_owned(), "99999".to_owned());
+    assert!(ServerPropertiesStore::save(&root, &props, true).is_err());
+
+    StartScriptWriter::write_start_bat(
+        &root,
+        &msm_infra::config::StartScriptParams {
+            launch_target: "paper.jar",
+            memory_max_mb: 4096,
+            memory_min_mb: 2048,
+            java_path: "C:\\Program Files\\Java\\jdk-21\\bin\\java.exe",
+            jvm_args: &[],
+            loader: LoaderKind::Paper,
+            java_major: Some(21),
+        },
+    )
+    .unwrap();
+    let bat = fs::read_to_string(root.join("start_server.bat")).unwrap();
+    assert!(bat.contains("chcp 65001 > nul"));
+    assert!(bat.contains("-jar \"paper.jar\" --nogui %*"));
+
+    assert!(
+        StartScriptWriter::write_user_jvm_args(
+            &root,
+            4096,
+            Some(2048),
+            &["-javaagent:evil.jar".to_owned()],
+            LoaderKind::Forge,
+            Some(21),
+        )
+        .is_err()
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

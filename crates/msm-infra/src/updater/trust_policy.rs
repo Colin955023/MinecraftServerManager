@@ -1,0 +1,73 @@
+//! GitHub Release 官方更新來源信任規則（僅允許不可變官方 Release 的 HTTPS 單一執行檔與 .sha256）。
+
+use url::Url;
+
+use crate::http::TrustedHostPolicy;
+
+/// 專案官方 GitHub 路徑。
+pub const REPOSITORY_PATH: &str = "Colin955023/MinecraftServerManager";
+/// 單一執行檔發布資產名稱。
+pub const RELEASE_EXE_NAME: &str = "MinecraftServerManager.exe";
+/// 單一執行檔 SHA-256 校驗檔資產名稱。
+pub const RELEASE_SHA256_NAME: &str = "MinecraftServerManager.exe.sha256";
+/// GitHub API 最新正式版本端點。
+pub const LATEST_RELEASE_API_URL: &str =
+    "https://api.github.com/repos/Colin955023/MinecraftServerManager/releases/latest";
+
+const TRUSTED_DOWNLOAD_HOSTS: &[&str] = &["github.com"];
+
+/// GitHub Release 資產信任檢查。
+pub struct GitHubReleaseTrustPolicy;
+
+impl GitHubReleaseTrustPolicy {
+    /// 驗證網址是否為本專案指定標籤的 Release 單層資產下載位址（禁止 query、fragment 與跨標籤路徑）。
+    pub fn is_trusted_asset_url(raw_url: &str, expected_tag: &str) -> bool {
+        let tag = expected_tag.trim();
+        if tag.is_empty() {
+            return false;
+        }
+        let Ok(parsed) = TrustedHostPolicy::parse_trusted(raw_url, TRUSTED_DOWNLOAD_HOSTS) else {
+            return false;
+        };
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return false;
+        }
+        let prefix = format!("/{REPOSITORY_PATH}/releases/download/");
+        let path = parsed.path();
+        if path.len() < prefix.len() || !path[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+            return false;
+        }
+        let remainder = &path[prefix.len()..];
+        let Some((url_tag, asset_name)) = remainder.split_once('/') else {
+            return false;
+        };
+        if url_tag.is_empty() || asset_name.is_empty() || asset_name.contains('/') {
+            return false;
+        }
+        matches_expected_tag(url_tag, tag)
+    }
+
+    /// 驗證網址是否為本專案 Release 頁面。
+    pub fn is_trusted_release_page_url(raw_url: &str) -> bool {
+        let Ok(parsed) = Url::parse(raw_url.trim()) else {
+            return false;
+        };
+        if TrustedHostPolicy::parse_trusted(parsed.as_str(), TRUSTED_DOWNLOAD_HOSTS).is_err() {
+            return false;
+        }
+        let releases_path = format!("/{REPOSITORY_PATH}/releases");
+        let path = parsed.path();
+        path.eq_ignore_ascii_case(&releases_path)
+            || (path.len() > releases_path.len()
+                && path[..releases_path.len()].eq_ignore_ascii_case(&releases_path)
+                && path.as_bytes()[releases_path.len()] == b'/')
+    }
+}
+
+fn matches_expected_tag(url_tag: &str, expected_tag: &str) -> bool {
+    if url_tag.eq_ignore_ascii_case(expected_tag) {
+        return true;
+    }
+    !expected_tag.starts_with(['v', 'V'])
+        && url_tag.eq_ignore_ascii_case(&format!("v{expected_tag}"))
+}

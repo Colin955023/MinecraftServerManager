@@ -1,0 +1,274 @@
+//! 依 Mojang 官方版本 JSON 查詢並快取 Java 主版本需求（未標記 javaVersion 一律為 Java 8）。
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use msm_core::{CoreError, CoreResult};
+use serde_json::Value;
+
+use crate::fs::SafeFileSystem;
+
+/// Mojang 官方版本清單快取檔名。
+pub const JAVA_REQUIREMENTS_CACHE_FILE: &str = "minecraft_java_requirements.json";
+
+/// 解析 Mojang 官方版本套件 JSON 的 javaVersion.majorVersion。
+/// 依據官方規則：缺少 javaVersion 或 majorVersion 欄位時，回傳 Java 8（絕不以版本號硬猜）。
+pub fn parse_java_major_from_version_json(json: &str) -> CoreResult<u32> {
+    let value: Value = serde_json::from_str(json)
+        .map_err(|e| CoreError::java(format!("解析 Mojang 版本 JSON 失敗：{e}")))?;
+    if !value.is_object() {
+        return Err(CoreError::java("Mojang 版本 JSON 根元素必須為物件"));
+    }
+    let major = value
+        .get("javaVersion")
+        .and_then(|v| v.get("majorVersion"))
+        .or_else(|| value.get("java_version").and_then(|v| v.get("major")))
+        .and_then(Value::as_u64);
+    Ok(match major {
+        Some(m) if m >= 8 && m <= u64::from(u32::MAX) => m as u32,
+        _ => 8,
+    })
+}
+
+/// 從 version_manifest_v2.json 解析正式版（release）對應的套件 URL。
+pub fn parse_manifest_release_urls(manifest_json: &str) -> CoreResult<BTreeMap<String, String>> {
+    let root: Value = serde_json::from_str(manifest_json)
+        .map_err(|e| CoreError::java(format!("解析 Mojang 版本清單失敗：{e}")))?;
+    let versions = root
+        .get("versions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CoreError::java("Mojang 版本清單缺少 versions 陣列"))?;
+
+    let mut out = BTreeMap::new();
+    for item in versions {
+        let is_release = item
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.eq_ignore_ascii_case("release"));
+        if !is_release {
+            continue;
+        }
+        if let (Some(id), Some(url)) = (
+            item.get("id").and_then(Value::as_str),
+            item.get("url").and_then(Value::as_str),
+        ) && !id.trim().is_empty()
+            && url.starts_with("https://")
+        {
+            out.insert(id.trim().to_owned(), url.trim().to_owned());
+        }
+    }
+    Ok(out)
+}
+
+/// 離線快取與查詢 Minecraft 對應的官方 Java 主版本需求。
+pub struct MinecraftJavaRequirementService {
+    cache_path: PathBuf,
+    memory: Mutex<BTreeMap<String, u32>>,
+}
+
+impl MinecraftJavaRequirementService {
+    pub fn new(cache_dir: &Path) -> Self {
+        Self {
+            cache_path: cache_dir.join(JAVA_REQUIREMENTS_CACHE_FILE),
+            memory: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    pub fn cache_path(&self) -> &Path {
+        &self.cache_path
+    }
+
+    /// 載入本機快取（檔案不存在時回傳空表）。
+    pub fn load_cache(&self) -> CoreResult<BTreeMap<String, u32>> {
+        if !self.cache_path.exists() {
+            return Ok(BTreeMap::new());
+        }
+        let raw = SafeFileSystem::read_bytes_bounded(&self.cache_path, 4 * 1024 * 1024)?;
+        let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+        let parsed: BTreeMap<String, u32> =
+            if let Ok(flat) = serde_json::from_slice::<BTreeMap<String, u32>>(content) {
+                flat
+            } else {
+                // 向下相容舊版可能以 { "requirements": { ... } } 或字串數值儲存的格式
+                let raw_val: Value = serde_json::from_slice(content)
+                    .map_err(|e| CoreError::java(format!("讀取 Java 需求快取失敗：{e}")))?;
+                let obj = raw_val
+                    .get("requirements")
+                    .or_else(|| raw_val.get("Requirements"))
+                    .and_then(Value::as_object)
+                    .or_else(|| raw_val.as_object())
+                    .ok_or_else(|| CoreError::java("Java 需求快取格式無效"))?;
+                let mut migrated = BTreeMap::new();
+                for (k, v) in obj {
+                    let parsed_num = v
+                        .as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()));
+                    if let Some(m) = parsed_num
+                        && m >= 8
+                        && m <= u64::from(u32::MAX)
+                    {
+                        migrated.insert(k.trim().to_owned(), m as u32);
+                    }
+                }
+                migrated
+            };
+        if let Ok(mut guard) = self.memory.lock() {
+            *guard = parsed.clone();
+        }
+        Ok(parsed)
+    }
+
+    /// 取得快取中的 Java 主版本需求。
+    pub fn get_cached(&self, minecraft_version: &str) -> Option<u32> {
+        let key = minecraft_version.trim();
+        let guard = self.memory.lock().ok()?;
+        guard.get(key).copied().filter(|&v| v >= 8)
+    }
+
+    /// 寫入單筆官方查詢結果並原子保存快取。
+    pub fn record_from_version_json(
+        &self,
+        minecraft_version: &str,
+        version_json: &str,
+    ) -> CoreResult<u32> {
+        let major = parse_java_major_from_version_json(version_json)?;
+        let snapshot = {
+            let mut guard = self
+                .memory
+                .lock()
+                .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
+            guard.insert(minecraft_version.trim().to_owned(), major);
+            guard.clone()
+        };
+        let bytes = serde_json::to_vec_pretty(&snapshot)
+            .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
+        SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
+        Ok(major)
+    }
+
+    /// 依 Mojang 官方 JSON 解析指定 Minecraft 版本所需之 Java 主版本（優先查快取，未命中時連線查詢並保存）。
+    pub fn resolve_required_major(&self, minecraft_version: &str) -> CoreResult<u32> {
+        let key = minecraft_version.trim();
+        if key.is_empty() {
+            return Err(CoreError::java("Minecraft 版本不可為空"));
+        }
+        let _ = self.load_cache();
+        if let Some(cached) = self.get_cached(key) {
+            return Ok(cached);
+        }
+
+        use msm_core::HttpPort;
+        let http = crate::http::HttpDownloadClient::new(
+            "MinecraftServerManager/3.0",
+            std::time::Duration::from_secs(15),
+        )?;
+        let allowed = ["launchermeta.mojang.com", "piston-meta.mojang.com"];
+        let manifest_json = http.get_text(
+            crate::loaders::MOJANG_VERSION_MANIFEST_URL,
+            &allowed,
+            8 * 1024 * 1024,
+        )?;
+        let urls = parse_manifest_release_urls(&manifest_json)?;
+        let ver_url = urls.get(key).ok_or_else(|| {
+            CoreError::java(format!(
+                "Mojang 官方清單中找不到正式版本 {key}，無法判定 Java 版本需求"
+            ))
+        })?;
+        let version_json = http.get_text(ver_url, &allowed, 4 * 1024 * 1024)?;
+        self.record_from_version_json(key, &version_json)
+    }
+
+    /// 背景批次預載所有尚未快取的 Mojang 正式版 Java 需求。
+    /// 回傳本次新增寫入的筆數；已存在的快取項目會自動跳過。
+    pub fn preload_all_stable_requirements(&self) -> CoreResult<usize> {
+        use msm_core::HttpPort;
+        let _ = self.load_cache();
+        let existing_keys: std::collections::BTreeSet<String> = self
+            .memory
+            .lock()
+            .map(|g| g.keys().cloned().collect())
+            .unwrap_or_default();
+
+        let http = crate::http::HttpDownloadClient::new(
+            "MinecraftServerManager/3.0",
+            std::time::Duration::from_secs(15),
+        )?;
+        let allowed = ["launchermeta.mojang.com", "piston-meta.mojang.com"];
+        let manifest_json = http.get_text(
+            crate::loaders::MOJANG_VERSION_MANIFEST_URL,
+            &allowed,
+            8 * 1024 * 1024,
+        )?;
+        let urls = parse_manifest_release_urls(&manifest_json)?;
+        let missing: Vec<(String, String)> = urls
+            .into_iter()
+            .filter(|(k, _)| !existing_keys.contains(k))
+            .collect();
+        if missing.is_empty() {
+            return Ok(0);
+        }
+
+        let mut fetched = Vec::new();
+        // 適度並行抓取（每批最多 6 條執行緒），避免阻塞啟動或觸發官方限流
+        for chunk in missing.chunks(6) {
+            let results: Vec<(String, Option<u32>)> = std::thread::scope(|s| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|(ver, url)| {
+                        let http_ref = &http;
+                        s.spawn(move || {
+                            let parsed = http_ref
+                                .get_text(url, &allowed, 4 * 1024 * 1024)
+                                .ok()
+                                .and_then(|json| {
+                                    // 僅收錄具備官方 server 下載項的版本
+                                    if serde_json::from_str::<Value>(&json)
+                                        .ok()
+                                        .and_then(|v| {
+                                            v.get("downloads")
+                                                .and_then(|d| d.get("server"))
+                                                .and_then(|s| s.get("url"))
+                                                .and_then(Value::as_str)
+                                                .map(|u| !u.trim().is_empty())
+                                        })
+                                        .unwrap_or(false)
+                                    {
+                                        parse_java_major_from_version_json(&json).ok()
+                                    } else {
+                                        None
+                                    }
+                                });
+                            (ver.clone(), parsed)
+                        })
+                    })
+                    .collect();
+                handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            });
+            for (ver, maybe_major) in results {
+                if let Some(major) = maybe_major {
+                    fetched.push((ver, major));
+                }
+            }
+        }
+
+        if fetched.is_empty() {
+            return Ok(0);
+        }
+        let added = fetched.len();
+        let snapshot = {
+            let mut guard = self
+                .memory
+                .lock()
+                .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
+            for (ver, major) in fetched {
+                guard.insert(ver, major);
+            }
+            guard.clone()
+        };
+        let bytes = serde_json::to_vec_pretty(&snapshot)
+            .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
+        SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
+        Ok(added)
+    }
+}

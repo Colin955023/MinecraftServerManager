@@ -1,0 +1,344 @@
+//! Modrinth 模組包（.mrpack）解析與安全邊界檢查。
+
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+
+use msm_core::{CoreError, CoreResult};
+use msm_domain::{LoaderDescriptor, LoaderKind, MinecraftVersion, ServerDefaults};
+use serde_json::Value;
+use zip::ZipArchive;
+
+use crate::fs::{SafeFileSystem, SafeZipArchive};
+use crate::http::TrustedHostPolicy;
+
+/// .mrpack 允許的官方初始下載主機白名單。
+pub const MRPACK_ALLOWED_HOSTS: &[&str] = &[
+    "cdn.modrinth.com",
+    "github.com",
+    "raw.githubusercontent.com",
+    "gitlab.com",
+];
+
+const MRPACK_INDEX_FILE: &str = "modrinth.index.json";
+const MAX_INDEX_BYTES: u64 = 16 * 1024 * 1024;
+const PROTECTED_TOP_LEVEL: &[&str] = &[
+    ServerDefaults::START_SERVER_BAT_FILE,
+    ServerDefaults::RUN_BAT_FILE,
+    ServerDefaults::RUN_SH_FILE,
+    ServerDefaults::USER_JVM_ARGS_FILE,
+    ServerDefaults::SERVER_JAR_FILE,
+    ServerDefaults::LIBRARIES_DIR,
+];
+
+/// .mrpack 單一待下載檔案項目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MrpackFileEntry {
+    pub path: String,
+    pub sha512: String,
+    pub downloads: Vec<String>,
+    pub file_size: u64,
+}
+
+/// .mrpack 解析後的安全清單。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MrpackManifest {
+    pub name: String,
+    pub minecraft_version: MinecraftVersion,
+    pub loader_type: LoaderKind,
+    pub loader_version: String,
+    pub files: Vec<MrpackFileEntry>,
+}
+
+/// .mrpack 解析器。
+pub struct MrpackPackageReader;
+
+impl MrpackPackageReader {
+    /// 檢查並解析 .mrpack 檔案，同時確認覆寫區未嘗試取代受保護啟動檔或核心。
+    pub fn inspect(mrpack_path: &Path) -> CoreResult<MrpackManifest> {
+        let stable = SafeFileSystem::resolve_stable_path(mrpack_path, false)?;
+        let index_bytes =
+            SafeZipArchive::read_entry_bytes_bounded(&stable, MRPACK_INDEX_FILE, MAX_INDEX_BYTES)?;
+        let index_text = std::str::from_utf8(&index_bytes)
+            .map_err(|e| CoreError::archive(format!("modrinth.index.json 非有效 UTF-8：{e}")))?;
+        let manifest = Self::parse_manifest_json(index_text)?;
+
+        let file = File::open(&stable)
+            .map_err(|e| CoreError::archive(format!("開啟 .mrpack 失敗：{e}")))?;
+        let mut archive = ZipArchive::new(file)
+            .map_err(|e| CoreError::archive(format!(".mrpack ZIP 格式無效：{e}")))?;
+        for i in 0..archive.len() {
+            let entry = archive
+                .by_index(i)
+                .map_err(|e| CoreError::archive(format!("讀取 .mrpack 成員失敗：{e}")))?;
+            let raw = entry.name().trim_start_matches(['/', '\\']);
+            if let Some(rel) = strip_override_prefix(raw)
+                && is_protected_override_path(rel, manifest.loader_type)
+            {
+                return Err(CoreError::validation(format!(
+                    "模組包覆寫檔案不可取代受管啟動檔案或核心：{raw}"
+                )));
+            }
+        }
+        Ok(manifest)
+    }
+
+    /// 純解析 modrinth.index.json 文字並套用安全驗證。
+    pub fn parse_manifest_json(json: &str) -> CoreResult<MrpackManifest> {
+        let root: Value = serde_json::from_str(json)
+            .map_err(|e| CoreError::validation(format!("解析 modrinth.index.json 失敗：{e}")))?;
+        if root.get("formatVersion").and_then(Value::as_u64) != Some(1) {
+            return Err(CoreError::validation(
+                "僅支援 formatVersion = 1 的 Modrinth 模組包",
+            ));
+        }
+        let game = root.get("game").and_then(Value::as_str).unwrap_or("");
+        if !game.eq_ignore_ascii_case("minecraft") {
+            return Err(CoreError::validation(format!("不支援的遊戲類型：{game}")));
+        }
+
+        let name = root
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("ImportedModpack")
+            .trim()
+            .to_owned();
+
+        let deps = root
+            .get("dependencies")
+            .and_then(Value::as_object)
+            .ok_or_else(|| CoreError::validation("modrinth.index.json 缺少 dependencies 定義"))?;
+
+        let mut mc_ver = None;
+        let mut loader_type = None;
+        let mut loader_version = String::new();
+
+        for (key, val) in deps {
+            let Some(ver_str) = val.as_str() else {
+                continue;
+            };
+            if key.eq_ignore_ascii_case("minecraft") {
+                mc_ver = Some(MinecraftVersion::parse(ver_str)?);
+            } else if let Some(desc) = LoaderDescriptor::by_mrpack_key(key) {
+                loader_type = Some(desc.kind);
+                loader_version = ver_str.trim().to_owned();
+            }
+        }
+
+        let minecraft_version =
+            mc_ver.ok_or_else(|| CoreError::validation("模組包缺少 minecraft 版本相依"))?;
+        let loader_type = loader_type.unwrap_or(LoaderKind::Vanilla);
+
+        let mut files = Vec::new();
+        if let Some(arr) = root.get("files").and_then(Value::as_array) {
+            for item in arr {
+                if let Some(env_obj) = item.get("env").and_then(Value::as_object)
+                    && env_obj
+                        .get("server")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("unsupported"))
+                {
+                    continue;
+                }
+                let path = item
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CoreError::validation("模組包檔案項目缺少 path"))?;
+                SafeFileSystem::sanitize_relative_path(path, false)?;
+
+                let sha512 = item
+                    .get("hashes")
+                    .and_then(|h| h.get("sha512"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        CoreError::validation(format!("檔案 {path} 缺少 sha512 雜湊"))
+                    })?;
+                if sha512.len() != 128 || !sha512.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(CoreError::validation(format!(
+                        "檔案 {path} 的 sha512 雜湊格式無效"
+                    )));
+                }
+
+                let mut downloads = Vec::new();
+                if let Some(urls) = item.get("downloads").and_then(Value::as_array) {
+                    for u in urls {
+                        let Some(raw_url) = u.as_str() else {
+                            continue;
+                        };
+                        if !TrustedHostPolicy::is_trusted(raw_url, MRPACK_ALLOWED_HOSTS) {
+                            return Err(CoreError::validation(format!(
+                                "模組包包含未受信任的下載來源：{raw_url}"
+                            )));
+                        }
+                        downloads.push(raw_url.to_owned());
+                    }
+                }
+                if downloads.is_empty() {
+                    return Err(CoreError::validation(format!(
+                        "檔案 {path} 缺少可用下載網址"
+                    )));
+                }
+
+                let file_size = item.get("fileSize").and_then(Value::as_u64).unwrap_or(0);
+                files.push(MrpackFileEntry {
+                    path: path.to_owned(),
+                    sha512: sha512.to_ascii_lowercase(),
+                    downloads,
+                    file_size,
+                });
+            }
+        }
+
+        Ok(MrpackManifest {
+            name,
+            minecraft_version,
+            loader_type,
+            loader_version,
+            files,
+        })
+    }
+
+    /// 安全提取 .mrpack 的 overrides/ 與 server-overrides/ 到伺服器目錄（單次開啟緩衝讀取、父目錄快取，新建檔案直寫免逐檔 sync_all）。
+    pub fn extract_overrides(mrpack_path: &Path, server_dir: &Path) -> CoreResult<usize> {
+        use std::collections::HashSet;
+        use std::io::{BufReader, Read};
+
+        let stable_archive = SafeFileSystem::resolve_stable_path(mrpack_path, false)?;
+        let dest_root = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
+        let file = File::open(&stable_archive)
+            .map_err(|e| CoreError::archive(format!("開啟 .mrpack 失敗：{e}")))?;
+        let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
+            .map_err(|e| CoreError::archive(format!(".mrpack 格式無效：{e}")))?;
+
+        let manifest = {
+            let entry = archive
+                .by_name(MRPACK_INDEX_FILE)
+                .map_err(|e| CoreError::archive(format!("找不到 {MRPACK_INDEX_FILE}：{e}")))?;
+            if entry.size() > MAX_INDEX_BYTES {
+                return Err(CoreError::archive(format!(
+                    "{MRPACK_INDEX_FILE} 大小超過上限 {MAX_INDEX_BYTES}"
+                )));
+            }
+            let mut index_bytes = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
+            entry
+                .take(MAX_INDEX_BYTES.saturating_add(1))
+                .read_to_end(&mut index_bytes)
+                .map_err(|e| CoreError::archive(format!("讀取 {MRPACK_INDEX_FILE} 失敗：{e}")))?;
+            if index_bytes.len() as u64 > MAX_INDEX_BYTES {
+                return Err(CoreError::archive(format!(
+                    "{MRPACK_INDEX_FILE} 實際解壓大小超過上限 {MAX_INDEX_BYTES}"
+                )));
+            }
+            let index_text = std::str::from_utf8(&index_bytes).map_err(|e| {
+                CoreError::archive(format!("modrinth.index.json 非有效 UTF-8：{e}"))
+            })?;
+            Self::parse_manifest_json(index_text)?
+        };
+
+        // 先於單次 archive 內掃描是否試圖覆寫受保護檔案，避免寫入部分檔案後才中止。
+        let mut override_indices = Vec::new();
+        for i in 0..archive.len() {
+            let entry = archive
+                .by_index(i)
+                .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
+            let raw = entry.name().trim_start_matches(['/', '\\']);
+            let Some(rel_raw) = strip_override_prefix(raw) else {
+                continue;
+            };
+            if entry.is_dir() || rel_raw.is_empty() || rel_raw.ends_with(['/', '\\']) {
+                continue;
+            }
+            if is_protected_override_path(rel_raw, manifest.loader_type) {
+                return Err(CoreError::validation(format!("拒絕覆寫受保護檔案：{raw}")));
+            }
+            override_indices.push(i);
+        }
+
+        let mut verified_parents: HashSet<std::path::PathBuf> = HashSet::new();
+        verified_parents.insert(dest_root.clone());
+        let mut extracted = 0usize;
+        for i in override_indices {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
+            let raw = entry.name().trim_start_matches(['/', '\\']).to_owned();
+            let Some(rel_raw) = strip_override_prefix(&raw) else {
+                continue;
+            };
+            let rel = SafeFileSystem::sanitize_relative_path(rel_raw, false)?;
+            let target = dest_root.join(rel);
+            if let Some(parent) = target.parent()
+                && !verified_parents.contains(parent)
+            {
+                SafeFileSystem::resolve_stable_directory(parent, true)?;
+                verified_parents.insert(parent.to_path_buf());
+            }
+            if target.exists() {
+                let temp = SafeFileSystem::create_temp_sibling_path(&target);
+                let copy_res = (|| -> CoreResult<()> {
+                    let mut out = File::create(&temp)
+                        .map_err(|e| CoreError::archive(format!("建立暫存檔失敗：{e}")))?;
+                    std::io::copy(&mut entry, &mut out)
+                        .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
+                    out.flush()
+                        .map_err(|e| CoreError::archive(format!("重新整理覆寫檔失敗：{e}")))?;
+                    Ok(())
+                })();
+                if let Err(err) = copy_res {
+                    SafeFileSystem::try_delete_file(&temp);
+                    return Err(err);
+                }
+                msm_win32::fs_handle::replace_file_atomic(&target, &temp).map_err(|e| {
+                    SafeFileSystem::try_delete_file(&temp);
+                    CoreError::archive(format!("替換覆寫檔失敗：{e}"))
+                })?;
+            } else {
+                let copy_res = (|| -> CoreResult<()> {
+                    let mut out = File::create(&target)
+                        .map_err(|e| CoreError::archive(format!("建立覆寫檔失敗：{e}")))?;
+                    std::io::copy(&mut entry, &mut out)
+                        .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
+                    out.flush()
+                        .map_err(|e| CoreError::archive(format!("重新整理覆寫檔失敗：{e}")))?;
+                    Ok(())
+                })();
+                if let Err(err) = copy_res {
+                    SafeFileSystem::try_delete_file(&target);
+                    return Err(err);
+                }
+            }
+            extracted += 1;
+        }
+        Ok(extracted)
+    }
+}
+
+fn strip_override_prefix(raw: &str) -> Option<&str> {
+    let normalized = raw.replace('\\', "/");
+    if normalized.len() != raw.len() {
+        return None;
+    }
+    if raw.len() >= "overrides/".len() && raw[..10].eq_ignore_ascii_case("overrides/") {
+        Some(&raw[10..])
+    } else if raw.len() >= "server-overrides/".len()
+        && raw[..17].eq_ignore_ascii_case("server-overrides/")
+    {
+        Some(&raw[17..])
+    } else {
+        None
+    }
+}
+
+fn is_protected_override_path(relative: &str, loader: LoaderKind) -> bool {
+    let first = relative.split(['/', '\\']).next().unwrap_or("");
+    if PROTECTED_TOP_LEVEL
+        .iter()
+        .any(|name| first.eq_ignore_ascii_case(name))
+    {
+        return true;
+    }
+    if !relative.contains(['/', '\\']) && loader.layout().is_launch_jar_name(first) {
+        return true;
+    }
+    false
+}

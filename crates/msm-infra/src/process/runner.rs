@@ -1,0 +1,241 @@
+//! 無黑窗直接行程啟動、環境變數淨化、Job Object 綁定與背景輸出串流。
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+
+use msm_core::{CoreError, CoreResult, ManagedProcessPort, ProcessLaunchSpec, ProcessRunnerPort};
+use msm_win32::JobObject;
+
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const MAX_CAPTURED_LINES: usize = 4096;
+
+/// 輸出資料流來源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputStreamKind {
+    Stdout,
+    Stderr,
+}
+
+/// 單行子行程輸出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessOutputLine {
+    pub stream: OutputStreamKind,
+    pub text: String,
+}
+
+/// 受管子行程控制包裝（含 JobObject 與背景 stdout/stderr 串流）。
+pub struct ManagedProcess {
+    pid: u32,
+    child: Mutex<Child>,
+    stdin: Mutex<Option<ChildStdin>>,
+    _job: Option<JobObject>,
+    lines: Arc<Mutex<Vec<ProcessOutputLine>>>,
+    readers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl ManagedProcess {
+    /// 取出目前累積的所有輸出行並清空緩衝區。
+    pub fn drain_output_lines(&self) -> Vec<ProcessOutputLine> {
+        let Ok(mut guard) = self.lines.lock() else {
+            return Vec::new();
+        };
+        std::mem::take(&mut *guard)
+    }
+
+    /// 等待背景輸出讀取執行緒完成（通常於行程結束後呼叫）。
+    pub fn join_output_readers(&self) {
+        let handles = match self.readers.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return,
+        };
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+
+    /// 方便快速取得結束代碼與合併文字輸出（供短行程偵測與工具呼叫）。
+    pub fn wait_with_collected_output(&self) -> CoreResult<(i32, String)> {
+        let code = self.wait()?;
+        self.join_output_readers();
+        let combined = self
+            .drain_output_lines()
+            .into_iter()
+            .map(|l| l.text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok((code, combined))
+    }
+}
+
+impl ManagedProcessPort for ManagedProcess {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    fn write_stdin_line(&self, line: &str) -> CoreResult<()> {
+        let mut guard = self
+            .stdin
+            .lock()
+            .map_err(|_| CoreError::process("子行程標準輸入鎖異常"))?;
+        let Some(stdin) = guard.as_mut() else {
+            return Err(CoreError::process("子行程標準輸入已關閉"));
+        };
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .and_then(|_| stdin.flush())
+            .map_err(|e| CoreError::process(format!("寫入子行程指令失敗：{e}")))
+    }
+
+    fn try_wait(&self) -> CoreResult<Option<i32>> {
+        let mut child = self
+            .child
+            .lock()
+            .map_err(|_| CoreError::process("子行程鎖異常"))?;
+        let status = child
+            .try_wait()
+            .map_err(|e| CoreError::process(format!("檢查子行程狀態失敗：{e}")))?;
+        Ok(status.map(|s| s.code().unwrap_or(-1)))
+    }
+
+    fn wait(&self) -> CoreResult<i32> {
+        let mut child = self
+            .child
+            .lock()
+            .map_err(|_| CoreError::process("子行程鎖異常"))?;
+        let status = child
+            .wait()
+            .map_err(|e| CoreError::process(format!("等待子行程結束失敗：{e}")))?;
+        Ok(status.code().unwrap_or(-1))
+    }
+
+    fn kill(&self) -> CoreResult<()> {
+        let mut child = self
+            .child
+            .lock()
+            .map_err(|_| CoreError::process("子行程鎖異常"))?;
+        child
+            .kill()
+            .map_err(|e| CoreError::process(format!("終止子行程失敗：{e}")))
+    }
+}
+
+/// 統一的無黑窗行程執行器（不經 cmd.exe）。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ProcessRunner;
+
+impl ProcessRunner {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// 依規格啟動受管子行程並回傳具名 ManagedProcess。
+    pub fn spawn_managed(&self, spec: &ProcessLaunchSpec) -> CoreResult<ManagedProcess> {
+        let mut cmd = Command::new(&spec.program);
+        cmd.args(&spec.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        if !spec.working_dir.as_os_str().is_empty() {
+            cmd.current_dir(&spec.working_dir);
+        }
+
+        for (key, value) in &spec.env_overrides {
+            match value {
+                Some(v) => {
+                    cmd.env(key, v);
+                }
+                None => {
+                    cmd.env_remove(key);
+                }
+            }
+        }
+
+        if spec.no_window {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd.spawn().map_err(|e| {
+            CoreError::process(format!("啟動行程 {} 失敗：{e}", spec.program.display()))
+        })?;
+        let pid = child.id();
+
+        let job = JobObject::new_kill_on_close().ok().inspect(|j| {
+            let _ = j.assign_pid(pid);
+        });
+
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let mut readers = Vec::new();
+
+        if let Some(out) = stdout {
+            let buf_lines = Arc::clone(&lines);
+            readers.push(spawn_stream_reader(
+                out,
+                OutputStreamKind::Stdout,
+                buf_lines,
+            ));
+        }
+        if let Some(err) = stderr {
+            let buf_lines = Arc::clone(&lines);
+            readers.push(spawn_stream_reader(
+                err,
+                OutputStreamKind::Stderr,
+                buf_lines,
+            ));
+        }
+
+        Ok(ManagedProcess {
+            pid,
+            child: Mutex::new(child),
+            stdin: Mutex::new(stdin),
+            _job: job,
+            lines,
+            readers: Mutex::new(readers),
+        })
+    }
+}
+
+impl ProcessRunnerPort for ProcessRunner {
+    fn spawn(&self, spec: &ProcessLaunchSpec) -> CoreResult<Box<dyn ManagedProcessPort>> {
+        let managed = self.spawn_managed(spec)?;
+        Ok(Box::new(managed))
+    }
+}
+
+fn spawn_stream_reader<R: std::io::Read + Send + 'static>(
+    stream: R,
+    kind: OutputStreamKind,
+    target: Arc<Mutex<Vec<ProcessOutputLine>>>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stream);
+        let mut raw = Vec::with_capacity(256);
+        loop {
+            raw.clear();
+            let Ok(n) = reader.read_until(b'\n', &mut raw) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            while matches!(raw.last(), Some(b'\n' | b'\r')) {
+                raw.pop();
+            }
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            if let Ok(mut guard) = target.lock() {
+                if guard.len() >= MAX_CAPTURED_LINES {
+                    guard.remove(0);
+                }
+                guard.push(ProcessOutputLine { stream: kind, text });
+            }
+        }
+    })
+}

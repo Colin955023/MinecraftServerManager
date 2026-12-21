@@ -1,0 +1,375 @@
+//! 模組／外掛清單 4 格式匯出器（TXT / JSON / HTML 防 XSS / 最小合法 OpenXML XLSX）。
+
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+
+use msm_core::{CoreError, CoreResult};
+use msm_domain::LoaderKind;
+use serde::Serialize;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+use crate::fs::SafeFileSystem;
+use crate::mods::scanner::InstalledModInfo;
+use crate::servers::format_size_bytes;
+
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
+/// 支援的匯出格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModListExportFormat {
+    Txt,
+    Json,
+    Html,
+    Xlsx,
+}
+
+impl ModListExportFormat {
+    /// 從 UI 索引解析匯出格式（0=TXT, 1=JSON, 2=HTML, 3=XLSX）。
+    pub fn from_index(index: i32) -> CoreResult<Self> {
+        match index {
+            0 => Ok(Self::Txt),
+            1 => Ok(Self::Json),
+            2 => Ok(Self::Html),
+            3 => Ok(Self::Xlsx),
+            _ => Err(CoreError::validation(format!(
+                "不支援的匯出格式索引：{index}"
+            ))),
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Txt => "txt",
+            Self::Json => "json",
+            Self::Html => "html",
+            Self::Xlsx => "xlsx",
+        }
+    }
+
+    pub const fn dialog_filter(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Txt => ("文字清單", "*.txt"),
+            Self::Json => ("JSON 檔案", "*.json"),
+            Self::Html => ("HTML 網頁", "*.html"),
+            Self::Xlsx => ("Excel 活頁簿", "*.xlsx"),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanExportRow {
+    enabled: bool,
+    name: String,
+    version: String,
+    minecraft_version: String,
+    loader_type: String,
+    author: String,
+    filename: String,
+    id: String,
+    file_size: String,
+    modified_time: String,
+    description: String,
+}
+
+/// 模組／外掛清單匯出器。
+pub struct ModListExporter;
+
+impl ModListExporter {
+    /// 依指定格式匯出模組清單到 output_path（預設以 LoaderKind::Unknown 標示「模組」）。
+    pub fn export(
+        items: &[InstalledModInfo],
+        format: ModListExportFormat,
+        output_path: &Path,
+    ) -> CoreResult<()> {
+        Self::export_with_loader(items, format, output_path, LoaderKind::Unknown)
+    }
+
+    /// 依指定格式與載入器類型匯出模組／外掛清單到 output_path。
+    pub fn export_with_loader(
+        items: &[InstalledModInfo],
+        format: ModListExportFormat,
+        output_path: &Path,
+        loader: LoaderKind,
+    ) -> CoreResult<()> {
+        let term = if matches!(loader, LoaderKind::Paper) {
+            "外掛"
+        } else {
+            "模組"
+        };
+        let rows: Vec<CleanExportRow> = items.iter().map(sanitize_row).collect();
+        match format {
+            ModListExportFormat::Txt => {
+                let text = render_txt(&rows, term);
+                let mut bytes = Vec::with_capacity(UTF8_BOM.len() + text.len());
+                bytes.extend_from_slice(UTF8_BOM);
+                bytes.extend_from_slice(text.as_bytes());
+                SafeFileSystem::write_atomic(output_path, &bytes)
+            }
+            ModListExportFormat::Json => {
+                let json = serde_json::to_vec_pretty(&rows)
+                    .map_err(|e| CoreError::io(format!("序列化 JSON 匯出失敗：{e}")))?;
+                SafeFileSystem::write_atomic(output_path, &json)
+            }
+            ModListExportFormat::Html => {
+                let html = render_html(&rows, term);
+                let mut bytes = Vec::with_capacity(UTF8_BOM.len() + html.len());
+                bytes.extend_from_slice(UTF8_BOM);
+                bytes.extend_from_slice(html.as_bytes());
+                SafeFileSystem::write_atomic(output_path, &bytes)
+            }
+            ModListExportFormat::Xlsx => write_xlsx(&rows, term, output_path),
+        }
+    }
+}
+
+fn sanitize_row(item: &InstalledModInfo) -> CleanExportRow {
+    CleanExportRow {
+        enabled: item.enabled,
+        name: strip_mc_formatting_codes(&item.name),
+        version: strip_mc_formatting_codes(&item.version),
+        minecraft_version: clean_placeholder(&item.minecraft_version),
+        loader_type: clean_placeholder(&item.loader_hint),
+        author: clean_placeholder(&item.authors),
+        filename: strip_mc_formatting_codes(&item.file_name),
+        id: strip_mc_formatting_codes(&item.id),
+        file_size: format_size_bytes(item.file_size),
+        modified_time: clean_placeholder(&item.modified_time),
+        description: strip_mc_formatting_codes(&item.description),
+    }
+}
+
+fn clean_placeholder(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "-" || trimmed.eq_ignore_ascii_case("unknown") {
+        String::new()
+    } else {
+        strip_mc_formatting_codes(trimmed)
+    }
+}
+
+/// 移除 Minecraft §x 色碼與格式控制碼。
+pub fn strip_mc_formatting_codes(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            let _ = chars.next();
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn build_headers(term: &str) -> [String; 11] {
+    [
+        "啟用狀態".to_owned(),
+        format!("{term}名稱"),
+        "版本".to_owned(),
+        "Minecraft版本".to_owned(),
+        "載入器".to_owned(),
+        "作者".to_owned(),
+        "檔案名稱".to_owned(),
+        format!("{term}ID"),
+        "檔案大小".to_owned(),
+        "修改時間".to_owned(),
+        "描述".to_owned(),
+    ]
+}
+
+fn render_txt(rows: &[CleanExportRow], term: &str) -> String {
+    let mut out = format!("# {term}清單\r\n\r\n");
+    for row in rows {
+        let state = if row.enabled { "[啟用]" } else { "[停用]" };
+        let author_part = if row.author.is_empty() {
+            String::new()
+        } else {
+            format!(" - by {}", row.author)
+        };
+        out.push_str(&format!(
+            "{state} {} ({}){author_part}\r\n",
+            row.name, row.version
+        ));
+    }
+    out
+}
+
+fn render_html(rows: &[CleanExportRow], term: &str) -> String {
+    let headers = build_headers(term);
+    let mut out = String::with_capacity(1024 + rows.len() * 512);
+    out.push_str("<!DOCTYPE html>\r\n<html lang=\"zh-TW\">\r\n");
+    out.push_str(&format!(
+        "<head><meta charset=\"UTF-8\"><title>{term}清單</title>\r\n"
+    ));
+    out.push_str("<style>table{border-collapse:collapse;width:100%;}th,td{border:1px solid silver;padding:6px;text-align:left;}th{background:whitesmoke;}.status-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.85em;font-weight:600;border:1px solid transparent;}.status-enabled{background:#e6f4ea;color:#137333;border-color:#a8dab5;}.status-disabled{background:#fce8e6;color:#c5221f;border-color:#f6aea9;}</style>\r\n");
+    out.push_str(&format!(
+        "</head><body>\r\n<h2>{term}清單</h2>\r\n<table>\r\n<tr>"
+    ));
+    for h in &headers {
+        out.push_str("<th>");
+        out.push_str(&escape_xml(h));
+        out.push_str("</th>");
+    }
+    out.push_str("</tr>\r\n");
+
+    for row in rows {
+        let status_html = if row.enabled {
+            "<span class=\"status-badge status-enabled\">啟用</span>"
+        } else {
+            "<span class=\"status-badge status-disabled\">停用</span>"
+        };
+        out.push_str(&format!(
+            "<tr><td>{status_html}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\r\n",
+            escape_xml(&row.name),
+            escape_xml(&row.version),
+            escape_xml(&row.minecraft_version),
+            escape_xml(&row.loader_type),
+            escape_xml(&row.author),
+            escape_xml(&row.filename),
+            escape_xml(&row.id),
+            escape_xml(&row.file_size),
+            escape_xml(&row.modified_time),
+            escape_xml(&row.description),
+        ));
+    }
+
+    out.push_str("</table></body></html>\r\n");
+    out
+}
+
+fn write_xlsx(rows: &[CleanExportRow], term: &str, output_path: &Path) -> CoreResult<()> {
+    let stable = SafeFileSystem::resolve_stable_path(output_path, true)?;
+    let temp = SafeFileSystem::create_temp_sibling_path(&stable);
+
+    let write_res = (|| -> CoreResult<()> {
+        let file =
+            File::create(&temp).map_err(|e| CoreError::io(format!("建立 XLSX 暫存檔失敗：{e}")))?;
+        let mut zip = ZipWriter::new(file);
+        let opt = SimpleFileOptions::default();
+
+        let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#;
+
+        let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+
+        let workbook = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="{term}清單" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"#
+        );
+
+        let workbook_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#;
+
+        let headers = build_headers(term);
+        let header_refs: Vec<&str> = headers.iter().map(String::as_str).collect();
+        let mut sheet = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        );
+        append_xlsx_row(&mut sheet, 1, &header_refs);
+        for (idx, row) in rows.iter().enumerate() {
+            let state = if row.enabled { "是" } else { "否" };
+            append_xlsx_row(
+                &mut sheet,
+                idx + 2,
+                &[
+                    state,
+                    &row.name,
+                    &row.version,
+                    &row.minecraft_version,
+                    &row.loader_type,
+                    &row.author,
+                    &row.filename,
+                    &row.id,
+                    &row.file_size,
+                    &row.modified_time,
+                    &row.description,
+                ],
+            );
+        }
+        sheet.push_str("</sheetData></worksheet>");
+
+        for (name, body) in [
+            ("[Content_Types].xml", content_types),
+            ("_rels/.rels", rels),
+            ("xl/workbook.xml", workbook.as_str()),
+            ("xl/_rels/workbook.xml.rels", workbook_rels),
+            ("xl/worksheets/sheet1.xml", sheet.as_str()),
+        ] {
+            zip.start_file(name, opt)
+                .map_err(|e| CoreError::io(format!("寫入 XLSX 結構失敗：{e}")))?;
+            zip.write_all(body.as_bytes())
+                .map_err(|e| CoreError::io(format!("寫入 XLSX 內容失敗：{e}")))?;
+        }
+        zip.finish()
+            .map_err(|e| CoreError::io(format!("封存 XLSX 失敗：{e}")))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        SafeFileSystem::try_delete_file(&temp);
+        return Err(err);
+    }
+    msm_win32::fs_handle::replace_file_atomic(&stable, &temp).map_err(|e| {
+        SafeFileSystem::try_delete_file(&temp);
+        CoreError::io(format!("替換 XLSX 目標檔失敗：{e}"))
+    })?;
+    Ok(())
+}
+
+fn append_xlsx_row(out: &mut String, row_num: usize, cols: &[&str]) {
+    out.push_str(&format!("<row r=\"{row_num}\">"));
+    for (i, val) in cols.iter().enumerate() {
+        let col = (b'A' + i as u8) as char;
+        let safe = neutralize_xlsx_formula(val);
+        out.push_str(&format!(
+            "<c r=\"{col}{row_num}\" t=\"inlineStr\"><is><t>{}</t></is></c>",
+            escape_xml(&safe)
+        ));
+    }
+    out.push_str("</row>");
+}
+
+/// 防止 Excel / LibreOffice 公式注入並移除 XML 1.0 無效控制字元。
+fn neutralize_xlsx_formula(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| {
+            matches!(
+                c as u32,
+                0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+            )
+        })
+        .collect();
+    let trimmed = cleaned.trim_start_matches(' ');
+    if matches!(
+        trimmed.chars().next(),
+        Some('=' | '+' | '-' | '@' | '\t' | '\r' | '\n')
+    ) {
+        format!("'{cleaned}")
+    } else {
+        cleaned
+    }
+}
+
+fn escape_xml(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}

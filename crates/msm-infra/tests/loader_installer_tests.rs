@@ -1,0 +1,130 @@
+use msm_domain::LoaderKind;
+use msm_infra::java::parse_winget_list_has_update;
+use msm_infra::loaders::{
+    CachedLoaderVersion, filter_neoforge_for_mc, has_official_server_jar,
+    is_official_release_version, neoforge_mc_versions, parse_fabric_game_versions,
+    parse_fabric_loader_versions, parse_forge_loader_versions, parse_forge_mc_versions,
+    parse_maven_metadata_release, parse_neoforge_versions, parse_paper_builds,
+    parse_paper_fill_v3_builds, parse_paper_versions, read_mc_versions_cache,
+    write_mc_versions_cache,
+};
+
+#[test]
+fn parses_paper_and_fabric_versions_latest_first() {
+    let paper_json = r#"{"versions":["1.20.4","1.21.1","1.21.4"]}"#;
+    assert_eq!(
+        parse_paper_versions(paper_json).expect("paper"),
+        vec!["1.21.4", "1.21.1", "1.20.4"]
+    );
+    let builds_json = r#"{"builds":[100,101,102]}"#;
+    assert_eq!(
+        parse_paper_builds(builds_json).expect("builds"),
+        vec!["102", "101", "100"]
+    );
+    let fabric_game = r#"[{"version":"1.21.4","stable":true},{"version":"25w01a","stable":false},{"version":"1.21.1","stable":true}]"#;
+    assert_eq!(
+        parse_fabric_game_versions(fabric_game).expect("fabric game"),
+        vec!["1.21.4", "1.21.1"]
+    );
+    let fabric_loader = r#"[{"loader":{"version":"0.16.10","stable":true}},{"loader":{"version":"0.16.11-beta","stable":false}}]"#;
+    assert_eq!(
+        parse_fabric_loader_versions(fabric_loader).expect("fabric loader"),
+        vec!["0.16.10"]
+    );
+}
+
+#[test]
+fn parses_forge_neoforge_and_maven_metadata() {
+    let forge_json = r#"{"promos":{"1.20.1-recommended":"47.3.0","1.20.1-latest":"47.3.22","1.21.4-latest":"54.0.10"}}"#;
+    assert_eq!(
+        parse_forge_mc_versions(forge_json).expect("forge mc"),
+        vec!["1.21.4", "1.20.1"]
+    );
+    assert_eq!(
+        parse_forge_loader_versions(forge_json, "1.20.1").expect("forge ver"),
+        vec!["47.3.0", "47.3.22"]
+    );
+    let nf_all = vec![
+        "21.4.25".to_owned(),
+        "21.4.12".to_owned(),
+        "21.1.72".to_owned(),
+    ];
+    assert_eq!(neoforge_mc_versions(&nf_all), vec!["1.21.4", "1.21.1"]);
+    assert_eq!(
+        filter_neoforge_for_mc(&nf_all, "1.21.4"),
+        vec!["21.4.25", "21.4.12"]
+    );
+    let xml = "<metadata><versioning><release>0.12.1</release></versioning></metadata>";
+    assert_eq!(parse_maven_metadata_release(xml).as_deref(), Some("0.12.1"));
+}
+
+#[test]
+fn parses_winget_list_updates_zh_and_en() {
+    let en_out = "\
+Name                    Id                    Version    Available  Source
+---------------------------------------------------------------------------
+Microsoft Build of JDK  Microsoft.OpenJDK.21  21.0.5.10  21.0.6.7   winget
+";
+    assert!(parse_winget_list_has_update(en_out, "Microsoft.OpenJDK.21"));
+
+    let zh_out = "\
+名稱                    識別碼                版本       可用       來源
+-------------------------------------------------------------------------
+Microsoft Build of JDK  Microsoft.OpenJDK.21  21.0.6.7              winget
+";
+    assert!(!parse_winget_list_has_update(
+        zh_out,
+        "Microsoft.OpenJDK.21"
+    ));
+}
+
+#[test]
+fn parses_paper_fill_v3_and_caches_versions() {
+    let v3_proj = r#"{"versions":{"1.21":["1.21.4","1.21.1","1.21.5-rc1"],"1.20":["1.20.6"]}}"#;
+    assert_eq!(
+        parse_paper_versions(v3_proj).expect("v3 versions"),
+        vec!["1.21.4", "1.21.1", "1.20.6"]
+    );
+    assert!(is_official_release_version("1.21.4"));
+    assert!(!is_official_release_version("25w01a"));
+    assert!(has_official_server_jar("1.2.5"));
+    assert!(!has_official_server_jar("1.2.4"));
+
+    let v3_builds = r#"[
+        {"id":100,"channel":"STABLE","downloads":{"server:application":{"url":"https://fill-data.papermc.io/paper-100.jar","checksums":{"sha256":"abc"}}}},
+        {"id":101,"channel":"EXPERIMENTAL","downloads":{"server:application":{"url":"https://fill-data.papermc.io/paper-101.jar"}}},
+        {"id":102,"channel":"STABLE","downloads":{}}
+    ]"#;
+    let parsed = parse_paper_fill_v3_builds(v3_builds).expect("v3 builds");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].build_id, "100");
+    assert_eq!(parsed[0].sha256.as_deref(), Some("abc"));
+    assert_eq!(parse_paper_builds(v3_builds).expect("ids"), vec!["100"]);
+    assert_eq!(
+        parse_neoforge_versions(r#"{"versions":["21.4.1","21.4.2"]}"#).unwrap(),
+        vec!["21.4.2", "21.4.1"]
+    );
+
+    let temp = std::env::temp_dir().join(format!(
+        "msm_ver_cache_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let entries = vec![CachedLoaderVersion {
+        version: "1.21.4".to_owned(),
+        url: None,
+        stable: true,
+        build: Some("100".to_owned()),
+        sha256: Some("abc".to_owned()),
+        minecraft_version: Some("1.21.4".to_owned()),
+        java_major: Some(21),
+        channel: None,
+    }];
+    write_mc_versions_cache(&temp, LoaderKind::Paper, &entries);
+    let read_back = read_mc_versions_cache(&temp, LoaderKind::Paper, false).expect("cached");
+    assert_eq!(read_back.len(), 1);
+    assert_eq!(read_back[0].version, "1.21.4");
+    let _ = std::fs::remove_dir_all(&temp);
+}
