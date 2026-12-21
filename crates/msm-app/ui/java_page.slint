@@ -1,0 +1,167 @@
+import { Button, ComboBox } from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import { AccentButton, SectionCard } from "components.slint";
+
+export struct UiJavaItem {
+    path: string,
+    major-label: string,
+    arch-label: string,
+    vendor: string,
+    detailed-version: string,
+    upgrade-package-id: string,
+    has-update: bool,
+}
+
+export component JavaPage inherits VerticalLayout {
+    in property <[UiJavaItem]> java-items: [];
+    in property <string> status-text: "";
+    in-out property <int> selected-install-index: 3; // 預設 Java 21
+
+    callback scan-requested();
+    callback check-updates-requested();
+    callback install-major-requested(int);
+    callback upgrade-package-requested(string);
+
+    spacing: 16px;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "Java 管理";
+            font-size: 24px;
+            font-weight: 700;
+            color: AppTheme.text-primary;
+        }
+
+        Text {
+            text: "掃描系統已安裝的 Java 執行環境（自動排除 Oracle javapath shim），並透過 winget 安裝或更新。";
+            font-size: 13px;
+            color: AppTheme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+
+    SectionCard {
+        heading: "快速操作（winget）";
+        subtitle: status-text == "" ? "建議保留 64 位元 Java 8、17 與 21 以對應不同時期的 Minecraft 版本。" : status-text;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            AccentButton {
+                text: "重新掃描系統 Java";
+                clicked => { root.scan-requested(); }
+            }
+
+            Button {
+                text: "檢查 winget 更新";
+                clicked => { root.check-updates-requested(); }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            ComboBox {
+                width: 120px;
+                model: ["Java 8", "Java 11", "Java 17", "Java 21", "Java 25"];
+                current-index <=> selected-install-index;
+            }
+
+            Button {
+                text: "安裝選定版本";
+                clicked => {
+                    root.install-major-requested(
+                        selected-install-index == 0 ? 8
+                        : selected-install-index == 1 ? 11
+                        : selected-install-index == 2 ? 17
+                        : selected-install-index == 3 ? 21
+                        : 25);
+                }
+            }
+        }
+    }
+
+    SectionCard {
+        heading: "已偵測的 Java 環境（\{java-items.length}）";
+
+        if java-items.length == 0: Text {
+            text: "尚未偵測到 Java 或尚未執行掃描，請點擊上方「重新掃描系統 Java」。";
+            font-size: 12px;
+            color: AppTheme.text-muted;
+        }
+
+        VerticalLayout {
+            spacing: 8px;
+
+            for item in java-items: Rectangle {
+                border-radius: AppTheme.radius-control;
+                border-width: 1px;
+                border-color: AppTheme.border-subtle;
+                background: AppTheme.bg-root;
+
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Text {
+                                text: item.major-label;
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: AppTheme.text-primary;
+                            }
+
+                            Text {
+                                text: item.arch-label;
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: AppTheme.accent;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: item.vendor;
+                                font-size: 12px;
+                                color: AppTheme.text-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: item.detailed-version;
+                            font-size: 12px;
+                            color: AppTheme.text-muted;
+                        }
+
+                        Text {
+                            text: item.path;
+                            font-size: 11px;
+                            font-family: "Consolas";
+                            color: AppTheme.text-muted;
+                            overflow: elide;
+                        }
+                    }
+
+                    if item.upgrade-package-id != "" && item.has-update: Button {
+                        text: "有新版・winget 更新";
+                        primary: true;
+                        clicked => {
+                            root.upgrade-package-requested(item.upgrade-package-id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

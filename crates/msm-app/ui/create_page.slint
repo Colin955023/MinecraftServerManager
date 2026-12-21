@@ -1,0 +1,371 @@
+import { Button, ComboBox, LineEdit, Switch } from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import { AccentButton, DangerButton, SectionCard } from "components.slint";
+
+export component CreatePage inherits VerticalLayout {
+    in property <string> servers-root-label: "";
+
+    in-out property <string> server-name: "";
+    in-out property <string> mc-version: "1.21.4";
+    in property <[string]> mc-versions: [];
+    in-out property <int> loader-index: 0; // 0=Paper, 1=Fabric, 2=Quilt, 3=Forge, 4=NeoForge
+    in-out property <string> loader-version: "";
+    in property <[string]> loader-versions: [];
+    in-out property <string> memory-max-text: "4096";
+    in-out property <string> memory-min-text: "1024";
+    in-out property <bool> use-recommended-jvm: true;
+    in property <string> recommended-jvm-preview: "Java 21+ 推薦 ZGC：-XX:+UseZGC -XX:+ZGenerational";
+    in-out property <string> jvm-args-text: "";
+    in property <string> java-hint-text: "留空將自動偵測並使用本機相容 Java";
+    in-out property <string> java-path-text: "";
+    in-out property <bool> accept-eula: false;
+
+    callback submit-create();
+    callback loader-changed(int);
+    callback mc-version-changed(string);
+    callback reload-catalog-requested();
+    callback reload-loader-versions-requested();
+    callback browse-java-requested();
+    callback auto-detect-java-requested();
+    callback refresh-jvm-preview-requested();
+    callback open-root-requested();
+    callback open-eula-requested();
+    callback reset-form-requested();
+    callback reset-jvm-requested();
+    callback back-to-manage();
+
+    spacing: 18px;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "建立伺服器";
+            font-size: 24px;
+            font-weight: 700;
+            color: AppTheme.text-primary;
+        }
+
+        Text {
+            text: "建立伺服器目錄、EULA 設定、啟動腳本並寫入 servers.json（支援 Paper、Fabric、Quilt、Forge、NeoForge）。";
+            font-size: 13px;
+            color: AppTheme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+
+    SectionCard {
+        heading: "基本資訊";
+        subtitle: "伺服器將建立於根目錄：\{servers-root-label}";
+
+        VerticalLayout {
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "伺服器名稱（必填）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    LineEdit {
+                        placeholder-text: "例如：MySurvival";
+                        text <=> server-name;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "Minecraft 版本（必填）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: mc-versions.length > 0 ? mc-versions : [mc-version];
+                            current-value: mc-version;
+                            selected(val) => {
+                                mc-version = val;
+                                root.mc-version-changed(val);
+                            }
+                        }
+
+                        Button {
+                            text: "重新載入";
+                            clicked => { root.reload-catalog-requested(); }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "載入器";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    ComboBox {
+                        model: ["Paper", "Fabric", "Quilt", "Forge", "NeoForge"];
+                        current-index <=> loader-index;
+                        selected(_) => {
+                            root.loader-changed(self.current-index);
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: (loader-index == 3 || loader-index == 4)
+                            ? "載入器版本（Forge / NeoForge 可自選）"
+                            : "載入器版本（自動採用最新版本）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            enabled: loader-index == 3 || loader-index == 4;
+                            model: (loader-index == 3 || loader-index == 4)
+                                ? (loader-versions.length > 0 ? loader-versions : [loader-version == "" ? "（自動選擇最新）" : loader-version])
+                                : [loader-version == "" ? "（自動採用最新版本）" : loader-version];
+                            current-value: (loader-index == 3 || loader-index == 4)
+                                ? (loader-version == "" ? "（自動選擇最新）" : loader-version)
+                                : (loader-version == "" ? "（自動採用最新版本）" : loader-version);
+                            selected(val) => {
+                                loader-version = (val == "（自動選擇最新）" || val == "（自動採用最新版本）") ? "" : val;
+                            }
+                        }
+
+                        Button {
+                            text: "重新載入";
+                            clicked => { root.reload-loader-versions-requested(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    SectionCard {
+        heading: "記憶體與啟動設定";
+        subtitle: "額外 JVM 參數會自動套用安全政策過濾，阻擋危險執行選項。";
+
+        VerticalLayout {
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "最大記憶體（MB）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    LineEdit {
+                        placeholder-text: "4096";
+                        text <=> memory-max-text;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "最小記憶體（MB，選填）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    LineEdit {
+                        placeholder-text: "1024";
+                        text <=> memory-min-text;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    Switch {
+                        text: use-recommended-jvm
+                            ? "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動判定 ZGC / G1GC）"
+                            : "已停用內建推薦 JVM 參數（僅使用下方自訂參數）";
+                        checked <=> use-recommended-jvm;
+                    }
+
+                    DangerButton {
+                        text: "重設JVM推薦參數";
+                        clicked => {
+                            root.reset-jvm-requested();
+                        }
+                    }
+                }
+
+                if use-recommended-jvm && recommended-jvm-preview != "": Text {
+                    text: recommended-jvm-preview;
+                    font-size: 11px;
+                    font-family: "Consolas";
+                    color: AppTheme.accent;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: "自訂額外 JVM 參數（選填，可與上方推薦參數併用）";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    placeholder-text: "例如：-Dfile.encoding=UTF-8 -Duser.timezone=Asia/Taipei";
+                    text <=> jvm-args-text;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "Java 路徑（留空自動偵測，或瀏覽指定 java.exe）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            placeholder-text: "留空自動偵測相容 Java";
+                            text <=> java-path-text;
+                            edited(_) => { root.refresh-jvm-preview-requested(); }
+                        }
+
+                        Button {
+                            text: "自動偵測";
+                            clicked => { root.auto-detect-java-requested(); }
+                        }
+
+                        Button {
+                            text: "瀏覽...";
+                            clicked => { root.browse-java-requested(); }
+                        }
+                    }
+
+                    if java-hint-text != "": Text {
+                        text: java-hint-text;
+                        font-size: 11px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+
+                Switch {
+                    text: accept-eula ? "已同意 Minecraft EULA（寫入 eula=true）" : "尚未同意 Minecraft EULA（寫入 eula=false）";
+                    checked <=> accept-eula;
+                }
+
+                Rectangle {
+                    width: eula-link-text.preferred-width + 8px;
+                    height: 28px;
+                    border-radius: 4px;
+                    background: eula-touch.has-hover ? AppTheme.bg-hover : transparent;
+
+                    eula-link-text := Text {
+                        text: "閱讀 Minecraft EULA 條款 ↗";
+                        font-size: 12px;
+                        color: AppTheme.accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    eula-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: "開啟 Minecraft EULA 官方網頁";
+                        clicked => {
+                            root.open-eula-requested();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+
+        AccentButton {
+            text: "建立伺服器";
+            clicked => {
+                root.submit-create();
+            }
+        }
+
+        DangerButton {
+            text: "重設表單";
+            clicked => {
+                root.reset-form-requested();
+            }
+        }
+
+        Button {
+            text: "開啟根目錄";
+            clicked => {
+                root.open-root-requested();
+            }
+        }
+
+        Button {
+            text: "返回管理頁";
+            clicked => {
+                root.back-to-manage();
+            }
+        }
+    }
+}

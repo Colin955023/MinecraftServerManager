@@ -1,0 +1,424 @@
+import {
+    Button,
+    ComboBox,
+    LineEdit,
+    Switch,
+} from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+
+export struct UiAdvancedPropertyItem {
+    key: string,
+    category: string,
+    description: string,
+    value: string,
+    control-kind: int, // 0=Text, 1=Boolean, 2=Enum
+    bool-value: bool,
+    options: [string],
+    option-index: int,
+}
+
+export component ManagePropertiesTab inherits VerticalLayout {
+    in-out property <bool> properties-raw-mode: false;
+    in property <[UiAdvancedPropertyItem]> advanced-properties: [];
+    in-out property <int> advanced-prop-category-index: 0;
+    in-out property <string> advanced-prop-search: "";
+
+    in-out property <string> prop-port: "25565";
+    in-out property <string> prop-max-players: "20";
+    in-out property <string> prop-motd: "A Minecraft Server";
+    in-out property <int> prop-gamemode-index: 0;
+    in-out property <int> prop-difficulty-index: 1;
+    in-out property <bool> prop-online-mode: true;
+    in-out property <bool> prop-white-list: false;
+    in-out property <bool> prop-pvp: true;
+    in-out property <bool> prop-allow-flight: false;
+    in-out property <bool> prop-enable-command-block: false;
+    in-out property <bool> prop-hardcore: false;
+    in-out property <string> prop-view-distance: "10";
+    in-out property <string> prop-simulation-distance: "10";
+    in-out property <string> prop-level-name: "world";
+    in-out property <string> prop-level-seed: "";
+
+    callback reload-properties-requested();
+    callback save-visual-properties-requested();
+    callback advanced-prop-changed(string, string);
+    callback advanced-prop-filter-changed(int, string);
+
+    spacing: 12px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Button {
+                text: "常用設定";
+                primary: !properties-raw-mode;
+                clicked => { properties-raw-mode = false; }
+            }
+
+            Button {
+                text: "進階設定 (\{advanced-properties.length})";
+                primary: properties-raw-mode;
+                clicked => { properties-raw-mode = true; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Button {
+                text: "重新載入";
+                clicked => { root.reload-properties-requested(); }
+            }
+
+            Button {
+                text: "驗證並儲存";
+                primary: true;
+                clicked => {
+                    root.save-visual-properties-requested();
+                }
+            }
+        }
+    }
+
+    if !properties-raw-mode: VerticalLayout {
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 12px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "伺服器埠號 (server-port)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    text <=> prop-port;
+                    placeholder-text: "25565";
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "人數上限 (max-players)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    text <=> prop-max-players;
+                    placeholder-text: "20";
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "預設遊戲模式 (gamemode)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                ComboBox {
+                    model: [
+                        "生存 (survival)",
+                        "創造 (creative)",
+                        "冒險 (adventure)",
+                        "旁觀 (spectator)"
+                    ];
+                    current-index: prop-gamemode-index;
+                    selected(_) => { prop-gamemode-index = self.current-index; }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "遊戲難度 (difficulty)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                ComboBox {
+                    model: ["和平 (peaceful)", "簡單 (easy)", "普通 (normal)", "困難 (hard)"];
+                    current-index: prop-difficulty-index;
+                    selected(_) => { prop-difficulty-index = self.current-index; }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 4px;
+
+            Text {
+                text: "伺服器簡介 (motd)";
+                font-size: 12px;
+                color: AppTheme.text-muted;
+            }
+
+            LineEdit {
+                text <=> prop-motd;
+                placeholder-text: "A Minecraft Server";
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "視距 (view-distance)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    text <=> prop-view-distance;
+                    placeholder-text: "10";
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "模擬距離 (simulation-distance)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    text <=> prop-simulation-distance;
+                    placeholder-text: "10";
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "世界名稱 (level-name)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    text <=> prop-level-name;
+                    placeholder-text: "world";
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: "世界種子碼 (level-seed)";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    text <=> prop-level-seed;
+                    placeholder-text: "留空隨機產生";
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 18px;
+            alignment: start;
+
+            Switch {
+                text: "正版驗證 (online-mode)";
+                checked <=> prop-online-mode;
+            }
+
+            Switch {
+                text: "白名單 (white-list)";
+                checked <=> prop-white-list;
+            }
+
+            Switch {
+                text: "允許 PVP (pvp)";
+                checked <=> prop-pvp;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 18px;
+            alignment: start;
+
+            Switch {
+                text: "允許飛行 (allow-flight)";
+                checked <=> prop-allow-flight;
+            }
+
+            Switch {
+                text: "指令方塊 (enable-command-block)";
+                checked <=> prop-enable-command-block;
+            }
+
+            Switch {
+                text: "極限模式 (hardcore)";
+                checked <=> prop-hardcore;
+            }
+        }
+    }
+
+    if properties-raw-mode: VerticalLayout {
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            ComboBox {
+                width: 140px;
+                model: [
+                    "全部分類",
+                    "基本設定",
+                    "遊戲設定",
+                    "世界設定",
+                    "網路與安全",
+                    "遠端與進階",
+                    "自訂屬性"
+                ];
+                current-index: advanced-prop-category-index;
+                selected(_) => {
+                    advanced-prop-category-index = self.current-index;
+                    root.advanced-prop-filter-changed(self.current-index, advanced-prop-search);
+                }
+            }
+
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: "搜尋進階屬性名稱或說明（例如：rcon、spawn、resource-pack）...";
+                text <=> advanced-prop-search;
+                edited(val) => {
+                    root.advanced-prop-filter-changed(advanced-prop-category-index, val);
+                }
+            }
+        }
+
+        Flickable {
+            height: 360px;
+            content-width: self.width;
+            content-height: adv-props-col.preferred-height;
+
+            adv-props-col := VerticalLayout {
+                spacing: 8px;
+                padding-right: 6px;
+
+                if advanced-properties.length == 0: Text {
+                    text: "找不到符合篩選條件的進階設定項目。";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                for prop in advanced-properties: Rectangle {
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: AppTheme.bg-root;
+
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: prop.key;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    font-family: "Consolas";
+                                    color: AppTheme.text-primary;
+                                }
+
+                                Rectangle {
+                                    border-radius: 4px;
+                                    background: AppTheme.bg-hover;
+
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        padding-top: 2px;
+                                        padding-bottom: 2px;
+
+                                        Text {
+                                            text: prop.category;
+                                            font-size: 11px;
+                                            color: AppTheme.accent;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: prop.description;
+                                font-size: 11px;
+                                color: AppTheme.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: end;
+
+                            if prop.control-kind == 1: Switch {
+                                checked: prop.bool-value;
+                                toggled => {
+                                    root.advanced-prop-changed(prop.key, self.checked ? "true" : "false");
+                                }
+                            }
+
+                            if prop.control-kind == 2: ComboBox {
+                                width: 180px;
+                                model: prop.options;
+                                current-index: prop.option-index;
+                                selected(val) => {
+                                    root.advanced-prop-changed(prop.key, val);
+                                }
+                            }
+
+                            if prop.control-kind == 0: LineEdit {
+                                width: 220px;
+                                text: prop.value;
+                                edited(val) => {
+                                    root.advanced-prop-changed(prop.key, val);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

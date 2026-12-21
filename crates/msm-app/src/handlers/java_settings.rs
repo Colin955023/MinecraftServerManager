@@ -1,0 +1,293 @@
+//! Java 管理、外觀設定與自動更新回呼。
+
+use crate::*;
+
+pub(crate) fn register(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let pending_confirm = ctx.pending_confirm;
+    let pending_update = ctx.pending_update;
+    // Java 管理回呼（背景執行緒避免凍結 UI）
+    {
+        let state_js = state.clone();
+        let weak_js = window.as_weak();
+        window.on_java_scan_requested(move || {
+            if let Some(w) = weak_js.upgrade() {
+                spawn_java_scan(&w, &state_js);
+            }
+        });
+    }
+    {
+        let state_jcu = state.clone();
+        let weak_jcu = window.as_weak();
+        window.on_java_check_updates_requested(move || {
+            let Some(w) = weak_jcu.upgrade() else {
+                return;
+            };
+            let cache_dir = state_jcu
+                .borrow()
+                .user_data_dir()
+                .join("Cache")
+                .join("versions");
+            spawn_ui_task(
+                &w,
+                "正在透過 winget list 檢查 Java 更新...",
+                move || {
+                    let mut rows = detect_java_runtimes(&cache_dir)?;
+                    let updates = check_java_updates_winget(&mut rows);
+                    Ok::<_, msm_core::CoreError>((rows, updates))
+                },
+                move |w, res| match res {
+                    Ok((rows, updates)) => {
+                        apply_java_rows_to_ui(&w, rows);
+                        let msg = if updates > 0 {
+                            format!("檢查完成：有 {updates} 個 Java 可透過 winget 更新。")
+                        } else {
+                            "檢查完成：所有已偵測 Java 皆已是最新版本。".to_owned()
+                        };
+                        w.set_java_status_text(msg.clone().into());
+                    }
+                    Err(err) => {
+                        AppLogger::warn("java", format!("winget 更新檢查失敗：{err}"));
+                        show_toast(&w, "檢查更新失敗", &err.to_string(), ToastSeverity::Warning);
+                    }
+                },
+            );
+        });
+    }
+    {
+        let state_ji = state.clone();
+        let weak_ji = window.as_weak();
+        window.on_java_install_requested(move |major| {
+            let Some(w) = weak_ji.upgrade() else {
+                return;
+            };
+            let major_u32 = major.max(0) as u32;
+            let busy = format!("正在透過 winget 安裝 Java {major_u32}...");
+            let state_done = state_ji.clone();
+            spawn_ui_task(
+                &w,
+                &busy,
+                move || install_java_major(major_u32),
+                move |w, res| match res {
+                    Ok(pkg) => {
+                        spawn_java_scan(&w, &state_done);
+                        AppLogger::info("java", format!("已安裝 {pkg}"));
+                        show_toast(
+                            &w,
+                            "Java 安裝完成",
+                            &format!("已安裝 {pkg}"),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        AppLogger::warn("java", format!("Java 安裝失敗：{err}"));
+                        show_toast(&w, "Java 安裝失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+    {
+        let state_ju = state.clone();
+        let weak_ju = window.as_weak();
+        window.on_java_upgrade_requested(move |pkg_id| {
+            let Some(w) = weak_ju.upgrade() else {
+                return;
+            };
+            let pkg = pkg_id.to_string();
+            let busy = format!("正在檢查並更新 {pkg}...");
+            let state_done = state_ju.clone();
+            spawn_ui_task(
+                &w,
+                &busy,
+                move || upgrade_java_package(&pkg).map(|()| pkg),
+                move |w, res| match res {
+                    Ok(pkg) => {
+                        spawn_java_scan(&w, &state_done);
+                        AppLogger::info("java", format!("已完成 {pkg} 更新檢查"));
+                    }
+                    Err(err) => {
+                        AppLogger::warn("java", format!("Java 更新失敗：{err}"));
+                        show_toast(&w, "Java 更新失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+
+    {
+        let confirm_ac = pending_confirm.clone();
+        let weak_ac = window.as_weak();
+        window.on_reset_accent_color_requested(move || {
+            if let Some(w) = weak_ac.upgrade() {
+                *confirm_ac.borrow_mut() = Some(PendingConfirmAction::ResetAccentColor);
+                show_confirm(
+                    &w,
+                    "恢復預設強調色確認",
+                    "確定要將強調色重設為預設經典藍（#0078D4）嗎？",
+                    "確認恢復",
+                    true,
+                );
+            }
+        });
+    }
+
+    // 自動更新與備份偏好設定回呼
+    {
+        let state_au = state.clone();
+        let weak_au = window.as_weak();
+        window.on_auto_update_toggled(move |enabled| {
+            if let Err(err) = state_au.borrow_mut().set_auto_update_enabled(enabled)
+                && let Some(w) = weak_au.upgrade()
+            {
+                show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
+            }
+        });
+    }
+    {
+        let pending_cu = pending_update.clone();
+        let weak_cu = window.as_weak();
+        window.on_check_update_requested(move || {
+            let Some(w) = weak_cu.upgrade() else {
+                return;
+            };
+            if UPDATE_CHECK_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                return;
+            }
+            let current_ver = env!("CARGO_PKG_VERSION");
+            let pending_cb = pending_cu.clone();
+            w.set_update_check_status("正在檢查更新...".into());
+            w.set_update_status_kind(0);
+            spawn_ui_task(
+                &w,
+                "正在檢查最新版本...",
+                move || fetch_latest_release_status(current_ver),
+                move |w, res| {
+                    UPDATE_CHECK_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+                    match res {
+                        Ok(UpdateCheckStatus::UpToDate) => {
+                            if let Ok(mut slot) = pending_cb.lock() {
+                                *slot = None;
+                            }
+                            w.set_update_available(false);
+                            let msg = format!("目前已是最新版本（v{current_ver}）");
+                            w.set_update_check_status(msg.clone().into());
+                            w.set_update_status_kind(1);
+                            AppLogger::info("updater", &msg);
+                        }
+                        Ok(UpdateCheckStatus::UpdateAvailable(info)) => {
+                            let msg = format!("發現新版本 {}", info.tag_name);
+                            if let Ok(mut slot) = pending_cb.lock() {
+                                *slot = Some(info);
+                            }
+                            w.set_update_available(true);
+                            w.set_update_check_status(msg.clone().into());
+                            w.set_update_status_kind(2);
+                            AppLogger::info("updater", &msg);
+                            show_toast(&w, "有可用更新", &msg, ToastSeverity::Info);
+                        }
+                        Err(err) => {
+                            let msg = format!("檢查失敗：{err}");
+                            w.set_update_check_status(msg.clone().into());
+                            w.set_update_status_kind(0);
+                            AppLogger::warn("updater", &msg);
+                            show_toast(
+                                &w,
+                                "檢查更新失敗",
+                                &err.to_string(),
+                                ToastSeverity::Warning,
+                            );
+                        }
+                    }
+                },
+            );
+        });
+    }
+    {
+        let state_au = state.clone();
+        let pending_au = pending_update.clone();
+        let weak_au = window.as_weak();
+        window.on_apply_update_requested(move || {
+            let Some(w) = weak_au.upgrade() else {
+                return;
+            };
+            let Some(info) = pending_au.lock().ok().and_then(|s| s.clone()) else {
+                return;
+            };
+            let Ok(target_exe) = std::env::current_exe() else {
+                show_toast(
+                    &w,
+                    "無法套用更新",
+                    "無法取得目前執行檔路徑。",
+                    ToastSeverity::Error,
+                );
+                return;
+            };
+            let staging_dir = state_au.borrow().user_data_dir().to_path_buf();
+            let tag = info.tag_name.clone();
+            let pending_cb = pending_au.clone();
+            w.set_update_check_status(format!("正在下載並驗證 {tag}...").into());
+            spawn_ui_task(
+                &w,
+                &format!("正在下載並驗證更新 {tag}..."),
+                move || download_and_apply_update(&info, &target_exe, &staging_dir),
+                move |w, res| match res {
+                    Ok(()) => {
+                        if let Ok(mut slot) = pending_cb.lock() {
+                            *slot = None;
+                        }
+                        w.set_update_available(false);
+                        let msg = format!("已套用更新 {tag}，請重新啟動程式。");
+                        w.set_update_check_status(msg.clone().into());
+                        AppLogger::info("updater", &msg);
+                        show_toast(&w, "更新已完成", &msg, ToastSeverity::Success);
+                    }
+                    Err(err) => {
+                        let msg = format!("套用更新失敗：{err}");
+                        w.set_update_check_status(msg.clone().into());
+                        AppLogger::warn("updater", &msg);
+                        show_toast(&w, "套用更新失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+    {
+        let state_ab = state.clone();
+        let weak_ab = window.as_weak();
+        window.on_auto_backup_toggled(move |enabled| {
+            if let Err(err) = state_ab.borrow_mut().set_auto_backup_before_start(enabled)
+                && let Some(w) = weak_ab.upgrade()
+            {
+                show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
+            }
+        });
+    }
+    {
+        let state_br = state.clone();
+        let weak_br = window.as_weak();
+        window.on_backup_retention_applied(move |raw_text| {
+            let Some(w) = weak_br.upgrade() else {
+                return;
+            };
+            let Ok(parsed) = raw_text.trim().parse::<u32>() else {
+                show_toast(
+                    &w,
+                    "數值格式錯誤",
+                    "請輸入 1 到 100 之間的整數。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            };
+            match state_br.borrow_mut().set_backup_retention_count(parsed) {
+                Ok(saved) => {
+                    w.set_backup_retention_input(saved.to_string().into());
+                }
+                Err(err) => {
+                    show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+}

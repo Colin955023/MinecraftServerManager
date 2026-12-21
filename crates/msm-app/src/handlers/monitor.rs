@@ -1,0 +1,1007 @@
+//! 監控頁面、網路探測、主控台、玩家與崩潰報告回呼。
+
+use crate::*;
+
+pub(crate) fn register(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let monitor = ctx.monitor;
+    let background_monitors = ctx.background_monitors;
+    let pending_confirm = ctx.pending_confirm;
+    let restored_bounds = ctx.restored_bounds;
+    // 監控視窗：網路與通訊埠重新探測、複製連線位址、複製玩家名稱
+    {
+        let monitor_net = monitor.clone();
+        let weak_net = window.as_weak();
+        window.on_monitor_refresh_network_requested(move || {
+            let Some(w) = weak_net.upgrade() else {
+                return;
+            };
+            if let Some(dir) = monitor_net
+                .borrow()
+                .as_ref()
+                .map(|s| s.server_dir().to_path_buf())
+            {
+                trigger_monitor_network_probe(&w, &dir);
+            }
+        });
+    }
+    {
+        let monitor_nf = monitor.clone();
+        let weak_nf = window.as_weak();
+        window.on_monitor_network_filter_changed(move |idx| {
+            let Some(w) = weak_nf.upgrade() else {
+                return;
+            };
+            w.set_monitor_network_filter_index(idx);
+            if let Some(dir) = monitor_nf
+                .borrow()
+                .as_ref()
+                .map(|s| s.server_dir().to_path_buf())
+            {
+                trigger_monitor_network_probe(&w, &dir);
+            }
+        });
+    }
+    {
+        let weak_cn = window.as_weak();
+        window.on_monitor_copy_network_address_requested(move || {
+            let Some(w) = weak_cn.upgrade() else {
+                return;
+            };
+            let ip = w.get_monitor_network_ip_raw().to_string();
+            if ip.is_empty() {
+                return;
+            }
+            let port = w.get_monitor_network_port();
+            let addr = format!("{ip}:{port}");
+            if copy_text_to_clipboard(&addr) {
+                show_toast(&w, "已複製連線位址", &addr, ToastSeverity::Info);
+            }
+        });
+    }
+    {
+        let weak_cp = window.as_weak();
+        window.on_monitor_copy_player_name_requested(move |name| {
+            let Some(w) = weak_cp.upgrade() else {
+                return;
+            };
+            let trimmed = name.trim();
+            if !trimmed.is_empty() && copy_text_to_clipboard(trimmed) {
+                show_toast(&w, "已複製玩家名稱", trimmed, ToastSeverity::Info);
+            }
+        });
+    }
+
+    // 監控視窗：啟動伺服器
+    {
+        let state_start = state.clone();
+        let monitor_start = monitor.clone();
+        let confirm_start = pending_confirm.clone();
+        let weak_start = window.as_weak();
+        window.on_monitor_start_requested(move || {
+            let Some(w) = weak_start.upgrade() else {
+                return;
+            };
+            let (root, user_dir, _sound_on, auto_backup, retention) = {
+                let borrowed = state_start.borrow();
+                (
+                    borrowed.servers_root_path(),
+                    borrowed.user_data_dir().clone(),
+                    borrowed.sound_effects_enabled(),
+                    borrowed.settings().auto_backup_before_start,
+                    borrowed.settings().backup_retention_count,
+                )
+            };
+            let preflight = {
+                let guard = monitor_start.borrow();
+                match guard.as_ref() {
+                    Some(session) => {
+                        let srv_name = session.server_name().to_owned();
+                        if let Ok(Some(cfg)) = ServerRegistryStore::new(&root).find_by_str(&srv_name)
+                        {
+                            let report = msm_infra::loaders::ServerIntegrityService::inspect(
+                                session.server_dir(),
+                                cfg.loader_type(),
+                            );
+                            if !report.is_valid {
+                                let detail = if report.missing_items.is_empty() {
+                                    "伺服器檔案結構不完整".to_owned()
+                                } else {
+                                    format!("缺少必要檔案：{}", report.missing_items.join("、"))
+                                };
+                                Err((None, msm_core::CoreError::validation(detail)))
+                            } else {
+                                let required = msm_app::server_pages::resolve_required_java_major(
+                                    &user_dir,
+                                    cfg.minecraft_version().as_str(),
+                                );
+                                let custom_java = cfg.java_path().trim();
+                                let missing_major = if !custom_java.is_empty() {
+                                    if Path::new(custom_java).is_file() {
+                                        None
+                                    } else {
+                                        return show_toast(
+                                            &w,
+                                            "啟動伺服器失敗",
+                                            &format!("自訂 Java 路徑不存在：{custom_java}"),
+                                            ToastSeverity::Error,
+                                        );
+                                    }
+                                } else if let Some(req) = required {
+                                    let cache_dir = user_dir.join("Cache").join("versions");
+                                    let detected = msm_core::JavaDetectorPort::detect_all(
+                                        &msm_infra::java::JavaRuntimeDetector::with_system_defaults(cache_dir),
+                                    )
+                                    .unwrap_or_default();
+                                    if detected.iter().any(|rt| rt.major_version >= req) {
+                                        None
+                                    } else {
+                                        Some(req)
+                                    }
+                                } else {
+                                    None
+                                };
+                                if let Some(req) = missing_major {
+                                    Err((
+                                        Some(req),
+                                        msm_core::CoreError::validation(format!(
+                                            "缺少 Java {req}，無法啟動「{srv_name}」"
+                                        )),
+                                    ))
+                                } else if let Err(err) =
+                                    ServerMonitorSession::check_port_available(session.server_dir())
+                                {
+                                    Err((None, err))
+                                } else {
+                                    Ok(srv_name)
+                                }
+                            }
+                        } else if let Err(err) =
+                            ServerMonitorSession::check_port_available(session.server_dir())
+                        {
+                            Err((None, err))
+                        } else {
+                            Ok(srv_name)
+                        }
+                    }
+                    None => Err((None, msm_core::CoreError::validation("尚未選擇監控的伺服器"))),
+                }
+            };
+            let srv_name = match preflight {
+                Ok(name) => name,
+                Err((Some(required_major), _)) => {
+                    *confirm_start.borrow_mut() = Some(
+                        PendingConfirmAction::OpenJavaPageForInstall { required_major },
+                    );
+                    show_confirm(
+                        &w,
+                        &format!("缺少 Java {required_major}"),
+                        &format!(
+                            "目前系統未偵測到 Java {required_major}（或更高相容版本）。是否前往「Java 管理」頁面掃描並安裝對應版本？"
+                        ),
+                        "前往 Java 管理",
+                        false,
+                    );
+                    return;
+                }
+                Err((None, err)) => {
+                    show_toast(&w, "啟動伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                    return;
+                }
+            };
+
+            if !auto_backup {
+                let result = {
+                    let mut guard = monitor_start.borrow_mut();
+                    match guard.as_mut() {
+                        Some(session) => session.start_server(&root, &user_dir),
+                        None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
+                    }
+                };
+                match result {
+                    Ok(pid) => {
+                        AppLogger::info(
+                            "server",
+                            format!("已送出啟動伺服器指令：{srv_name} (PID={pid})"),
+                        );
+                        sync_monitor_ui(&w, &monitor_start, true);
+                        refresh_server_list(&w, &state_start, None);
+                    }
+                    Err(err) => {
+                        show_toast(&w, "啟動伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                }
+                return;
+            }
+
+            let existing_pre_backup = ServerRegistryStore::new(&root)
+                .find_by_str(&srv_name)
+                .ok()
+                .flatten()
+                .map(|c| c.backup_path().trim().to_owned())
+                .unwrap_or_default();
+            if existing_pre_backup.is_empty() {
+                let hwnd = window_hwnd(&w).unwrap_or(0);
+                if let Some(picked) = pick_folder(
+                    hwnd,
+                    "啟動前自動備份：請選擇外部備份目錄（不可位於伺服器或程式目錄內）",
+                ) {
+                    let picked_str = picked.to_string_lossy().into_owned();
+                    if let Err(err) =
+                        save_server_backup_path(&root, &user_dir, &srv_name, &picked_str)
+                    {
+                        show_toast(&w, "備份路徑無效", &err.to_string(), ToastSeverity::Error);
+                        return;
+                    }
+                }
+            }
+            let root_bg = root.clone();
+            let user_bg = user_dir.clone();
+            let srv_bg = srv_name.clone();
+            let state_done = state_start.clone();
+            let monitor_done = monitor_start.clone();
+            let busy = format!("正在執行 {srv_name} 啟動前自動備份...");
+            spawn_ui_task(
+                &w,
+                &busy,
+                move || create_offline_backup(&root_bg, &user_bg, &srv_bg, retention),
+                move |w, backup_res| {
+                    if let Err(err) = backup_res {
+                        AppLogger::warn(
+                            "backup",
+                            format!("啟動前自動備份失敗（{srv_name}）：{err}"),
+                        );
+                        let hwnd = window_hwnd(&w).unwrap_or(0);
+                        let prompt = format!(
+                            "啟動前自動備份失敗：
+{err}
+
+是否仍要繼續啟動「{srv_name}」？"
+                        );
+                        if !confirm_yes_no(hwnd, "啟動前自動備份失敗", &prompt) {
+                            return;
+                        }
+                    } else {
+                        refresh_backups_for(&w, &root, &user_dir, &srv_name);
+                    }
+                    // 備份期間可能有其他伺服器佔用相同連接埠，啟動前再次檢查
+                    let start_res = {
+                        let mut guard = monitor_done.borrow_mut();
+                        match guard.as_mut() {
+                            Some(session) => {
+                                if let Err(err) =
+                                    ServerMonitorSession::check_port_available(session.server_dir())
+                                {
+                                    Err(err)
+                                } else {
+                                    session.start_server(&root, &user_dir)
+                                }
+                            }
+                            None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
+                        }
+                    };
+                    match start_res {
+                        Ok(pid) => {
+                            AppLogger::info(
+                                "server",
+                                format!("啟動前備份完成並已送出啟動指令：{srv_name} (PID={pid})"),
+                            );
+                            sync_monitor_ui(&w, &monitor_done, true);
+                            refresh_server_list(&w, &state_done, None);
+                        }
+                        Err(err) => {
+                            show_toast(
+                                &w,
+                                "啟動伺服器失敗",
+                                &err.to_string(),
+                                ToastSeverity::Error,
+                            );
+                        }
+                    }
+                },
+            );
+        });
+    }
+
+    // 監控視窗：停止伺服器
+    {
+        let monitor_stop = monitor.clone();
+        let weak_stop = window.as_weak();
+        window.on_monitor_stop_requested(move || {
+            let Some(w) = weak_stop.upgrade() else {
+                return;
+            };
+            let result = {
+                let mut guard = monitor_stop.borrow_mut();
+                match guard.as_mut() {
+                    Some(session) => session.stop_server(),
+                    None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
+                }
+            };
+            match result {
+                Ok(()) => {
+                    sync_monitor_ui(&w, &monitor_stop, false);
+                }
+                Err(err) => {
+                    show_toast(&w, "停止失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+
+    // 監控視窗：強制終止伺服器（二次確認）
+    {
+        let monitor_kill = monitor.clone();
+        let confirm_kill = pending_confirm.clone();
+        let weak_kill = window.as_weak();
+        window.on_monitor_force_kill_requested(move || {
+            let Some(w) = weak_kill.upgrade() else {
+                return;
+            };
+            let srv_name = monitor_kill
+                .borrow()
+                .as_ref()
+                .map(|s| s.server_name().to_owned())
+                .unwrap_or_default();
+            if srv_name.is_empty() {
+                show_toast(&w, "強制終止失敗", "尚未選擇監控的伺服器", ToastSeverity::Warning);
+                return;
+            }
+            *confirm_kill.borrow_mut() = Some(PendingConfirmAction::ForceKillMonitorServer);
+            show_confirm(
+                &w,
+                "強制終止伺服器確認",
+                &format!(
+                    "強制終止會立即結束「{srv_name}」的 Java 行程，可能導致尚未儲存的地圖區塊或玩家資料遺失。確定要強制終止嗎？"
+                ),
+                "確認強制終止",
+                true,
+            );
+        });
+    }
+    // 監控視窗：切換回主控台分頁時延遲一幀強制捲動至最新底部輸出
+    {
+        let weak_tab = window.as_weak();
+        window.on_monitor_console_tab_activated(move || {
+            let weak_scroll = weak_tab.clone();
+            Timer::single_shot(Duration::from_millis(30), move || {
+                if let Some(w) = weak_scroll.upgrade() {
+                    w.set_monitor_console_scroll_tick(
+                        w.get_monitor_console_scroll_tick().wrapping_add(1),
+                    );
+                }
+            });
+        });
+    }
+
+    // 監控視窗：重新整理名單與崩潰報告
+    {
+        let monitor_ref = monitor.clone();
+        let weak_ref = window.as_weak();
+        window.on_monitor_refresh_requested(move || {
+            if let Some(w) = weak_ref.upgrade() {
+                sync_monitor_ui(&w, &monitor_ref, true);
+            }
+        });
+    }
+
+    // 監控視窗：等級與關鍵字篩選
+    {
+        let monitor_flt = monitor.clone();
+        let weak_flt = window.as_weak();
+        window.on_monitor_filter_changed(move |level_idx, keyword| {
+            if let Some(session) = monitor_flt.borrow_mut().as_mut() {
+                session.set_filter(level_idx, keyword.as_str());
+            }
+            if let Some(w) = weak_flt.upgrade() {
+                sync_monitor_ui(&w, &monitor_flt, false);
+            }
+        });
+    }
+
+    // 監控視窗：清除主控台
+    {
+        let monitor_clr = monitor.clone();
+        let weak_clr = window.as_weak();
+        window.on_monitor_clear_logs_requested(move || {
+            if let Some(session) = monitor_clr.borrow_mut().as_mut() {
+                session.clear_logs();
+            }
+            if let Some(w) = weak_clr.upgrade() {
+                sync_monitor_ui(&w, &monitor_clr, false);
+            }
+        });
+    }
+
+    // 監控視窗：送出指令
+    {
+        let monitor_cmd = monitor.clone();
+        let weak_cmd = window.as_weak();
+        window.on_monitor_send_command_requested(move |raw_cmd| {
+            let Some(w) = weak_cmd.upgrade() else {
+                return;
+            };
+            let result = {
+                let mut guard = monitor_cmd.borrow_mut();
+                match guard.as_mut() {
+                    Some(session) => session.send_command(raw_cmd.as_str()),
+                    None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
+                }
+            };
+            match result {
+                Ok(()) => {
+                    w.set_monitor_command_input("".into());
+                    sync_monitor_ui(&w, &monitor_cmd, false);
+                }
+                Err(err) => {
+                    show_toast(&w, "送出指令失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+
+    // 監控視窗：指令歷史上下切換
+    {
+        let monitor_prev = monitor.clone();
+        let weak_prev = window.as_weak();
+        window.on_monitor_history_prev_requested(move || {
+            if let Some(cmd) = monitor_prev
+                .borrow_mut()
+                .as_mut()
+                .and_then(|s| s.history_prev().map(str::to_owned))
+                && let Some(w) = weak_prev.upgrade()
+            {
+                w.set_monitor_command_input(cmd.into());
+            }
+        });
+    }
+    {
+        let monitor_next = monitor.clone();
+        let weak_next = window.as_weak();
+        window.on_monitor_history_next_requested(move || {
+            if let Some(cmd) = monitor_next
+                .borrow_mut()
+                .as_mut()
+                .and_then(|s| s.history_next().map(str::to_owned))
+                && let Some(w) = weak_next.upgrade()
+            {
+                w.set_monitor_command_input(cmd.into());
+            }
+        });
+    }
+
+    // 監控視窗：新增／移除玩家名單（執行中直接送出遊戲指令 op/deop/whitelist/ban/pardon/ban-ip/pardon-ip）
+    {
+        let monitor_ap = monitor.clone();
+        let weak_ap = window.as_weak();
+        window.on_monitor_add_player_requested(move |kind_idx, player_name| {
+            let Some(w) = weak_ap.upgrade() else {
+                return;
+            };
+            let target = player_name.trim().to_owned();
+            if target.is_empty() {
+                return;
+            }
+            let kind = match kind_idx {
+                0 => PlayerListKind::Ops,
+                1 => PlayerListKind::Whitelist,
+                2 => PlayerListKind::Banned,
+                _ => PlayerListKind::BannedIps,
+            };
+            let res = {
+                let mut guard = monitor_ap.borrow_mut();
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                if session.is_running() {
+                    let cmd = match kind {
+                        PlayerListKind::Ops => format!("op {target}"),
+                        PlayerListKind::Whitelist => format!("whitelist add {target}"),
+                        PlayerListKind::Banned => format!("ban {target}"),
+                        PlayerListKind::BannedIps => format!("ban-ip {target}"),
+                    };
+                    session.send_command(&cmd)
+                } else {
+                    add_player_to_list(session.server_dir(), kind, &target)
+                }
+            };
+            match res {
+                Ok(()) => {
+                    sync_monitor_ui(&w, &monitor_ap, true);
+                }
+                Err(err) => {
+                    show_toast(&w, "新增玩家失敗", &err.to_string(), ToastSeverity::Warning);
+                }
+            }
+        });
+    }
+    {
+        let monitor_rp = monitor.clone();
+        let weak_rp = window.as_weak();
+        window.on_monitor_remove_player_requested(move |kind_idx, player_name| {
+            let Some(w) = weak_rp.upgrade() else {
+                return;
+            };
+            let target = player_name.trim().to_owned();
+            if target.is_empty() {
+                return;
+            }
+            let kind = match kind_idx {
+                0 => PlayerListKind::Ops,
+                1 => PlayerListKind::Whitelist,
+                2 => PlayerListKind::Banned,
+                _ => PlayerListKind::BannedIps,
+            };
+            let res = {
+                let mut guard = monitor_rp.borrow_mut();
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                if session.is_running() {
+                    let cmd = match kind {
+                        PlayerListKind::Ops => format!("deop {target}"),
+                        PlayerListKind::Whitelist => format!("whitelist remove {target}"),
+                        PlayerListKind::Banned => format!("pardon {target}"),
+                        PlayerListKind::BannedIps => format!("pardon-ip {target}"),
+                    };
+                    let cmd_res = session.send_command(&cmd);
+                    if let Err(err) = remove_player_from_list(session.server_dir(), kind, &target) {
+                        AppLogger::warn(
+                            "monitor",
+                            format!("同步移除玩家檔案項目失敗 ({target})：{err}"),
+                        );
+                    }
+                    cmd_res
+                } else {
+                    remove_player_from_list(session.server_dir(), kind, &target)
+                }
+            };
+            match res {
+                Ok(()) => {
+                    sync_monitor_ui(&w, &monitor_rp, true);
+                }
+                Err(err) => {
+                    show_toast(&w, "移除玩家失敗", &err.to_string(), ToastSeverity::Warning);
+                }
+            }
+        });
+    }
+
+    // 監控視窗：刪除崩潰報告（確認對話框）
+    {
+        let monitor_dcr = monitor.clone();
+        let confirm_dcr = pending_confirm.clone();
+        let weak_dcr = window.as_weak();
+        window.on_monitor_delete_crash_report_requested(move |file_name| {
+            let Some(w) = weak_dcr.upgrade() else {
+                return;
+            };
+            let Some(dir) = monitor_dcr
+                .borrow()
+                .as_ref()
+                .map(|s| s.server_dir().to_path_buf())
+            else {
+                return;
+            };
+            let file_str = file_name.to_string();
+            *confirm_dcr.borrow_mut() = Some(PendingConfirmAction::DeleteCrashReport {
+                dir,
+                file_name: file_str.clone(),
+            });
+            w.set_confirm_title("確認刪除崩潰報告".into());
+            w.set_confirm_message(format!("確定要永久刪除崩潰報告「{file_str}」嗎？").into());
+            w.set_confirm_ok_text("刪除報告".into());
+            w.set_confirm_danger(true);
+            w.set_confirm_visible(true);
+        });
+    }
+
+    // 監控視窗：選擇並讀取崩潰報告
+    {
+        let monitor_cr = monitor.clone();
+        let weak_cr = window.as_weak();
+        window.on_monitor_select_crash_report_requested(move |file_name| {
+            let Some(w) = weak_cr.upgrade() else {
+                return;
+            };
+            let dir_opt = monitor_cr
+                .borrow()
+                .as_ref()
+                .map(|s| s.server_dir().to_path_buf());
+            let Some(dir) = dir_opt else {
+                return;
+            };
+            match read_crash_report(&dir, file_name.as_str()) {
+                Ok(content) => {
+                    w.set_monitor_selected_crash_file(file_name);
+                    w.set_monitor_crash_report_content(content.into());
+                }
+                Err(err) => {
+                    show_toast(
+                        &w,
+                        "讀取崩潰報告失敗",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
+            }
+        });
+    }
+
+    // 排程自動備份狀態與完成通道（背景執行緒完成後透過通道回主執行緒執行 save-on 與刷新）
+    let scheduled_next_runs: Rc<RefCell<HashMap<String, SystemTime>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let scheduled_in_flight: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
+    let (sched_done_tx, sched_done_rx) = std::sync::mpsc::channel::<(
+        String,
+        String,
+        PathBuf,
+        PathBuf,
+        msm_core::CoreResult<msm_infra::servers::BackupResult>,
+    )>();
+
+    // 定時輪詢執行中伺服器主控台與資源狀態（250ms）
+    let poll_timer = Timer::default();
+    let last_minimized = Rc::new(Cell::new(false));
+    {
+        let state_poll = state.clone();
+        let monitor_poll = monitor.clone();
+        let bg_mon_poll = background_monitors.clone();
+        let bounds_poll = restored_bounds.clone();
+        let last_min_poll = last_minimized.clone();
+        let in_flight_poll = scheduled_in_flight.clone();
+        let user_dir = state_poll.borrow().user_data_dir().clone();
+        let idle_tick = Cell::new(0u8);
+        let weak_poll = window.as_weak();
+        poll_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            let prev_fg_running = monitor_poll
+                .borrow()
+                .as_ref()
+                .is_some_and(ServerMonitorSession::is_running);
+            let prev_fg_ready = monitor_poll
+                .borrow()
+                .as_ref()
+                .is_some_and(ServerMonitorSession::is_ready);
+            let poll_delta = monitor_poll
+                .borrow_mut()
+                .as_mut()
+                .map(|session| session.poll_process_detailed(&user_dir))
+                .unwrap_or_default();
+            let (now_fg_running, now_fg_ready, ready_info) = {
+                let guard = monitor_poll.borrow();
+                match guard.as_ref() {
+                    Some(s) => (
+                        s.is_running(),
+                        s.is_ready(),
+                        Some((s.server_name().to_owned(), s.server_dir().to_path_buf())),
+                    ),
+                    None => (false, false, None),
+                }
+            };
+            let bg_stopped = {
+                let mut bg = bg_mon_poll.borrow_mut();
+                let before = bg.len();
+                for session in bg.values_mut() {
+                    let _ = session.poll_process(&user_dir);
+                }
+                bg.retain(|_, s| s.is_running());
+                bg.len() < before
+            };
+            let any_running = now_fg_running || !bg_mon_poll.borrow().is_empty();
+            let run_win_check = if any_running {
+                idle_tick.set(0);
+                true
+            } else {
+                let next = idle_tick.get().wrapping_add(1) % 4;
+                idle_tick.set(next);
+                next == 0
+            };
+            if let Some(w) = weak_poll.upgrade() {
+                if run_win_check && let Some(hwnd) = window_hwnd(&w) {
+                    let max_now = is_window_maximized(hwnd);
+                    let min_now = is_window_minimized(hwnd);
+                    if min_now != last_min_poll.get() {
+                        last_min_poll.set(min_now);
+                        let _ = set_current_process_eco_qos(min_now);
+                    }
+                    if max_now != w.get_window_maximized() {
+                        w.set_window_maximized(max_now);
+                    }
+                    if !max_now
+                        && !min_now
+                        && let Some(rect) = get_window_rect_px(hwnd)
+                    {
+                        *bounds_poll.borrow_mut() = Some(rect);
+                    }
+                }
+                if poll_delta.any_changed() {
+                    sync_monitor_ui_delta(&w, &monitor_poll, false, Some(&poll_delta));
+                }
+                if !prev_fg_ready
+                    && now_fg_ready
+                    && let Some((srv_name, srv_dir)) = ready_info
+                {
+                    let port = read_server_port(&srv_dir);
+                    show_toast(
+                        &w,
+                        &format!("伺服器啟動成功 — {srv_name}"),
+                        &format!("伺服器 {srv_name} 啟動完成！已在連接埠 {port} 開啟服務。"),
+                        ToastSeverity::Success,
+                    );
+                    trigger_monitor_network_probe(&w, &srv_dir);
+                    sync_monitor_ui(&w, &monitor_poll, true);
+                }
+                if (prev_fg_running && !now_fg_running) || bg_stopped {
+                    refresh_server_list(&w, &state_poll, None);
+                }
+                let ready_backups: Vec<PendingLiveBackup> = PENDING_LIVE_BACKUPS.with(|slot| {
+                    let mut pending = slot.borrow_mut();
+                    if pending.is_empty() {
+                        return Vec::new();
+                    }
+                    let mut triggered = Vec::new();
+                    let now = std::time::Instant::now();
+                    let mut idx = 0;
+                    while idx < pending.len() {
+                        let srv_name = pending[idx].server_name.clone();
+                        let still_running =
+                            is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name);
+                        if !still_running {
+                            let _ = pending.remove(idx);
+                            w.set_busy_message("".into());
+                            show_toast(
+                                &w,
+                                "即時熱備份已取消",
+                                &format!("伺服器「{srv_name}」已停止運作。"),
+                                ToastSeverity::Warning,
+                            );
+                            continue;
+                        }
+                        let is_fg = monitor_poll
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|s| s.server_name().eq_ignore_ascii_case(&srv_name));
+                        let mut saved = false;
+                        let mut unknown = false;
+                        if is_fg {
+                            for (_, text, _) in &poll_delta.appended_rows {
+                                let lower = text.to_ascii_lowercase();
+                                if lower.contains("saved the game")
+                                    || lower.contains("saved the world")
+                                {
+                                    saved = true;
+                                } else if lower.contains("unknown or incomplete command")
+                                    || lower.contains("unknown command")
+                                {
+                                    unknown = true;
+                                }
+                            }
+                        } else if pending[idx]
+                            .deadline
+                            .checked_sub(Duration::from_secs(28))
+                            .is_some_and(|t| now >= t)
+                        {
+                            // 背景監控伺服器沒有獨立 delta，等待 2 秒緩衝後直接進入即時備份
+                            saved = true;
+                        }
+                        if saved {
+                            triggered.push(pending.remove(idx));
+                            continue;
+                        }
+                        if unknown && !pending[idx].fell_back_save_all {
+                            pending[idx].fell_back_save_all = true;
+                            let _ = send_command_to_running_session(
+                                &monitor_poll,
+                                &bg_mon_poll,
+                                &srv_name,
+                                "save-all",
+                            );
+                            idx += 1;
+                            continue;
+                        }
+                        if unknown || now >= pending[idx].deadline {
+                            let _ = pending.remove(idx);
+                            let _ = send_command_to_running_session(
+                                &monitor_poll,
+                                &bg_mon_poll,
+                                &srv_name,
+                                "save-on",
+                            );
+                            w.set_busy_message("".into());
+                            show_toast(
+                                &w,
+                                "即時熱備份前置存檔失敗",
+                                &format!("伺服器「{srv_name}」未於 30 秒內完成存檔或指令不支援，已中止備份。"),
+                                ToastSeverity::Warning,
+                            );
+                            continue;
+                        }
+                        idx += 1;
+                    }
+                    triggered
+                });
+                for job in ready_backups {
+                    let selected = job.server_name;
+                    let root_bg = job.root;
+                    let user_bg = job.user_dir;
+                    let retention = job.retention;
+                    let state_done = state_poll.clone();
+                    let monitor_done = monitor_poll.clone();
+                    let bg_mon_done = bg_mon_poll.clone();
+                    let selected_for_resume = selected.clone();
+                    spawn_ui_task(
+                        &w,
+                        &format!("正在建立 {selected} 即時熱備份（已暫停自動存檔）..."),
+                        move || {
+                            create_live_backup(&root_bg, &user_bg, &selected, retention)
+                                .map(|r| (selected, r))
+                        },
+                        move |w, res| {
+                            if !send_command_to_running_session(
+                                &monitor_done,
+                                &bg_mon_done,
+                                &selected_for_resume,
+                                "save-on",
+                            ) {
+                                AppLogger::warn(
+                                    "backup",
+                                    format!(
+                                        "即時備份後無法送出 save-on 至執行中伺服器：{selected_for_resume}"
+                                    ),
+                                );
+                            }
+                            match res {
+                                Ok((srv, result)) => {
+                                    let (cur_root, cur_user) = {
+                                        let b = state_done.borrow();
+                                        (b.servers_root_path(), b.user_data_dir().clone())
+                                    };
+                                    refresh_backups_for(&w, &cur_root, &cur_user, &srv);
+                                    AppLogger::info(
+                                        "backup",
+                                        format!(
+                                            "建立即時備份完成：{}（{} 檔）",
+                                            result.file_name, result.summary.entry_count
+                                        ),
+                                    );
+                                    show_toast(
+                                        &w,
+                                        "即時熱備份完成",
+                                        &format!(
+                                            "已建立 {}（{} 檔）",
+                                            result.file_name, result.summary.entry_count
+                                        ),
+                                        ToastSeverity::Success,
+                                    );
+                                }
+                                Err(err) => {
+                                    show_toast(
+                                        &w,
+                                        "建立備份失敗",
+                                        &err.to_string(),
+                                        ToastSeverity::Error,
+                                    );
+                                }
+                            }
+                        },
+                    );
+                }
+                while let Ok((key_done, name_done, root_done, user_done, res)) =
+                    sched_done_rx.try_recv()
+                {
+                    in_flight_poll.borrow_mut().remove(&key_done);
+                    let _ = send_command_to_running_session(
+                        &monitor_poll,
+                        &bg_mon_poll,
+                        &name_done,
+                        "save-on",
+                    );
+                    match res {
+                        Ok(result) => {
+                            AppLogger::info(
+                                "backup",
+                                format!(
+                                    "排程自動備份完成：{name_done} -> {}（{} 檔）",
+                                    result.file_name, result.summary.entry_count
+                                ),
+                            );
+                            if w.get_selected_server_name()
+                                .as_str()
+                                .eq_ignore_ascii_case(&name_done)
+                            {
+                                refresh_backups_for(&w, &root_done, &user_done, &name_done);
+                            }
+                        }
+                        Err(err) => {
+                            AppLogger::warn(
+                                "backup",
+                                format!("排程自動備份失敗（{name_done}）：{err}"),
+                            );
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // 排程自動備份計時器（每 60 秒依 ScheduledBackupPolicy 檢查執行中且就緒的伺服器）
+    let scheduled_backup_timer = Timer::default();
+    {
+        let state_sched = state.clone();
+        let monitor_sched = monitor.clone();
+        let bg_mon_sched = background_monitors.clone();
+        let next_runs = scheduled_next_runs.clone();
+        let in_flight = scheduled_in_flight.clone();
+        let tx_sched = sched_done_tx.clone();
+        scheduled_backup_timer.start(TimerMode::Repeated, Duration::from_secs(60), move || {
+            let (root, user_dir, retention) = {
+                let b = state_sched.borrow();
+                (
+                    b.servers_root_path(),
+                    b.user_data_dir().clone(),
+                    b.settings().backup_retention_count,
+                )
+            };
+            let Ok(snapshot) = ServerRegistryStore::new(&root).snapshot() else {
+                return;
+            };
+            let now = SystemTime::now();
+            for cfg in snapshot.into_values().filter_map(|p| p.to_domain(&root)) {
+                let name = cfg.name().as_str().to_owned();
+                let key = name.to_ascii_lowercase();
+                if !cfg.is_scheduled_backup_enabled() {
+                    next_runs.borrow_mut().remove(&key);
+                    continue;
+                }
+                let ready = monitor_sched.borrow().as_ref().is_some_and(|s| {
+                    s.server_name().eq_ignore_ascii_case(&name) && s.is_running() && s.is_ready()
+                }) || bg_mon_sched
+                    .borrow()
+                    .get(&key)
+                    .is_some_and(|s| s.is_running() && s.is_ready());
+                if !ready {
+                    next_runs.borrow_mut().remove(&key);
+                    continue;
+                }
+                let scheduled_at = {
+                    let mut map = next_runs.borrow_mut();
+                    let entry = map.entry(key.clone()).or_insert_with(|| {
+                        ScheduledBackupPolicy::next_run_time(&cfg, now).unwrap_or(now)
+                    });
+                    Some(*entry)
+                };
+                let is_busy = in_flight.borrow().contains(&key);
+                if !ScheduledBackupPolicy::should_trigger(&cfg, ready, is_busy, now, scheduled_at) {
+                    continue;
+                }
+                if let Some(next_at) = ScheduledBackupPolicy::next_run_time(&cfg, now) {
+                    next_runs.borrow_mut().insert(key.clone(), next_at);
+                }
+                in_flight.borrow_mut().insert(key.clone());
+                let _ = send_command_to_running_session(
+                    &monitor_sched,
+                    &bg_mon_sched,
+                    &name,
+                    "save-off",
+                );
+                let _ = send_command_to_running_session(
+                    &monitor_sched,
+                    &bg_mon_sched,
+                    &name,
+                    "save-all flush",
+                );
+                let root_bg = root.clone();
+                let user_bg = user_dir.clone();
+                let name_bg = name.clone();
+                let key_bg = key.clone();
+                let tx_bg = tx_sched.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    let res = create_live_backup(&root_bg, &user_bg, &name_bg, retention);
+                    let _ = tx_bg.send((key_bg, name_bg, root_bg, user_bg, res));
+                });
+            }
+        });
+    }
+}

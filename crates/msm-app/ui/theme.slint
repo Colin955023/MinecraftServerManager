@@ -1,0 +1,21 @@
+export global AppTheme {
+    in-out property <bool> dark-mode: true;
+    in-out property <color> accent: #0078D4;
+    in-out property <color> accent-hover: #1A8AE0;
+
+    out property <color> bg-root: dark-mode ? #202020 : #f3f3f3;
+    out property <color> bg-sidebar: dark-mode ? #191919 : #eaeaea;
+    out property <color> bg-titlebar: bg-sidebar;
+    out property <color> bg-card: dark-mode ? #2b2b2b : #ffffff;
+    out property <color> bg-hover: dark-mode ? #343434 : #e2e2e2;
+    out property <color> border-subtle: dark-mode ? #ffffff1a : #00000014;
+    out property <color> border-specular: dark-mode ? #ffffff28 : #ffffffcc;
+    out property <color> text-primary: dark-mode ? #f3f4f6 : #1b1f27;
+    out property <color> text-muted: dark-mode ? #a6a6a6 : #5c6066;
+    out property <color> danger: dark-mode ? #f87171 : #d13438;
+    out property <color> warning: dark-mode ? #fbbf24 : #b45309;
+    out property <color> success: dark-mode ? #4ade80 : #107c41;
+    out property <length> radius-card: 8px;
+    out property <length> radius-control: 6px;
+    out property <string> font-family: "Segoe UI Variable";
+}

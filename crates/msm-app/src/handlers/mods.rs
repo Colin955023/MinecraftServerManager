@@ -1,0 +1,795 @@
+//! 模組與外掛管理、安裝佇列與 Modrinth 搜尋更新回呼。
+
+use crate::*;
+
+pub(crate) fn register(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let mods_queue = ctx.mods_queue;
+    let mods_keyword = ctx.mods_keyword;
+    let mods_status_filter = ctx.mods_status_filter;
+    let pending_confirm = ctx.pending_confirm;
+    // 模組管理回呼
+    {
+        let state_ms = state.clone();
+        let q_ms = mods_queue.clone();
+        let kw_ms = mods_keyword.clone();
+        let weak_ms = window.as_weak();
+        window.on_mods_select_server_requested(move |name| {
+            if let Some(w) = weak_ms.upgrade() {
+                refresh_mods_ui(&w, &state_ms, &q_ms, &kw_ms, Some(name.as_str()));
+            }
+        });
+    }
+    {
+        let state_mr = state.clone();
+        let q_mr = mods_queue.clone();
+        let kw_mr = mods_keyword.clone();
+        let weak_mr = window.as_weak();
+        window.on_mods_refresh_requested(move || {
+            if let Some(w) = weak_mr.upgrade() {
+                refresh_mods_ui(&w, &state_mr, &q_mr, &kw_mr, None);
+            }
+        });
+    }
+    {
+        let weak_md = window.as_weak();
+        window.on_mods_open_dir_requested(move || {
+            let Some(w) = weak_md.upgrade() else {
+                return;
+            };
+            let dir = w.get_mods_content_dir().to_string();
+            if dir.is_empty() {
+                return;
+            }
+            open_dir_with_toast(&w, Path::new(&dir), w.get_sound_enabled());
+        });
+    }
+    {
+        let state_mf = state.clone();
+        let q_mf = mods_queue.clone();
+        let kw_mf = mods_keyword.clone();
+        let weak_mf = window.as_weak();
+        window.on_mods_filter_changed(move |keyword| {
+            *kw_mf.borrow_mut() = keyword.to_string();
+            let debounce_gen = MODS_FILTER_DEBOUNCE_GEN.with(|cell| {
+                let next = cell.get().wrapping_add(1);
+                cell.set(next);
+                next
+            });
+            let state_cb = state_mf.clone();
+            let q_cb = q_mf.clone();
+            let kw_cb = kw_mf.clone();
+            let weak_cb = weak_mf.clone();
+            Timer::single_shot(Duration::from_millis(100), move || {
+                let cur = MODS_FILTER_DEBOUNCE_GEN.with(|cell| cell.get());
+                if cur != debounce_gen {
+                    return;
+                }
+                if let Some(w) = weak_cb.upgrade() {
+                    let status_idx = w.get_mods_status_filter_index();
+                    refresh_mods_ui_filtered_cached(&w, &state_cb, &q_cb, &kw_cb, status_idx, None);
+                }
+            });
+        });
+    }
+    {
+        let state_mt = state.clone();
+        let q_mt = mods_queue.clone();
+        let kw_mt = mods_keyword.clone();
+        let weak_mt = window.as_weak();
+        window.on_mods_toggle_requested(move |file_name| {
+            let Some(w) = weak_mt.upgrade() else {
+                return;
+            };
+            let dir = w.get_mods_content_dir().to_string();
+            match toggle_server_mod(Path::new(&dir), file_name.as_str()) {
+                Ok(_) => {
+                    refresh_mods_ui(&w, &state_mt, &q_mt, &kw_mt, None);
+                }
+                Err(err) => {
+                    show_toast(&w, "切換狀態失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+    // 刪除模組（先顯示確認對話框）
+    {
+        let confirm_mdel = pending_confirm.clone();
+        let weak_mdel = window.as_weak();
+        window.on_mods_delete_requested(move |file_name| {
+            let Some(w) = weak_mdel.upgrade() else {
+                return;
+            };
+            let dir = w.get_mods_content_dir().to_string();
+            if dir.is_empty() {
+                return;
+            }
+            let msg = format!("確定要永久刪除模組／外掛「{file_name}」嗎？");
+            *confirm_mdel.borrow_mut() = Some(PendingConfirmAction::DeleteMod {
+                dir: PathBuf::from(dir),
+                file_name: file_name.to_string(),
+            });
+            show_confirm(&w, "刪除模組確認", &msg, "確認刪除", true);
+        });
+    }
+    {
+        let state_me = state.clone();
+        let weak_me = window.as_weak();
+        window.on_mods_export_requested(move |fmt_idx| {
+            let Some(w) = weak_me.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let (root, _sound_on) = {
+                let borrowed = state_me.borrow();
+                (
+                    borrowed.servers_root_path(),
+                    borrowed.sound_effects_enabled(),
+                )
+            };
+            let format = match ModListExportFormat::from_index(fmt_idx) {
+                Ok(f) => f,
+                Err(err) => {
+                    show_toast(&w, "匯出失敗", &err.to_string(), ToastSeverity::Error);
+                    return;
+                }
+            };
+            let hwnd = window_hwnd(&w).unwrap_or(0);
+            let default_name = format!("{srv}_mods.{}", format.extension());
+            let Some(out_file) = pick_save_file(
+                hwnd,
+                "匯出模組／外掛清單",
+                &default_name,
+                &[format.dialog_filter()],
+            ) else {
+                return;
+            };
+            match export_server_mods_to_file(&root, &srv, fmt_idx, &out_file) {
+                Ok(path) => {
+                    AppLogger::info("mods", format!("已匯出清單：{}", path.display()));
+                    let prompt = format!(
+                        "已匯出清單至：
+{}
+
+是否立即開啟檔案？",
+                        path.display()
+                    );
+                    if confirm_yes_no(hwnd, "匯出完成", &prompt)
+                        && let Err(err) = Command::new("explorer.exe").arg(&path).spawn()
+                    {
+                        AppLogger::warn(
+                            "ui",
+                            format!("開啟檔案總管失敗 ({})：{err}", path.display()),
+                        );
+                    }
+                }
+                Err(err) => {
+                    AppLogger::warn("mods", format!("匯出清單失敗：{err}"));
+                    show_toast(&w, "匯出失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+    {
+        let state_sf = state.clone();
+        let q_sf = mods_queue.clone();
+        let kw_sf = mods_keyword.clone();
+        let sf_ref = mods_status_filter.clone();
+        let weak_sf = window.as_weak();
+        window.on_mods_status_filter_changed(move |idx| {
+            *sf_ref.borrow_mut() = idx;
+            if let Some(w) = weak_sf.upgrade() {
+                refresh_mods_ui_filtered(&w, &state_sf, &q_sf, &kw_sf, idx, None);
+            }
+        });
+    }
+    {
+        let state_mq = state.clone();
+        let q_enq = mods_queue.clone();
+        let kw_enq = mods_keyword.clone();
+        let weak_enq = window.as_weak();
+        window.on_mods_enqueue_jar_requested(move |raw_path| {
+            let Some(w) = weak_enq.upgrade() else {
+                return;
+            };
+            let trimmed = raw_path.trim();
+            match q_enq.borrow_mut().enqueue_local_jar(Path::new(trimmed)) {
+                Ok(_) => {
+                    w.set_mods_local_jar_input("".into());
+                    refresh_mods_ui(&w, &state_mq, &q_enq, &kw_enq, None);
+                }
+                Err(err) => {
+                    show_toast(&w, "加入佇列失敗", &err.to_string(), ToastSeverity::Warning);
+                }
+            }
+        });
+    }
+    {
+        let state_run = state.clone();
+        let q_run = mods_queue.clone();
+        let kw_run = mods_keyword.clone();
+        let weak_run = window.as_weak();
+        window.on_mods_run_queue_requested(move || {
+            let Some(w) = weak_run.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let (root, _sound_on) = {
+                let borrowed = state_run.borrow();
+                (
+                    borrowed.servers_root_path(),
+                    borrowed.sound_effects_enabled(),
+                )
+            };
+            let target = match resolve_mod_target(&root, &srv) {
+                Ok(t) => t,
+                Err(err) => {
+                    show_toast(&w, "無法安裝", &err.to_string(), ToastSeverity::Error);
+                    return;
+                }
+            };
+            let content_dir = target.content_dir;
+            let mut queue_snapshot = q_run.borrow().clone();
+            let state_done = state_run.clone();
+            let q_done = q_run.clone();
+            let kw_done = kw_run.clone();
+            spawn_ui_task(
+                &w,
+                "正在安裝模組佇列...",
+                move || {
+                    let res = queue_snapshot.process_pending(&content_dir);
+                    (queue_snapshot, res)
+                },
+                move |w, (updated_queue, res)| {
+                    *q_done.borrow_mut() = updated_queue;
+                    match res {
+                        Ok(count) => {
+                            refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
+                            AppLogger::info("mods", format!("佇列安裝完成，共 {count} 個項目"));
+                            show_toast(
+                                &w,
+                                "佇列執行完成",
+                                &format!("成功安裝 {count} 個模組／外掛"),
+                                ToastSeverity::Success,
+                            );
+                        }
+                        Err(err) => {
+                            AppLogger::warn("mods", format!("佇列執行失敗：{err}"));
+                            show_toast(&w, "佇列執行失敗", &err.to_string(), ToastSeverity::Error);
+                        }
+                    }
+                },
+            );
+        });
+    }
+    {
+        let state_clr = state.clone();
+        let q_clr = mods_queue.clone();
+        let kw_clr = mods_keyword.clone();
+        let weak_clr = window.as_weak();
+        window.on_mods_clear_queue_requested(move || {
+            q_clr.borrow_mut().clear_finished();
+            if let Some(w) = weak_clr.upgrade() {
+                refresh_mods_ui(&w, &state_clr, &q_clr, &kw_clr, None);
+            }
+        });
+    }
+    {
+        let state_rm = state.clone();
+        let q_rm = mods_queue.clone();
+        let kw_rm = mods_keyword.clone();
+        let weak_rm = window.as_weak();
+        window.on_mods_remove_queue_item_requested(move |id| {
+            q_rm.borrow_mut().remove_item(id.max(0) as u64);
+            if let Some(w) = weak_rm.upgrade() {
+                refresh_mods_ui(&w, &state_rm, &q_rm, &kw_rm, None);
+            }
+        });
+    }
+    // 模組管理：Modrinth 線上搜尋
+    {
+        let state_msearch = state.clone();
+        let weak_msearch = window.as_weak();
+        window.on_mods_modrinth_search_requested(move |query| {
+            let Some(w) = weak_msearch.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let root = state_msearch.borrow().servers_root_path();
+            let q_owned = query.to_string();
+            spawn_ui_task(
+                &w,
+                "正在搜尋 Modrinth 專案...",
+                move || search_modrinth_for_server(&root, &srv, &q_owned),
+                |w, res| match res {
+                    Ok(hits) => {
+                        let rows: Vec<UiModrinthHit> = hits
+                            .into_iter()
+                            .map(|h| UiModrinthHit {
+                                project_id: h.project_id.into(),
+                                title: h.title.into(),
+                                author: h.author.into(),
+                                downloads_label: h.downloads.to_string().into(),
+                                description: h.description.into(),
+                            })
+                            .collect();
+                        w.set_mods_modrinth_hits(to_model(rows));
+                    }
+                    Err(err) => {
+                        AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
+                        show_toast(&w, "搜尋失敗", &err.to_string(), ToastSeverity::Warning);
+                    }
+                },
+            );
+        });
+    }
+    // 模組管理：Modrinth 線上安裝最新版（SHA-512 驗證）
+    {
+        let state_minst = state.clone();
+        let q_minst = mods_queue.clone();
+        let kw_minst = mods_keyword.clone();
+        let weak_minst = window.as_weak();
+        window.on_mods_modrinth_install_requested(move |project_id, title| {
+            let Some(w) = weak_minst.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let root = state_minst.borrow().servers_root_path();
+            let pid = project_id.to_string();
+            let label = title.to_string();
+            let state_done = state_minst.clone();
+            let q_done = q_minst.clone();
+            let kw_done = kw_minst.clone();
+            spawn_ui_task(
+                &w,
+                &format!("正在下載並安裝 {label}..."),
+                move || install_modrinth_project(&root, &srv, &pid),
+                move |w, res| match res {
+                    Ok(path) => {
+                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
+                        show_toast(
+                            &w,
+                            "已安裝完成",
+                            &path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        AppLogger::warn("modrinth", format!("安裝 Modrinth 模組失敗：{err}"));
+                        show_toast(&w, "安裝失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+
+    // 模組管理：Modrinth 分頁與排序搜尋
+    {
+        let state_msp = state.clone();
+        let weak_msp = window.as_weak();
+        window.on_mods_modrinth_search_paged_requested(move |query, sort_idx, page| {
+            let Some(w) = weak_msp.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let root = state_msp.borrow().servers_root_path();
+            let q_owned = query.to_string();
+            let safe_page = page.max(0) as usize;
+            let offset = safe_page.saturating_mul(20);
+            w.set_mods_modrinth_sort_index(sort_idx);
+            w.set_mods_modrinth_page(safe_page as i32);
+            spawn_ui_task(
+                &w,
+                "正在搜尋 Modrinth 專案...",
+                move || search_modrinth_paged(&root, &srv, &q_owned, sort_idx, offset),
+                |w, res| match res {
+                    Ok(hits) => {
+                        let rows: Vec<UiModrinthHit> = hits
+                            .into_iter()
+                            .map(|h| UiModrinthHit {
+                                project_id: h.project_id.into(),
+                                title: h.title.into(),
+                                author: h.author.into(),
+                                downloads_label: h.downloads.to_string().into(),
+                                description: h.description.into(),
+                            })
+                            .collect();
+                        w.set_mods_modrinth_hits(to_model(rows));
+                    }
+                    Err(err) => {
+                        AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
+                        show_toast(&w, "搜尋失敗", &err.to_string(), ToastSeverity::Warning);
+                    }
+                },
+            );
+        });
+    }
+    // 模組管理：開啟 Modrinth 版本選擇器
+    {
+        let state_mpv = state.clone();
+        let weak_mpv = window.as_weak();
+        window.on_mods_modrinth_pick_versions_requested(move |project_id, title| {
+            let Some(w) = weak_mpv.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let root = state_mpv.borrow().servers_root_path();
+            let pid = project_id.to_string();
+            let title_str = title.to_string();
+            spawn_ui_task(
+                &w,
+                &format!("正在載入 {title_str} 相容版本..."),
+                move || {
+                    list_modrinth_project_versions_with_deps(&root, &srv, &pid)
+                        .map(|v| (pid, title_str, v))
+                },
+                |w, res| match res {
+                    Ok((pid, title_str, versions)) => {
+                        let ui_vers: Vec<UiModrinthVersion> = versions
+                            .into_iter()
+                            .map(|item| {
+                                let v = item.version;
+                                UiModrinthVersion {
+                                    version_id: v.id.into(),
+                                    version_number: v.version_number.into(),
+                                    name: v.name.into(),
+                                    loaders_label: v.loaders.join(" / ").into(),
+                                    dep_count: v
+                                        .dependencies
+                                        .iter()
+                                        .filter(|d| {
+                                            matches!(
+                                                d.dependency_type,
+                                                msm_infra::mods::DependencyKind::Required
+                                            )
+                                        })
+                                        .count()
+                                        as i32,
+                                    dep_summary: item.dependency_summary.into(),
+                                    has_conflict: item.has_conflict,
+                                }
+                            })
+                            .collect();
+                        w.set_mods_picker_project_id(pid.into());
+                        w.set_mods_picker_project_title(title_str.into());
+                        w.set_mods_picker_versions(to_model(ui_vers));
+                    }
+                    Err(err) => {
+                        show_toast(&w, "載入版本失敗", &err.to_string(), ToastSeverity::Warning);
+                    }
+                },
+            );
+        });
+    }
+    // 模組管理：從版本選擇器安裝指定版本（遞迴下載必要前置依賴）
+    {
+        let state_miv = state.clone();
+        let q_miv = mods_queue.clone();
+        let kw_miv = mods_keyword.clone();
+        let weak_miv = window.as_weak();
+        window.on_mods_modrinth_install_version_requested(move |project_id, version_id, label| {
+            let Some(w) = weak_miv.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let (root, _sound_on) = {
+                let b = state_miv.borrow();
+                (b.servers_root_path(), b.sound_effects_enabled())
+            };
+            let pid = project_id.to_string();
+            let vid = version_id.to_string();
+            let lbl = label.to_string();
+            let state_done = state_miv.clone();
+            let q_done = q_miv.clone();
+            let kw_done = kw_miv.clone();
+            spawn_ui_task(
+                &w,
+                &format!("正在安裝 {lbl} 與必要前置依賴..."),
+                move || install_modrinth_version(&root, &srv, &pid, &vid),
+                move |w, res| match res {
+                    Ok((_main_path, dep_count)) => {
+                        w.set_mods_picker_project_id("".into());
+                        w.set_mods_picker_project_title("".into());
+                        w.set_mods_picker_versions(to_empty_model::<UiModrinthVersion>());
+                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
+                        show_toast(
+                            &w,
+                            "已安裝完成",
+                            &format!(
+                                "共安裝 {} 個檔案（含 {dep_count} 個必要依賴）",
+                                1 + dep_count
+                            ),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        show_toast(&w, "安裝失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+    // 模組管理：關閉版本選擇器
+    {
+        let weak_cp = window.as_weak();
+        window.on_mods_modrinth_close_picker_requested(move || {
+            if let Some(w) = weak_cp.upgrade() {
+                w.set_mods_picker_project_id("".into());
+                w.set_mods_picker_project_title("".into());
+                w.set_mods_picker_versions(to_empty_model::<UiModrinthVersion>());
+            }
+        });
+    }
+    // 模組管理：勾選單一模組與全選／全不選（原地更新 VecModel，避免重複掃描磁碟與重建元件樹）
+    {
+        let weak_msel = window.as_weak();
+        window.on_mods_toggle_selected_requested(move |file_name, checked| {
+            let Some(w) = weak_msel.upgrade() else {
+                return;
+            };
+            let key = file_name.to_string().to_ascii_lowercase();
+            SELECTED_MOD_FILES.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if checked {
+                    guard.1.insert(key.clone());
+                } else {
+                    guard.1.remove(&key);
+                }
+            });
+            let updated_count = MODS_ITEMS_MODEL.with(|m_slot| {
+                let guard = m_slot.borrow();
+                let Some(model) = guard.as_ref() else {
+                    return 0i32;
+                };
+                let mut count = 0i32;
+                for i in 0..model.row_count() {
+                    if let Some(mut row) = model.row_data(i) {
+                        if row.file_name.eq_ignore_ascii_case(file_name.as_str()) {
+                            row.selected = checked;
+                            model.set_row_data(i, row.clone());
+                        }
+                        if row.selected {
+                            count += 1;
+                        }
+                    }
+                }
+                count
+            });
+            w.set_mods_selected_count(updated_count);
+        });
+    }
+    {
+        let weak_mall = window.as_weak();
+        window.on_mods_select_all_requested(move |select_all| {
+            let Some(w) = weak_mall.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let updated_count = MODS_ITEMS_MODEL.with(|m_slot| {
+                let guard = m_slot.borrow();
+                let Some(model) = guard.as_ref() else {
+                    return 0i32;
+                };
+                let mut selected_keys = std::collections::HashSet::new();
+                let mut count = 0i32;
+                for i in 0..model.row_count() {
+                    if let Some(mut row) = model.row_data(i) {
+                        if row.selected != select_all {
+                            row.selected = select_all;
+                            model.set_row_data(i, row.clone());
+                        }
+                        if select_all {
+                            selected_keys.insert(row.file_name.to_string().to_ascii_lowercase());
+                            count += 1;
+                        }
+                    }
+                }
+                SELECTED_MOD_FILES.with(|slot| {
+                    let mut sel = slot.borrow_mut();
+                    sel.0 = srv.to_ascii_lowercase();
+                    sel.1 = selected_keys;
+                });
+                count
+            });
+            w.set_mods_selected_count(updated_count);
+        });
+    }
+    // 模組管理：針對已勾選模組檢查 Modrinth 更新（SHA-512），並以全部本地模組比對相容性與相依性
+    {
+        let state_mcu = state.clone();
+        let weak_mcu = window.as_weak();
+        window.on_mods_check_updates_requested(move || {
+            let Some(w) = weak_mcu.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let root = state_mcu.borrow().servers_root_path();
+            let selected_files: Vec<String> = SELECTED_MOD_FILES
+                .with(|slot| slot.borrow().1.iter().cloned().collect());
+            if selected_files.is_empty() {
+                show_toast(
+                    &w,
+                    "未勾選模組",
+                    "請先勾選至少一個要檢查更新的模組。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            AppLogger::info(
+                "mods",
+                format!("開始檢查模組更新：server={srv}, selected={}", selected_files.len()),
+            );
+            spawn_ui_task(
+                &w,
+                &format!("正在透過 Modrinth 檢查已勾選的 {} 個模組更新...", selected_files.len()),
+                move || check_modrinth_updates_for_selection(&root, &srv, &selected_files),
+                move |w, res| match res {
+                    Ok(outcome) => {
+                        let count = outcome.updates.len();
+                        let warn_count = outcome.compatibility_warnings.len();
+                        let srv_key = w.get_mods_target_server().to_string();
+                        MODS_UPDATE_CANDIDATES_CACHE.with(|slot| {
+                            *slot.borrow_mut() = (srv_key, outcome.updates.clone());
+                        });
+                        let ui_updates: Vec<UiModUpdateItem> = outcome
+                            .updates
+                            .into_iter()
+                            .map(|u| UiModUpdateItem {
+                                local_file_name: u.local_file_name.into(),
+                                mod_name: u.mod_name.into(),
+                                current_version: u.current_version.into(),
+                                latest_version: u.latest_version.into(),
+                                version_id: u.version_id.into(),
+                            })
+                            .collect();
+                        let ui_warns: Vec<SharedString> = outcome
+                            .compatibility_warnings
+                            .into_iter()
+                            .map(SharedString::from)
+                            .collect();
+                        w.set_mods_update_items(to_model(ui_updates));
+                        w.set_mods_compatibility_warnings(to_model(ui_warns));
+                        if count == 0 {
+                            show_toast(
+                                &w,
+                                "檢查完成",
+                                &format!(
+                                    "已檢查 {} 個勾選模組（Modrinth 辨識 {} 個），皆為最新版本。",
+                                    outcome.checked_count, outcome.matched_modrinth_count
+                                ),
+                                ToastSeverity::Info,
+                            );
+                        } else if warn_count > 0 {
+                            show_toast(
+                                &w,
+                                "發現模組更新與相依提醒",
+                                &format!(
+                                    "共有 {count} 個模組可更新，並偵測到 {warn_count} 項相容性／相依性提醒（已比對全部本地模組）。"
+                                ),
+                                ToastSeverity::Warning,
+                            );
+                        } else {
+                            show_toast(
+                                &w,
+                                "發現模組更新",
+                                &format!(
+                                    "已檢查 {} 個勾選模組，共有 {count} 個可更新。",
+                                    outcome.checked_count
+                                ),
+                                ToastSeverity::Info,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        show_toast(&w, "檢查更新失敗", &err.to_string(), ToastSeverity::Warning);
+                    }
+                },
+            );
+        });
+    }
+    // 模組管理：套用單一模組更新
+    {
+        let state_mau = state.clone();
+        let q_mau = mods_queue.clone();
+        let kw_mau = mods_keyword.clone();
+        let weak_mau = window.as_weak();
+        window.on_mods_apply_update_requested(move |local_file| {
+            let Some(w) = weak_mau.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let (root, _sound_on) = {
+                let b = state_mau.borrow();
+                (b.servers_root_path(), b.sound_effects_enabled())
+            };
+            let target_file = local_file.to_string();
+            let cached_candidate = MODS_UPDATE_CANDIDATES_CACHE.with(|slot| {
+                let guard = slot.borrow();
+                if guard.0.eq_ignore_ascii_case(&srv) {
+                    guard
+                        .1
+                        .iter()
+                        .find(|u| u.local_file_name.eq_ignore_ascii_case(&target_file))
+                        .cloned()
+                } else {
+                    None
+                }
+            });
+            let state_done = state_mau.clone();
+            let q_done = q_mau.clone();
+            let kw_done = kw_mau.clone();
+            spawn_ui_task(
+                &w,
+                &format!("正在更新 {target_file}..."),
+                move || {
+                    let candidate = if let Some(hit) = cached_candidate {
+                        hit
+                    } else {
+                        let updates = check_modrinth_updates_for_selection(
+                            &root,
+                            &srv,
+                            std::slice::from_ref(&target_file),
+                        )?
+                        .updates;
+                        let Some(found) = updates
+                            .into_iter()
+                            .find(|u| u.local_file_name.eq_ignore_ascii_case(&target_file))
+                        else {
+                            return Err(msm_core::CoreError::validation("找不到對應的待更新項目"));
+                        };
+                        found
+                    };
+                    apply_modrinth_update(&root, &srv, &candidate)?;
+                    Ok::<_, msm_core::CoreError>(target_file)
+                },
+                move |w, res| match res {
+                    Ok(updated_file) => {
+                        let remaining: Vec<UiModUpdateItem> = w
+                            .get_mods_update_items()
+                            .iter()
+                            .filter(|u| {
+                                !u.local_file_name
+                                    .as_str()
+                                    .eq_ignore_ascii_case(&updated_file)
+                            })
+                            .collect();
+                        w.set_mods_update_items(to_model(remaining));
+                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
+                        show_toast(&w, "模組已更新", &updated_file, ToastSeverity::Success);
+                    }
+                    Err(err) => {
+                        show_toast(&w, "更新模組失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+    // 模組管理：全部啟用／全部停用
+    {
+        let state_bt = state.clone();
+        let q_bt = mods_queue.clone();
+        let kw_bt = mods_keyword.clone();
+        let weak_bt = window.as_weak();
+        window.on_mods_batch_toggle_requested(move |enable| {
+            let Some(w) = weak_bt.upgrade() else {
+                return;
+            };
+            let content_dir = w.get_mods_content_dir().to_string();
+            if content_dir.is_empty() {
+                return;
+            }
+            match batch_set_mods_enabled(Path::new(&content_dir), enable) {
+                Ok(_changed) => {
+                    refresh_mods_ui(&w, &state_bt, &q_bt, &kw_bt, None);
+                }
+                Err(err) => {
+                    show_toast(&w, "批次切換失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+}

@@ -1,0 +1,132 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use msm_app::mods_page::{
+    ModInstallQueue, QueueItemStatus, delete_server_mod, export_server_mods_to_file,
+    scan_server_mods, toggle_server_mod,
+};
+use msm_app::server_pages::{CreateServerFormInput, create_server};
+use msm_infra::mods::{DependencyKind, ModDependencyRef};
+
+fn make_temp_dir(label: &str) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock before epoch")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("msm_mods_page_{label}_{stamp}"));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn scan_toggle_delete_export_and_queue_flow() {
+    let base = make_temp_dir("flow");
+    let servers_root = base.join("servers");
+    let export_dir = base.join("exports");
+
+    // 建立 Fabric 伺服器（使用 mods/ 目錄）
+    let created = create_server(
+        &servers_root,
+        CreateServerFormInput {
+            name: "FabricModded".to_owned(),
+            minecraft_version: "1.21.4".to_owned(),
+            loader_index: 1,
+            loader_version: "0.16.0".to_owned(),
+            memory_max_mb_text: "4096".to_owned(),
+            memory_min_mb_text: "1024".to_owned(),
+            jvm_args_text: String::new(),
+            java_path: String::new(),
+            backup_path: String::new(),
+            accept_eula: true,
+        },
+    )
+    .expect("create fabric server");
+
+    let mods_dir = created.server_dir.join("mods");
+    fs::write(mods_dir.join("sodium.jar"), b"fake-sodium").expect("write sodium.jar");
+    fs::write(mods_dir.join("lithium.jar.disabled"), b"fake-lithium")
+        .expect("write lithium.jar.disabled");
+
+    // 掃描與篩選
+    let (target, all_mods) =
+        scan_server_mods(&servers_root, "FabricModded", "").expect("scan all mods");
+    assert_eq!(target.content_dir_name, "mods");
+    assert_eq!(all_mods.len(), 2);
+
+    let (_, filtered) =
+        scan_server_mods(&servers_root, "FabricModded", "sod").expect("scan filtered mods");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].file_name, "sodium.jar");
+
+    // 阻擋路徑穿越
+    assert!(toggle_server_mod(&mods_dir, "../evil.jar").is_err());
+    assert!(delete_server_mod(&mods_dir, "../evil.jar").is_err());
+
+    // 切換停用／啟用
+    let disabled_path = toggle_server_mod(&mods_dir, "sodium.jar").expect("disable sodium");
+    assert_eq!(
+        disabled_path.file_name().and_then(|s| s.to_str()),
+        Some("sodium.jar.disabled")
+    );
+    let enabled_path = toggle_server_mod(&mods_dir, "sodium.jar.disabled").expect("enable sodium");
+    assert_eq!(
+        enabled_path.file_name().and_then(|s| s.to_str()),
+        Some("sodium.jar")
+    );
+
+    // 4 格式匯出
+    fs::create_dir_all(&export_dir).expect("create export dir");
+    for fmt in 0..=3 {
+        let out_file = export_dir.join(format!("FabricModded_mods_{fmt}.out"));
+        let out = export_server_mods_to_file(&servers_root, "FabricModded", fmt, &out_file)
+            .expect("export format");
+        assert!(out.is_file());
+        assert!(fs::metadata(&out).expect("meta").len() > 0);
+    }
+
+    // 安裝佇列：本機 JAR 去重與批次安裝 + 相依規劃
+    let external_jar = base.join("iris.jar");
+    fs::write(&external_jar, b"fake-iris").expect("write iris.jar");
+
+    let mut queue = ModInstallQueue::new();
+    let id1 = queue
+        .enqueue_local_jar(&external_jar)
+        .expect("enqueue first");
+    let id2 = queue
+        .enqueue_local_jar(&external_jar)
+        .expect("enqueue duplicate");
+    assert_eq!(id1, id2);
+    assert_eq!(queue.pending_count(), 1);
+
+    let plan = queue.enqueue_planned_dependencies(
+        &["sodium".to_owned()],
+        &[
+            ModDependencyRef {
+                project_id: "fabric-api".to_owned(),
+                dependency_type: DependencyKind::Required,
+            },
+            ModDependencyRef {
+                project_id: "sodium".to_owned(),
+                dependency_type: DependencyKind::Required,
+            },
+        ],
+    );
+    assert_eq!(plan.required_to_install, vec!["fabric-api"]);
+    assert_eq!(queue.pending_count(), 2);
+
+    let installed = queue.process_pending(&mods_dir).expect("process queue");
+    assert_eq!(installed, 1);
+    assert!(mods_dir.join("iris.jar").is_file());
+    assert_eq!(queue.items()[0].status, QueueItemStatus::Completed);
+    assert_eq!(queue.items()[1].status, QueueItemStatus::Failed);
+
+    queue.clear_finished();
+    assert!(queue.items().is_empty());
+
+    // 刪除模組
+    delete_server_mod(&mods_dir, "iris.jar").expect("delete iris.jar");
+    assert!(!mods_dir.join("iris.jar").exists());
+
+    let _ = fs::remove_dir_all(&base);
+}

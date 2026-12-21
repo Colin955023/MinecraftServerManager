@@ -1,0 +1,170 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use msm_app::server_pages::{
+    CreateServerFormInput, ImportServerFormInput, ImportSourceKind, create_offline_backup,
+    create_server, delete_server, import_server, list_server_backups, list_servers,
+    load_properties_text, relocate_servers_root, restore_server_backup, save_properties_text,
+    update_server_settings,
+};
+
+fn make_temp_dir(label: &str) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock before epoch")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("msm_server_pages_{label}_{stamp}"));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn create_manage_properties_backup_restore_and_delete_flow() {
+    let root_base = make_temp_dir("flow");
+    let user_data_dir = root_base.join("userdata");
+    let servers_root = root_base.join("servers");
+    fs::create_dir_all(&user_data_dir).expect("create userdata");
+
+    // 阻擋危險 JVM 參數
+    let blocked = create_server(
+        &servers_root,
+        CreateServerFormInput {
+            name: "BadServer".to_owned(),
+            minecraft_version: "1.21.4".to_owned(),
+            loader_index: 0,
+            loader_version: String::new(),
+            memory_max_mb_text: "4096".to_owned(),
+            memory_min_mb_text: "1024".to_owned(),
+            jvm_args_text: "-javaagent:evil.jar".to_owned(),
+            java_path: String::new(),
+            backup_path: String::new(),
+            accept_eula: true,
+        },
+    );
+    assert!(blocked.is_err());
+
+    // 正常建立 Paper 伺服器
+    let created = create_server(
+        &servers_root,
+        CreateServerFormInput {
+            name: "Alpha".to_owned(),
+            minecraft_version: "1.21.4".to_owned(),
+            loader_index: 0,
+            loader_version: "100".to_owned(),
+            memory_max_mb_text: "4096".to_owned(),
+            memory_min_mb_text: "2048".to_owned(),
+            jvm_args_text: String::new(),
+            java_path: String::new(),
+            backup_path: String::new(),
+            accept_eula: true,
+        },
+    )
+    .expect("create server");
+    assert!(created.server_dir.join("eula.txt").is_file());
+
+    // 清單查詢
+    let list = list_servers(&user_data_dir, &servers_root).expect("list servers");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "Alpha");
+    assert_eq!(list[0].loader_display, "Paper");
+
+    // 更新記憶體與 JVM 參數
+    let external_backup_dir = user_data_dir.parent().unwrap().join("external_backups");
+    std::fs::create_dir_all(&external_backup_dir).expect("create external backup dir");
+    // 嚴禁將備份路徑設於程式資料目錄內
+    let forbidden_err = update_server_settings(msm_app::server_pages::UpdateServerSettingsInput {
+        servers_root: &servers_root,
+        user_data_dir: &user_data_dir,
+        server_name: "Alpha",
+        memory_max_text: "6144",
+        memory_min_text: "2048",
+        jvm_args_text: "-XX:+UseG1GC",
+        backup_path: &user_data_dir.join("backups").to_string_lossy(),
+        java_path: "",
+    });
+    assert!(
+        forbidden_err.is_err(),
+        "backup inside user_data_dir must be rejected"
+    );
+
+    let updated = update_server_settings(msm_app::server_pages::UpdateServerSettingsInput {
+        servers_root: &servers_root,
+        user_data_dir: &user_data_dir,
+        server_name: "Alpha",
+        memory_max_text: "6144",
+        memory_min_text: "2048",
+        jvm_args_text: "-XX:+UseG1GC",
+        backup_path: &external_backup_dir.to_string_lossy(),
+        java_path: "",
+    })
+    .expect("update settings");
+    assert_eq!(updated.memory_max_mb(), 6144);
+    assert_eq!(updated.jvm_args(), &["-XX:+UseG1GC"]);
+
+    // 編輯 server.properties（先驗證無效埠號被拒絕，再寫入有效設定）
+    assert!(save_properties_text(&created.server_dir, "server-port=99999\n").is_err());
+    let saved_count =
+        save_properties_text(&created.server_dir, "server-port=25570\nmotd=Rust Server\n")
+            .expect("save valid properties");
+    assert_eq!(saved_count, 2);
+    let loaded = load_properties_text(&created.server_dir).expect("load properties");
+    assert!(loaded.contains("server-port=25570"));
+
+    // 離線備份、修改後還原
+    let marker = created.server_dir.join("world_marker.txt");
+    fs::write(&marker, "before").expect("write marker");
+    let backup = create_offline_backup(&servers_root, &user_data_dir, "Alpha", 5)
+        .expect("create offline backup");
+    let backups =
+        list_server_backups(&servers_root, &user_data_dir, "Alpha").expect("list backups");
+    assert_eq!(backups, vec![backup.file_name.clone()]);
+
+    fs::write(&marker, "after").expect("overwrite marker");
+    restore_server_backup(&servers_root, &user_data_dir, "Alpha", &backup.file_name)
+        .expect("restore backup");
+    assert_eq!(fs::read_to_string(&marker).expect("read marker"), "before");
+
+    // 資料夾匯入
+    let external_src = root_base.join("external_src");
+    fs::create_dir_all(&external_src).expect("create external src");
+    fs::write(external_src.join("server.jar"), b"fake").expect("write fake jar");
+    let imported = import_server(
+        &servers_root,
+        ImportServerFormInput {
+            source_kind: ImportSourceKind::Directory,
+            source_path: external_src.display().to_string(),
+            name: "Imported".to_owned(),
+            minecraft_version: "1.21.4".to_owned(),
+            loader_override_index: 2,
+            transfer_mode: msm_infra::servers::ImportTransferMode::Copy,
+        },
+    )
+    .expect("import directory");
+    assert_eq!(imported.server_name, "Imported");
+
+    // 根目錄遷移（目標非 servers 結尾時應自動建立並使用 servers 子資料夾）
+    let chosen_root = root_base.join("servers_moved");
+    let new_root = chosen_root.join("servers");
+    let moved_count =
+        relocate_servers_root(&user_data_dir, &servers_root, &chosen_root).expect("relocate root");
+    assert_eq!(moved_count, 2);
+    assert_eq!(
+        list_servers(&user_data_dir, &new_root)
+            .expect("list moved")
+            .len(),
+        2
+    );
+
+    // 刪除伺服器並連同資料夾刪除
+    delete_server(&new_root, "Imported", true).expect("delete imported");
+    assert!(!new_root.join("Imported").exists());
+    assert_eq!(
+        list_servers(&user_data_dir, &new_root)
+            .expect("list remaining")
+            .len(),
+        1
+    );
+
+    let _ = fs::remove_dir_all(&root_base);
+}
