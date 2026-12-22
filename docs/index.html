@@ -11,9 +11,9 @@
   <script src="assets/js/theme-init.js"></script>
   <title data-app-version>Minecraft 伺服器管理器 v3.0.0 — Windows 原生管理工具</title>
   <meta name="description"
-    content="以 Rust 與 Slint 打造的免解壓單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理，以及 winget Java 管理與更新。">
-  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
+    content="以 Rust 與 Slint 打造的免解壓單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新。">
+  <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://colin955023.github.io/MinecraftServerManager/">
   <meta property="og:image" content="https://colin955023.github.io/MinecraftServerManager/assets/og-image.jpg">
   <meta property="og:image:width" content="1200">
@@ -25,7 +25,7 @@
   <meta property="og:locale" content="zh_TW">
   <meta property="og:title" content="Minecraft 伺服器管理器 — Windows 原生管理工具">
   <meta property="og:description"
-    content="支援 Paper/Fabric/Quilt/Forge/NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理，以及 winget Java 管理與更新的 Windows 10/11 單一執行檔工具。">
+    content="支援 Paper/Fabric/Quilt/Forge/NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新的 Windows 10/11 單一執行檔工具。">
   <meta property="og:url" content="https://colin955023.github.io/MinecraftServerManager/">
   <link rel="stylesheet" href="assets/css/style.css">
   <script type="module" src="assets/js/site.js"></script>
@@ -44,7 +44,7 @@
         "url": "https://colin955023.github.io/MinecraftServerManager/",
         "downloadUrl": "https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe",
         "codeRepository": "https://github.com/Colin955023/MinecraftServerManager",
-        "description": "以 Rust 與 Slint 打造的免解壓單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理，以及 winget Java 管理與更新。",
+        "description": "以 Rust 與 Slint 打造的免解壓單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新。",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -63,7 +63,7 @@
             "name": "執行主程式需要預先安裝任何執行階段或解壓縮嗎？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "不需要。本程式為免解壓的單一 MinecraftServerManager.exe，下載後直接按兩下即可使用，也不會寫入 %TEMP%。"
+              "text": "不需要。本程式為免解壓的單一 MinecraftServerManager.exe，下載後直接按兩下即可使用。一般正式模式不會寫入 %TEMP%；若在首次啟動選擇「試用模式」，則會於 %TEMP% 下的獨立暫存資料夾建立體驗環境，關閉程式時可選擇「清除並關閉」一併刪除暫存與空的設定目錄。"
             }
           },
           {
@@ -113,7 +113,16 @@
         fill="#0078D4" />
       <circle cx="12" cy="12" r="2" fill="#50E6FF" />
     </symbol>
+    <symbol id="icon-expand" viewBox="0 0 16 16">
+      <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9" fill="none" stroke="currentColor"
+        stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="icon-theme" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
+    </symbol>
   </svg>
+
   <a class="skip-link" href="#main-content">跳至主要內容</a>
 
   <header class="site-header" id="site-header">
@@ -135,9 +144,8 @@
           <span>目錄</span>
         </button>
         <ul id="site-nav-menu" class="nav-links" popover="auto">
-          <li><a href="#simulator">介面預覽</a></li>
-          <li><a href="#screenshots">實機畫面</a></li>
-          <li><a href="#capabilities">支援與路徑</a></li>
+          <li><a href="#screenshots">實機導覽</a></li>
+          <li><a href="#capabilities">技術規格</a></li>
           <li><a href="#faq">常見問題</a></li>
         </ul>
       </nav>
@@ -145,10 +153,9 @@
       <div class="nav-actions">
         <button type="button" id="site-theme-toggle" class="btn btn-sm theme-toggle" aria-pressed="false">
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" />
-            <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
+            <use href="#icon-theme" />
           </svg>
-          <span>深色主題</span>
+          <span>淺色主題</span>
         </button>
         <a class="btn btn-primary btn-sm"
           href="https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe"
@@ -160,771 +167,219 @@
   <main id="main-content">
     <section id="top" class="hero">
       <div class="container hero-grid">
-        <div>
-          <p class="hero-kicker">Windows 10 (2004+) / Windows 11 (x64) · Rust + Slint · 單一執行檔 (~15.2 MB) ·
-            GPL-3.0-only</p>
+        <div class="hero-copy">
           <h1>Minecraft 伺服器管理器</h1>
-          <p class="hero-desc">
-            針對 Windows 10/11 本機運作設計的原生桌面管理程式。整合官方目錄與載入器下載、核心一鍵升級、動態 Java 版本配對、獨立即時主控台與 IP/通訊埠探測、Modrinth
-            相依解析、<code>.mrpack</code>
-            模組包匯入、Paper 外掛管理，以及執行中與排程定時可回復式備份還原。下載單一 <code>.exe</code> 即可直接使用，免解壓、零額外執行期依賴且不寫入 <code>%TEMP%</code>。
+          <p class="hero-lead">
+            免解壓、零額外執行期的 Windows 原生桌面工具。從建立、動態配對 Java、即時主控台監控，到模組管理與可回復備份還原，全部集中在一個視窗內完成。
           </p>
           <div class="hero-cta">
             <a class="btn btn-primary"
               href="https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe"
               target="_blank" rel="noopener noreferrer">下載最新版 (.exe)<span class="visually-hidden">（開啟新分頁）</span></a>
-            <a class="btn" href="#simulator">操作互動介面預覽</a>
-            <a class="hero-text-link" href="https://github.com/Colin955023/MinecraftServerManager/releases"
-              target="_blank" rel="noopener noreferrer">GitHub Releases<span class="visually-hidden">（開啟新分頁）</span></a>
-            <a class="hero-text-link" href="https://github.com/Colin955023/MinecraftServerManager" target="_blank"
-              rel="noopener noreferrer">原始碼<span class="visually-hidden">（開啟新分頁）</span></a>
+            <a class="btn" href="#screenshots">瀏覽實機導覽</a>
           </div>
+          <div class="hero-meta-links">
+            <a href="https://github.com/Colin955023/MinecraftServerManager/releases" target="_blank"
+              rel="noopener noreferrer">GitHub Releases<span class="visually-hidden">（開啟新分頁）</span></a>
+            <a href="https://github.com/Colin955023/MinecraftServerManager" target="_blank"
+              rel="noopener noreferrer">原始碼<span class="visually-hidden">（開啟新分頁）</span></a>
+            <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/USER_GUIDE.md"
+              target="_blank" rel="noopener noreferrer">使用手冊<span class="visually-hidden">（開啟新分頁）</span></a>
+          </div>
+          <ul class="hero-facts" aria-label="程式基本規格">
+            <li>Windows 10/11 x64（2004+）</li>
+            <li>Rust + Slint 單檔約 16.1 MB</li>
+            <li>內建免設定「試用模式」</li>
+            <li>GPL-3.0-only 開源授權</li>
+          </ul>
         </div>
 
-        <figure class="hero-preview-frame">
-          <img srcset="assets/screenshots/manage-servers-640.avif 640w, assets/screenshots/manage-servers.avif 1670w"
-            sizes="(width >= 60rem) 50vw, 100vw" src="assets/screenshots/manage-servers-640.avif" width="1670"
-            height="1015" fetchpriority="high" decoding="async"
-            alt="Minecraft 伺服器管理器主視窗管理伺服器畫面，左側為導覽列，右側顯示伺服器清單表格、詳細資訊面板與操作按鈕列。">
-          <figcaption class="hero-preview-caption">
-            <span>實機擷圖：管理伺服器頁（多伺服器控管、完整性檢查與備份）</span>
-            <a href="#screenshots">檢視 9 張畫面</a>
+        <figure class="hero-visual">
+          <button type="button" class="hero-visual-btn" command="show-modal" commandfor="screenshot-lightbox"
+            data-shot-src="assets/screenshots/manage-servers.avif" data-shot-title="管理伺服器"
+            data-shot-desc="顯示已登記台數、執行中數量與伺服器根目錄；提供伺服器卡片清單、檔案完整性與 Java 就緒狀態，並整合「基本與 JVM」、「server.properties」、「備份與還原」、「核心升級」與「玩家名單」五個內嵌頁籤。">
+            <img srcset="assets/screenshots/manage-servers-640.avif 640w, assets/screenshots/manage-servers.avif 1688w"
+              sizes="(width >= 60rem) 54vw, 100vw" src="assets/screenshots/manage-servers.avif" width="1688"
+              height="990" fetchpriority="high" decoding="async"
+              alt="Minecraft 伺服器管理器主視窗管理伺服器畫面，左側為導覽列，右側顯示伺服器清單、完整性狀態與五頁籤設定面板。">
+            <span class="visual-zoom-hint" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16">
+                <use href="#icon-expand" />
+              </svg>
+              放大檢視
+            </span>
+          </button>
+          <figcaption class="hero-visual-caption">
+            <span>管理伺服器主畫面 — Windows 11 實機擷取</span>
+            <a href="#screenshots">切換其餘 9 張畫面</a>
           </figcaption>
         </figure>
       </div>
     </section>
 
-    <!-- 互動介面預覽器 (v3.0.0 Rust + Slint) -->
-    <section id="simulator" class="section">
-      <div class="container">
-        <hgroup class="section-header">
-          <h2>操作流程互動模擬器</h2>
-          <p class="section-lead">
-            對應 v3.0.0 原生單一主視窗版面：所有功能（建立、管理、即時監控、模組／外掛、Java 管理、匯入與設定）皆整合於左側導覽與內嵌頁籤，無須另開多個視窗。
-          </p>
-        </hgroup>
-
-        <div class="sim-toolbar">
-          <span class="sim-toolbar-label">快速跳轉頁面：</span>
-          <div class="sim-quick-actions" role="group" aria-label="快速跳轉模擬器頁面">
-            <button type="button" class="btn btn-sm" data-sim-jump="monitor">即時監控頁</button>
-            <button type="button" class="btn btn-sm" data-sim-jump="manage-players">玩家名單頁籤</button>
-            <button type="button" class="btn btn-sm" data-sim-jump="manage-props">server.properties</button>
-            <button type="button" class="btn btn-sm" data-sim-jump="java">Java 管理</button>
-            <button type="button" class="btn btn-sm" data-sim-jump="import">匯入 .mrpack</button>
-          </div>
-        </div>
-
-        <div id="sim-app" class="sim-window" data-sim-theme="system">
-          <div class="sim-titlebar">
-            <span class="sim-title-left">
-              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <use href="#icon-gear" />
-              </svg>
-              <span>Minecraft 伺服器管理器</span>
-            </span>
-            <span class="sim-captions" aria-hidden="true">
-              <span class="sim-caption-glyph">—</span>
-              <span class="sim-caption-glyph">☐</span>
-              <span class="sim-caption-glyph">✕</span>
-            </span>
-          </div>
-
-          <div class="sim-shell">
-            <aside class="sim-sidebar" id="sim-sidebar" aria-label="主程式左側導覽">
-              <div>
-                <div class="sim-sidebar-head">
-                  <span class="sim-sidebar-title">功能選單</span>
-                  <button type="button" class="sim-sidebar-toggle" id="sim-sidebar-toggle" aria-label="收合導覽列"
-                    title="收合導覽列">
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                      stroke-width="1.8" stroke-linecap="round">
-                      <path d="M4 7h16M4 12h16M4 17h16" />
-                    </svg>
-                  </button>
-                </div>
-                <div class="sim-nav-group">
-                  <button type="button" class="sim-nav-btn" data-sim-nav="create">
-                    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                      stroke-width="1.6" stroke-linecap="round">
-                      <path d="M12 5v14M5 12h14" />
-                    </svg>
-                    <span>建立伺服器</span>
-                  </button>
-                  <button type="button" class="sim-nav-btn" data-sim-nav="manage" aria-current="page">
-                    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                      stroke-width="1.6">
-                      <rect x="3" y="4" width="18" height="6" rx="1.5" />
-                      <rect x="3" y="14" width="18" height="6" rx="1.5" />
-                      <circle cx="7" cy="7" r="0.8" fill="currentColor" />
-                      <circle cx="7" cy="17" r="0.8" fill="currentColor" />
-                    </svg>
-                    <span>管理伺服器</span>
-                    <span class="sim-nav-badge" id="sim-running-badge">1</span>
-                  </button>
-                  <button type="button" class="sim-nav-btn" data-sim-nav="mods">
-                    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                      <path
-                        d="M9 4.5a2 2 0 0 1 4 0V6h4a1 1 0 0 1 1 1v4h-1.5a2 2 0 0 0 0 4H18v4a1 1 0 0 1-1 1h-4v-1.5a2 2 0 0 0-4 0V20H5a1 1 0 0 1-1-1v-4h1.5a2 2 0 0 0 0-4H4V7a1 1 0 0 1 1-1h4z" />
-                    </svg>
-                    <span>模組管理</span>
-                  </button>
-                  <button type="button" class="sim-nav-btn" data-sim-nav="java">
-                    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M6 17h12M7 13h8a3 3 0 0 0 3-3H7v3zM9 4v3M13 3v4" />
-                    </svg>
-                    <span>Java 管理</span>
-                  </button>
-                  <div class="sim-nav-divider" role="separator"></div>
-                  <button type="button" class="sim-nav-btn" data-sim-nav="import">
-                    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M12 4v10M8 10l4 4 4-4M5 19h14" />
-                    </svg>
-                    <span>匯入伺服器</span>
-                  </button>
-                  <button type="button" class="sim-nav-btn" id="sim-open-root-btn">
-                    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                      <path
-                        d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />
-                    </svg>
-                    <span>開啟資料夾</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div class="sim-nav-divider" role="separator"></div>
-                <button type="button" class="sim-nav-btn" data-sim-nav="about">
-                  <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                    stroke-width="1.6">
-                    <circle cx="12" cy="12" r="9" />
-                    <path d="M12 11v5" />
-                    <circle cx="12" cy="8" r="0.6" fill="currentColor" />
-                  </svg>
-                  <span>關於與設定</span>
-                </button>
-              </div>
-            </aside>
-
-            <div class="sim-main">
-              <div id="sim-toast-host" class="sim-toast-host" aria-live="polite"></div>
-
-              <!-- 頁面 0：建立伺服器 -->
-              <div class="sim-page" data-sim-page="create" hidden>
-                <div class="sim-page-head">
-                  <div>
-                    <div class="sim-page-title">建立伺服器</div>
-                    <div class="sim-subtitle">建立伺服器目錄、EULA 設定、啟動腳本並寫入 servers.json（支援
-                      Paper、Fabric、Quilt、Forge、NeoForge）。</div>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-head">
-                    <div class="sim-card-title">基本資訊</div>
-                    <div class="sim-subtitle">伺服器將建立於根目錄：<span
-                        data-sim-root-text>C:\Users\Colin\Downloads\MinecraftServers</span></div>
-                  </div>
-                  <div class="sim-grid-2">
-                    <div class="sim-field">
-                      <label class="sim-label" for="sim-create-name">伺服器名稱（必填）</label>
-                      <input id="sim-create-name" class="sim-input" type="text" placeholder="例如：MySurvival"
-                        value="Paper-1.21.4">
-                    </div>
-                    <div class="sim-field">
-                      <label class="sim-label" for="sim-create-mc">Minecraft 版本（必填）</label>
-                      <div class="sim-row-nowrap">
-                        <select id="sim-create-mc" class="sim-select sim-grow">
-                          <option value="1.21.4" selected>1.21.4</option>
-                          <option value="1.21.1">1.21.1</option>
-                          <option value="1.20.4">1.20.4</option>
-                          <option value="1.16.5">1.16.5</option>
-                        </select>
-                        <button type="button" class="sim-btn">重新載入</button>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="sim-grid-2">
-                    <div class="sim-field">
-                      <label class="sim-label" for="sim-create-loader">載入器</label>
-                      <select id="sim-create-loader" class="sim-select">
-                        <option value="Paper" selected>Paper</option>
-                        <option value="Fabric">Fabric</option>
-                        <option value="Quilt">Quilt</option>
-                        <option value="Forge">Forge</option>
-                        <option value="NeoForge">NeoForge</option>
-                      </select>
-                    </div>
-                    <div class="sim-field">
-                      <label class="sim-label" for="sim-create-loader-ver">載入器版本（自動採用最新版本）</label>
-                      <div class="sim-row-nowrap">
-                        <select id="sim-create-loader-ver" class="sim-select sim-grow" disabled>
-                          <option>（自動採用最新版本）</option>
-                        </select>
-                        <button type="button" class="sim-btn">重新載入</button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-head">
-                    <div class="sim-card-title">記憶體與啟動設定</div>
-                    <div class="sim-subtitle">額外 JVM 參數會自動套用安全政策過濾，阻擋危險執行選項。</div>
-                  </div>
-                  <div class="sim-grid-2">
-                    <div class="sim-field">
-                      <label class="sim-label" for="sim-create-ram-max">最大記憶體（MB）</label>
-                      <input id="sim-create-ram-max" class="sim-input" type="text" value="4096">
-                    </div>
-                    <div class="sim-field">
-                      <label class="sim-label" for="sim-create-ram-min">最小記憶體（MB，選填）</label>
-                      <input id="sim-create-ram-min" class="sim-input" type="text" value="1024">
-                    </div>
-                  </div>
-                  <div class="sim-row-between">
-                    <label class="sim-switch">
-                      <input type="checkbox" checked>
-                      <span>已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動判定 ZGC / G1GC）</span>
-                    </label>
-                    <button type="button" class="sim-btn sim-btn-danger">重設JVM推薦參數</button>
-                  </div>
-                  <div class="sim-jvm-preview" id="sim-create-jvm-preview">-XX:+UseZGC -XX:+ZGenerational</div>
-                  <div class="sim-field">
-                    <label class="sim-label">自訂額外 JVM 參數（選填，可與上方推薦參數併用）</label>
-                    <input class="sim-input" type="text"
-                      placeholder="例如：-Dfile.encoding=UTF-8 -Duser.timezone=Asia/Taipei">
-                  </div>
-                  <div class="sim-field">
-                    <label class="sim-label">Java 路徑（留空自動偵測，或瀏覽指定 java.exe）</label>
-                    <div class="sim-row-nowrap">
-                      <input class="sim-input sim-grow" type="text" placeholder="留空自動偵測相容 Java">
-                      <button type="button" class="sim-btn">自動偵測</button>
-                      <button type="button" class="sim-btn">瀏覽...</button>
-                    </div>
-                    <span class="sim-meta">留空將自動偵測並使用本機相容 Java</span>
-                  </div>
-                  <div class="sim-row">
-                    <label class="sim-switch">
-                      <input type="checkbox" id="sim-create-eula" checked>
-                      <span>已同意 Minecraft EULA（寫入 eula=true）</span>
-                    </label>
-                    <a class="sim-btn sim-btn-link" href="https://www.minecraft.net/eula" target="_blank"
-                      rel="noopener noreferrer">閱讀 Minecraft EULA 條款 ↗</a>
-                  </div>
-                </div>
-                <div class="sim-row">
-                  <button type="button" class="sim-btn sim-btn-accent" id="sim-create-submit">建立伺服器</button>
-                  <button type="button" class="sim-btn sim-btn-danger" id="sim-create-reset">重設表單</button>
-                  <button type="button" class="sim-btn" id="sim-create-open-root">開啟根目錄</button>
-                  <button type="button" class="sim-btn" id="sim-create-back">返回管理頁</button>
-                </div>
-              </div>
-
-              <!-- 頁面 1：管理伺服器 -->
-              <div class="sim-page" data-sim-page="manage">
-                <div class="sim-page-head">
-                  <div>
-                    <div class="sim-page-title">管理伺服器</div>
-                    <div class="sim-subtitle">檢視已登記伺服器狀態、調整記憶體與 JVM 參數、編輯 server.properties、建立或還原備份。</div>
-                  </div>
-                </div>
-                <div class="sim-stat-grid">
-                  <div class="sim-stat-card">
-                    <span class="sim-stat-label">已登記伺服器</span>
-                    <strong class="sim-stat-val" id="sim-stat-total">2</strong>
-                  </div>
-                  <div class="sim-stat-card">
-                    <span class="sim-stat-label">執行中伺服器</span>
-                    <strong class="sim-stat-val is-success" id="sim-stat-running">1</strong>
-                  </div>
-                  <div class="sim-stat-card">
-                    <span class="sim-stat-label">伺服器根目錄</span>
-                    <span class="sim-stat-val is-path"
-                      id="sim-stat-root">C:\Users\Colin\Downloads\MinecraftServers</span>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-title">快速操作與根目錄遷移</div>
-                  <div class="sim-row">
-                    <button type="button" class="sim-btn sim-btn-accent" id="sim-mq-create">建立伺服器</button>
-                    <button type="button" class="sim-btn" id="sim-mq-import">匯入伺服器</button>
-                    <button type="button" class="sim-btn" id="sim-mq-root">開啟根目錄</button>
-                    <button type="button" class="sim-btn" id="sim-mq-scan">重新偵測</button>
-                    <button type="button" class="sim-btn" id="sim-mq-refresh">重新整理</button>
-                  </div>
-                  <div class="sim-row-nowrap">
-                    <input class="sim-input sim-grow" id="sim-new-root" type="text"
-                      placeholder="輸入或選擇新的伺服器根目錄路徑以批次遷移...">
-                    <button type="button" class="sim-btn">瀏覽...</button>
-                    <button type="button" class="sim-btn" id="sim-mq-relocate">遷移根目錄</button>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-head">
-                    <div class="sim-card-title">伺服器清單</div>
-                    <div class="sim-subtitle">左鍵選取、雙擊開啟監控、右鍵開啟快捷選單（含重新偵測伺服器）。</div>
-                  </div>
-                  <div class="sim-stack" id="sim-server-list"></div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-head">
-                    <div class="sim-card-title" id="sim-detail-title">伺服器設定：Survival-Paper</div>
-                    <div class="sim-subtitle" id="sim-detail-subtitle">執行中 ｜
-                      C:\Users\Colin\Downloads\MinecraftServers\servers\Survival-Paper</div>
-                  </div>
-                  <div class="sim-row" role="tablist" aria-label="伺服器設定頁籤">
-                    <button type="button" class="sim-btn sim-btn-accent" data-sim-mtab="basic" aria-selected="true">基本與
-                      JVM</button>
-                    <button type="button" class="sim-btn" data-sim-mtab="props"
-                      aria-selected="false">server.properties</button>
-                    <button type="button" class="sim-btn" data-sim-mtab="backup" aria-selected="false">備份與還原</button>
-                    <button type="button" class="sim-btn" data-sim-mtab="upgrade" aria-selected="false">核心升級</button>
-                    <button type="button" class="sim-btn" data-sim-mtab="players" aria-selected="false">玩家名單</button>
-                  </div>
-                  <div class="sim-stack" id="sim-manage-body"></div>
-                </div>
-              </div>
-
-              <!-- 頁面 5：伺服器監控 -->
-              <div class="sim-page" data-sim-page="monitor" hidden>
-                <div class="sim-page-head">
-                  <div>
-                    <div class="sim-page-title" id="sim-mon-title">伺服器監控：Survival-Paper</div>
-                    <div class="sim-status-on" id="sim-mon-subtitle">狀態：● 伺服器已就緒</div>
-                  </div>
-                  <div class="sim-row">
-                    <button type="button" class="sim-btn sim-btn-accent" id="sim-mon-start" disabled>啟動伺服器</button>
-                    <button type="button" class="sim-btn sim-btn-danger" id="sim-mon-stop">停止伺服器</button>
-                    <button type="button" class="sim-btn sim-btn-danger" id="sim-mon-kill">強制終止</button>
-                    <button type="button" class="sim-btn" id="sim-mon-refresh">重新整理</button>
-                    <button type="button" class="sim-btn" id="sim-mon-back">返回管理頁</button>
-                  </div>
-                </div>
-                <div class="sim-stat-grid is-four">
-                  <div class="sim-stat-card"><span class="sim-stat-label">記憶體使用</span><strong class="sim-stat-val"
-                      id="sim-mon-mem">1,842 MB</strong></div>
-                  <div class="sim-stat-card"><span class="sim-stat-label">CPU 使用率</span><strong class="sim-stat-val"
-                      id="sim-mon-cpu">14.2%</strong></div>
-                  <div class="sim-stat-card"><span class="sim-stat-label">執行時間</span><strong class="sim-stat-val"
-                      id="sim-mon-uptime">01:24:18</strong></div>
-                  <div class="sim-stat-card"><span class="sim-stat-label">線上玩家</span><strong
-                      class="sim-stat-val is-success" id="sim-mon-online">2</strong></div>
-                </div>
-                <div class="sim-net-bar">
-                  <div class="sim-row">
-                    <span class="sim-net-badge">公網 IP</span>
-                    <button type="button" class="sim-ip-btn" id="sim-mon-ip"
-                      title="點擊複製連線位址">•••.•••.•••.•••:25565</button>
-                    <span class="sim-status-on">｜ 埠 25565 已開放</span>
-                  </div>
-                  <div class="sim-row">
-                    <select class="sim-select sim-select-auto" aria-label="位址來源篩選">
-                      <option>自動（優先開啟埠）</option>
-                      <option>僅 VPN</option>
-                      <option>僅公網 IP</option>
-                      <option>僅區網</option>
-                    </select>
-                    <button type="button" class="sim-btn" id="sim-mon-toggle-ip">顯示 IP</button>
-                    <button type="button" class="sim-btn" id="sim-mon-copy-ip">複製連線位址</button>
-                    <button type="button" class="sim-btn" id="sim-mon-reprobe">重新探測</button>
-                  </div>
-                </div>
-                <div class="sim-row" role="tablist" aria-label="監控頁籤">
-                  <button type="button" class="sim-btn sim-btn-accent" data-sim-montab="console">主控台</button>
-                  <button type="button" class="sim-btn" data-sim-montab="players" id="sim-mon-tab-players">玩家列表與名單
-                    (3)</button>
-                  <button type="button" class="sim-btn" data-sim-montab="crashes" id="sim-mon-tab-crashes">崩潰報告
-                    (0)</button>
-                </div>
-                <div class="sim-card" id="sim-mon-body"></div>
-              </div>
-
-              <!-- 頁面 2：模組與外掛管理 -->
-              <div class="sim-page" data-sim-page="mods" hidden>
-                <div class="sim-page-head">
-                  <div>
-                    <div class="sim-page-title">模組與外掛管理</div>
-                    <div class="sim-subtitle">管理伺服器 mods/ 與 plugins/ 目錄、快速啟用／停用、4 格式匯出與本機 JAR 安裝佇列。</div>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-head">
-                    <div class="sim-card-title" id="sim-mods-target-title">目前目標：Survival-Paper</div>
-                    <div class="sim-subtitle" id="sim-mods-dir">
-                      內容目錄：C:\Users\Colin\Downloads\MinecraftServers\servers\Survival-Paper\plugins</div>
-                  </div>
-                  <div class="sim-row">
-                    <select id="sim-mods-server" class="sim-select sim-w-210"
-                      aria-label="選擇目標伺服器"></select>
-                    <button type="button" class="sim-btn" id="sim-mods-rescan">重新掃描</button>
-                    <button type="button" class="sim-btn" id="sim-mods-opendir">開啟內容目錄</button>
-                    <button type="button" class="sim-btn sim-btn-accent" disabled>檢查更新 (Modrinth)</button>
-                    <button type="button" class="sim-btn" id="sim-mods-enable-all">全部啟用</button>
-                    <button type="button" class="sim-btn" id="sim-mods-disable-all">全部停用</button>
-                  </div>
-                </div>
-                <div class="sim-row" role="tablist" aria-label="模組管理頁籤">
-                  <button type="button" class="sim-btn sim-btn-accent" data-sim-modtab="local"
-                    id="sim-mods-tab-local">已安裝清單 (3)</button>
-                  <button type="button" class="sim-btn" data-sim-modtab="queue" id="sim-mods-tab-queue">安裝佇列
-                    (0)</button>
-                  <button type="button" class="sim-btn" data-sim-modtab="online">網路瀏覽 (Modrinth)</button>
-                </div>
-                <div class="sim-card" id="sim-mods-body"></div>
-              </div>
-
-              <!-- 頁面 6：Java 管理 -->
-              <div class="sim-page" data-sim-page="java" hidden>
-                <div class="sim-page-head">
-                  <div>
-                    <div class="sim-page-title">Java 管理</div>
-                    <div class="sim-subtitle">掃描系統已安裝的 Java 執行環境（自動排除 Oracle javapath shim），並透過 winget 安裝或更新。</div>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-head">
-                    <div class="sim-card-title">快速操作（winget）</div>
-                    <div class="sim-subtitle">建議保留 64 位元 Java 8、17 與 21 以對應不同時期的 Minecraft 版本。</div>
-                  </div>
-                  <div class="sim-row-between">
-                    <div class="sim-row">
-                      <button type="button" class="sim-btn sim-btn-accent" id="sim-java-scan">重新掃描系統 Java</button>
-                      <button type="button" class="sim-btn" id="sim-java-check">檢查 winget 更新</button>
-                    </div>
-                    <div class="sim-row">
-                      <select id="sim-java-ver" class="sim-select sim-select-auto" aria-label="選擇 Java 版本">
-                        <option>Java 8</option>
-                        <option>Java 11</option>
-                        <option>Java 17</option>
-                        <option selected>Java 21</option>
-                        <option>Java 25</option>
-                      </select>
-                      <button type="button" class="sim-btn" id="sim-java-install">安裝選定版本</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-title" id="sim-java-heading">已偵測的 Java 環境（2）</div>
-                  <div class="sim-stack" id="sim-java-list"></div>
-                </div>
-              </div>
-
-              <!-- 頁面 4：匯入伺服器 -->
-              <div class="sim-page" data-sim-page="import" hidden>
-                <div class="sim-page-head">
-                  <div>
-                    <div class="sim-page-title">匯入伺服器</div>
-                    <div class="sim-subtitle">支援從既有資料夾、ZIP 壓縮檔（自動剝離單層外框）或 .mrpack 模組包匯入至伺服器根目錄。</div>
-                  </div>
-                </div>
-                <div class="sim-card">
-                  <div class="sim-card-head">
-                    <div class="sim-card-title">來源類型與路徑</div>
-                    <div class="sim-subtitle">匯入目標根目錄：<span
-                        data-sim-root-text>C:\Users\Colin\Downloads\MinecraftServers</span></div>
-                  </div>
-                  <div class="sim-row">
-                    <button type="button" class="sim-btn sim-btn-accent" data-imp-kind="folder">既有資料夾</button>
-                    <button type="button" class="sim-btn" data-imp-kind="zip">ZIP 壓縮檔</button>
-                    <button type="button" class="sim-btn" data-imp-kind="mrpack">.mrpack 模組包</button>
-                  </div>
-                  <div class="sim-field">
-                    <label class="sim-label" for="sim-imp-path">來源完整路徑</label>
-                    <div class="sim-row-nowrap">
-                      <input id="sim-imp-path" class="sim-input sim-grow" type="text"
-                        placeholder="例如：D:\OldServers\Survival">
-                      <button type="button" class="sim-btn">瀏覽...</button>
-                    </div>
-                  </div>
-                  <div class="sim-grid-2">
-                    <div class="sim-field">
-                      <label class="sim-label" for="sim-imp-name">匯入後伺服器名稱（預設帶入來源名稱）</label>
-                      <input id="sim-imp-name" class="sim-input" type="text" placeholder="留空將自動使用資料夾／壓縮檔／模組包名稱">
-                    </div>
-                    <div id="sim-imp-non-mrpack" class="sim-field">
-                      <label class="sim-label">Minecraft 版本（選填，留空自動偵測）</label>
-                      <input class="sim-input" type="text" placeholder="留空自動偵測，填入則直接使用">
-                    </div>
-                  </div>
-                  <div id="sim-imp-mrpack-hint" class="sim-meta" hidden>提示：.mrpack 會自動讀取 manifest 內的 Minecraft
-                    版本與載入器，並安全解壓 overrides/。</div>
-                  <div class="sim-field">
-                    <span class="sim-label">匯入檔案處理方式</span>
-                    <div class="sim-row">
-                      <button type="button" class="sim-btn sim-btn-accent" data-imp-mode="copy">複製（保留原檔案）</button>
-                      <button type="button" class="sim-btn" data-imp-mode="move">遷移（匯入完成後刪除原檔案）</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="sim-row">
-                  <button type="button" class="sim-btn sim-btn-accent" id="sim-imp-submit">開始匯入</button>
-                  <button type="button" class="sim-btn" id="sim-imp-back">返回管理頁</button>
-                </div>
-              </div>
-
-              <!-- 頁面 3：關於與設定（雙欄 50/50） -->
-              <div class="sim-page" data-sim-page="about" hidden>
-                <div class="sim-page-head">
-                  <div>
-                    <div class="sim-page-title">關於與設定</div>
-                    <div class="sim-subtitle">檢視軟體資訊與授權，並調整外觀主題、強調色、提示音效、自動更新與備份策略。</div>
-                  </div>
-                </div>
-                <div class="sim-grid-2 sim-align-start">
-                  <div class="sim-stack">
-                    <div class="sim-card">
-                      <div class="sim-card-head">
-                        <div class="sim-card-title">Minecraft Server Manager</div>
-                        <div class="sim-subtitle">現代化單一執行檔 Minecraft 伺服器管理工具（v3.0.0）</div>
-                      </div>
-                      <div class="sim-meta">• 開發者：Colin955023</div>
-                      <div class="sim-meta">• 架構：Rust + Slint 原生桌面介面</div>
-                      <div class="sim-meta">• 視覺模式：Windows 11（深色）</div>
-                      <div class="sim-meta">• 渲染後端：FemtoVG 硬體加速</div>
-                    </div>
-                    <div class="sim-card">
-                      <div class="sim-card-title">授權條款</div>
-                      <div class="sim-meta">• Copyright (C) 2025-2026 Colin955023</div>
-                      <div class="sim-meta">• 採用 GNU General Public License v3.0（GPL-3.0-only）</div>
-                      <div class="sim-meta">• 本程式不提供任何擔保（詳見 GPLv3 第 15、16 條）</div>
-                    </div>
-                    <div class="sim-card">
-                      <div class="sim-card-title">資料路徑</div>
-                      <div class="sim-meta">主程式資料：<code>%LOCALAPPDATA%\Programs\MinecraftServerManager</code></div>
-                      <div class="sim-meta">快取大小：cache 4.8 MB · log 0.6 MB</div>
-                    </div>
-                  </div>
-                  <div class="sim-stack">
-                    <div class="sim-card">
-                      <div class="sim-card-head">
-                        <div class="sim-card-title">外觀主題</div>
-                        <div class="sim-subtitle">跟隨 Windows 深淺色設定，統一套用中性 Fluent 配色、圓角與內嵌向量圖示。</div>
-                      </div>
-                      <select id="sim-set-theme" class="sim-select sim-w-180" aria-label="外觀主題">
-                        <option value="system" selected>跟隨系統</option>
-                        <option value="dark">深色模式</option>
-                        <option value="light">淺色模式</option>
-                      </select>
-                    </div>
-                    <div class="sim-card">
-                      <div class="sim-card-head">
-                        <div class="sim-card-title">介面縮放倍率</div>
-                        <div class="sim-subtitle">調整視窗與文字整體縮放比例（變更後需重新啟動程式生效）。</div>
-                      </div>
-                      <select id="sim-set-scale" class="sim-select sim-w-180" aria-label="介面縮放倍率">
-                        <option value="auto" selected>跟隨系統</option>
-                        <option value="90">90%</option>
-                        <option value="100">100%</option>
-                        <option value="110">110%</option>
-                        <option value="125">125%</option>
-                        <option value="150">150%</option>
-                      </select>
-                    </div>
-                    <div class="sim-card">
-                      <div class="sim-card-head">
-                        <div class="sim-card-title">強調色</div>
-                        <div class="sim-subtitle" id="sim-accent-subtitle">目前強調色：#0078D4（套用至導覽選取條、強調按鈕與焦點框）</div>
-                      </div>
-                      <div class="sim-swatch-row" id="sim-swatch-row"></div>
-                      <div class="sim-row">
-                        <input id="sim-set-accent-hex" class="sim-input sim-hex-input" type="text" value="#0078D4"
-                          aria-label="自訂強調色碼">
-                        <button type="button" class="sim-btn sim-btn-accent" id="sim-set-apply-accent">套用色碼</button>
-                        <button type="button" class="sim-btn sim-btn-danger" id="sim-set-reset-accent">恢復預設</button>
-                      </div>
-                    </div>
-                    <div class="sim-card">
-                      <div class="sim-card-head">
-                        <div class="sim-card-title">提示音效</div>
-                        <div class="sim-subtitle">操作完成、警告或錯誤時播放 Windows 系統提示音。</div>
-                      </div>
-                      <div class="sim-row">
-                        <label class="sim-switch"><input type="checkbox" checked><span>已啟用系統提示音</span></label>
-                        <button type="button" class="sim-btn" id="sim-set-test-sound">試聽提示音</button>
-                      </div>
-                    </div>
-                    <div class="sim-card">
-                      <div class="sim-card-head">
-                        <div class="sim-card-title">自動更新與備份</div>
-                        <div class="sim-subtitle">僅信任 GitHub 不可變發行版本並驗證 SHA-256 與 64 位元 PE 標頭。</div>
-                      </div>
-                      <div class="sim-row">
-                        <label class="sim-switch"><input type="checkbox" checked><span>自動檢查更新</span></label>
-                        <button type="button" class="sim-btn" id="sim-set-check-update">立即檢查更新</button>
-                      </div>
-                      <div class="sim-meta">更新狀態：目前已是最新版本（v3.0.0）</div>
-                      <label class="sim-switch"><input type="checkbox"><span>啟動前不自動備份</span></label>
-                      <div class="sim-row">
-                        <span class="sim-label">備份保留份數（1–100）：</span>
-                        <input id="sim-set-ret" class="sim-input sim-w-76" type="text" value="10"
-                          aria-label="備份保留份數">
-                        <button type="button" class="sim-btn sim-btn-accent" id="sim-set-ret-apply">套用</button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div id="sim-busy-box" class="sim-busy-box" hidden>
-                <div class="sim-busy-label" id="sim-busy-text">處理中（0%）</div>
-                <div class="sim-busy-track">
-                  <div class="sim-busy-bar" id="sim-busy-bar"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-    <!-- 真實畫面與功能畫面畫廊 -->
     <section id="screenshots" class="section deferred-section">
       <div class="container">
-        <hgroup class="section-header">
-          <h2>主程式畫面一覽</h2>
-          <p class="section-lead">
-            點選任意縮圖可開啟完整實機畫面。以下均由 Windows 11 實機執行擷取。
-          </p>
-        </hgroup>
+        <div class="section-head-row">
+          <hgroup class="section-header">
+            <h2>實機畫面導覽</h2>
+            <p class="section-lead">依使用情境切換分類與縮圖，點擊主預覽圖即可開啟完整解析度燈箱。</p>
+          </hgroup>
 
-        <div class="gallery-grid">
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/create-server.avif" data-shot-title="建立新伺服器"
-              data-shot-desc="整合 Mojang 與載入器官方 JSON 目錄，選擇版本後即時顯示所需 Java 與本機是否就緒，提供記憶體快捷鈕並過濾危險 JVM 命令參數。">
-              <img srcset="assets/screenshots/create-server-640.avif 640w, assets/screenshots/create-server.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/create-server-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="建立新伺服器畫面預覽，包含 EULA 連結提示、Java 就緒狀態、載入器選單與記憶體快捷設定。">
-            </button>
-            <div class="shot-body">
-              <h3>建立新伺服器</h3>
-              <p>下載與初始化 Paper、Fabric、Quilt、Forge 與 NeoForge，自動比對官方 Java 版本要求。</p>
-            </div>
-          </article>
+          <div class="stage-tabs" focusgroup="tablist nomemory" aria-label="實機畫面分類">
+            <button type="button" id="stage-tab-overview" class="stage-tab" aria-selected="true"
+              focusgroupstart>日常管理</button>
+            <button type="button" id="stage-tab-mods" class="stage-tab" aria-selected="false">模組與擴充</button>
+            <button type="button" id="stage-tab-system" class="stage-tab" aria-selected="false">環境與試用</button>
+          </div>
+        </div>
 
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/manage-servers.avif" data-shot-title="管理伺服器"
-              data-shot-desc="顯示已登記台數、執行中數量與伺服器根目錄；提供伺服器卡片清單、檔案完整性與 Java 就緒狀態，並整合「基本與 JVM」、「server.properties」、「備份與還原」、「核心升級」與「玩家名單」五個內嵌頁籤。">
-              <img
-                srcset="assets/screenshots/manage-servers-640.avif 640w, assets/screenshots/manage-servers.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/manage-servers-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="管理伺服器卡片清單、統計資訊與五頁籤內嵌設定預覽。">
-            </button>
-            <div class="shot-body">
-              <h3>管理伺服器與完整性檢查</h3>
-              <p>啟動前確認核心檔案與 Java 就緒狀態，並整合目錄遷移、快照式備份還原與遺留行程清理。</p>
-            </div>
-          </article>
+        <div class="stage-panels">
+          <!-- 分類 1：日常管理 -->
+          <div role="tabpanel" id="stage-panel-overview" aria-labelledby="stage-tab-overview" class="stage-panel">
+            <div class="stage-panel-inner">
+              <div class="stage-viewer">
+                <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
+                  data-shot-group="overview" data-shot-index="0" data-shot-src="assets/screenshots/create-server.avif"
+                  data-shot-title="建立新伺服器"
+                  data-shot-desc="整合 Mojang 與載入器官方 JSON 目錄，選擇版本後即時顯示所需 Java 與本機是否就緒，提供記憶體快捷鈕、超過系統記憶體警示與危險 JVM 參數過濾。">
+                  <img
+                    srcset="assets/screenshots/create-server-640.avif 640w, assets/screenshots/create-server.avif 1600w"
+                    sizes="(width >= 60rem) 86vw, 100vw" src="assets/screenshots/create-server.avif" width="1600"
+                    height="920" loading="lazy" decoding="async" alt="建立新伺服器畫面預覽，包含 EULA 連結提示、Java 就緒狀態、載入器選單與記憶體快捷設定。">
+                  <span class="visual-zoom-hint" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16">
+                      <use href="#icon-expand" />
+                    </svg>
+                    放大檢視
+                  </span>
+                </button>
+                <div class="stage-bar">
+                  <div class="stage-caption">
+                    <h3 class="stage-title">建立新伺服器</h3>
+                    <p class="stage-desc">整合 Mojang 與載入器官方 JSON 目錄，預設動態選取最新 Paper 版本，即時顯示所需 Java 與記憶體警告。</p>
+                  </div>
+                  <div class="stage-controls" role="group" aria-label="切換日常管理畫面">
+                    <button type="button" class="btn btn-sm stage-prev" aria-label="上一張畫面">上一張</button>
+                    <span class="stage-counter" aria-live="polite">1 / 3</span>
+                    <button type="button" class="btn btn-sm stage-next" aria-label="下一張畫面">下一張</button>
+                  </div>
+                </div>
+              </div>
 
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/server-monitor.avif" data-shot-title="即時主控台監控"
-              data-shot-desc="內嵌於主視窗的監控分頁，提供 CPU／記憶體／線上人數統計、公網 IP 與通訊埠探測、一鍵複製連線位址，以及「主控台」、「玩家列表與名單」與「崩潰報告」三個子頁籤。">
-              <img
-                srcset="assets/screenshots/server-monitor-640.avif 640w, assets/screenshots/server-monitor.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/server-monitor-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="伺服器監控頁面預覽，含 CPU 與記憶體指標、公網位址探測、即時日誌終端機與常用指令。">
-            </button>
-            <div class="shot-body">
-              <h3>即時主控台與網路探測</h3>
-              <p>單一主視窗即可監控 CPU、記憶體、運行時間與公網連線位址；日誌可依等級篩選與搜尋，常用指令一鍵送出。</p>
+              <div class="stage-data" hidden>
+                <span data-shot-src="assets/screenshots/server-monitor.avif"
+                  data-shot-srcset="assets/screenshots/server-monitor-640.avif 640w, assets/screenshots/server-monitor.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990"
+                  data-shot-alt="伺服器監控頁面預覽，含 CPU 與記憶體指標、公網位址探測、即時日誌終端機與綠色啟動伺服器按鈕。" data-shot-title="即時主控台監控"
+                  data-shot-desc="內嵌於主視窗的監控分頁，提供 CPU／記憶體／線上人數統計、公網 IP 與通訊埠探測、一鍵複製連線位址，以及「主控台」、「玩家列表與名單」與「崩潰報告」三個子頁籤。"></span>
+                <span data-shot-src="assets/screenshots/player-management.avif"
+                  data-shot-srcset="assets/screenshots/player-management-640.avif 640w, assets/screenshots/player-management.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990" data-shot-alt="伺服器玩家名單管理頁籤預覽，包含管理員、白名單、封鎖玩家與封鎖 IP 四個欄位。"
+                  data-shot-title="名單與權限管理"
+                  data-shot-desc="在管理頁「玩家名單」頁籤集中編輯 ops.json、whitelist.json、banned-players.json 與 banned-ips.json，無須手動修改 JSON。"></span>
+              </div>
             </div>
-          </article>
+          </div>
 
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/player-management.avif" data-shot-title="伺服器名單與權限管理"
-              data-shot-desc="在管理頁「玩家名單」頁籤集中編輯 ops.json、whitelist.json 與 banned-players.json，無須手動修改 JSON 或另開視窗。">
-              <img
-                srcset="assets/screenshots/player-management-640.avif 640w, assets/screenshots/player-management.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/player-management-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="伺服器玩家名單管理頁籤預覽，包含管理員、白名單與封鎖名單欄位。">
-            </button>
-            <div class="shot-body">
-              <h3>名單與權限管理</h3>
-              <p>圖形化調整管理員（OP）、白名單與封鎖玩家名單，免開外部編輯器即可同步更新。</p>
-            </div>
-          </article>
+          <!-- 分類 2：模組與擴充 -->
+          <div role="tabpanel" id="stage-panel-mods" aria-labelledby="stage-tab-mods" class="stage-panel"
+            hidden="until-found">
+            <div class="stage-panel-inner">
+              <div class="stage-viewer">
+                <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
+                  data-shot-group="mods" data-shot-index="0" data-shot-src="assets/screenshots/mods-local.avif"
+                  data-shot-title="模組與外掛本機清單"
+                  data-shot-desc="Fabric、Quilt、Forge 與 NeoForge 管理 mods/，Paper 管理 plugins/ 外掛；掃描 .jar / .jar.disabled，支援批次啟停、勾選更新與 TXT／JSON／HTML／XLSX 匯出。">
+                  <img srcset="assets/screenshots/mods-local-640.avif 640w, assets/screenshots/mods-local.avif 1688w"
+                    sizes="(width >= 60rem) 86vw, 100vw" src="assets/screenshots/mods-local.avif" width="1688"
+                    height="990" loading="lazy" fetchpriority="low" decoding="async"
+                    alt="模組與外掛管理頁面預覽，列出已安裝的 .jar 檔案、版本、狀態與匯出工具列。">
+                  <span class="visual-zoom-hint" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16">
+                      <use href="#icon-expand" />
+                    </svg>
+                    放大檢視
+                  </span>
+                </button>
+                <div class="stage-bar">
+                  <div class="stage-caption">
+                    <h3 class="stage-title">模組與外掛本機清單</h3>
+                    <p class="stage-desc">Fabric／Quilt／Forge／NeoForge 管理 mods/，Paper 管理 plugins/；支援批次啟停、更新與四格式清單匯出。</p>
+                  </div>
+                  <div class="stage-controls" role="group" aria-label="切換模組與擴充畫面">
+                    <button type="button" class="btn btn-sm stage-prev" aria-label="上一張畫面">上一張</button>
+                    <span class="stage-counter" aria-live="polite">1 / 3</span>
+                    <button type="button" class="btn btn-sm stage-next" aria-label="下一張畫面">下一張</button>
+                  </div>
+                </div>
+              </div>
 
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/mods-local.avif" data-shot-title="模組與外掛本機清單"
-              data-shot-desc="Fabric、Quilt、Forge 與 NeoForge 管理 mods/，Paper 管理 plugins/ 外掛；掃描 .jar / .jar.disabled，支援批次啟停、勾選更新與 TXT／JSON／HTML／XLSX 匯出。">
-              <img srcset="assets/screenshots/mods-local-640.avif 640w, assets/screenshots/mods-local.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/mods-local-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="模組與外掛管理頁面預覽，列出已安裝的 .jar 檔案、版本、狀態與工具列。">
-            </button>
-            <div class="shot-body">
-              <h3>模組、外掛與清單匯出</h3>
-              <p>掃描已安裝的模組或 Paper 外掛，支援批次啟停、檢查更新，以及匯出純文字、JSON、HTML 與 <code>.xlsx</code>。</p>
+              <div class="stage-data" hidden>
+                <span data-shot-src="assets/screenshots/mods-modrinth.avif"
+                  data-shot-srcset="assets/screenshots/mods-modrinth-640.avif 640w, assets/screenshots/mods-modrinth.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990" data-shot-alt="Modrinth 線上瀏覽與搜尋分頁預覽，含搜尋列、排序選項與安裝按鈕。"
+                  data-shot-title="Modrinth 線上搜尋與相依安裝"
+                  data-shot-desc="直接在「網路瀏覽 (Modrinth)」頁籤依目前伺服器的載入器與 Minecraft 版本搜尋模組或外掛，支援排序、分頁、選擇版本與自動處理相依項目。"></span>
+                <span data-shot-src="assets/screenshots/import-server.avif"
+                  data-shot-srcset="assets/screenshots/import-server-640.avif 640w, assets/screenshots/import-server.avif 1600w"
+                  data-shot-width="1600" data-shot-height="920" data-shot-alt="匯入伺服器畫面預覽，包含來源類型選擇、路徑欄位與複製或遷移模式。"
+                  data-shot-title="匯入伺服器與模組包"
+                  data-shot-desc="支援匯入既有伺服器資料夾、ZIP 壓縮檔與 Modrinth 模組包（.mrpack），提供複製或遷移模式並自動偵測載入器與版本。"></span>
+              </div>
             </div>
-          </article>
+          </div>
 
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/mods-modrinth.avif" data-shot-title="Modrinth 線上搜尋與相依安裝"
-              data-shot-desc="直接在「網路瀏覽 (Modrinth)」頁籤依目前伺服器的載入器與 Minecraft 版本搜尋模組或外掛，支援排序、分頁、選擇版本與自動處理相依項目。">
-              <img srcset="assets/screenshots/mods-modrinth-640.avif 640w, assets/screenshots/mods-modrinth.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/mods-modrinth-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="Modrinth 線上瀏覽與搜尋分頁預覽，含搜尋列、排序選項與安裝按鈕。">
-            </button>
-            <div class="shot-body">
-              <h3>Modrinth 線上瀏覽</h3>
-              <p>依伺服器核心與版本過濾 Modrinth 專案，內建版本挑選器與相依檢查。</p>
-            </div>
-          </article>
+          <!-- 分類 3：環境與試用 -->
+          <div role="tabpanel" id="stage-panel-system" aria-labelledby="stage-tab-system" class="stage-panel"
+            hidden="until-found">
+            <div class="stage-panel-inner">
+              <div class="stage-viewer">
+                <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
+                  data-shot-group="system" data-shot-index="0"
+                  data-shot-src="assets/screenshots/initial-setup-trial.avif" data-shot-title="首次啟動與試用模式"
+                  data-shot-desc="首次啟動可指定正式伺服器根目錄，或直接進入「試用模式」於 %TEMP% 暫存目錄快速體驗；關閉試用程式時可選擇「清除並關閉」一併刪除暫存與空的設定資料夾。">
+                  <img
+                    srcset="assets/screenshots/initial-setup-trial-640.avif 640w, assets/screenshots/initial-setup-trial.avif 1600w"
+                    sizes="(width >= 60rem) 86vw, 100vw" src="assets/screenshots/initial-setup-trial.avif" width="1600"
+                    height="920" loading="lazy" fetchpriority="low" decoding="async"
+                    alt="首次啟動對話框預覽，提供選擇正式伺服器根目錄與進入試用模式兩個選項。">
+                  <span class="visual-zoom-hint" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16">
+                      <use href="#icon-expand" />
+                    </svg>
+                    放大檢視
+                  </span>
+                </button>
+                <div class="stage-bar">
+                  <div class="stage-caption">
+                    <h3 class="stage-title">首次啟動與試用模式</h3>
+                    <p class="stage-desc">可直接指定正式根目錄，或進入免設定「試用模式」於暫存目錄體驗；結束時提供「清除並關閉／保留並關閉／取消」。</p>
+                  </div>
+                  <div class="stage-controls" role="group" aria-label="切換環境與試用畫面">
+                    <button type="button" class="btn btn-sm stage-prev" aria-label="上一張畫面">上一張</button>
+                    <span class="stage-counter" aria-live="polite">1 / 3</span>
+                    <button type="button" class="btn btn-sm stage-next" aria-label="下一張畫面">下一張</button>
+                  </div>
+                </div>
+              </div>
 
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/import-server.avif" data-shot-title="匯入伺服器與模組包"
-              data-shot-desc="支援匯入既有伺服器資料夾、ZIP 壓縮檔與 Modrinth 模組包（.mrpack），提供複製或遷移模式並自動偵測載入器與版本。">
-              <img srcset="assets/screenshots/import-server-640.avif 640w, assets/screenshots/import-server.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/import-server-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="匯入伺服器畫面預覽，包含來源類型選擇、路徑欄位與複製或遷移模式。">
-            </button>
-            <div class="shot-body">
-              <h3>匯入既有伺服器與 <code>.mrpack</code></h3>
-              <p>快速導入本機資料夾、ZIP 或 Modrinth 模組包，自動辨識核心與建立啟動設定。</p>
+              <div class="stage-data" hidden>
+                <span data-shot-src="assets/screenshots/java-management.avif"
+                  data-shot-srcset="assets/screenshots/java-management-640.avif 640w, assets/screenshots/java-management.avif 1600w"
+                  data-shot-width="1600" data-shot-height="920"
+                  data-shot-alt="Java 管理頁面預覽，列出本機 Java 版本、廠商、路徑與 winget 安裝按鈕。" data-shot-title="Java 環境管理"
+                  data-shot-desc="自動掃描本機已安裝的 JDK／JRE 版本與路徑，缺少或需更新時可直接透過 winget 一鍵安裝或升級。"></span>
+                <span data-shot-src="assets/screenshots/about-settings.avif"
+                  data-shot-srcset="assets/screenshots/about-settings-640.avif 640w, assets/screenshots/about-settings.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990"
+                  data-shot-alt="關於與偏好設定畫面預覽，包含資料路徑、主題切換、介面縮放倍率、強調色、音效與備份設定。" data-shot-title="關於與偏好設定"
+                  data-shot-desc="顯示資料路徑與快取／日誌容量，提供深淺色主題、介面縮放倍率（90%～150%）、自訂強調色、提示音效、啟動前自動備份與 GitHub Release 自動更新檢查。"></span>
+              </div>
             </div>
-          </article>
-
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/java-management.avif" data-shot-title="Java 環境管理"
-              data-shot-desc="自動掃描本機已安裝的 JDK／JRE 版本與路徑，缺少或需更新時可直接透過 winget 一鍵安裝或升級。">
-              <img
-                srcset="assets/screenshots/java-management-640.avif 640w, assets/screenshots/java-management.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/java-management-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="Java 管理頁面預覽，列出本機 Java 版本、廠商、路徑與 winget 安裝按鈕。">
-            </button>
-            <div class="shot-body">
-              <h3>Java 偵測與一鍵安裝</h3>
-              <p>集中檢視所有本機 Java 執行環境，缺少伺服器所需版本時可直接經 <code>winget</code> 安裝。</p>
-            </div>
-          </article>
-
-          <article class="shot-card">
-            <button type="button" class="shot-thumb-btn" command="show-modal" commandfor="screenshot-lightbox"
-              data-shot-src="assets/screenshots/about-settings.avif" data-shot-title="關於與偏好設定"
-              data-shot-desc="顯示資料路徑與快取／日誌容量，提供深淺色主題、介面縮放倍率（90%～150%）、自訂強調色、提示音效、啟動前自動備份與 GitHub Release 自動更新檢查。">
-              <img
-                srcset="assets/screenshots/about-settings-640.avif 640w, assets/screenshots/about-settings.avif 1670w"
-                sizes="(width >= 40rem) 400px, 100vw" src="assets/screenshots/about-settings-640.avif" width="1670"
-                height="1015" loading="lazy" decoding="async" alt="關於與偏好設定畫面預覽，包含資料路徑、主題切換、介面縮放倍率、強調色、音效與備份設定。">
-            </button>
-            <div class="shot-body">
-              <h3>外觀主題、縮放與備份策略</h3>
-              <p>可隨系統或強制切換深淺色、調整介面縮放倍率（90%～150%）與強調色，並設定自動備份保留數量與更新規則。</p>
-            </div>
-          </article>
+          </div>
         </div>
       </div>
     </section>
-
-    <!-- 支援規格、快速上手與系統路徑 -->
     <section id="capabilities" class="section deferred-section">
       <div class="container">
         <hgroup class="section-header">
@@ -932,38 +387,36 @@
           <p class="section-lead">從版本匹配、安全啟動到資料儲存的完整設計細節。</p>
         </hgroup>
 
-        <ul class="spec-list mb-2">
-          <li class="spec-item">
-            <h3>動態 Java 版本配對</h3>
-            <p>嚴格依據 Mojang 官方 JSON 中的 <code>javaVersion.majorVersion</code>（與快取 <code>java_version.major</code>）選擇
-              Java，未標註之舊版為 <code>jre-legacy</code> (Java 8)；並過濾 <code>javapath</code>、檢查 PE 64 位元格式，無相容版本時可透過
-              <code>winget</code> 安裝，並可檢查與升級已安裝的 JDK；個別伺服器也能指定專用 Java，啟動前驗證主版本。
-            </p>
-          </li>
-          <li class="spec-item">
-            <h3>安全啟動與行程偵測</h3>
-            <p>統一產生含本機磁碟絕對路徑 Java 的 <code>start_server.bat</code>，以 JEP 293 詞法檢驗引數檔並主動排除
-              <code>@argfile</code>、<code>-XX:OnError</code>、<code>-XX:OnOutOfMemoryError</code>、<code>-XX:VMOptionsFile</code>、<code>-javaagent:</code>、<code>-agentpath</code>、<code>-Xbootclasspath</code>、<code>-XX:ErrorFile=</code>、<code>-Djava.system.class.loader=</code>、<code>-Djava.library.path=</code>、<code>--patch-module</code>
-              與寫檔型 <code>-XX:</code> 等高風險參數；啟動伺服器與探測 Java 時均隔離 <code>JAVA_TOOL_OPTIONS</code> 等注入環境變數，並以 PID
-              與啟動時間戳記管理遺留行程，主程式明確宣告 <code>asInvoker</code> 權限並啟用 Control Flow Guard。
-            </p>
-          </li>
-          <li class="spec-item">
-            <h3>目錄防護、執行中備份與安全升級</h3>
-            <p>所有寫入與解壓縮均強制檢查目錄邊界並攔截符號連結或壓縮炸彈。支援執行中備份（執行 <code>save-off</code>／<code>save-all</code> 暫停自動存檔並於完成後以
-              <code>save-on</code> 恢復）與排程定時備份；備份與還原前均先檢查重要檔案結構，還原另建快照並保留 <code>logs/</code> 與
-              <code>crash-reports/</code>，遇錯即刻回復。核心升級安裝後會驗證結構與啟動就緒才完成，失敗或取消即回復舊核心；<code>.mrpack</code>
-              匯入先驗證雜湊與受管檔案清單，避免覆蓋核心檔。
-            </p>
-          </li>
-          <li class="spec-item">
-            <h3>Modrinth 來源驗證與更新</h3>
-            <p>僅從 Modrinth 官方公開 HTTPS CDN 下載並驗證檔案雜湊；自動展開相依前置套件並於版本衝突時保留既有檔案，離線時可降級讀取先前版本快取。</p>
-          </li>
-        </ul>
+        <dl class="spec-grid">
+          <div class="spec-entry">
+            <dt>動態 Java 版本配對</dt>
+            <dd>嚴格依據 Mojang 官方 JSON 中的 <code>javaVersion.majorVersion</code> 選擇 Java，未標註之舊版為
+              <code>jre-legacy</code>（Java 8）；過濾 <code>javapath</code>、檢查 PE 64 位元格式，無相容版本時可經由 <code>winget</code>
+              安裝與升級 JDK，也能為個別伺服器指定專用 Java。
+            </dd>
+          </div>
+          <div class="spec-entry">
+            <dt>安全啟動與行程偵測</dt>
+            <dd>統一產生含本機絕對路徑 Java 的 <code>start_server.bat</code>，以詞法檢驗 <code>@argfile</code> 並攔截
+              <code>-XX:OnError</code>、<code>-XX:OnOutOfMemoryError</code>、<code>-javaagent:</code>、<code>-agentpath</code>、<code>-Xbootclasspath</code>、<code>-XX:VMOptionsFile</code>
+              等高風險參數；啟動與探測時隔離 <code>JAVA_TOOL_OPTIONS</code>，並以 PID 與啟動時間戳記管理遺留行程。
+            </dd>
+          </div>
+          <div class="spec-entry">
+            <dt>目錄防護、執行中備份與安全升級</dt>
+            <dd>所有寫入與解壓縮均強制檢查目錄邊界並攔截符號連結與壓縮炸彈。支援執行中備份（<code>save-off</code>／<code>save-all</code> →
+              <code>save-on</code>）與排程備份；還原前建立快照並保留 <code>logs/</code> 與 <code>crash-reports/</code>，遇錯自動回復。核心升級與
+              <code>.mrpack</code> 匯入皆先驗證雜湊與結構。
+            </dd>
+          </div>
+          <div class="spec-entry">
+            <dt>Modrinth 來源驗證與更新</dt>
+            <dd>僅從 Modrinth 官方公開 HTTPS CDN 下載並驗證檔案雜湊；自動展開相依前置套件並於版本衝突時保留既有檔案，離線時可降級讀取先前版本快取。</dd>
+          </div>
+        </dl>
 
         <h3 id="loader-table-title" class="subsec-heading">支援伺服器載入器對照</h3>
-        <div class="table-wrapper mb-2" role="region" aria-labelledby="loader-table-title" tabindex="0">
+        <div class="table-wrapper" role="region" aria-labelledby="loader-table-title" tabindex="0">
           <table class="data-table table-loaders">
             <thead>
               <tr>
@@ -1032,8 +485,8 @@
           </table>
         </div>
 
-        <div class="guide-grid mb-2">
-          <div class="panel-box">
+        <div class="guide-split">
+          <div class="guide-steps">
             <h3>快速上手四步驟</h3>
             <ol>
               <li>自 <a href="https://github.com/Colin955023/MinecraftServerManager/releases" target="_blank"
@@ -1042,7 +495,7 @@
                   target="_blank" rel="noopener noreferrer"><code>MinecraftServerManager.exe</code><span
                     class="visually-hidden">（開啟新分頁）</span></a>，直接按兩下即可使用（自 v2.3.3 及更早版本升級請手動替換舊版程式，既有資料將保留並自動升級）。
               </li>
-              <li>首次啟動指定伺服器根目錄，程式會在其中建立或沿用 <code>servers\</code> 子目錄與 <code>servers.json</code>。</li>
+              <li>首次啟動可指定正式伺服器根目錄（自動建立 <code>servers\</code> 與 <code>servers.json</code>），或點選「試用模式」先於暫存目錄快速體驗。</li>
               <li>於「建立伺服器」選擇載入器（建議 <strong>Paper</strong>）與版本，開啟 EULA 同意切換開關後點選建立，依提示完成首次初始化。</li>
               <li>於「管理伺服器」點選伺服器以操作設定、備份與名單，按兩下清單或點擊「監控」即可開啟即時主控台；外部備份目錄可於「基本與 JVM」頁籤選填指定。</li>
             </ol>
@@ -1050,7 +503,7 @@
 
           <div class="code-card">
             <div class="code-card-head">
-              <span>從原始碼執行、門禁驗證與單一執行檔建置（PowerShell 7）</span>
+              <span>從原始碼執行、門禁驗證與建置（PowerShell 7）</span>
               <div class="copy-wrap">
                 <button type="button" class="copy-btn" command="--copy" commandfor="cmd-build"
                   aria-label="複製 PowerShell 命令">
@@ -1073,9 +526,8 @@
 pwsh -NoProfile -File scripts\rust_quality_gate.ps1
 pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
             <p class="code-foot">
-              專案採
-              <code>msm-app → msm-infra / msm-win32 / msm-core / msm-domain</code>
-              分層架構並附 <code>tests/msm-arch-tests</code> 靜態規則檢查；開發分工詳見 <a
+              專案採 <code>msm-app → msm-infra / msm-win32 / msm-core / msm-domain</code> 分層架構並附
+              <code>tests/msm-arch-tests</code> 靜態規則檢查；開發分工詳見 <a
                 href="https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/TECHNICAL_OVERVIEW.md"
                 target="_blank" rel="noopener noreferrer">TECHNICAL_OVERVIEW.md<span
                   class="visually-hidden">（開啟新分頁）</span></a>。
@@ -1112,7 +564,7 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
               <tr>
                 <th scope="row">版本與安裝器快取</th>
                 <td><code>%LOCALAPPDATA%\Programs\MinecraftServerManager\Cache\</code></td>
-                <td>版本清單快取 12 小時、安裝程式資訊快取 1 小時；離線或官方目錄暫時無法連線時自動讀取舊快取</td>
+                <td>版本清單快取 12 小時、安裝程式資訊快取 1 小時；離線時自動讀取舊快取</td>
               </tr>
               <tr>
                 <th scope="row">程式日誌與工作階段標記</th>
@@ -1130,7 +582,6 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
       </div>
     </section>
 
-    <!-- 常見問題 (遵循 accordion 規範：summary 內不放 heading) -->
     <section id="faq" class="section deferred-section">
       <div class="container">
         <div class="section-header">
@@ -1141,7 +592,10 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
           <details class="faq-item">
             <summary>執行主程式需要預先安裝任何執行階段或解壓縮嗎？</summary>
             <div class="faq-body">
-              <p>不需要。本程式為免解壓的單一 <code>MinecraftServerManager.exe</code>，下載後直接按兩下即可使用，也不會寫入 <code>%TEMP%</code>。</p>
+              <p>不需要。本程式為免解壓的單一 <code>MinecraftServerManager.exe</code>，下載後直接按兩下即可使用。一般正式模式不會寫入
+                <code>%TEMP%</code>；若在首次啟動選擇「試用模式」，則會於 <code>%TEMP%</code>
+                下的獨立暫存資料夾建立體驗環境，關閉程式時可選擇「清除並關閉」一併刪除暫存與空的設定目錄。
+              </p>
             </div>
           </details>
 
@@ -1149,9 +603,8 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
             <summary>支援哪些 Windows 版本，且啟動伺服器時如何決定 Java 版本？</summary>
             <div class="faq-body">
               <p>支援 Windows 10（2004 / Build 19041+）與 Windows 11 x64。介面採用 Rust + Slint（FemtoVG 硬體加速＋軟體渲染自動備援）。Java
-                主要版本完全依據
-                Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以 <code>winget</code> 安裝，或檢查並升級已安裝的
-                JDK；也可為個別伺服器指定專用 Java。
+                主要版本完全依據 Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以
+                <code>winget</code> 安裝，或檢查並升級已安裝的 JDK；也可為個別伺服器指定專用 Java。
               </p>
             </div>
           </details>
@@ -1205,15 +658,21 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
     </div>
   </footer>
 
-  <!-- 原生無障礙燈箱對話框 (遵循 dialog 規範：不使用 role="dialog" 或 aria-modal) -->
   <dialog id="screenshot-lightbox" class="lightbox" closedby="any" aria-labelledby="lightbox-title">
     <div class="lightbox-header">
-      <h2 id="lightbox-title">畫面預覽</h2>
-      <button type="button" class="lightbox-close" command="close" commandfor="screenshot-lightbox" autofocus>關閉
-        (Esc)</button>
+      <div class="lightbox-title-wrap">
+        <h2 id="lightbox-title">畫面預覽</h2>
+        <span id="lightbox-counter" class="stage-counter" aria-live="polite"></span>
+      </div>
+      <div class="lightbox-actions">
+        <button type="button" id="lightbox-prev" class="btn btn-sm" aria-label="上一張畫面">上一張</button>
+        <button type="button" id="lightbox-next" class="btn btn-sm" aria-label="下一張畫面">下一張</button>
+        <button type="button" class="lightbox-close" command="close" commandfor="screenshot-lightbox" autofocus>關閉
+          (Esc)</button>
+      </div>
     </div>
     <div class="lightbox-content">
-      <img id="lightbox-img" width="1670" height="1015" decoding="async" alt="">
+      <img id="lightbox-img" width="1688" height="990" decoding="async" alt="">
       <p id="lightbox-desc" class="text-muted"></p>
     </div>
   </dialog>

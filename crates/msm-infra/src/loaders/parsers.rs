@@ -33,13 +33,12 @@ pub fn parse_paper_versions(json: &str) -> CoreResult<Vec<String>> {
         .ok_or_else(|| CoreError::http("Paper 回應缺少 versions 欄位"))?;
     let mut versions = Vec::new();
     if let Some(groups) = versions_val.as_object() {
+        let mut seen = std::collections::HashSet::new();
         for group in groups.values() {
             if let Some(arr) = group.as_array() {
                 for item in arr.iter().filter_map(Value::as_str) {
                     let trimmed = item.trim();
-                    if is_official_release_version(trimmed)
-                        && !versions.iter().any(|v| v == trimmed)
-                    {
+                    if is_official_release_version(trimmed) && seen.insert(trimmed.to_owned()) {
                         versions.push(trimmed.to_owned());
                     }
                 }
@@ -316,17 +315,18 @@ pub fn parse_neoforge_versions(json: &str) -> CoreResult<Vec<String>> {
 /// 由 NeoForge 版本號推導對應的 Minecraft 版本（例如 21.4.12 -> 1.21.4）。
 pub fn neoforge_mc_versions(all_versions: &[String]) -> Vec<String> {
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for ver in all_versions {
-        let parts: Vec<&str> = ver.split('.').collect();
-        if parts.len() >= 2
-            && let (Ok(major), Ok(minor)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>())
+        let mut parts = ver.split('.');
+        if let (Some(p0), Some(p1)) = (parts.next(), parts.next())
+            && let (Ok(major), Ok(minor)) = (p0.parse::<u32>(), p1.parse::<u32>())
         {
             let mc = if minor == 0 {
                 format!("1.{major}")
             } else {
                 format!("1.{major}.{minor}")
             };
-            if !out.contains(&mc) {
+            if seen.insert(mc.clone()) {
                 out.push(mc);
             }
         }
@@ -381,11 +381,12 @@ pub fn parse_forge_maven_mc_versions(xml: &str) -> Vec<String> {
 pub fn parse_forge_maven_loader_versions(xml: &str, mc_version: &str) -> Vec<String> {
     let target = mc_version.trim();
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for raw in parse_maven_metadata_versions(xml) {
         if let Some((mc, loader_ver)) = raw.split_once('-')
             && mc.eq_ignore_ascii_case(target)
             && !contains_prerelease_keyword(loader_ver)
-            && !out.iter().any(|existing: &String| existing == loader_ver)
+            && seen.insert(loader_ver.to_owned())
         {
             out.push(loader_ver.to_owned());
         }
@@ -479,7 +480,19 @@ fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
 }
 
 pub(crate) fn compare_mc_desc(a: &str, b: &str) -> std::cmp::Ordering {
-    let pa: Vec<u32> = a.split('.').filter_map(|s| s.parse().ok()).collect();
-    let pb: Vec<u32> = b.split('.').filter_map(|s| s.parse().ok()).collect();
-    pb.cmp(&pa).then_with(|| b.cmp(a))
+    let mut ia = a.split('.').filter_map(|s| s.parse::<u32>().ok());
+    let mut ib = b.split('.').filter_map(|s| s.parse::<u32>().ok());
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(na), Some(nb)) => {
+                let ord = nb.cmp(&na);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(_), None) => return std::cmp::Ordering::Less,
+            (None, Some(_)) => return std::cmp::Ordering::Greater,
+            (None, None) => return b.cmp(a),
+        }
+    }
 }

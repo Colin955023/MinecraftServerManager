@@ -87,6 +87,7 @@ impl CommandHistory {
 #[derive(Debug, Default)]
 pub struct OnlinePlayerTracker {
     players: BTreeSet<String>,
+    dirty: bool,
 }
 
 impl OnlinePlayerTracker {
@@ -96,14 +97,25 @@ impl OnlinePlayerTracker {
 
     pub fn observe_clean_line(&mut self, line: &str) {
         if let Some(name) = extract_player_name(line, " joined the game") {
-            self.players.insert(name);
-        } else if let Some(name) = extract_player_name(line, " left the game") {
-            self.players.remove(&name);
+            if self.players.insert(name) {
+                self.dirty = true;
+            }
+        } else if let Some(name) = extract_player_name(line, " left the game")
+            && self.players.remove(&name)
+        {
+            self.dirty = true;
         }
     }
 
     pub fn clear(&mut self) {
-        self.players.clear();
+        if !self.players.is_empty() {
+            self.players.clear();
+            self.dirty = true;
+        }
+    }
+
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::replace(&mut self.dirty, false)
     }
 
     pub fn list(&self) -> Vec<String> {
@@ -358,7 +370,10 @@ pub struct MonitorPollDelta {
     pub players_changed: bool,
     pub state_changed: bool,
     pub appended_rows: Vec<(String, String, i32)>,
+    pub removed_head_count: usize,
     pub full_console_rebuild: bool,
+    /// 本輪未經等級／關鍵字篩選與行數截斷的原始輸出行（供熱備份狀態機判讀）。
+    pub raw_output_lines: Vec<String>,
 }
 
 impl MonitorPollDelta {
@@ -545,12 +560,15 @@ impl ServerMonitorSession {
                 CoreError::validation("找不到核心啟動檔（例如 server.jar 或 win_args.txt）")
             })?;
         SafeScriptValidator::validate_jvm_args(cfg.jvm_args())?;
+        SafeScriptValidator::validate_launch_target(&server_dir, &launch_target)?;
 
-        let java_exe = if cfg.has_custom_java() {
-            PathBuf::from(cfg.java_path())
+        let java_cmd = if cfg.has_custom_java() {
+            cfg.java_path()
         } else {
-            PathBuf::from(ServerDefaults::DEFAULT_JAVA_COMMAND)
+            ServerDefaults::DEFAULT_JAVA_COMMAND
         };
+        SafeScriptValidator::validate_java_command(java_cmd)?;
+        let java_exe = PathBuf::from(java_cmd);
 
         let mut args = Vec::new();
         if !JvmOptionPolicy::has_gc_option(cfg.jvm_args()) {
@@ -578,7 +596,10 @@ impl ServerMonitorSession {
             "nogui".to_owned()
         });
 
-        let env_overrides = JvmOptionPolicy::create_server_process_env_overrides(None, None);
+        let env_overrides = JvmOptionPolicy::create_server_process_env_overrides(
+            std::env::vars().map(|(k, _)| k),
+            None,
+        );
         let spec = ProcessLaunchSpec {
             program: java_exe,
             args,
@@ -623,62 +644,6 @@ impl ServerMonitorSession {
         self.history.push(trimmed);
         self.ingest_lines(&[format!("[System] > {trimmed}")]);
         Ok(())
-    }
-
-    /// 即時備份前暫停自動存檔並等待伺服器輸出存檔完成訊號。
-    pub fn flush_world_for_live_backup(&mut self, timeout: std::time::Duration) -> CoreResult<()> {
-        if !self.is_running() {
-            return Ok(());
-        }
-        if !self.is_ready {
-            return Err(CoreError::backup(format!(
-                "伺服器「{}」尚在啟動中，請待就緒後再備份",
-                self.server_name
-            )));
-        }
-        self.send_command("save-off")?;
-        self.send_command("save-all flush")?;
-        let deadline = Instant::now() + timeout;
-        let mut fell_back = false;
-        while Instant::now() < deadline {
-            if let Some(proc) = self.process.as_ref() {
-                let drained = proc.drain_output_lines();
-                if !drained.is_empty() {
-                    let texts: Vec<String> = drained.into_iter().map(|l| l.text).collect();
-                    let mut saved = false;
-                    let mut unknown = false;
-                    for line in &texts {
-                        let lower = line.to_ascii_lowercase();
-                        if lower.contains("saved the game") || lower.contains("saved the world") {
-                            saved = true;
-                        } else if lower.contains("unknown or incomplete command")
-                            || lower.contains("unknown command")
-                        {
-                            unknown = true;
-                        }
-                    }
-                    self.ingest_lines(&texts);
-                    if saved {
-                        return Ok(());
-                    }
-                    if unknown && !fell_back {
-                        fell_back = true;
-                        self.send_command("save-all")?;
-                    } else if unknown {
-                        return Err(CoreError::backup(
-                            "伺服器不支援 save-all 指令，無法於執行中備份",
-                        ));
-                    }
-                }
-            } else {
-                return Ok(());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(80));
-        }
-        Err(CoreError::backup(format!(
-            "伺服器未在 {} 秒內完成存檔，已中止備份",
-            timeout.as_secs()
-        )))
     }
 
     /// 優雅停止伺服器（送出 stop 指令）。
@@ -755,15 +720,17 @@ impl ServerMonitorSession {
         };
 
         let prev_ready = self.is_ready;
-        let prev_players_snapshot = self.online_players();
+        let _ = self.players.take_dirty();
         let prev_displayed_len = self.log_buffer.displayed_entries().len();
 
         if !drained.is_empty() {
             let texts: Vec<String> = drained.into_iter().map(|l| l.text).collect();
             self.ingest_lines(&texts);
+            delta.raw_output_lines.extend(texts);
             delta.console_changed = true;
             let disp = self.log_buffer.displayed_entries();
-            if disp.len() >= prev_displayed_len && disp.len() < 2000 {
+            let raw_len = delta.raw_output_lines.len();
+            if disp.len() >= prev_displayed_len && disp.len() < DEFAULT_HIGH_WATERMARK {
                 delta.appended_rows = disp
                     .iter()
                     .skip(prev_displayed_len)
@@ -781,6 +748,33 @@ impl ServerMonitorSession {
                         )
                     })
                     .collect();
+            } else if prev_displayed_len > 0 && raw_len <= disp.len() && raw_len <= 256 {
+                let tail_start = disp.len().saturating_sub(raw_len);
+                let removed = prev_displayed_len.saturating_sub(tail_start);
+                if removed <= prev_displayed_len
+                    && disp.len() == prev_displayed_len + raw_len - removed
+                {
+                    delta.removed_head_count = removed;
+                    delta.appended_rows = disp
+                        .iter()
+                        .skip(tail_start)
+                        .map(|entry| {
+                            let severity = match entry.level {
+                                LogLevel::Info => 0,
+                                LogLevel::Warn => 1,
+                                LogLevel::Error => 2,
+                                LogLevel::System => 3,
+                            };
+                            (
+                                entry.level.tag().to_owned(),
+                                entry.text.to_string(),
+                                severity,
+                            )
+                        })
+                        .collect();
+                } else {
+                    delta.full_console_rebuild = true;
+                }
             } else {
                 delta.full_console_rebuild = true;
             }
@@ -789,7 +783,7 @@ impl ServerMonitorSession {
         if self.is_ready != prev_ready {
             delta.state_changed = true;
         }
-        if self.online_players() != prev_players_snapshot {
+        if self.players.take_dirty() {
             delta.players_changed = true;
         }
 
@@ -829,6 +823,7 @@ impl ServerMonitorSession {
                 if !tail.is_empty() {
                     let texts: Vec<String> = tail.into_iter().map(|l| l.text).collect();
                     self.ingest_lines(&texts);
+                    delta.raw_output_lines.extend(texts);
                 }
             }
             self.is_ready = false;
@@ -852,6 +847,46 @@ impl ServerMonitorSession {
         }
 
         delta
+    }
+}
+
+/// 向多個執行中監控工作階段送出 stop 並於指定逾時內等待優雅退出。
+/// 若 `force_kill_on_timeout` 為 true，逾時後強制結束並回傳空陣列；
+/// 否則回傳尚未退出的工作階段，供呼叫端決定繼續等待或強制結束。
+pub fn stop_all_sessions(
+    sessions: &mut Vec<ServerMonitorSession>,
+    user_data_dir: &Path,
+    graceful_timeout: std::time::Duration,
+    force_kill_on_timeout: bool,
+) -> Vec<ServerMonitorSession> {
+    for s in sessions.iter_mut() {
+        if s.is_running() {
+            let _ = s.stop_server();
+        }
+    }
+    let deadline = Instant::now() + graceful_timeout;
+    while sessions.iter().any(ServerMonitorSession::is_running) && Instant::now() < deadline {
+        for s in sessions.iter_mut() {
+            if s.is_running() {
+                let _ = s.poll_process(user_data_dir);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    if force_kill_on_timeout {
+        for s in sessions.iter_mut() {
+            if s.is_running() {
+                let _ = s.force_kill(user_data_dir);
+            }
+        }
+        sessions.clear();
+        Vec::new()
+    } else {
+        let taken = std::mem::take(sessions);
+        taken
+            .into_iter()
+            .filter(ServerMonitorSession::is_running)
+            .collect()
     }
 }
 

@@ -125,7 +125,7 @@ impl SafeFileSystem {
         {
             ensure_no_reparse_along_path(parent)?;
         }
-        if candidate.exists() {
+        if candidate.exists() || is_reparse_or_err(&candidate) {
             ensure_not_reparse(&candidate)?;
         }
         Ok(candidate)
@@ -438,9 +438,7 @@ fn ensure_no_reparse_along_path(path: &Path) -> CoreResult<()> {
         if matches!(component, Component::Prefix(_) | Component::RootDir) {
             continue;
         }
-        if current.exists() || is_reparse_or_err(&current) {
-            ensure_not_reparse(&current)?;
-        }
+        ensure_not_reparse(&current)?;
     }
     Ok(())
 }

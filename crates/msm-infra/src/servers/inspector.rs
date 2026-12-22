@@ -208,15 +208,45 @@ fn extract_mc_version_token(text: &str) -> Option<String> {
     None
 }
 
-/// 計算指定伺服器目錄的磁碟佔用總位元組數（有界走訪並略過 Reparse Point）。
+/// 計算指定伺服器目錄的磁碟佔用總位元組數（串流走訪、零排序、略過 Reparse Point）。
 pub fn calculate_directory_size_bytes(dir: &Path) -> u64 {
-    let Ok(entries) = crate::fs::SafeFileSystem::enumerate_tree_bounded(dir, 100_000, 64) else {
-        return 0;
-    };
-    entries
-        .into_iter()
-        .filter(|e| !e.is_dir && !e.is_reparse_point)
-        .fold(0u64, |acc, e| acc.saturating_add(e.len))
+    const MAX_ENTRIES: usize = 100_000;
+    const MAX_DEPTH: usize = 64;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+    let mut total = 0u64;
+    let mut visited = 0usize;
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((cur, depth)) = stack.pop() {
+        if depth > MAX_DEPTH {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_ENTRIES {
+                return total;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    continue;
+                }
+            }
+            if meta.is_dir() {
+                stack.push((entry.path(), depth + 1));
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
 }
 
 /// 將位元組數格式化為人類可讀大小標籤（B / KB / MB / GB）。

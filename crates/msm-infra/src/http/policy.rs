@@ -56,6 +56,29 @@ impl TrustedHostPolicy {
     pub fn is_trusted(raw_url: &str, allowed_hosts: &[&str]) -> bool {
         Self::parse_trusted(raw_url, allowed_hosts).is_ok()
     }
+
+    /// 驗證供系統瀏覽器開啟的外部 HTTPS 網址（不含使用者資訊與控制字元）。
+    pub fn parse_external_https(raw_url: &str) -> CoreResult<Url> {
+        let trimmed = raw_url.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::http("網址不可為空"));
+        }
+        if trimmed.chars().any(char::is_control) {
+            return Err(CoreError::http("網址不可包含控制字元"));
+        }
+        let parsed =
+            Url::parse(trimmed).map_err(|e| CoreError::http(format!("網址格式無效：{e}")))?;
+        if parsed.scheme() != "https" {
+            return Err(CoreError::http("僅允許開啟 HTTPS 連結"));
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(CoreError::http("拒絕包含使用者資訊的網址"));
+        }
+        if parsed.host_str().is_none() {
+            return Err(CoreError::http("網址缺少主機名稱"));
+        }
+        Ok(parsed)
+    }
 }
 
 /// 公開網路位址檢查（防 SSRF 存取本機、私網與保留網段）。

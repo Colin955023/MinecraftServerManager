@@ -1,4 +1,4 @@
-import { Button, LineEdit } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 
 component PlayerListColumn inherits VerticalLayout {
@@ -15,6 +15,7 @@ component PlayerListColumn inherits VerticalLayout {
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
+    alignment: start;
     spacing: 6px;
 
     Text {
@@ -25,15 +26,18 @@ component PlayerListColumn inherits VerticalLayout {
     }
 
     HorizontalLayout {
+        height: 32px;
         spacing: 6px;
 
         LineEdit {
             horizontal-stretch: 1;
+            height: 30px;
             placeholder-text: "玩家名稱";
             text <=> input-text;
         }
 
         Button {
+            height: 30px;
             text: add-label;
             clicked => {
                 root.add-requested(input-text);
@@ -48,28 +52,37 @@ component PlayerListColumn inherits VerticalLayout {
         color: AppTheme.text-muted;
     }
 
-    for name in names: Rectangle {
-        height: 34px;
-        border-radius: AppTheme.radius-control;
-        border-width: 1px;
-        border-color: AppTheme.border-subtle;
-        background: AppTheme.bg-root;
+    if names.length > 0: ScrollView {
+        height: min(200px, names.length * 40px);
+        content-height: names.length * 40px;
 
-        HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 6px;
-            alignment: space-between;
+        VerticalLayout {
+            spacing: 6px;
+            for name in names: Rectangle {
+                height: 34px;
+                border-radius: AppTheme.radius-control;
+                border-width: 1px;
+                border-color: AppTheme.border-subtle;
+                background: AppTheme.bg-root;
 
-            Text {
-                text: name;
-                font-size: 12px;
-                color: AppTheme.text-primary;
-                vertical-alignment: center;
-            }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    alignment: space-between;
 
-            Button {
-                text: remove-label;
-                clicked => { root.remove-requested(name); }
+                    Text {
+                        text: name;
+                        font-size: 12px;
+                        color: AppTheme.text-primary;
+                        vertical-alignment: center;
+                    }
+
+                    Button {
+                        height: 26px;
+                        text: remove-label;
+                        clicked => { root.remove-requested(name); }
+                    }
+                }
             }
         }
     }

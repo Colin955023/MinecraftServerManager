@@ -5,7 +5,13 @@ import {
     Switch,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
-import { DangerButton, SectionCard, StatCard } from "components.slint";
+import {
+    AccentButton,
+    DangerButton,
+    SectionCard,
+    StatCard,
+    TabButton,
+} from "components.slint";
 import { ManagePlayersTab } from "manage_players_tab.slint";
 import {
     ManagePropertiesTab,
@@ -171,9 +177,8 @@ export component ManagePage inherits VerticalLayout {
             spacing: 10px;
             alignment: start;
 
-            Button {
+            AccentButton {
                 text: "建立伺服器";
-                primary: true;
                 clicked => { root.go-create-requested(); }
             }
 
@@ -289,14 +294,14 @@ export component ManagePage inherits VerticalLayout {
                             Text {
                                 text: item.integrity-ok ? "結構完整" : item.integrity-summary;
                                 font-size: 11px;
-                                color: item.integrity-ok ? AppTheme.text-muted : AppTheme.warning;
+                                color: item.integrity-ok ? AppTheme.success : AppTheme.danger;
                                 vertical-alignment: center;
                             }
 
                             Text {
                                 text: item.java-status-label;
                                 font-size: 11px;
-                                color: item.java-ready ? AppTheme.text-muted : AppTheme.warning;
+                                color: item.java-ready ? AppTheme.success : AppTheme.danger;
                                 vertical-alignment: center;
                             }
                         }
@@ -312,9 +317,9 @@ export component ManagePage inherits VerticalLayout {
                         spacing: 6px;
                         alignment: end;
 
-                        Button {
+                        TabButton {
                             text: "監控";
-                            primary: item.is-running;
+                            active: item.is-running;
                             clicked => {
                                 root.open-monitor-requested(item.name);
                             }
@@ -359,9 +364,8 @@ export component ManagePage inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 6px;
 
-                        Button {
+                        AccentButton {
                             text: "開啟監控";
-                            primary: true;
                             clicked => {
                                 root.open-monitor-requested(context-menu-server);
                                 root.context-menu-server = "";
@@ -410,39 +414,39 @@ export component ManagePage inherits VerticalLayout {
             spacing: 8px;
             alignment: start;
 
-            Button {
+            TabButton {
                 text: "基本與 JVM";
-                primary: detail-tab == 0;
+                active: detail-tab == 0;
                 clicked => { detail-tab = 0; }
             }
 
-            Button {
+            TabButton {
                 text: "server.properties";
-                primary: detail-tab == 1;
+                active: detail-tab == 1;
                 clicked => {
                     detail-tab = 1;
                     root.reload-properties-requested();
                 }
             }
 
-            Button {
+            TabButton {
                 text: "備份與還原";
-                primary: detail-tab == 2;
+                active: detail-tab == 2;
                 clicked => { detail-tab = 2; }
             }
 
-            Button {
+            TabButton {
                 text: "核心升級";
-                primary: detail-tab == 3;
+                active: detail-tab == 3;
                 clicked => {
                     detail-tab = 3;
                     root.upgrade-load-versions-requested();
                 }
             }
 
-            Button {
+            TabButton {
                 text: "玩家名單";
-                primary: detail-tab == 4;
+                active: detail-tab == 4;
                 clicked => {
                     detail-tab = 4;
                     root.reload-manage-players-requested();
@@ -584,15 +588,15 @@ export component ManagePage inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 8px;
 
-                    Button {
+                    AccentButton {
                         text: "儲存設定";
-                        primary: true;
                         clicked => {
                             root.save-server-settings-requested();
                         }
                     }
 
                     Button {
+                        height: 30px;
                         text: "開啟監控";
                         clicked => {
                             root.open-monitor-requested(selected-server-name);
@@ -600,6 +604,7 @@ export component ManagePage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "開啟伺服器目錄";
                         clicked => {
                             root.open-server-dir-requested(selected-server-path);
@@ -660,9 +665,8 @@ export component ManagePage inherits VerticalLayout {
                 spacing: 8px;
                 alignment: start;
 
-                Button {
+                AccentButton {
                     text: "立即建立備份";
-                    primary: true;
                     clicked => {
                         root.create-backup-requested();
                     }
@@ -823,9 +827,8 @@ export component ManagePage inherits VerticalLayout {
                     clicked => { root.upgrade-load-versions-requested(); }
                 }
 
-                Button {
+                AccentButton {
                     text: "執行安全升級";
-                    primary: true;
                     enabled: upgrade-target-mc != "";
                     clicked => {
                         root.execute-upgrade-requested(upgrade-target-mc, upgrade-target-loader-ver);

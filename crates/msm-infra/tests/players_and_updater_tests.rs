@@ -2,8 +2,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use msm_core::HashAlgorithm;
-use msm_infra::http::compute_hex_digest;
 use msm_infra::java::IMAGE_FILE_MACHINE_AMD64;
 use msm_infra::servers::{
     ServerBannedIpEntry, ServerBannedPlayerEntry, ServerOperatorEntry, ServerPlayerConfigBundle,
@@ -140,17 +138,18 @@ fn github_updater_enforces_immutable_trust_sha256_and_pe_validation() {
     fs::write(&target_exe, &old_pe).unwrap();
 
     let not_pe = b"not-a-pe-binary";
-    let not_pe_sha = compute_hex_digest(HashAlgorithm::Sha256, not_pe);
+    let not_pe_path = root.join("not_pe.exe");
+    fs::write(&not_pe_path, not_pe).unwrap();
     assert!(
-        AppUpdateService::apply_verified_executable(&target_exe, not_pe, &not_pe_sha, 4096)
-            .is_err()
+        AppUpdateService::apply_verified_executable_from_path(&target_exe, &not_pe_path).is_err()
     );
     assert_eq!(fs::read(&target_exe).unwrap(), old_pe);
 
     let mut new_pe = synthetic_pe(IMAGE_FILE_MACHINE_AMD64);
     new_pe.push(0x90);
-    let new_sha = compute_hex_digest(HashAlgorithm::Sha256, &new_pe);
-    AppUpdateService::apply_verified_executable(&target_exe, &new_pe, &new_sha, 4096).unwrap();
+    let new_pe_path = root.join("new_pe.exe");
+    fs::write(&new_pe_path, &new_pe).unwrap();
+    AppUpdateService::apply_verified_executable_from_path(&target_exe, &new_pe_path).unwrap();
     assert_eq!(fs::read(&target_exe).unwrap(), new_pe);
 
     let _ = fs::remove_dir_all(&root);
@@ -170,4 +169,12 @@ fn cleanup_stale_backup_removes_leftover_old_executable() {
     assert!(exe.is_file());
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn trusted_asset_redirect_hosts_includes_release_assets() {
+    let hosts = msm_infra::updater::TRUSTED_ASSET_REDIRECT_HOSTS;
+    assert!(hosts.contains(&"github.com"));
+    assert!(hosts.contains(&"objects.githubusercontent.com"));
+    assert!(hosts.contains(&"release-assets.githubusercontent.com"));
 }

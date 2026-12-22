@@ -146,8 +146,10 @@ impl ServerImportWorkflow {
         let res = (|| -> CoreResult<ImportServerResult> {
             SafeZipArchive::extract_to_directory(zip_path, &staging)?;
             let effective_root = unwrap_single_nested_dir(&staging);
-            SafeFileSystem::resolve_stable_directory(&dest_dir, true)?;
-            SafeFileSystem::copy_tree_bounded(&effective_root, &dest_dir, 100_000, 64)?;
+            if fs::rename(&effective_root, &dest_dir).is_err() {
+                SafeFileSystem::resolve_stable_directory(&dest_dir, true)?;
+                SafeFileSystem::copy_tree_bounded(&effective_root, &dest_dir, 100_000, 64)?;
+            }
             let mut imported = Self::finalize_imported_dir(
                 &stable_root,
                 &dest_dir,
@@ -174,14 +176,19 @@ impl ServerImportWorkflow {
         dest_dir: &Path,
         servers_root: &Path,
     ) -> (bool, Option<String>) {
+        if msm_win32::fs_handle::is_reparse_point(source_path).unwrap_or(true) {
+            return (
+                false,
+                Some("安全保護：拒絕移除符號連結或無法確認的原來源".to_owned()),
+            );
+        }
         let canonical_src =
             fs::canonicalize(source_path).unwrap_or_else(|_| source_path.to_path_buf());
         let canonical_dest = fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
         let canonical_root =
             fs::canonicalize(servers_root).unwrap_or_else(|_| servers_root.to_path_buf());
-        if canonical_src == canonical_dest
-            || canonical_dest.starts_with(&canonical_src)
-            || canonical_root.starts_with(&canonical_src)
+        if SafeFileSystem::is_same_or_descendant(&canonical_src, &canonical_dest)
+            || SafeFileSystem::is_same_or_descendant(&canonical_src, &canonical_root)
         {
             return (
                 false,
@@ -290,7 +297,13 @@ impl ServerImportWorkflow {
         if let Some(target) = detected.launch_target {
             let eff_min =
                 resolve_effective_min_memory_mb(config.memory_min_mb(), config.memory_max_mb());
-            let _ = StartScriptWriter::write_start_bat(
+            let start_bat = server_dir.join("start_server.bat");
+            if start_bat.is_file()
+                && let Err(err) = fs::copy(&start_bat, server_dir.join("start_server.bat.bak"))
+            {
+                crate::AppLogger::warn("import", format!("備份舊 start_server.bat 失敗：{err}"));
+            }
+            if let Err(err) = StartScriptWriter::write_start_bat(
                 server_dir,
                 &crate::config::StartScriptParams {
                     launch_target: &target,
@@ -301,7 +314,10 @@ impl ServerImportWorkflow {
                     loader: config.loader_type(),
                     java_major: None,
                 },
-            );
+            ) {
+                crate::AppLogger::warn("import", format!("寫入 start_server.bat 失敗：{err}"));
+            }
+            cleanup_redundant_startup_scripts(server_dir);
         }
 
         let store = ServerRegistryStore::new(servers_root);
@@ -490,4 +506,49 @@ fn sanitize_suggested_name(raw: &str) -> String {
         .collect::<String>()
         .trim_matches([' ', '.'])
         .to_owned()
+}
+
+/// 刪除匯入伺服器頂層的重複舊啟動腳本。
+/// 僅保留受管的 `start_server.bat` 與 `start_server.bat.bak`。
+fn cleanup_redundant_startup_scripts(server_dir: &Path) {
+    const KNOWN_STEMS: &[&str] = &[
+        "start",
+        "run",
+        "server",
+        "launch",
+        "startserver",
+        "serverstart",
+        "minecraft_server",
+        "play",
+    ];
+    const EXTS: &[&str] = &["bat", "cmd", "ps1", "sh"];
+
+    let Ok(entries) = fs::read_dir(server_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if file_name.eq_ignore_ascii_case("start_server.bat")
+            || file_name.eq_ignore_ascii_case("start_server.bat.bak")
+        {
+            continue;
+        }
+        let ext_ok = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)));
+        let stem_ok = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| KNOWN_STEMS.iter().any(|x| s.eq_ignore_ascii_case(x)));
+        if ext_ok && stem_ok {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }

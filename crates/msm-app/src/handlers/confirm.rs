@@ -2,6 +2,83 @@
 
 use crate::*;
 
+fn collect_running_sessions(
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+) -> Vec<ServerMonitorSession> {
+    let mut to_stop = Vec::new();
+    if let Some(session) = monitor.borrow_mut().take()
+        && session.is_running()
+    {
+        to_stop.push(session);
+    }
+    for (_, session) in std::mem::take(&mut *bg.borrow_mut()) {
+        if session.is_running() {
+            to_stop.push(session);
+        }
+    }
+    to_stop
+}
+
+fn spawn_graceful_shutdown(
+    w: &MainWindow,
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
+    user_dir: PathBuf,
+) {
+    let mut to_stop = collect_running_sessions(monitor, bg);
+    let mon_restore = monitor.clone();
+    let bg_restore = bg.clone();
+    let confirm_restore = confirm_slot.clone();
+    spawn_ui_task(
+        w,
+        "正在安全停止執行中的伺服器（最多等待 30 秒）...",
+        move || {
+            msm_app::monitor_view::stop_all_sessions(
+                &mut to_stop,
+                &user_dir,
+                Duration::from_secs(30),
+                false,
+            )
+        },
+        move |win, still_running| {
+            if still_running.is_empty() {
+                if let Some(hwnd) = window_hwnd(&win) {
+                    close_window(hwnd);
+                }
+                return;
+            }
+            let names: Vec<String> = still_running
+                .iter()
+                .map(|s| s.server_name().to_owned())
+                .collect();
+            let mut iter = still_running.into_iter();
+            if mon_restore.borrow().is_none()
+                && let Some(first) = iter.next()
+            {
+                *mon_restore.borrow_mut() = Some(first);
+            }
+            let mut bg_map = bg_restore.borrow_mut();
+            for s in iter {
+                bg_map.insert(s.server_name().to_ascii_lowercase(), s);
+            }
+            drop(bg_map);
+            *confirm_restore.borrow_mut() = Some(PendingConfirmAction::ConfirmForceKillShutdown);
+            win.set_confirm_title("伺服器尚未完成停止".into());
+            win.set_confirm_message(format!(
+                "以下伺服器在 30 秒後仍未完成存檔與退出：\n• {}\n\n是否繼續等待 30 秒，或立即強制結束？",
+                names.join("\n• ")
+            ).into());
+            win.set_confirm_ok_text("強制結束並關閉".into());
+            win.set_confirm_secondary_text("繼續等待".into());
+            win.set_confirm_cancel_text("取消".into());
+            win.set_confirm_danger(true);
+            win.set_confirm_visible(true);
+        },
+    );
+}
+
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
@@ -218,18 +295,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     CREATE_FORM_GEN.with(|g| g.set(g.get().wrapping_add(1)));
                     w.set_create_loader_index(0);
                     let cached_mc = try_read_cached_mc_versions(&user_dir, 0).unwrap_or_default();
-                    let picked_mc = cached_mc
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| "1.21.4".to_owned());
+                    let picked_mc = cached_mc.first().cloned().unwrap_or_default();
                     if !cached_mc.is_empty() {
                         let mc_model: Vec<SharedString> =
                             cached_mc.iter().map(|v| v.clone().into()).collect();
                         w.set_create_mc_versions(to_model(mc_model));
                     }
+                    // 先清空再指派以強制 Slint ComboBox 重新同步為最新預設版本
+                    w.set_create_mc_version("".into());
                     w.set_create_mc_version(picked_mc.clone().into());
                     w.set_create_name(default_server_name_for(0, &picked_mc).into());
-                    if let Some(lv) = try_read_cached_loader_versions(&user_dir, 0, &picked_mc) {
+                    if !picked_mc.is_empty()
+                        && let Some(lv) = try_read_cached_loader_versions(&user_dir, 0, &picked_mc)
+                    {
                         let lv_model: Vec<SharedString> =
                             lv.iter().map(|v| v.clone().into()).collect();
                         w.set_create_loader_versions(to_model(lv_model));
@@ -243,7 +321,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     w.set_create_use_recommended_jvm(true);
                     w.set_create_jvm_args("".into());
                     w.set_create_java_path("".into());
-                    w.set_create_java_hint("".into());
+                    w.set_create_java_hint("留空將自動偵測並使用本機相容 Java".into());
                     w.set_create_accept_eula(false);
                     refresh_create_jvm_preview(&w, &user_dir);
                     AppLogger::info("create", "已重設建立伺服器表單為預設值");
@@ -288,37 +366,79 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     );
                     spawn_java_scan(&w, &state_ok);
                 }
+                PendingConfirmAction::EnterTrialMode => {
+                    let res = state_ok.borrow_mut().enter_trial_mode();
+                    match res {
+                        Ok(trial_servers_root) => {
+                            let root_str = trial_servers_root.display().to_string();
+                            w.set_is_trial_mode(true);
+                            w.set_servers_root_label(root_str.clone().into());
+                            w.set_data_dir_label(
+                                state_ok
+                                    .borrow()
+                                    .user_data_dir()
+                                    .display()
+                                    .to_string()
+                                    .into(),
+                            );
+                            w.set_needs_initial_setup(false);
+                            refresh_server_list(&w, &state_ok, None);
+                            show_toast(
+                                &w,
+                                "已進入試用模式",
+                                "關閉後可選擇清除或保留；欲轉正式使用請重新啟動並選擇正式伺服器存放目錄。",
+                                ToastSeverity::Info,
+                            );
+                            AppLogger::info("trial", format!("已進入試用模式：{root_str}"));
+                        }
+                        Err(err) => {
+                            AppLogger::warn("trial", format!("進入試用模式失敗：{err}"));
+                            show_toast(
+                                &w,
+                                "無法進入試用模式",
+                                &err.to_string(),
+                                ToastSeverity::Error,
+                            );
+                        }
+                    }
+                }
+                PendingConfirmAction::CloseTrialMode => {
+                    let mut to_stop = collect_running_sessions(&monitor_ok, &bg_mon_ok);
+                    let user_dir = state_ok.borrow().user_data_dir().clone();
+                    let state_clean = state_ok.clone();
+                    spawn_ui_task(
+                        &w,
+                        "正在停止試用伺服器並清除資料...",
+                        move || {
+                            let _ = msm_app::monitor_view::stop_all_sessions(
+                                &mut to_stop,
+                                &user_dir,
+                                Duration::from_secs(30),
+                                true,
+                            );
+                        },
+                        move |win, ()| {
+                            SKIP_SAVE_ON_CLOSE.with(|f| f.set(true));
+                            state_clean.borrow().cleanup_trial_data();
+                            if let Some(hwnd) = window_hwnd(&win) {
+                                close_window(hwnd);
+                            }
+                        },
+                    );
+                }
                 PendingConfirmAction::ShutdownWithRunningServers => {
                     let user_dir = state_ok.borrow().user_data_dir().clone();
                     if let Some(hwnd) = window_hwnd(&w) {
                         save_main_window_placement(hwnd, &state_ok, &bounds_ok);
                     }
-                    let mut to_stop: Vec<ServerMonitorSession> = Vec::new();
-                    if let Some(session) = monitor_ok.borrow_mut().take()
-                        && session.is_running()
-                    {
-                        to_stop.push(session);
-                    }
-                    for (_, session) in std::mem::take(&mut *bg_mon_ok.borrow_mut()) {
-                        if session.is_running() {
-                            to_stop.push(session);
-                        }
-                    }
-                    w.set_busy_message("正在安全停止執行中的伺服器...".into());
+                    spawn_graceful_shutdown(&w, &monitor_ok, &bg_mon_ok, &confirm_ok, user_dir);
+                }
+                PendingConfirmAction::ConfirmForceKillShutdown => {
+                    let user_dir = state_ok.borrow().user_data_dir().clone();
+                    let mut to_stop = collect_running_sessions(&monitor_ok, &bg_mon_ok);
+                    w.set_busy_message("正在強制結束尚未退出的伺服器...".into());
                     let weak_done = w.as_weak();
                     std::thread::spawn(move || {
-                        for s in &mut to_stop {
-                            let _ = s.stop_server();
-                        }
-                        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-                        while to_stop.iter().any(ServerMonitorSession::is_running)
-                            && std::time::Instant::now() < deadline
-                        {
-                            for s in &mut to_stop {
-                                let _ = s.poll_process(&user_dir);
-                            }
-                            std::thread::sleep(Duration::from_millis(150));
-                        }
                         for s in &mut to_stop {
                             if s.is_running() {
                                 let _ = s.force_kill(&user_dir);
@@ -333,6 +453,47 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         });
                     });
                 }
+            }
+        });
+    }
+    {
+        let confirm_sec = pending_confirm.clone();
+        let weak_sec = window.as_weak();
+        let monitor_sec = monitor.clone();
+        let bg_sec = background_monitors.clone();
+        let state_sec = state.clone();
+        window.on_confirm_secondary_clicked(move || {
+            let action = confirm_sec.borrow_mut().take();
+            let Some(w) = weak_sec.upgrade() else {
+                return;
+            };
+            match action {
+                Some(PendingConfirmAction::CloseTrialMode) => {
+                    let mut to_stop = collect_running_sessions(&monitor_sec, &bg_sec);
+                    let user_dir = state_sec.borrow().user_data_dir().clone();
+                    w.set_busy_message("正在安全停止試用伺服器並保留資料...".into());
+                    let weak_done = w.as_weak();
+                    std::thread::spawn(move || {
+                        let _ = msm_app::monitor_view::stop_all_sessions(
+                            &mut to_stop,
+                            &user_dir,
+                            Duration::from_secs(30),
+                            true,
+                        );
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(win) = weak_done.upgrade()
+                                && let Some(hwnd) = window_hwnd(&win)
+                            {
+                                close_window(hwnd);
+                            }
+                        });
+                    });
+                }
+                Some(PendingConfirmAction::ConfirmForceKillShutdown) => {
+                    let user_dir = state_sec.borrow().user_data_dir().clone();
+                    spawn_graceful_shutdown(&w, &monitor_sec, &bg_sec, &confirm_sec, user_dir);
+                }
+                _ => {}
             }
         });
     }

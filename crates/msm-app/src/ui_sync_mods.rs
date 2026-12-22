@@ -1,0 +1,194 @@
+//! 模組頁面清單與下載佇列 UI 同步函式。
+
+use crate::*;
+
+pub(crate) fn refresh_mods_ui(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    queue: &Rc<RefCell<ModInstallQueue>>,
+    keyword: &Rc<RefCell<String>>,
+    preferred_server: Option<&str>,
+) {
+    let status_idx = window.get_mods_status_filter_index();
+    refresh_mods_ui_filtered(window, state, queue, keyword, status_idx, preferred_server);
+}
+
+pub(crate) fn refresh_mods_ui_filtered(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    queue: &Rc<RefCell<ModInstallQueue>>,
+    keyword: &Rc<RefCell<String>>,
+    status_filter: i32,
+    preferred_server: Option<&str>,
+) {
+    refresh_mods_ui_filtered_inner(
+        window,
+        state,
+        queue,
+        keyword,
+        status_filter,
+        preferred_server,
+        false,
+    );
+}
+
+pub(crate) fn refresh_mods_ui_filtered_cached(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    queue: &Rc<RefCell<ModInstallQueue>>,
+    keyword: &Rc<RefCell<String>>,
+    status_filter: i32,
+    preferred_server: Option<&str>,
+) {
+    refresh_mods_ui_filtered_inner(
+        window,
+        state,
+        queue,
+        keyword,
+        status_filter,
+        preferred_server,
+        true,
+    );
+}
+
+pub(crate) fn refresh_mods_ui_filtered_inner(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    queue: &Rc<RefCell<ModInstallQueue>>,
+    keyword: &Rc<RefCell<String>>,
+    status_filter: i32,
+    preferred_server: Option<&str>,
+    use_cache: bool,
+) {
+    let (user_dir, root) = {
+        let borrowed = state.borrow();
+        (
+            borrowed.user_data_dir().clone(),
+            borrowed.servers_root_path(),
+        )
+    };
+    let servers = SERVER_SIZE_CACHE
+        .with(|c| list_servers_with_size_cache(&user_dir, &root, &c.borrow()))
+        .unwrap_or_default();
+    let names: Vec<SharedString> = servers.iter().map(|s| s.name.clone().into()).collect();
+    window.set_mods_available_servers(to_model(names));
+
+    let target_name = preferred_server
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let cur = window.get_mods_target_server().to_string();
+            (!cur.is_empty()).then_some(cur)
+        })
+        .filter(|n| servers.iter().any(|s| s.name.eq_ignore_ascii_case(n)))
+        .or_else(|| servers.first().map(|s| s.name.clone()));
+
+    if let Some(name) = target_name {
+        let kw = keyword.borrow().clone();
+        let kw_lower = kw.trim().to_ascii_lowercase();
+        let server_key_lookup = name.to_ascii_lowercase();
+        let loaded = if use_cache {
+            MODS_LIST_CACHE.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|(k, _, _)| k == &server_key_lookup)
+            })
+        } else {
+            false
+        };
+        if !loaded && let Ok(res) = scan_server_mods(&root, &name, "") {
+            MODS_LIST_CACHE.with(|slot| {
+                *slot.borrow_mut() = Some((res.0.name.to_ascii_lowercase(), res.0, res.1));
+            });
+        }
+        let ui_result = MODS_LIST_CACHE.with(|slot| {
+            let guard = slot.borrow();
+            let (k, target, all_mods) = guard.as_ref()?;
+            if k != &server_key_lookup {
+                return None;
+            }
+            let target_name = target.name.clone();
+            let content_dir_str = target.content_dir.display().to_string();
+            let server_key = target.name.to_ascii_lowercase();
+            let filtered_mods: Vec<_> = all_mods
+                .iter()
+                .filter(|m| {
+                    kw_lower.is_empty()
+                        || m.name.to_ascii_lowercase().contains(&kw_lower)
+                        || m.id.to_ascii_lowercase().contains(&kw_lower)
+                        || m.file_name.to_ascii_lowercase().contains(&kw_lower)
+                })
+                .collect();
+            let all_file_keys: std::collections::HashSet<String> = filtered_mods
+                .iter()
+                .map(|m| m.file_name.to_ascii_lowercase())
+                .collect();
+            let selected_snapshot: std::collections::HashSet<String> =
+                SELECTED_MOD_FILES.with(|sel_slot| {
+                    let mut sel_guard = sel_slot.borrow_mut();
+                    if sel_guard.0 != server_key {
+                        sel_guard.0 = server_key.clone();
+                        sel_guard.1.clear();
+                    } else if kw.trim().is_empty() {
+                        sel_guard.1.retain(|item_k| all_file_keys.contains(item_k));
+                    }
+                    sel_guard.1.clone()
+                });
+            let ui_mods: Vec<UiModItem> = filtered_mods
+                .into_iter()
+                .filter(|m| match status_filter {
+                    1 => m.enabled,
+                    2 => !m.enabled,
+                    _ => true,
+                })
+                .map(|m| {
+                    let is_sel = selected_snapshot.contains(&m.file_name.to_ascii_lowercase());
+                    UiModItem {
+                        file_name: m.file_name.clone().into(),
+                        name: m.name.clone().into(),
+                        mod_id: m.id.clone().into(),
+                        version: m.version.clone().into(),
+                        loader_hint: m.loader_hint.clone().into(),
+                        size_label: format_mod_size(m.file_size).into(),
+                        authors: m.authors.clone().into(),
+                        description: m.description.clone().into(),
+                        enabled: m.enabled,
+                        selected: is_sel,
+                    }
+                })
+                .collect();
+            Some((target_name, content_dir_str, ui_mods))
+        });
+        if let Some((target_name, content_dir_str, ui_mods)) = ui_result {
+            window.set_mods_target_server(target_name.into());
+            window.set_mods_content_dir(content_dir_str.into());
+            let selected_count = ui_mods.iter().filter(|m| m.selected).count() as i32;
+            window.set_mods_selected_count(selected_count);
+            let model = Rc::new(VecModel::from(ui_mods));
+            MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(model.clone()));
+            window.set_mods_items(ModelRc::from(model));
+        }
+    } else {
+        window.set_mods_target_server("".into());
+        window.set_mods_content_dir("".into());
+        window.set_mods_selected_count(0);
+        let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
+        MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
+        window.set_mods_items(ModelRc::from(empty_model));
+    }
+
+    let ui_queue: Vec<UiModQueueItem> = queue
+        .borrow()
+        .items()
+        .iter()
+        .map(|item| UiModQueueItem {
+            id: item.id as i32,
+            display_name: item.display_name.clone().into(),
+            source: item.source_path.clone().into(),
+            status_label: item.status.status_label().into(),
+            status_code: item.status.status_code(),
+            detail: item.detail.clone().into(),
+        })
+        .collect();
+    window.set_mods_queue_items(to_model(ui_queue));
+}

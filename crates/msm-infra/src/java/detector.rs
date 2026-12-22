@@ -1,10 +1,11 @@
 //! Java 執行環境偵測、Oracle javapath／shim 過濾與 java_candidates_cache.json 相容快取。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use msm_core::{
     CoreError, CoreResult, JavaDetectorPort, JavaRuntimeInfo, JvmOptionPolicy, ProcessLaunchSpec,
@@ -93,6 +94,25 @@ pub struct JavaCachePayload {
         default
     )]
     pub source_fingerprint: Option<String>,
+}
+
+/// 行程級 Java 偵測記憶體快取（可快取空結果以防止重複掃描 18 個目錄與子行程）。
+struct JavaMemCacheEntry {
+    runtimes: Vec<JavaRuntimeInfo>,
+    stored_at: Instant,
+}
+
+const JAVA_MEM_CACHE_TTL_NON_EMPTY: Duration = Duration::from_secs(300);
+const JAVA_MEM_CACHE_TTL_EMPTY: Duration = Duration::from_secs(60);
+
+static JAVA_MEMORY_CACHE: LazyLock<Mutex<HashMap<(PathBuf, String), JavaMemCacheEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 清除行程級 Java 偵測記憶體快取（供使用者手動重新掃描時呼叫）。
+pub fn invalidate_java_memory_cache() {
+    if let Ok(mut guard) = JAVA_MEMORY_CACHE.lock() {
+        guard.clear();
+    }
 }
 
 /// Java 偵測器。
@@ -234,7 +254,7 @@ impl JavaRuntimeDetector {
             candidates,
             source_fingerprint: Some(fingerprint.to_owned()),
         };
-        let json = serde_json::to_vec_pretty(&payload)
+        let json = serde_json::to_vec(&payload)
             .map_err(|e| CoreError::java(format!("序列化 Java 快取失敗：{e}")))?;
         SafeFileSystem::write_atomic(&self.cache_dir.join(JAVA_CACHE_FILE_NAME), &json)
     }
@@ -315,7 +335,32 @@ impl JavaRuntimeDetector {
 impl JavaDetectorPort for JavaRuntimeDetector {
     fn detect_all(&self) -> CoreResult<Vec<JavaRuntimeInfo>> {
         let fingerprint = self.compute_fingerprint();
+        let mem_key = (
+            PathBuf::from(self.cache_dir.to_string_lossy().to_ascii_lowercase()),
+            fingerprint.clone(),
+        );
+        if let Ok(guard) = JAVA_MEMORY_CACHE.lock()
+            && let Some(entry) = guard.get(&mem_key)
+        {
+            let ttl = if entry.runtimes.is_empty() {
+                JAVA_MEM_CACHE_TTL_EMPTY
+            } else {
+                JAVA_MEM_CACHE_TTL_NON_EMPTY
+            };
+            if entry.stored_at.elapsed() < ttl {
+                return Ok(entry.runtimes.clone());
+            }
+        }
         if let Some(cached) = self.load_cache(&fingerprint) {
+            if let Ok(mut guard) = JAVA_MEMORY_CACHE.lock() {
+                guard.insert(
+                    mem_key,
+                    JavaMemCacheEntry {
+                        runtimes: cached.clone(),
+                        stored_at: Instant::now(),
+                    },
+                );
+            }
             return Ok(cached);
         }
         let candidates = self.collect_candidates();
@@ -326,7 +371,18 @@ impl JavaDetectorPort for JavaRuntimeDetector {
             }
         }
         let sorted = normalize_runtimes(runtimes);
-        let _ = self.save_cache(&sorted, &fingerprint);
+        if let Err(err) = self.save_cache(&sorted, &fingerprint) {
+            crate::AppLogger::warn("java", format!("寫入 Java 偵測快取失敗：{err}"));
+        }
+        if let Ok(mut guard) = JAVA_MEMORY_CACHE.lock() {
+            guard.insert(
+                mem_key,
+                JavaMemCacheEntry {
+                    runtimes: sorted.clone(),
+                    stored_at: Instant::now(),
+                },
+            );
+        }
         Ok(sorted)
     }
 }

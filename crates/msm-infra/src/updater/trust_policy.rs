@@ -15,6 +15,12 @@ pub const LATEST_RELEASE_API_URL: &str =
     "https://api.github.com/repos/Colin955023/MinecraftServerManager/releases/latest";
 
 const TRUSTED_DOWNLOAD_HOSTS: &[&str] = &["github.com"];
+/// GitHub Release 資產下載與重導向允許的 HTTPS 主機白名單（單一來源）。
+pub const TRUSTED_ASSET_REDIRECT_HOSTS: &[&str] = &[
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
 
 /// GitHub Release 資產信任檢查。
 pub struct GitHubReleaseTrustPolicy;

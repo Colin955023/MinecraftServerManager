@@ -1,6 +1,6 @@
 import { Button, ComboBox, LineEdit } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
-import { AccentButton, SectionCard } from "components.slint";
+import { AccentButton, SectionCard, TabButton } from "components.slint";
 
 export component ImportPage inherits VerticalLayout {
     in property <string> servers-root-label: "";
@@ -47,21 +47,21 @@ export component ImportPage inherits VerticalLayout {
                 spacing: 8px;
                 alignment: start;
 
-                Button {
+                TabButton {
                     text: "既有資料夾";
-                    primary: source-kind == 0;
+                    active: source-kind == 0;
                     clicked => { source-kind = 0; }
                 }
 
-                Button {
+                TabButton {
                     text: "ZIP 壓縮檔";
-                    primary: source-kind == 1;
+                    active: source-kind == 1;
                     clicked => { source-kind = 1; }
                 }
 
-                Button {
+                TabButton {
                     text: ".mrpack 模組包";
-                    primary: source-kind == 2;
+                    active: source-kind == 2;
                     clicked => { source-kind = 2; }
                 }
             }
@@ -169,21 +169,21 @@ export component ImportPage inherits VerticalLayout {
                     spacing: 8px;
                     alignment: start;
 
-                    Button {
+                    TabButton {
                         text: "複製（保留原檔案）";
-                        primary: transfer-mode == 0;
+                        active: transfer-mode == 0;
                         clicked => { transfer-mode = 0; }
                     }
 
-                    Button {
+                    TabButton {
                         text: "遷移（匯入完成後刪除原檔案）";
-                        primary: transfer-mode == 1;
+                        active: transfer-mode == 1;
                         clicked => { transfer-mode = 1; }
                     }
                 }
 
                 if transfer-mode == 1: Text {
-                    text: "⚠ 注意：遷移模式會在伺服器完整匯入並驗證成功後刪除原始資料夾或壓縮檔。";
+                    text: "注意：遷移模式會在伺服器完整匯入並驗證成功後刪除原始資料夾或壓縮檔。";
                     font-size: 12px;
                     color: AppTheme.warning;
                     wrap: word-wrap;

@@ -93,6 +93,8 @@ pub struct AppShellState {
     running_count: usize,
     active_page: NavPage,
     needs_initial_setup: bool,
+    trial_dir: Option<PathBuf>,
+    official_dir_to_clean: Option<PathBuf>,
 }
 
 impl AppShellState {
@@ -111,6 +113,8 @@ impl AppShellState {
             running_count: 0,
             active_page: NavPage::Create,
             needs_initial_setup,
+            trial_dir: None,
+            official_dir_to_clean: None,
         };
         if !needs_initial_setup {
             state.refresh_counts();
@@ -120,6 +124,72 @@ impl AppShellState {
 
     pub fn needs_initial_setup(&self) -> bool {
         self.needs_initial_setup
+    }
+
+    pub fn is_trial_mode(&self) -> bool {
+        self.trial_dir.is_some()
+    }
+
+    /// 進入隔離試用模式：設定、快取、日誌與伺服器全數放進唯一隨機命名的 `%TEMP%\MinecraftServerManager-Trial-<pid>-<nonce>`。
+    /// 若原本的正式資料夾僅含空預設設定且無任何使用者伺服器資料，關閉並選擇清除時可一併清理。
+    pub fn enter_trial_mode(&mut self) -> CoreResult<PathBuf> {
+        let orig_dir = self.user_data_dir.clone();
+        let can_clean_official = is_empty_fresh_official_dir(&orig_dir);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let trial_root = std::env::temp_dir().join(format!(
+            "MinecraftServerManager-Trial-{}-{nonce:x}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&trial_root).map_err(|e| {
+            msm_core::CoreError::io(format!(
+                "建立試用臨時目錄失敗 ({})：{e}",
+                trial_root.display()
+            ))
+        })?;
+        let resolved_trial = SafeFileSystem::resolve_stable_directory(&trial_root, true)?;
+        let servers_root =
+            SafeFileSystem::resolve_stable_directory(&resolved_trial.join("servers"), true)?;
+
+        let settings_manager = SettingsManager::new(&resolved_trial);
+        let settings = UserSettings {
+            servers_root: servers_root.to_string_lossy().into_owned(),
+            ..UserSettings::default()
+        };
+        settings_manager.save(&settings)?;
+
+        self.user_data_dir = resolved_trial;
+        self.settings_manager = settings_manager;
+        self.settings = settings;
+        self.needs_initial_setup = false;
+        self.trial_dir = Some(self.user_data_dir.clone());
+        self.official_dir_to_clean = if can_clean_official {
+            Some(orig_dir)
+        } else {
+            None
+        };
+        self.refresh_counts();
+        Ok(servers_root)
+    }
+
+    /// 清理試用模式產生的臨時目錄（以及本次啟動新建且無使用者資料的正式空資料夾）。
+    pub fn cleanup_trial_data(&self) {
+        // 先釋放全域日誌檔案控制代碼，否則 Windows 上會因檔案被鎖住導致 remove_dir_all 失敗。
+        msm_infra::AppLogger::close_global_for_cleanup();
+        if let Some(trial) = &self.trial_dir
+            && trial.exists()
+            && !msm_win32::fs_handle::is_reparse_point(trial).unwrap_or(true)
+        {
+            let _ = std::fs::remove_dir_all(trial);
+        }
+        if let Some(official) = &self.official_dir_to_clean
+            && is_empty_fresh_official_dir(official)
+            && !msm_win32::fs_handle::is_reparse_point(official).unwrap_or(true)
+        {
+            let _ = std::fs::remove_dir_all(official);
+        }
     }
 
     pub fn default_servers_root(&self) -> PathBuf {
@@ -300,4 +370,35 @@ impl AppShellState {
         self.settings_manager.save(&self.settings)?;
         Ok(clamped)
     }
+}
+
+/// 判斷正式資料夾是否僅含剛啟動時建立的空設定／日誌／快取（無使用者伺服器紀錄）。
+fn is_empty_fresh_official_dir(dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            return false;
+        };
+        let name = entry.file_name();
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        let allowed = matches!(
+            lower.as_str(),
+            "user_settings.json" | "logs" | "cache" | "session.marker"
+        );
+        if !allowed {
+            return false;
+        }
+    }
+    let settings_path = dir.join("user_settings.json");
+    if settings_path.is_file() {
+        let Ok(loaded) = SettingsManager::new(dir).load() else {
+            return false;
+        };
+        if !loaded.servers_root.trim().is_empty() {
+            return false;
+        }
+    }
+    true
 }

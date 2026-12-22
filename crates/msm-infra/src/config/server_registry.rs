@@ -1,9 +1,9 @@
 //! 伺服器清單檔（servers.json）相容讀寫、mtime+size 快取與損毀保護。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
 use msm_core::{CoreError, CoreResult, ServerRegistryPort, normalize_optional_min_memory_mb};
@@ -121,35 +121,57 @@ struct RegistryCache {
     corrupt_preserved: bool,
 }
 
-/// 執行緒安全的 servers.json 存取器。
-pub struct ServerRegistryStore {
-    servers_root: PathBuf,
-    file_path: PathBuf,
-    cache: Mutex<RegistryCache>,
-}
+static SHARED_REGISTRY_CACHES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<RegistryCache>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-impl ServerRegistryStore {
-    pub fn new(servers_root: &Path) -> Self {
-        Self {
-            servers_root: servers_root.to_path_buf(),
-            file_path: servers_root.join(ServerDefaults::REGISTRY_FILE),
-            cache: Mutex::new(RegistryCache {
+fn shared_cache_for(file_path: &Path) -> Arc<Mutex<RegistryCache>> {
+    let key = PathBuf::from(file_path.to_string_lossy().to_ascii_lowercase());
+    let mut map = SHARED_REGISTRY_CACHES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(key)
+        .or_insert_with(|| {
+            Arc::new(Mutex::new(RegistryCache {
                 map: BTreeMap::new(),
                 last_modified: None,
                 last_len: u64::MAX,
                 corrupt_preserved: false,
-            }),
+            }))
+        })
+        .clone()
+}
+
+/// 執行緒安全的 servers.json 存取器。
+pub struct ServerRegistryStore {
+    servers_root: PathBuf,
+    file_path: PathBuf,
+    cache: Arc<Mutex<RegistryCache>>,
+}
+
+impl ServerRegistryStore {
+    pub fn new(servers_root: &Path) -> Self {
+        let file_path = servers_root.join(ServerDefaults::REGISTRY_FILE);
+        let cache = shared_cache_for(&file_path);
+        Self {
+            servers_root: servers_root.to_path_buf(),
+            file_path,
+            cache,
         }
     }
 
-    /// 依名稱字串（不分大小寫）直接查詢單一伺服器設定。
+    /// 依名稱字串（不分大小寫）直接查詢單一伺服器設定（於鎖內查找，只複製命中項目）。
     pub fn find_by_str(&self, name: &str) -> CoreResult<Option<ServerConfig>> {
         let target = name.trim();
         if target.is_empty() {
             return Ok(None);
         }
-        let snapshot = self.snapshot()?;
-        Ok(snapshot
+        let mut guard = self
+            .cache
+            .lock()
+            .map_err(|_| CoreError::config("伺服器清單鎖狀態異常"))?;
+        self.load_or_refresh_locked(&mut guard, false)?;
+        Ok(guard
+            .map
             .iter()
             .find(|(k, v)| k.eq_ignore_ascii_case(target) || v.name.eq_ignore_ascii_case(target))
             .and_then(|(_, v)| v.to_domain(&self.servers_root)))
@@ -259,7 +281,7 @@ impl ServerRegistryStore {
     }
 
     fn save_locked(&self, cache: &mut RegistryCache) -> CoreResult<()> {
-        let json = serde_json::to_vec_pretty(&cache.map)
+        let json = serde_json::to_vec(&cache.map)
             .map_err(|e| CoreError::config(format!("序列化伺服器清單失敗：{e}")))?;
         SafeFileSystem::write_atomic(&self.file_path, &json)?;
         cache.corrupt_preserved = false;

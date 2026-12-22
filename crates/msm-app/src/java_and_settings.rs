@@ -126,29 +126,27 @@ pub fn download_and_apply_update(
     let client = HttpDownloadClient::new(&ua, Duration::from_secs(60))?;
     let sha_text = client.get_text(
         &info.sha256_url,
-        &["github.com", "objects.githubusercontent.com"],
+        msm_infra::updater::TRUSTED_ASSET_REDIRECT_HOSTS,
         4096,
     )?;
     let expected_sha256 = AppUpdateService::parse_sha256_text(&sha_text)?;
-    let staged_exe = staging_dir.join("MinecraftServerManager.update.exe");
+    let staged_exe = if target_exe.parent().is_some() {
+        msm_infra::SafeFileSystem::create_temp_sibling_path(target_exe)
+    } else {
+        staging_dir.join("MinecraftServerManager.update.exe")
+    };
     let max_bytes: u64 = 128 * 1024 * 1024;
     client.download_verified(
         &info.exe_url,
         &staged_exe,
-        &["github.com", "objects.githubusercontent.com"],
+        msm_infra::updater::TRUSTED_ASSET_REDIRECT_HOSTS,
         &msm_core::DownloadExpectation {
             algorithm: msm_core::HashAlgorithm::Sha256,
-            expected_hex: expected_sha256.clone(),
+            expected_hex: expected_sha256,
             max_bytes,
         },
     )?;
-    let bytes = msm_infra::SafeFileSystem::read_bytes_bounded(&staged_exe, max_bytes)?;
-    let res = AppUpdateService::apply_verified_executable(
-        target_exe,
-        &bytes,
-        &expected_sha256,
-        max_bytes,
-    );
+    let res = AppUpdateService::apply_verified_executable_from_path(target_exe, &staged_exe);
     msm_infra::SafeFileSystem::try_delete_file(&staged_exe);
     res
 }

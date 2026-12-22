@@ -355,11 +355,10 @@ fn neutralize_xlsx_formula(raw: &str) -> String {
             )
         })
         .collect();
-    let trimmed = cleaned.trim_start_matches(' ');
-    if matches!(
-        trimmed.chars().next(),
-        Some('=' | '+' | '-' | '@' | '\t' | '\r' | '\n')
-    ) {
+    let trimmed = cleaned.trim_start();
+    if matches!(cleaned.chars().next(), Some('\t' | '\r' | '\n'))
+        || matches!(trimmed.chars().next(), Some('=' | '+' | '-' | '@'))
+    {
         format!("'{cleaned}")
     } else {
         cleaned

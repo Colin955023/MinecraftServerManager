@@ -242,16 +242,12 @@ pub fn build_advanced_property_entries(raw: &str) -> Vec<AdvancedPropertyEntry> 
         }
     }
 
-    entries.sort_by(|a, b| {
-        let cat_rank = |c: &str| {
-            PROPERTY_CATEGORIES
-                .iter()
-                .position(|&x| x == c)
-                .unwrap_or(PROPERTY_CATEGORIES.len())
-        };
-        cat_rank(&a.category)
-            .cmp(&cat_rank(&b.category))
-            .then_with(|| a.key.cmp(&b.key))
+    entries.sort_by_cached_key(|a| {
+        let rank = PROPERTY_CATEGORIES
+            .iter()
+            .position(|&x| x == a.category)
+            .unwrap_or(PROPERTY_CATEGORIES.len());
+        (rank, a.key.clone())
     });
     entries
 }

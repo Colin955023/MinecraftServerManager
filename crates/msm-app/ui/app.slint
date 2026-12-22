@@ -125,7 +125,7 @@ export component MainWindow inherits Window {
 
     // 建立伺服器表單
     in-out property <string> create-name: "";
-    in-out property <string> create-mc-version: "1.21.4";
+    in-out property <string> create-mc-version: "";
     in property <[string]> create-mc-versions: [];
     in-out property <int> create-loader-index: 0;
     in-out property <string> create-loader-version: "";
@@ -203,6 +203,7 @@ export component MainWindow inherits Window {
     // Java 管理狀態
     in property <[UiJavaItem]> java-items: [];
     in property <string> java-status-text: "";
+    in property <bool> java-status-is-ok: false;
 
     // 更新與備份偏好設定
     in-out property <bool> auto-update-enabled: true;
@@ -217,7 +218,10 @@ export component MainWindow inherits Window {
     in property <string> confirm-title: "";
     in property <string> confirm-message: "";
     in property <string> confirm-ok-text: "確認";
+    in-out property <string> confirm-secondary-text: "";
+    in property <string> confirm-cancel-text: "取消";
     in property <bool> confirm-danger: false;
+    in-out property <bool> is-trial-mode: false;
 
     in-out property <bool> toast-visible: false;
     in property <string> toast-title: "";
@@ -339,9 +343,11 @@ export component MainWindow inherits Window {
 
     // 確認對話框與初次設定回呼
     callback confirm-accepted();
+    callback confirm-secondary-clicked();
     callback confirm-cancelled();
     callback initial-setup-browse-requested();
     callback initial-setup-confirm-requested(string);
+    callback initial-setup-trial-requested();
 
     // 視窗縮放與原生檔案瀏覽回呼
     callback window-resize-requested(int);
@@ -449,6 +455,7 @@ export component MainWindow inherits Window {
             FluentTitleBar {
                 app-icon: root.app-icon;
                 is-maximized: window-maximized;
+                is-trial-mode: root.is-trial-mode;
                 drag-requested => { root.titlebar-drag-requested(); }
                 minimize-requested => { root.titlebar-minimize-requested(); }
                 toggle-maximize-requested => { root.titlebar-toggle-maximize-requested(); }
@@ -616,7 +623,7 @@ export component MainWindow inherits Window {
                     background: AppTheme.bg-root;
                     clip: true;
 
-                    ScrollView {
+                    main-scroll := ScrollView {
                         width: parent.width;
                         height: parent.height;
 
@@ -789,6 +796,7 @@ export component MainWindow inherits Window {
                                 batch-toggle-mods-requested(en) => { root.mods-batch-toggle-requested(en); }
                                 toggle-mod-selected-requested(f, sel) => { root.mods-toggle-selected-requested(f, sel); }
                                 select-all-mods-requested(sel) => { root.mods-select-all-requested(sel); }
+                                scroll-top-requested => { main-scroll.content-y = 0px; }
                             }
 
                             // 雙欄「關於與設定」頁
@@ -898,6 +906,7 @@ export component MainWindow inherits Window {
                             if active-page == 6: JavaPage {
                                 java-items: java-items;
                                 status-text: java-status-text;
+                                status-is-ok: java-status-is-ok;
                                 scan-requested => { root.java-scan-requested(); }
                                 check-updates-requested => { root.java-check-updates-requested(); }
                                 install-major-requested(major) => { root.java-install-requested(major); }
@@ -960,29 +969,15 @@ export component MainWindow inherits Window {
                                     height: parent.height;
                                     border-radius: 2px;
                                     background: AppTheme.accent;
+                                    animate width {
+                                        duration: 150ms;
+                                        easing: ease-out;
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
-
-        // 全視窗模態確認對話框（遮罩側邊欄與標題列，避免誤觸切頁）
-        if confirm-visible: ConfirmDialog {
-            width: parent.width;
-            height: parent.height;
-            title: confirm-title;
-            message: confirm-message;
-            confirm-text: confirm-ok-text;
-            danger: confirm-danger;
-            confirmed => {
-                confirm-visible = false;
-                confirm-accepted();
-            }
-            cancelled => {
-                confirm-visible = false;
-                confirm-cancelled();
             }
         }
 
@@ -994,6 +989,34 @@ export component MainWindow inherits Window {
             selected-path <=> initial-setup-path;
             browse-requested => { root.initial-setup-browse-requested(); }
             confirm-requested(path) => { root.initial-setup-confirm-requested(path); }
+            trial-requested => { root.initial-setup-trial-requested(); }
+        }
+
+        // 全視窗模態確認對話框（置於最頂層，遮罩側邊欄、標題列與初次設定對話框，避免誤觸或無法點擊）
+        if confirm-visible: ConfirmDialog {
+            width: parent.width;
+            height: parent.height;
+            title: confirm-title;
+            message: confirm-message;
+            confirm-text: confirm-ok-text;
+            secondary-text: confirm-secondary-text;
+            cancel-text: confirm-cancel-text;
+            danger: confirm-danger;
+            confirmed => {
+                confirm-visible = false;
+                confirm-secondary-text = "";
+                confirm-accepted();
+            }
+            secondary-clicked => {
+                confirm-visible = false;
+                confirm-secondary-text = "";
+                confirm-secondary-clicked();
+            }
+            cancelled => {
+                confirm-visible = false;
+                confirm-secondary-text = "";
+                confirm-cancelled();
+            }
         }
 
         // 無框視窗八方向邊緣縮放熱區（非最大化時啟用）

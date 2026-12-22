@@ -66,13 +66,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 );
                 return;
             };
+            let current_mc = cfg.minecraft_version().as_str().to_owned();
             let user_dir = state_ul.borrow().user_data_dir().clone();
             spawn_ui_task(
                 &w,
                 "正在載入可升級版本清單...",
                 move || {
-                    let mc_list =
-                        fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, false)?;
+                    let all_mc = fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, false)?;
+                    // 只保留大於等於目前版本的目標，阻擋降級選項
+                    let cur_ver = msm_domain::FlexVersion::new(&current_mc);
+                    let mc_list: Vec<String> = all_mc
+                        .into_iter()
+                        .filter(|cand| msm_domain::FlexVersion::new(cand) >= cur_ver)
+                        .collect();
                     let picked = mc_list.first().cloned().unwrap_or_default();
                     let lv = if picked.is_empty() {
                         Vec::new()
@@ -745,100 +751,56 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     );
                     return;
                 }
-                let _ = send_command_to_running_session(
-                    &monitor_bak,
-                    &bg_mon_bak,
-                    &selected,
-                    "save-off",
-                );
-                let _ = send_command_to_running_session(
-                    &monitor_bak,
-                    &bg_mon_bak,
-                    &selected,
-                    "save-all flush",
-                );
+                let (job, init_cmds) =
+                    PendingLiveBackup::new(selected.clone(), root, user_dir, retention, None);
+                for cmd in init_cmds {
+                    let _ =
+                        send_command_to_running_session(&monitor_bak, &bg_mon_bak, &selected, cmd);
+                }
                 w.set_busy_message(
                     format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...").into(),
                 );
                 PENDING_LIVE_BACKUPS.with(|slot| {
-                    slot.borrow_mut().push(PendingLiveBackup {
-                        server_name: selected,
-                        root,
-                        user_dir,
-                        retention,
-                        deadline: std::time::Instant::now() + Duration::from_secs(30),
-                        fell_back_save_all: false,
-                    });
+                    slot.borrow_mut().push(job);
                 });
                 return;
             }
             let busy = format!("正在建立 {selected} 備份...");
             let state_done = state_bak.clone();
-            let monitor_done = monitor_bak.clone();
-            let bg_mon_done = bg_mon_bak.clone();
-            let selected_for_resume = selected.clone();
             spawn_ui_task(
                 &w,
                 &busy,
                 move || {
-                    if is_live {
-                        create_live_backup(&root, &user_dir, &selected, retention)
-                            .map(|r| (selected, r))
-                    } else {
-                        create_offline_backup(&root, &user_dir, &selected, retention)
-                            .map(|r| (selected, r))
-                    }
+                    create_offline_backup(&root, &user_dir, &selected, retention)
+                        .map(|r| (selected, r))
                 },
-                move |w, res| {
-                    if is_live
-                        && !send_command_to_running_session(
-                            &monitor_done,
-                            &bg_mon_done,
-                            &selected_for_resume,
-                            "save-on",
-                        )
-                    {
-                        AppLogger::warn(
+                move |w, res| match res {
+                    Ok((srv, result)) => {
+                        let (cur_root, cur_user) = {
+                            let b = state_done.borrow();
+                            (b.servers_root_path(), b.user_data_dir().clone())
+                        };
+                        refresh_backups_for(&w, &cur_root, &cur_user, &srv);
+                        AppLogger::info(
                             "backup",
                             format!(
-                                "即時備份後無法送出 save-on 至執行中伺服器：{selected_for_resume}"
+                                "建立離線備份完成：{}（{} 檔）",
+                                result.file_name, result.summary.entry_count
                             ),
                         );
+                        show_toast(
+                            &w,
+                            "備份完成",
+                            &format!(
+                                "{}（共 {} 個檔案）",
+                                result.file_name, result.summary.entry_count
+                            ),
+                            ToastSeverity::Success,
+                        );
                     }
-                    match res {
-                        Ok((srv, result)) => {
-                            let (cur_root, cur_user) = {
-                                let b = state_done.borrow();
-                                (b.servers_root_path(), b.user_data_dir().clone())
-                            };
-                            refresh_backups_for(&w, &cur_root, &cur_user, &srv);
-                            AppLogger::info(
-                                "backup",
-                                format!(
-                                    "建立{}備份完成：{}（{} 檔）",
-                                    if is_live { "即時" } else { "離線" },
-                                    result.file_name,
-                                    result.summary.entry_count
-                                ),
-                            );
-                            show_toast(
-                                &w,
-                                if is_live {
-                                    "即時備份完成"
-                                } else {
-                                    "備份完成"
-                                },
-                                &format!(
-                                    "{}（共 {} 個檔案）",
-                                    result.file_name, result.summary.entry_count
-                                ),
-                                ToastSeverity::Success,
-                            );
-                        }
-                        Err(err) => {
-                            AppLogger::warn("backup", format!("建立備份失敗：{err}"));
-                            show_toast(&w, "建立備份失敗", &err.to_string(), ToastSeverity::Error);
-                        }
+                    Err(err) => {
+                        AppLogger::warn("backup", format!("建立備份失敗：{err}"));
+                        show_toast(&w, "建立備份失敗", &err.to_string(), ToastSeverity::Error);
                     }
                 },
             );

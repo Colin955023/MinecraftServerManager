@@ -35,6 +35,3 @@ secrets*.json
 /target/
 *.pdb
 output/
-
-# Claude Code 本機設定
-.claude/

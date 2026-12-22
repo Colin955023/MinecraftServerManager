@@ -1,0 +1,280 @@
+//! 伺服器清單、備份清單與 server.properties UI 同步函式。
+
+use crate::*;
+
+pub(crate) fn refresh_server_list(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    preferred_selection: Option<&str>,
+) {
+    let (user_dir, root) = {
+        let borrowed = state.borrow();
+        (
+            borrowed.user_data_dir().clone(),
+            borrowed.servers_root_path(),
+        )
+    };
+    window.set_servers_root_label(root.display().to_string().into());
+
+    let rows = if root.as_os_str().is_empty() {
+        Vec::new()
+    } else {
+        SERVER_SIZE_CACHE.with(|cache| {
+            match list_servers_with_size_cache(&user_dir, &root, &cache.borrow()) {
+                Ok(list) => list,
+                Err(err) => {
+                    AppLogger::warn("servers", format!("讀取伺服器清單失敗：{err}"));
+                    Vec::new()
+                }
+            }
+        })
+    };
+    let running_count = rows.iter().filter(|r| r.is_running).count();
+    state
+        .borrow_mut()
+        .set_cached_counts(rows.len(), running_count);
+    window.set_server_count(rows.len() as i32);
+    window.set_running_count(running_count as i32);
+
+    let ui_items: Vec<UiServerItem> = rows.iter().map(to_ui_server_item).collect();
+    window.set_server_items(to_model(ui_items));
+
+    if !rows.is_empty()
+        && SERVER_SIZE_SCAN_IN_FLIGHT
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Relaxed,
+            )
+            .is_ok()
+    {
+        let paths_to_measure: Vec<(String, PathBuf)> = rows
+            .iter()
+            .map(|r| (r.path.to_ascii_lowercase(), PathBuf::from(&r.path)))
+            .collect();
+        let weak_sz = window.as_weak();
+        std::thread::spawn(move || {
+            let computed: Vec<(String, String)> = paths_to_measure
+                .into_iter()
+                .map(|(key, dir)| {
+                    let label = msm_infra::servers::format_size_bytes(
+                        msm_infra::servers::calculate_directory_size_bytes(&dir),
+                    );
+                    (key, label)
+                })
+                .collect();
+            SERVER_SIZE_SCAN_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+            let _ = slint::invoke_from_event_loop(move || {
+                SERVER_SIZE_CACHE.with(|cache| {
+                    let mut map = cache.borrow_mut();
+                    for (k, v) in &computed {
+                        map.insert(k.clone(), v.clone());
+                    }
+                });
+                if let Some(w) = weak_sz.upgrade() {
+                    let lookup: HashMap<String, String> = computed.into_iter().collect();
+                    let current = w.get_server_items();
+                    for i in 0..current.row_count() {
+                        if let Some(mut item) = current.row_data(i) {
+                            let key = item.path.as_str().to_ascii_lowercase();
+                            if let Some(label) = lookup.get(&key)
+                                && item.size_label.as_str() != label.as_str()
+                            {
+                                item.size_label = label.clone().into();
+                                current.set_row_data(i, item);
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    let target_name = preferred_selection
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let current = window.get_selected_server_name().to_string();
+            (!current.is_empty()).then_some(current)
+        });
+
+    let selected_row = target_name
+        .as_deref()
+        .and_then(|name| rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)))
+        .or_else(|| rows.first());
+
+    if let Some(row) = selected_row {
+        window.set_selected_server_name(row.name.clone().into());
+        window.set_selected_server_path(row.path.clone().into());
+        let status = if row.is_running {
+            format!("執行中  ｜  {}", row.integrity_summary)
+        } else {
+            format!("已停止  ｜  {}", row.integrity_summary)
+        };
+        window.set_selected_server_status(status.into());
+        window.set_edit_memory_max(row.memory_max_mb.to_string().into());
+        window.set_edit_memory_min(
+            row.memory_min_mb
+                .map(|m| m.to_string())
+                .unwrap_or_default()
+                .into(),
+        );
+        window.set_edit_java_path(row.java_path.clone().into());
+        window.set_edit_backup_path(row.backup_path.clone().into());
+        window.set_edit_jvm_args(row.jvm_args_joined.clone().into());
+
+        let props = load_properties_text(Path::new(&row.path)).unwrap_or_default();
+        apply_visual_properties_to_ui(window, &props);
+        window.set_properties_text(props.into());
+        sync_manage_players_ui(window, Path::new(&row.path));
+        let edit_user_dir = user_dir.clone();
+        let edit_mc_ver = row.minecraft_version.clone();
+        let edit_java_path = row.java_path.clone();
+        let edit_mem_max = row.memory_max_mb;
+        let edit_server_name = row.name.clone();
+        let weak_edit_preview = window.as_weak();
+        std::thread::spawn(move || {
+            let (_, edit_preview) = preview_java_and_recommended_jvm(
+                &edit_user_dir,
+                &edit_mc_ver,
+                &edit_java_path,
+                edit_mem_max,
+                0,
+            );
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak_edit_preview.upgrade()
+                    && w.get_selected_server_name().as_str() == edit_server_name
+                {
+                    w.set_edit_recommended_jvm_preview(edit_preview.into());
+                }
+            });
+        });
+        let interval_hours = ServerRegistryStore::new(&root)
+            .find_by_str(&row.name)
+            .ok()
+            .flatten()
+            .map(|c| c.backup_interval_hours())
+            .unwrap_or(0);
+        let interval_idx = match interval_hours {
+            1 => 1,
+            3 => 2,
+            6 => 3,
+            12 => 4,
+            24 => 5,
+            _ => 0,
+        };
+        window.set_manage_backup_interval_index(interval_idx);
+        window.set_manage_backup_schedule_status(
+            format_backup_schedule_status(interval_hours).into(),
+        );
+        refresh_backups_for(window, &root, &user_dir, &row.name);
+    } else {
+        window.set_selected_server_name("".into());
+        window.set_selected_server_path("".into());
+        window.set_selected_server_status("".into());
+        window.set_properties_text("".into());
+        window.set_backup_files(to_empty_model::<SharedString>());
+        window.set_selected_backup_file("".into());
+    }
+}
+
+pub(crate) fn refresh_backups_for(
+    window: &MainWindow,
+    root: &Path,
+    user_dir: &Path,
+    server_name: &str,
+) {
+    let files = list_server_backups(root, user_dir, server_name).unwrap_or_default();
+    let current = window.get_selected_backup_file().to_string();
+    if current.is_empty() || !files.iter().any(|f| f == &current) {
+        window.set_selected_backup_file(files.first().cloned().unwrap_or_default().into());
+    }
+    window.set_backup_files(to_string_model(&files));
+}
+
+pub(crate) fn apply_visual_properties_to_ui(window: &MainWindow, raw_text: &str) {
+    let form = ServerPropertiesForm::from_raw(raw_text);
+    window.set_prop_port(form.server_port.into());
+    window.set_prop_max_players(form.max_players.into());
+    window.set_prop_motd(form.motd.into());
+    window.set_prop_gamemode_index(form.gamemode_index);
+    window.set_prop_difficulty_index(form.difficulty_index);
+    window.set_prop_online_mode(form.online_mode);
+    window.set_prop_white_list(form.white_list);
+    window.set_prop_pvp(form.pvp);
+    window.set_prop_allow_flight(form.allow_flight);
+    window.set_prop_enable_command_block(form.enable_command_block);
+    window.set_prop_hardcore(form.hardcore);
+    window.set_prop_view_distance(form.view_distance.into());
+    window.set_prop_simulation_distance(form.simulation_distance.into());
+    window.set_prop_level_name(form.level_name.into());
+    window.set_prop_level_seed(form.level_seed.into());
+    let adv = build_advanced_property_entries(raw_text);
+    sync_advanced_properties_model(
+        window,
+        &adv,
+        window.get_manage_advanced_prop_category_index(),
+        window.get_manage_advanced_prop_search().as_str(),
+    );
+    ADVANCED_PROPS_CACHE.with(|cell| {
+        *cell.borrow_mut() = adv;
+    });
+}
+
+pub(crate) fn sync_manage_players_ui(window: &MainWindow, server_dir: &Path) {
+    let summary = load_player_lists_summary(server_dir);
+    window.set_manage_op_names(to_string_model(&summary.op_names));
+    window.set_manage_whitelist_names(to_string_model(&summary.whitelist_names));
+    window.set_manage_banned_names(to_string_model(&summary.banned_names));
+}
+
+thread_local! {
+    pub(crate) static ADVANCED_PROPS_CACHE: RefCell<Vec<AdvancedPropertyEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn sync_advanced_properties_model(
+    window: &MainWindow,
+    entries: &[AdvancedPropertyEntry],
+    category_index: i32,
+    keyword: &str,
+) {
+    let target_cat = match category_index {
+        1 => Some("基本設定"),
+        2 => Some("遊戲設定"),
+        3 => Some("世界設定"),
+        4 => Some("網路與安全"),
+        5 => Some("遠端與進階"),
+        6 => Some("自訂屬性"),
+        _ => None,
+    };
+    let kw_lower = keyword.trim().to_ascii_lowercase();
+    let rows: Vec<UiAdvancedPropertyItem> = entries
+        .iter()
+        .filter(|e| target_cat.is_none_or(|c| e.category == c))
+        .filter(|e| {
+            kw_lower.is_empty()
+                || e.key.to_ascii_lowercase().contains(&kw_lower)
+                || e.description.to_ascii_lowercase().contains(&kw_lower)
+        })
+        .map(|e| {
+            let mut desc = e.description.clone();
+            if e.control_kind == 1 && !desc.contains("true") && !desc.contains("false") {
+                desc.push_str("（選項：true / false）");
+            } else if e.control_kind == 2 && !e.options.is_empty() && !desc.contains("選項：") {
+                desc.push_str(&format!("（選項：{}）", e.options.join(" / ")));
+            }
+            UiAdvancedPropertyItem {
+                key: e.key.clone().into(),
+                category: e.category.clone().into(),
+                description: desc.into(),
+                value: e.value.clone().into(),
+                control_kind: e.control_kind,
+                bool_value: e.bool_value,
+                options: to_string_model(&e.options),
+                option_index: e.option_index,
+            }
+        })
+        .collect();
+    window.set_manage_advanced_properties(to_model(rows));
+}

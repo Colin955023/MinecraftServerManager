@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+
+static RUNNING_REGISTRY_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 use msm_core::{
     CoreError, CoreResult, ProcessInspectorPort, ProcessStartTimeStatus, RunningServerRegistryPort,
@@ -113,6 +115,9 @@ impl RunningServerRegistry {
         removed: &HashSet<String>,
         discard: Option<&dyn Fn(&TrackedServerProcess) -> bool>,
     ) -> CoreResult<()> {
+        let _file_guard = RUNNING_REGISTRY_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut merged: BTreeMap<String, TrackedServerProcess> = BTreeMap::new();
         for entry in self.read_file() {
             let key = entry.server_name.to_ascii_lowercase();
@@ -129,7 +134,7 @@ impl RunningServerRegistry {
         }
 
         let payloads: Vec<TrackedServerProcessPayload> = merged.values().map(Into::into).collect();
-        let json = serde_json::to_vec_pretty(&payloads)
+        let json = serde_json::to_vec(&payloads)
             .map_err(|e| CoreError::config(format!("序列化行程登記檔失敗：{e}")))?;
         SafeFileSystem::write_atomic(&self.file_path, &json)
     }

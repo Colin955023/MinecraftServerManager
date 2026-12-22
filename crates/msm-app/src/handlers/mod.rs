@@ -35,12 +35,13 @@ pub(crate) struct AppContext<'a> {
     pub(crate) caps: WindowVisualCapabilities,
 }
 
-/// 依序註冊所有頁面之 Slint 回呼。
-pub(crate) fn register_all(ctx: &AppContext<'_>) {
+/// 依序註冊所有頁面之 Slint 回呼，並回傳須隨主視窗存活的週期計時器。
+pub(crate) fn register_all(ctx: &AppContext<'_>) -> Vec<slint::Timer> {
     create::register(ctx);
     manage::register(ctx);
-    monitor::register(ctx);
+    let timers = monitor::register(ctx);
     mods::register(ctx);
     java_settings::register(ctx);
     confirm::register(ctx);
+    timers
 }

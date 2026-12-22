@@ -64,10 +64,22 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     // 外部 HTTPS 超連結開啟（例如 Minecraft EULA 官方頁面）
     window.on_open_url_requested(move |raw_url| {
         let url = raw_url.trim();
-        if url.starts_with("https://") {
-            let _ = Command::new("rundll32")
-                .args(["url.dll,FileProtocolHandler", url])
-                .spawn();
+        if url.chars().any(char::is_control) {
+            AppLogger::warn("ui", "已拒絕開啟含控制字元的外部 URL");
+            return;
+        }
+        match msm_infra::http::TrustedHostPolicy::parse_external_https(url) {
+            Ok(parsed) => {
+                if let Err(err) = Command::new("rundll32")
+                    .args(["url.dll,FileProtocolHandler", parsed.as_str()])
+                    .spawn()
+                {
+                    AppLogger::warn("ui", format!("開啟外部連結失敗：{err}"));
+                }
+            }
+            Err(err) => {
+                AppLogger::warn("ui", format!("已拒絕開啟無效的外部連結：{err}"));
+            }
         }
     });
 
@@ -82,6 +94,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let user_dir = state_cat.borrow().user_data_dir().clone();
             let loader_idx = w.get_create_loader_index();
             let current_mc = w.get_create_mc_version().to_string();
+            let req_gen = CREATE_FORM_GEN.with(|g| g.get());
             spawn_ui_task(
                 &w,
                 "正在重新載入官方版本快取...",
@@ -98,28 +111,33 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     .unwrap_or_default();
                     Ok::<_, msm_core::CoreError>((mc_list, picked_mc, loader_list))
                 },
-                move |w, res| match res {
-                    Ok((mc_list, picked_mc, loader_list)) => {
-                        let mc_model: Vec<SharedString> =
-                            mc_list.into_iter().map(Into::into).collect();
-                        let lv_model: Vec<SharedString> =
-                            loader_list.iter().cloned().map(Into::into).collect();
-                        w.set_create_mc_versions(to_model(mc_model));
-                        w.set_create_mc_version(picked_mc.clone().into());
-                        maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
-                        w.set_create_loader_versions(to_model(lv_model));
-                        w.set_create_loader_version(
-                            loader_list.first().cloned().unwrap_or_default().into(),
-                        );
+                move |w, res| {
+                    if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                        return;
                     }
-                    Err(err) => {
-                        AppLogger::warn("catalog", format!("載入版本清單失敗：{err}"));
-                        show_toast(
-                            &w,
-                            "載入版本清單失敗",
-                            &err.to_string(),
-                            ToastSeverity::Warning,
-                        );
+                    match res {
+                        Ok((mc_list, picked_mc, loader_list)) => {
+                            let mc_model: Vec<SharedString> =
+                                mc_list.into_iter().map(Into::into).collect();
+                            let lv_model: Vec<SharedString> =
+                                loader_list.iter().cloned().map(Into::into).collect();
+                            w.set_create_mc_versions(to_model(mc_model));
+                            w.set_create_mc_version(picked_mc.clone().into());
+                            maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
+                            w.set_create_loader_versions(to_model(lv_model));
+                            w.set_create_loader_version(
+                                loader_list.first().cloned().unwrap_or_default().into(),
+                            );
+                        }
+                        Err(err) => {
+                            AppLogger::warn("catalog", format!("載入版本清單失敗：{err}"));
+                            show_toast(
+                                &w,
+                                "載入版本清單失敗",
+                                &err.to_string(),
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                 },
             );
@@ -151,6 +169,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 if !picked_mc.is_empty() {
                     let mc_bg = picked_mc.clone();
+                    let req_gen = CREATE_FORM_GEN.with(|g| g.get());
                     spawn_ui_task(
                         &w,
                         "正在取得載入器版本...",
@@ -159,7 +178,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 &user_dir, loader_idx, &mc_bg, false,
                             )
                         },
-                        |w, res| {
+                        move |w, res| {
+                            if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                                return;
+                            }
                             if let Ok(loader_list) = res {
                                 let lv_model: Vec<SharedString> =
                                     loader_list.iter().cloned().map(Into::into).collect();
@@ -173,6 +195,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 return;
             }
+            let req_gen = CREATE_FORM_GEN.with(|g| g.get());
             spawn_ui_task(
                 &w,
                 "正在切換載入器版本清單...",
@@ -190,25 +213,35 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     };
                     Ok::<_, msm_core::CoreError>((mc_list, picked_mc, loader_list))
                 },
-                move |w, res| match res {
-                    Ok((mc_list, picked_mc, loader_list)) => {
-                        let mc_model: Vec<SharedString> =
-                            mc_list.into_iter().map(Into::into).collect();
-                        let lv_model: Vec<SharedString> =
-                            loader_list.iter().cloned().map(Into::into).collect();
-                        w.set_create_mc_versions(to_model(mc_model));
-                        if !picked_mc.is_empty() {
-                            w.set_create_mc_version(picked_mc.clone().into());
-                            maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
-                        }
-                        w.set_create_loader_versions(to_model(lv_model));
-                        w.set_create_loader_version(
-                            loader_list.first().cloned().unwrap_or_default().into(),
-                        );
+                move |w, res| {
+                    if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                        return;
                     }
-                    Err(err) => {
-                        AppLogger::warn("catalog", format!("切換載入器清單失敗：{err}"));
-                        show_toast(&w, "載入版本失敗", &err.to_string(), ToastSeverity::Warning);
+                    match res {
+                        Ok((mc_list, picked_mc, loader_list)) => {
+                            let mc_model: Vec<SharedString> =
+                                mc_list.into_iter().map(Into::into).collect();
+                            let lv_model: Vec<SharedString> =
+                                loader_list.iter().cloned().map(Into::into).collect();
+                            w.set_create_mc_versions(to_model(mc_model));
+                            if !picked_mc.is_empty() {
+                                w.set_create_mc_version(picked_mc.clone().into());
+                                maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
+                            }
+                            w.set_create_loader_versions(to_model(lv_model));
+                            w.set_create_loader_version(
+                                loader_list.first().cloned().unwrap_or_default().into(),
+                            );
+                        }
+                        Err(err) => {
+                            AppLogger::warn("catalog", format!("切換載入器清單失敗：{err}"));
+                            show_toast(
+                                &w,
+                                "載入版本失敗",
+                                &err.to_string(),
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                 },
             );
@@ -235,11 +268,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 );
                 return;
             }
+            let req_gen = CREATE_FORM_GEN.with(|g| g.get());
             spawn_ui_task(
                 &w,
                 "正在取得載入器版本...",
                 move || fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &mc, false),
-                |w, res| {
+                move |w, res| {
+                    if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                        return;
+                    }
                     if let Ok(loader_list) = res {
                         w.set_create_loader_versions(to_string_model(&loader_list));
                         w.set_create_loader_version(
@@ -380,58 +417,99 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             };
             let state_done = state_create.clone();
             let weak_stage = w.as_weak();
+            let stage_target = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(48));
+            let stage_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let anim_timer = Rc::new(Timer::default());
             w.set_busy_message("步驟 1/3：正在驗證 Java 並下載安裝載入器核心...".into());
-            w.set_busy_progress(15);
+            w.set_busy_progress(5);
+            {
+                let weak_anim = w.as_weak();
+                let target_anim = stage_target.clone();
+                let done_anim = stage_done.clone();
+                let timer_stop = anim_timer.clone();
+                anim_timer.start(TimerMode::Repeated, Duration::from_millis(80), move || {
+                    if done_anim.load(std::sync::atomic::Ordering::Acquire) {
+                        timer_stop.stop();
+                        return;
+                    }
+                    if let Some(win) = weak_anim.upgrade() {
+                        let cur = win.get_busy_progress();
+                        let tgt = target_anim.load(std::sync::atomic::Ordering::Acquire);
+                        if cur >= 0 && cur < tgt {
+                            let step = ((tgt - cur) / 8).max(1);
+                            win.set_busy_progress((cur + step).min(tgt));
+                        }
+                    } else {
+                        timer_stop.stop();
+                    }
+                });
+            }
+            let target_cb = stage_target.clone();
+            let done_cb = stage_done.clone();
+            let anim_hold = anim_timer.clone();
             spawn_ui_task(
                 &w,
                 "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
                 move || {
                     create_server_online_and_verify(&root, &user_dir, input, |stage| {
-                        let pct = if stage.starts_with("步驟 3/") {
-                            88
+                        let (base_pct, ceil_pct) = if stage.starts_with("步驟 3/") {
+                            (82, 98)
                         } else if stage.starts_with("步驟 2/") {
-                            55
+                            (50, 80)
                         } else {
-                            15
+                            (10, 48)
                         };
+                        target_cb.store(ceil_pct, std::sync::atomic::Ordering::Release);
                         let msg = stage.to_owned();
                         let weak_s = weak_stage.clone();
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(win) = weak_s.upgrade() {
                                 win.set_busy_message(msg.into());
-                                win.set_busy_progress(pct);
+                                let cur = win.get_busy_progress();
+                                if cur < base_pct {
+                                    win.set_busy_progress(base_pct);
+                                }
                             }
                         });
                     })
                 },
-                move |w, res| match res {
-                    Ok((created, init_report)) => {
-                        let created_name = created.config.name().as_str().to_owned();
-                        w.set_create_name("".into());
-                        w.set_create_loader_version("".into());
-                        w.set_create_jvm_args("".into());
-                        w.set_active_page(NavPage::Manage.as_index());
-                        state_done.borrow_mut().set_active_page(NavPage::Manage);
-                        refresh_server_list(&w, &state_done, Some(&created_name));
-                        let sev = if init_report.verified_ready {
-                            ToastSeverity::Success
-                        } else {
-                            ToastSeverity::Warning
-                        };
-                        AppLogger::info(
-                            "create",
-                            format!("建立伺服器 {created_name}：{}", init_report.summary),
-                        );
-                        show_toast(
-                            &w,
-                            "已建立伺服器",
-                            &format!("{created_name}：{}", init_report.summary),
-                            sev,
-                        );
-                    }
-                    Err(err) => {
-                        AppLogger::warn("create", format!("建立伺服器失敗：{err}"));
-                        show_toast(&w, "建立伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                move |w, res| {
+                    done_cb.store(true, std::sync::atomic::Ordering::Release);
+                    anim_hold.stop();
+                    match res {
+                        Ok((created, init_report)) => {
+                            let created_name = created.config.name().as_str().to_owned();
+                            w.set_create_name("".into());
+                            w.set_create_loader_version("".into());
+                            w.set_create_jvm_args("".into());
+                            w.set_active_page(NavPage::Manage.as_index());
+                            state_done.borrow_mut().set_active_page(NavPage::Manage);
+                            refresh_server_list(&w, &state_done, Some(&created_name));
+                            let sev = if init_report.verified_ready {
+                                ToastSeverity::Success
+                            } else {
+                                ToastSeverity::Warning
+                            };
+                            AppLogger::info(
+                                "create",
+                                format!("建立伺服器 {created_name}：{}", init_report.summary),
+                            );
+                            show_toast(
+                                &w,
+                                "已建立伺服器",
+                                &format!("{created_name}：{}", init_report.summary),
+                                sev,
+                            );
+                        }
+                        Err(err) => {
+                            AppLogger::warn("create", format!("建立伺服器失敗：{err}"));
+                            show_toast(
+                                &w,
+                                "建立伺服器失敗",
+                                &err.to_string(),
+                                ToastSeverity::Error,
+                            );
+                        }
                     }
                 },
             );

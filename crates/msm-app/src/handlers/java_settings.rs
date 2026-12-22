@@ -46,8 +46,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             "檢查完成：所有已偵測 Java 皆已是最新版本。".to_owned()
                         };
                         w.set_java_status_text(msg.clone().into());
+                        w.set_java_status_is_ok(updates == 0);
                     }
                     Err(err) => {
+                        w.set_java_status_is_ok(false);
                         AppLogger::warn("java", format!("winget 更新檢查失敗：{err}"));
                         show_toast(&w, "檢查更新失敗", &err.to_string(), ToastSeverity::Warning);
                     }

@@ -1,9 +1,11 @@
 //! 無黑窗直接行程啟動、環境變數淨化、Job Object 綁定與背景輸出串流。
 
-use std::io::{BufRead, BufReader, Write};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use msm_core::{CoreError, CoreResult, ManagedProcessPort, ProcessLaunchSpec, ProcessRunnerPort};
 use msm_win32::JobObject;
@@ -12,6 +14,8 @@ use std::os::windows::process::CommandExt;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_CAPTURED_LINES: usize = 4096;
+const MAX_SINGLE_LINE_BYTES: usize = 64 * 1024;
+const DEFAULT_COLLECT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 輸出資料流來源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +37,7 @@ pub struct ManagedProcess {
     child: Mutex<Child>,
     stdin: Mutex<Option<ChildStdin>>,
     _job: Option<JobObject>,
-    lines: Arc<Mutex<Vec<ProcessOutputLine>>>,
+    lines: Arc<Mutex<VecDeque<ProcessOutputLine>>>,
     readers: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -43,7 +47,7 @@ impl ManagedProcess {
         let Ok(mut guard) = self.lines.lock() else {
             return Vec::new();
         };
-        std::mem::take(&mut *guard)
+        guard.drain(..).collect()
     }
 
     /// 等待背景輸出讀取執行緒完成（通常於行程結束後呼叫）。
@@ -57,9 +61,30 @@ impl ManagedProcess {
         }
     }
 
-    /// 方便快速取得結束代碼與合併文字輸出（供短行程偵測與工具呼叫）。
+    /// 方便快速取得結束代碼與合併文字輸出（供短行程偵測與工具呼叫，預設 60 秒逾時並終止）。
     pub fn wait_with_collected_output(&self) -> CoreResult<(i32, String)> {
-        let code = self.wait()?;
+        self.wait_with_collected_output_timeout(DEFAULT_COLLECT_TIMEOUT)
+    }
+
+    /// 以指定逾時輪詢等待子行程結束；逾時則強制終止並回傳錯誤，避免卡死執行緒。
+    pub fn wait_with_collected_output_timeout(
+        &self,
+        timeout: Duration,
+    ) -> CoreResult<(i32, String)> {
+        let deadline = Instant::now() + timeout;
+        let code = loop {
+            if let Some(status) = self.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = self.kill();
+                return Err(CoreError::process(format!(
+                    "等待子行程結束逾時（超過 {} 秒），已強制終止",
+                    timeout.as_secs()
+                )));
+            }
+            thread::sleep(Duration::from_millis(25));
+        };
         self.join_output_readers();
         let combined = self
             .drain_output_lines()
@@ -165,14 +190,31 @@ impl ProcessRunner {
         })?;
         let pid = child.id();
 
-        let job = JobObject::new_kill_on_close().ok().inspect(|j| {
-            let _ = j.assign_pid(pid);
-        });
+        let job = match JobObject::new_kill_on_close() {
+            Ok(j) => {
+                if let Err(err) = j.assign_pid(pid) {
+                    crate::AppLogger::warn(
+                        "process",
+                        format!("無法將子行程 PID {pid} 指派至 Job Object：{err}"),
+                    );
+                }
+                Some(j)
+            }
+            Err(err) => {
+                crate::AppLogger::warn(
+                    "process",
+                    format!(
+                        "建立 Job Object 失敗（子行程 PID {pid} 將無法隨主程式自動回收）：{err}"
+                    ),
+                );
+                None
+            }
+        };
 
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let lines = Arc::new(Mutex::new(Vec::new()));
+        let lines = Arc::new(Mutex::new(VecDeque::new()));
         let mut readers = Vec::new();
 
         if let Some(out) = stdout {
@@ -213,14 +255,17 @@ impl ProcessRunnerPort for ProcessRunner {
 fn spawn_stream_reader<R: std::io::Read + Send + 'static>(
     stream: R,
     kind: OutputStreamKind,
-    target: Arc<Mutex<Vec<ProcessOutputLine>>>,
+    target: Arc<Mutex<VecDeque<ProcessOutputLine>>>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut reader = BufReader::new(stream);
         let mut raw = Vec::with_capacity(256);
         loop {
             raw.clear();
-            let Ok(n) = reader.read_until(b'\n', &mut raw) else {
+            let Ok(n) = (&mut reader)
+                .take(MAX_SINGLE_LINE_BYTES as u64)
+                .read_until(b'\n', &mut raw)
+            else {
                 break;
             };
             if n == 0 {
@@ -232,9 +277,9 @@ fn spawn_stream_reader<R: std::io::Read + Send + 'static>(
             let text = String::from_utf8_lossy(&raw).into_owned();
             if let Ok(mut guard) = target.lock() {
                 if guard.len() >= MAX_CAPTURED_LINES {
-                    guard.remove(0);
+                    guard.pop_front();
                 }
-                guard.push(ProcessOutputLine { stream: kind, text });
+                guard.push_back(ProcessOutputLine { stream: kind, text });
             }
         }
     })

@@ -107,7 +107,7 @@ mod win32_impl {
     use super::{
         DEFAULT_DPI, DisplayMetrics, RectPx, center_within, resolve_restore_bounds, to_pixels,
     };
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
         MonitorFromPoint, MonitorFromRect,
@@ -117,6 +117,7 @@ mod win32_impl {
         GetWindowRect, IsIconic, SW_MAXIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
         ShowWindow,
     };
+    use windows_sys::core::BOOL;
 
     fn rect_to_px(r: RECT) -> RectPx {
         RectPx {

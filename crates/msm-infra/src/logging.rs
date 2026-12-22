@@ -44,7 +44,7 @@ fn format_utc_now(for_filename: bool) -> String {
 static GLOBAL_LOGGER: OnceLock<AppLogger> = OnceLock::new();
 
 struct LoggerInner {
-    file: File,
+    file: Option<File>,
     path: PathBuf,
     marker_path: PathBuf,
 }
@@ -77,7 +77,7 @@ impl AppLogger {
 
         let logger = Self {
             inner: Mutex::new(LoggerInner {
-                file,
+                file: Some(file),
                 path: log_path,
                 marker_path,
             }),
@@ -150,14 +150,28 @@ impl AppLogger {
         }
     }
 
+    /// 釋放全域日誌檔案控制代碼並移除 session.marker（供試用模式清理資料夾前呼叫）。
+    pub fn close_global_for_cleanup() {
+        if let Some(logger) = GLOBAL_LOGGER.get()
+            && let Ok(mut guard) = logger.inner.lock()
+        {
+            guard.file = None;
+            if guard.marker_path.exists() {
+                let _ = fs::remove_file(&guard.marker_path);
+            }
+        }
+    }
+
     /// 寫入單行日誌並立即 flush（確保崩潰前資訊不遺失）。
     pub fn write_line(&self, level: &str, target: &str, message: &str) {
         let ts = format_utc_now(false);
         let masked = mask_sensitive_data(message);
         let line = format!("[{ts}] [{level}] [{target}] {masked}\n");
-        if let Ok(mut guard) = self.inner.lock() {
-            let _ = guard.file.write_all(line.as_bytes());
-            let _ = guard.file.flush();
+        if let Ok(mut guard) = self.inner.lock()
+            && let Some(file) = guard.file.as_mut()
+        {
+            let _ = file.write_all(line.as_bytes());
+            let _ = file.flush();
         }
     }
 

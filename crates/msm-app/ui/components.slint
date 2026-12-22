@@ -137,6 +137,16 @@ export component StatCard inherits Rectangle {
     drop-shadow-offset-y: 2px;
     drop-shadow-color: AppTheme.dark-mode ? #00000038 : #0000000f;
 
+    Rectangle {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: 2px;
+        border-radius: 1px;
+        background: AppTheme.accent;
+        opacity: 0.7;
+    }
+
     VerticalLayout {
         padding: 16px;
         spacing: 6px;
@@ -231,6 +241,92 @@ export component AccentButton inherits Rectangle {
     }
 }
 
+export component TabButton inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 30px;
+    min-width: 68px;
+    border-radius: AppTheme.radius-control;
+    border-width: 1px;
+    border-color: !enabled
+        ? transparent
+        : (active ? AppTheme.border-specular : AppTheme.border-subtle);
+    background: !enabled
+        ? AppTheme.bg-hover
+        : (active
+        ? (btn-touch.has-hover ? AppTheme.accent-hover : AppTheme.accent)
+        : (btn-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-card));
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: active ? 600 : 400;
+            color: !enabled ? AppTheme.text-muted : (active ? #ffffff : AppTheme.text-primary);
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    btn-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component SuccessButton inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 30px;
+    min-width: 68px;
+    border-radius: AppTheme.radius-control;
+    border-width: 1px;
+    border-color: enabled ? #ffffff24 : transparent;
+    background: !enabled
+        ? AppTheme.bg-hover
+        : (btn-touch.pressed ? #0b5a2f
+        : (btn-touch.has-hover ? #0e6f3a : #107c41));
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: enabled ? #ffffff : AppTheme.text-muted;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    btn-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component DangerButton inherits Rectangle {
     in property <string> text: "";
     in property <bool> enabled: true;
@@ -287,6 +383,7 @@ export component FluentTitleBar inherits Rectangle {
     in property <string> title: "Minecraft 伺服器管理器";
     in property <image> app-icon;
     in property <bool> is-maximized: false;
+    in property <bool> is-trial-mode: false;
     callback drag-requested();
     callback minimize-requested();
     callback toggle-maximize-requested();
@@ -339,6 +436,23 @@ export component FluentTitleBar inherits Rectangle {
                     color: AppTheme.text-primary;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+
+                if root.is-trial-mode: Rectangle {
+                    y: (parent.height - 20px) / 2;
+                    width: trial-badge-text.preferred-width + 14px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: AppTheme.accent;
+
+                    trial-badge-text := Text {
+                        text: "試用模式";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
@@ -496,9 +610,11 @@ export component ConfirmDialog inherits Rectangle {
     in property <string> title: "";
     in property <string> message: "";
     in property <string> confirm-text: "確認";
+    in property <string> secondary-text: "";
     in property <string> cancel-text: "取消";
     in property <bool> danger: false;
     callback confirmed();
+    callback secondary-clicked();
     callback cancelled();
 
     background: #00000070;
@@ -573,6 +689,32 @@ export component ConfirmDialog inherits Rectangle {
                     }
                 }
 
+                if secondary-text != "": Rectangle {
+                    width: 96px;
+                    height: 34px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: sec-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-root;
+
+                    Text {
+                        text: secondary-text;
+                        font-size: 13px;
+                        color: AppTheme.text-primary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    sec-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: secondary-text;
+                        clicked => {
+                            root.secondary-clicked();
+                        }
+                    }
+                }
+
                 Rectangle {
                     width: 96px;
                     height: 34px;
@@ -609,6 +751,7 @@ export component InitialSetupDialog inherits Rectangle {
     in-out property <string> selected-path: "";
     callback browse-requested();
     callback confirm-requested(string);
+    callback trial-requested();
 
     background: #00000090;
 
@@ -689,7 +832,14 @@ export component InitialSetupDialog inherits Rectangle {
             }
 
             HorizontalLayout {
+                spacing: 10px;
                 alignment: end;
+
+                Button {
+                    height: 30px;
+                    text: "試用模式";
+                    clicked => { root.trial-requested(); }
+                }
 
                 AccentButton {
                     text: "確認並開始使用";

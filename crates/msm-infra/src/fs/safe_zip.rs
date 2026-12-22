@@ -161,7 +161,10 @@ impl SafeZipArchive {
             let mut entry = archive
                 .by_index(i)
                 .map_err(|e| CoreError::archive(format!("讀取壓縮檔成員失敗：{e}")))?;
-            let raw_name = entry.name().to_owned();
+            let raw_name = entry
+                .name()
+                .map_err(|e| CoreError::archive(format!("壓縮檔成員名稱無效：{e}")))?
+                .into_owned();
             validate_entry_metadata(&entry, &raw_name, limits)?;
 
             let is_dir = entry.is_dir() || raw_name.ends_with(['/', '\\']);
@@ -712,8 +715,6 @@ fn copy_entry_bounded<R: Read>(
             .map_err(|e| CoreError::archive(format!("寫入解壓暫存檔失敗：{e}")))?;
     }
 
-    out.sync_all()
-        .map_err(|e| CoreError::archive(format!("同步解壓暫存檔失敗：{e}")))?;
     Ok(member_bytes)
 }
 

@@ -25,6 +25,9 @@ pub struct ModCacheEntry {
     pub hashes: BTreeMap<String, String>,
 }
 
+static MOD_INDEX_SAVE_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
 /// 模組快取索引管理器。
 pub struct ModIndexPersistence {
     index_path: PathBuf,
@@ -40,7 +43,16 @@ impl ModIndexPersistence {
         let entries = if index_path.exists() {
             let raw = SafeFileSystem::read_bytes_bounded(&index_path, 8 * 1024 * 1024)?;
             let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
-            serde_json::from_slice(content).unwrap_or_default()
+            serde_json::from_slice(content).unwrap_or_else(|err| {
+                crate::AppLogger::warn(
+                    "mods",
+                    format!(
+                        "模組快取索引解析失敗 ({})，將重建：{err}",
+                        index_path.display()
+                    ),
+                );
+                BTreeMap::new()
+            })
         } else {
             BTreeMap::new()
         };
@@ -127,7 +139,10 @@ impl ModIndexPersistence {
     }
 
     pub fn save(&self) -> CoreResult<()> {
-        let bytes = serde_json::to_vec_pretty(&self.entries)
+        let _guard = MOD_INDEX_SAVE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let bytes = serde_json::to_vec(&self.entries)
             .map_err(|e| CoreError::config(format!("序列化模組快取索引失敗：{e}")))?;
         SafeFileSystem::write_atomic(&self.index_path, &bytes)
     }

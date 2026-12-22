@@ -179,7 +179,7 @@ impl ConsoleLogBuffer {
                     .windows(needle.len())
                     .any(|w| w.eq_ignore_ascii_case(needle))
         } else {
-            entry.text.to_lowercase().contains(&self.keyword_lower)
+            contains_ignore_case_unicode(&entry.text, &self.keyword_lower)
         }
     }
 
@@ -191,6 +191,31 @@ impl ConsoleLogBuffer {
             }
         }
     }
+}
+
+fn contains_ignore_case_unicode(hay: &str, needle_lower: &str) -> bool {
+    let mut needle_chars = needle_lower.chars();
+    let Some(first_needle) = needle_chars.next() else {
+        return true;
+    };
+    for (byte_idx, ch) in hay.char_indices() {
+        if !ch.to_lowercase().eq(std::iter::once(first_needle)) {
+            continue;
+        }
+        let rest_hay = &hay[byte_idx + ch.len_utf8()..];
+        let mut h_iter = rest_hay.chars().flat_map(char::to_lowercase);
+        let mut matched = true;
+        for nc in needle_lower[first_needle.len_utf8()..].chars() {
+            if h_iter.next() != Some(nc) {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            return true;
+        }
+    }
+    false
 }
 
 /// 剝除常見 ANSI CSI 跳脫序列（例如 \x1b[32m、\x1b[0m）。

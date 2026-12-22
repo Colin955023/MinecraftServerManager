@@ -84,7 +84,11 @@ impl ProcessInspectorPort for Win32ProcessInspector {
             }
         }
 
-        let mut cmd = Command::new("taskkill");
+        let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+        let taskkill = std::path::PathBuf::from(sys_root)
+            .join("System32")
+            .join("taskkill.exe");
+        let mut cmd = Command::new(taskkill);
         cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
         cmd.creation_flags(CREATE_NO_WINDOW);
 

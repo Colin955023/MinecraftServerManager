@@ -102,24 +102,41 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
             use windows_sys::Win32::Foundation::{
                 CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE,
             };
-            use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, ReadFile,
+            };
             use windows_sys::Win32::System::Pipes::{
                 ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-                PIPE_TYPE_BYTE, PIPE_WAIT,
+                PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
             };
 
-            let wide: Vec<u16> = std::ffi::OsStr::new(&pipe)
+            let user_tag = std::env::var("USERNAME").unwrap_or_default();
+            let scoped_pipe = if user_tag.is_empty() {
+                pipe
+            } else {
+                let safe_user: String = user_tag
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                    .collect();
+                format!("{pipe}_{safe_user}")
+            };
+
+            let wide: Vec<u16> = std::ffi::OsStr::new(&scoped_pipe)
                 .encode_wide()
                 .chain(std::iter::once(0))
                 .collect();
 
+            let mut fail_count: u32 = 0;
             loop {
-                // Safety: 建立僅允許本機入站的小型 Named Pipe 接收喚醒訊號。
+                // Safety: 建立僅允許本機入站且拒絕遠端客戶端的單一實例 Named Pipe。
                 let handle = unsafe {
                     CreateNamedPipeW(
                         wide.as_ptr(),
-                        PIPE_ACCESS_INBOUND,
-                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                        PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                        PIPE_TYPE_BYTE
+                            | PIPE_READMODE_BYTE
+                            | PIPE_WAIT
+                            | PIPE_REJECT_REMOTE_CLIENTS,
                         1,
                         64,
                         64,
@@ -128,9 +145,15 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
                     )
                 };
                 if handle == INVALID_HANDLE_VALUE {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    fail_count = fail_count.saturating_add(1);
+                    if fail_count >= 12 {
+                        break;
+                    }
+                    let backoff_ms = (500u64.saturating_mul(1u64 << fail_count.min(4))).min(8000);
+                    std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
                     continue;
                 }
+                fail_count = 0;
                 // Safety: 等待下一個執行個體連線。
                 let connected = unsafe {
                     ConnectNamedPipe(handle, std::ptr::null_mut()) != 0

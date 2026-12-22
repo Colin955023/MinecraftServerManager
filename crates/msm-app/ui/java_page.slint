@@ -15,6 +15,7 @@ export struct UiJavaItem {
 export component JavaPage inherits VerticalLayout {
     in property <[UiJavaItem]> java-items: [];
     in property <string> status-text: "";
+    in property <bool> status-is-ok: false;
     in-out property <int> selected-install-index: 3; // 預設 Java 21
 
     callback scan-requested();
@@ -44,7 +45,21 @@ export component JavaPage inherits VerticalLayout {
 
     SectionCard {
         heading: "快速操作（winget）";
-        subtitle: status-text == "" ? "建議保留 64 位元 Java 8、17 與 21 以對應不同時期的 Minecraft 版本。" : status-text;
+
+        if status-text != "": Text {
+            text: status-text;
+            font-size: 12px;
+            font-weight: status-is-ok ? 600 : 400;
+            color: status-is-ok ? AppTheme.success : AppTheme.text-muted;
+            wrap: word-wrap;
+        }
+
+        if status-text == "": Text {
+            text: "建議保留 64 位元 Java 8、17 與 21 以對應不同時期的 Minecraft 版本。";
+            font-size: 12px;
+            color: AppTheme.text-muted;
+            wrap: word-wrap;
+        }
 
         HorizontalLayout {
             spacing: 8px;
@@ -153,9 +168,8 @@ export component JavaPage inherits VerticalLayout {
                         }
                     }
 
-                    if item.upgrade-package-id != "" && item.has-update: Button {
+                    if item.upgrade-package-id != "" && item.has-update: AccentButton {
                         text: "有新版・winget 更新";
-                        primary: true;
                         clicked => {
                             root.upgrade-package-requested(item.upgrade-package-id);
                         }

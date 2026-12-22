@@ -303,8 +303,10 @@ fn list_servers_internal(
             } else {
                 "結構異常".to_owned()
             };
-            let required_java =
-                resolve_required_java_major(user_data_dir, cfg.minecraft_version().as_str());
+            let required_java = resolve_required_java_major_cached_only(
+                user_data_dir,
+                cfg.minecraft_version().as_str(),
+            );
             let custom_java = cfg.java_path().trim();
             let (java_ready, java_status_label) = if !custom_java.is_empty() {
                 if Path::new(custom_java).is_file() {
@@ -532,54 +534,6 @@ fn cleanup_legacy_startup_scripts(server_dir: &Path) {
     }
 }
 
-/// 檢查伺服器啟動前就緒狀態（Java 版本需求 + 核心完整性），供管理頁顯示與阻擋啟動。
-pub fn check_server_launch_readiness(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    server_name: &str,
-) -> (bool, String, Option<u32>) {
-    let store = ServerRegistryStore::new(servers_root);
-    let Ok(cfg) = require_server_config(&store, server_name) else {
-        return (false, "找不到伺服器設定".to_owned(), None);
-    };
-    let server_dir = PathBuf::from(cfg.path());
-    let mc_ver = cfg.minecraft_version().as_str();
-    let cache_dir = versions_cache_dir(user_data_dir);
-
-    let req_svc = MinecraftJavaRequirementService::new(&cache_dir);
-    let _ = req_svc.load_cache();
-    let required_major = req_svc.get_cached(mc_ver);
-
-    let mut missing_java_major = None;
-    let java_note = if let Some(major) = required_major {
-        let detector = JavaRuntimeDetector::with_system_defaults(cache_dir.clone());
-        let has_match = detector.find_best_match(major).ok().flatten().is_some();
-        if has_match {
-            format!("Java {major}（已就緒）")
-        } else {
-            missing_java_major = Some(major);
-            format!("需要 Java {major}（尚未安裝）")
-        }
-    } else {
-        "Java 版本需求（尚未快取，請於建立或管理 Java 確認）".to_owned()
-    };
-
-    let report = ServerIntegrityService::inspect(&server_dir, cfg.loader_type());
-    if !report.missing_items.is_empty() {
-        let missing_preview = report.missing_items.join("、");
-        return (
-            false,
-            format!("{java_note} · 缺少重要檔案：{missing_preview}"),
-            missing_java_major,
-        );
-    }
-
-    if missing_java_major.is_some() {
-        return (false, java_note, missing_java_major);
-    }
-    (true, java_note, None)
-}
-
 /// 遷移伺服器根目錄並更新 servers.json 與 user_settings.json。
 pub fn relocate_servers_root(
     user_data_dir: &Path,
@@ -723,17 +677,25 @@ pub fn prewarm_version_caches(user_data_dir: &Path) {
         LoaderKind::Forge,
         LoaderKind::NeoForge,
     ];
-    for loader in loaders {
-        if let Err(err) = client.fetch_minecraft_versions_cached(&cache_dir, loader, false) {
-            msm_infra::AppLogger::warn(
-                "catalog_prewarm",
-                format!(
-                    "啟動預載 {} 版本快取失敗：{err}",
-                    loader.descriptor().display_name
-                ),
-            );
+    std::thread::scope(|s| {
+        for loader in loaders {
+            let client_ref = &client;
+            let cache_ref = &cache_dir;
+            s.spawn(move || {
+                if let Err(err) =
+                    client_ref.fetch_minecraft_versions_cached(cache_ref, loader, false)
+                {
+                    msm_infra::AppLogger::warn(
+                        "catalog_prewarm",
+                        format!(
+                            "啟動預載 {} 版本快取失敗：{err}",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                }
+            });
         }
-    }
+    });
 }
 
 /// 依 Mojang 官方 JSON 解析指定 Minecraft 版本所需 Java 主版本，並找出本機對應之絕對 java.exe。
@@ -954,7 +916,7 @@ pub fn auto_detect_java_for_mc(
     user_data_dir: &Path,
     mc_version: &str,
 ) -> CoreResult<(String, String)> {
-    let required = resolve_required_java_major(user_data_dir, mc_version);
+    let required = resolve_required_java_major_cached_only(user_data_dir, mc_version);
     let cache_dir = user_data_dir.join("Cache").join("versions");
     let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
     let runtimes = detector.detect_all().unwrap_or_default();
@@ -1002,7 +964,7 @@ pub fn preview_java_and_recommended_jvm(
     loader_index: i32,
 ) -> (String, String) {
     let loader = loader_from_index(loader_index).unwrap_or(LoaderKind::Paper);
-    let required = resolve_required_java_major(user_data_dir, mc_version);
+    let required = resolve_required_java_major_cached_only(user_data_dir, mc_version);
     let cache_dir = user_data_dir.join("Cache").join("versions");
     let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
     let runtimes = detector.detect_all().unwrap_or_default();
@@ -1077,7 +1039,7 @@ pub fn combine_recommended_and_custom_jvm_args(
     if !use_recommended {
         return Ok(custom_tokens.join(" "));
     }
-    let required = resolve_required_java_major(user_data_dir, mc_version);
+    let required = resolve_required_java_major_cached_only(user_data_dir, mc_version);
     let detected_major = if !java_path.trim().is_empty() {
         JavaRuntimeDetector::with_system_defaults(user_data_dir.join("Cache").join("versions"))
             .detect_all()
@@ -1104,6 +1066,19 @@ pub fn combine_recommended_and_custom_jvm_args(
         }
     }
     Ok(merged.join(" "))
+}
+
+/// 依 Mojang 官方版本 JSON 快取解析所需 Java 主版本（僅讀快取，絕不發起網路請求）。
+pub fn resolve_required_java_major_cached_only(
+    user_data_dir: &Path,
+    mc_version: &str,
+) -> Option<u32> {
+    let trimmed = mc_version.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let svc = MinecraftJavaRequirementService::new(&user_data_dir.join("Cache").join("versions"));
+    svc.get_cached_only(trimmed)
 }
 
 /// 依 Mojang 官方版本 JSON 快取解析所需 Java 主版本（絕不以 MC 版號硬猜）。
@@ -1172,18 +1147,13 @@ where
 
     if ready_detected {
         on_stage("步驟 3/3：伺服器已就緒，正在平順停止以完成初始化...");
-        let _ = session.stop_server();
-        let stop_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while std::time::Instant::now() < stop_deadline {
-            let _ = session.poll_process(user_data_dir);
-            if !session.is_running() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        if session.is_running() {
-            let _ = session.force_kill(user_data_dir);
-        }
+        let mut sessions = vec![session];
+        let _ = crate::monitor_view::stop_all_sessions(
+            &mut sessions,
+            user_data_dir,
+            std::time::Duration::from_secs(30),
+            true,
+        );
         return Ok((
             created,
             InitialBootVerification {

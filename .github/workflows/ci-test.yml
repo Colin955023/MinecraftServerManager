@@ -84,3 +84,20 @@ jobs:
 
       - name: 建置 Release 單一執行檔
         run: ./scripts/rust_build.ps1
+
+  dependency-audit:
+    name: Rust 相依套件弱點檢查 (cargo-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 執行 cargo-audit
+        run: |
+          cargo install --locked cargo-audit
+          if ($LASTEXITCODE -ne 0) { throw "安裝 cargo-audit 失敗" }
+          cargo audit
+          if ($LASTEXITCODE -ne 0) { throw "cargo-audit 偵測到相依套件安全弱點" }

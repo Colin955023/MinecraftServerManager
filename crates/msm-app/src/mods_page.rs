@@ -215,6 +215,9 @@ pub struct ModQueueItem {
     pub detail: String,
 }
 
+/// 單一佇列項目的背景安裝結果 `(id, status, detail)`。
+pub type QueueItemOutcome = (u64, QueueItemStatus, String);
+
 /// 模組與相依項目安裝佇列。
 #[derive(Debug, Clone, Default)]
 pub struct ModInstallQueue {
@@ -300,6 +303,77 @@ impl ModInstallQueue {
             });
         }
         plan
+    }
+
+    /// 擷取目前所有待安裝項目快照 `(id, source_path)` 供背景執行，避免整份覆蓋競態。
+    pub fn snapshot_pending_items(&self) -> Vec<(u64, String)> {
+        self.items
+            .iter()
+            .filter(|i| i.status == QueueItemStatus::Pending)
+            .map(|i| (i.id, i.source_path.clone()))
+            .collect()
+    }
+
+    /// 依項目 `id` 套用背景安裝結果（不影響執行期間使用者新增、移除或清空的其他項目）。
+    pub fn apply_item_outcomes(&mut self, outcomes: &[QueueItemOutcome]) {
+        for (id, status, detail) in outcomes {
+            if let Some(item) = self.items.iter_mut().find(|i| i.id == *id) {
+                item.status = *status;
+                item.detail = detail.clone();
+            }
+        }
+    }
+
+    /// 在背景執行緒處理待安裝項目快照，回傳 `(成功數, 各項目結果)`。
+    pub fn process_pending_snapshot(
+        pending: &[(u64, String)],
+        content_dir: &Path,
+    ) -> CoreResult<(usize, Vec<QueueItemOutcome>)> {
+        let stable_dir = SafeFileSystem::resolve_stable_directory(content_dir, true)?;
+        let mut installed = 0usize;
+        let mut outcomes = Vec::with_capacity(pending.len());
+        for (id, source_path) in pending {
+            if source_path.trim().is_empty() {
+                outcomes.push((
+                    *id,
+                    QueueItemStatus::Failed,
+                    "尚未提供來源 JAR 檔案路徑".to_owned(),
+                ));
+                continue;
+            }
+            let src = PathBuf::from(source_path);
+            let Some(file_name) = src.file_name().and_then(|s| s.to_str()) else {
+                outcomes.push((*id, QueueItemStatus::Failed, "來源檔名無效".to_owned()));
+                continue;
+            };
+            if !src.is_file() {
+                outcomes.push((*id, QueueItemStatus::Failed, "來源檔案不存在".to_owned()));
+                continue;
+            }
+            let dst = stable_dir.join(file_name);
+            if dst.exists() {
+                outcomes.push((
+                    *id,
+                    QueueItemStatus::Failed,
+                    format!("目標已存在同名檔案：{file_name}"),
+                ));
+                continue;
+            }
+            match fs::copy(&src, &dst) {
+                Ok(_) => {
+                    outcomes.push((
+                        *id,
+                        QueueItemStatus::Completed,
+                        format!("已安裝至 {}", dst.display()),
+                    ));
+                    installed += 1;
+                }
+                Err(err) => {
+                    outcomes.push((*id, QueueItemStatus::Failed, format!("複製失敗：{err}")));
+                }
+            }
+        }
+        Ok((installed, outcomes))
     }
 
     /// 執行所有待安裝項目，回傳成功複製安裝的數量。
@@ -590,7 +664,7 @@ pub fn check_modrinth_updates_for_selection(
 
     let mut all_installed_tokens: std::collections::HashSet<String> =
         std::collections::HashSet::new();
-    let mut hash_to_mod: std::collections::HashMap<String, InstalledModInfo> =
+    let mut hash_to_mod: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut selected_hash_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut all_hashes: Vec<String> = Vec::with_capacity(all_items.len());
@@ -622,8 +696,7 @@ pub fn check_modrinth_updates_for_selection(
         let mtime_ticks = meta
             .modified()
             .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| (d.as_nanos() / 100) as i64 + 621_355_968_000_000_000)
+            .map(msm_infra::java::detector::system_time_to_dotnet_ticks)
             .unwrap_or(0);
         if let Some(hit) = mod_cache
             .as_ref()
@@ -679,7 +752,7 @@ pub fn check_modrinth_updates_for_selection(
         if selected_set.contains(&item.file_name.to_ascii_lowercase()) {
             selected_hash_set.insert(lower.clone());
         }
-        hash_to_mod.insert(lower, item.clone());
+        hash_to_mod.insert(lower, i);
     }
     if cache_dirty
         && let Some(ref cache) = mod_cache
@@ -712,10 +785,12 @@ pub fn check_modrinth_updates_for_selection(
     let mut candidates = Vec::new();
     let mut compatibility_warnings = Vec::new();
 
+    let installed_list: Vec<String> = all_installed_tokens.iter().cloned().collect();
     for (old_hash, latest_ver) in updates_map {
-        let Some(local) = hash_to_mod.get(&old_hash) else {
+        let Some(&local_idx) = hash_to_mod.get(&old_hash) else {
             continue;
         };
+        let local = &all_items[local_idx];
         let Some(file) = latest_ver
             .files
             .iter()
@@ -740,7 +815,6 @@ pub fn check_modrinth_updates_for_selection(
             continue;
         }
 
-        let installed_list: Vec<String> = all_installed_tokens.iter().cloned().collect();
         let dep_plan =
             msm_infra::mods::ModDependencyPlanner::plan(&installed_list, &latest_ver.dependencies);
         if !dep_plan.required_to_install.is_empty() {
@@ -785,20 +859,6 @@ pub fn check_modrinth_updates_for_selection(
         matched_modrinth_count,
         compatibility_warnings,
     })
-}
-
-/// 批次計算全部本機模組 SHA-512 並透過 Modrinth /v2/version_files/update 檢查可用更新。
-pub fn check_modrinth_updates(
-    servers_root: &Path,
-    server_name: &str,
-) -> CoreResult<Vec<ModUpdateCandidate>> {
-    let target = resolve_mod_target(servers_root, server_name)?;
-    let items = LocalModScanner::scan_directory(&target.content_dir)?;
-    if items.is_empty() {
-        return Ok(Vec::new());
-    }
-    let all_names: Vec<String> = items.into_iter().map(|i| i.file_name).collect();
-    Ok(check_modrinth_updates_for_selection(servers_root, server_name, &all_names)?.updates)
 }
 
 /// Modrinth 版本預覽（附帶與目前全部本地模組比對後的相依性摘要）。

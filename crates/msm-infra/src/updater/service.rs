@@ -4,13 +4,12 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::Path;
 
-use msm_core::{CoreError, CoreResult, DownloadExpectation, HashAlgorithm};
+use msm_core::{CoreError, CoreResult};
 use msm_domain::compare_mod_versions;
 use msm_win32::fs_handle::replace_file_atomic;
 use serde::Deserialize;
 
 use crate::fs::SafeFileSystem;
-use crate::http::copy_stream_verified;
 use crate::java::PortableExecutableInspector;
 use crate::updater::trust_policy::{
     GitHubReleaseTrustPolicy, RELEASE_EXE_NAME, RELEASE_SHA256_NAME,
@@ -128,56 +127,69 @@ impl AppUpdateService {
         Ok(token.to_ascii_lowercase())
     }
 
-    /// 驗證待更新二進位位元組（SHA-256 + 64-bit PE 標頭），並以保留 .bak 方式原子替換目標 .exe。
-    pub fn apply_verified_executable(
+    /// 直接接受已驗證（SHA-256 已於下載階段核對）的暫存執行檔路徑，避免整檔讀入記憶體與重複寫盤。
+    pub fn apply_verified_executable_from_path(
         target_exe: &Path,
-        new_exe_bytes: &[u8],
-        expected_sha256: &str,
-        max_bytes: u64,
+        staged_exe: &Path,
     ) -> CoreResult<()> {
         let stable_target = SafeFileSystem::resolve_stable_path(target_exe, true)?;
-        let staged = SafeFileSystem::create_temp_sibling_path(&stable_target);
-        let backup_path = Self::stale_backup_path(&stable_target);
-
-        copy_stream_verified(
-            std::io::Cursor::new(new_exe_bytes),
-            &staged,
-            &DownloadExpectation {
-                algorithm: HashAlgorithm::Sha256,
-                expected_hex: expected_sha256.to_owned(),
-                max_bytes,
-            },
-        )?;
-
-        let Some(machine) = PortableExecutableInspector::try_read_machine(&staged) else {
-            SafeFileSystem::try_delete_file(&staged);
+        let stable_staged = SafeFileSystem::resolve_stable_path(staged_exe, false)?;
+        let Some(machine) = PortableExecutableInspector::try_read_machine(&stable_staged) else {
+            SafeFileSystem::try_delete_file(&stable_staged);
             return Err(CoreError::validation("下載的更新檔非合法 PE 執行檔"));
         };
         if !PortableExecutableInspector::is_64_bit(machine) {
-            SafeFileSystem::try_delete_file(&staged);
+            SafeFileSystem::try_delete_file(&stable_staged);
             return Err(CoreError::validation("下載的更新檔非 64 位元 PE 執行檔"));
         }
 
-        // Windows 禁止以 ReplaceFileW 直接覆寫正在執行的 .exe，但允許先將執行中 .exe 改名為 .exe.old，
-        // 再將新版 .exe 移入原路徑；若失敗則立即改名回原路徑。
+        // 若暫存檔與目標不在同一目錄（或跨磁碟），先移／複製至同目錄暫存檔並重驗 PE 以確保 ReplaceFileW 原子性。
+        let replacement = if stable_staged.parent() == stable_target.parent() {
+            stable_staged
+        } else {
+            let sibling = SafeFileSystem::create_temp_sibling_path(&stable_target);
+            if fs::rename(&stable_staged, &sibling).is_err() {
+                fs::copy(&stable_staged, &sibling).map_err(|e| {
+                    SafeFileSystem::try_delete_file(&sibling);
+                    CoreError::io(format!("搬移更新暫存檔失敗：{e}"))
+                })?;
+                if let Err(err) = fs::remove_file(&stable_staged) {
+                    crate::AppLogger::warn(
+                        "updater",
+                        format!("清理跨磁碟暫存檔失敗 ({})：{err}", stable_staged.display()),
+                    );
+                }
+                let Some(copied_machine) = PortableExecutableInspector::try_read_machine(&sibling)
+                else {
+                    SafeFileSystem::try_delete_file(&sibling);
+                    return Err(CoreError::validation("複製後的更新檔非合法 PE 執行檔"));
+                };
+                if !PortableExecutableInspector::is_64_bit(copied_machine) {
+                    SafeFileSystem::try_delete_file(&sibling);
+                    return Err(CoreError::validation("複製後的更新檔非 64 位元 PE 執行檔"));
+                }
+            }
+            sibling
+        };
+
+        let backup_path = Self::stale_backup_path(&stable_target);
         let had_existing = stable_target.exists();
         if had_existing {
             SafeFileSystem::try_delete_file(&backup_path);
             fs::rename(&stable_target, &backup_path).map_err(|e| {
-                SafeFileSystem::try_delete_file(&staged);
+                SafeFileSystem::try_delete_file(&replacement);
                 CoreError::io(format!("更名現有執行檔為備份失敗：{e}"))
             })?;
         }
 
-        if let Err(err) = replace_file_atomic(&stable_target, &staged) {
-            SafeFileSystem::try_delete_file(&staged);
+        if let Err(err) = replace_file_atomic(&stable_target, &replacement) {
+            SafeFileSystem::try_delete_file(&replacement);
             if had_existing && backup_path.exists() {
                 let _ = fs::rename(&backup_path, &stable_target);
             }
             return Err(CoreError::io(format!("替換執行檔失敗，已回復舊版：{err}")));
         }
 
-        // 若目標非執行中檔案會直接刪乾淨；若為執行中 .exe 則留待下次啟動時由 cleanup_stale_backup 清理。
         SafeFileSystem::try_delete_file(&backup_path);
         Ok(())
     }

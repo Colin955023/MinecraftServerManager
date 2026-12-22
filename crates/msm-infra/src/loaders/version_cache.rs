@@ -13,7 +13,7 @@ use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use msm_core::{CoreError, CoreResult};
-use msm_domain::{FlexVersion, LoaderKind};
+use msm_domain::LoaderKind;
 use serde::{Deserialize, Serialize};
 
 use crate::fs::SafeFileSystem;
@@ -99,6 +99,10 @@ static MEMORY_MC_CACHE: LazyLock<RwLock<HashMap<PathBuf, MemoryCacheEntry>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 static MEMORY_LOADER_CACHE: LazyLock<RwLock<HashMap<LoaderCacheKey, MemoryCacheEntry>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
+static MEMORY_UNIFIED_CACHE: LazyLock<RwLock<HashMap<PathBuf, UnifiedLoaderBuildsFile>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+static MC_VERSIONS_FILE_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
 
 pub(super) fn now_epoch_secs() -> u64 {
     SystemTime::now()
@@ -112,9 +116,7 @@ pub fn compare_version_desc(a: &str, b: &str) -> Ordering {
     if let (Ok(na), Ok(nb)) = (a.trim().parse::<u64>(), b.trim().parse::<u64>()) {
         return nb.cmp(&na);
     }
-    let fa = FlexVersion::new(a);
-    let fb = FlexVersion::new(b);
-    match fb.cmp(&fa) {
+    match msm_domain::compare_mod_versions(b, a) {
         Ordering::Equal => b.cmp(a),
         other => other,
     }
@@ -276,10 +278,13 @@ pub fn save_cached_versions(path: &Path, versions: &[CachedLoaderVersion]) -> Co
     }
     let mut normalized = versions.to_vec();
     sort_and_dedup_cached_versions(&mut normalized);
-    let json = serde_json::to_vec_pretty(&normalized)
+    let json = serde_json::to_vec(&normalized)
         .map_err(|e| CoreError::config(format!("序列化版本快取失敗：{e}")))?;
     SafeFileSystem::write_atomic(path, &json)
 }
+
+static UNIFIED_BUILDS_FILE_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
 
 /// 讀取指定載入器的 MC 版本快取（記憶體 → 磁碟）；allow_stale 為 true 時即使過期也回傳。
 pub fn read_mc_versions_cache(
@@ -325,11 +330,16 @@ pub fn write_mc_versions_cache(
     if !versions.is_empty() {
         let mut sorted = versions.to_vec();
         sort_and_dedup_cached_versions(&mut sorted);
-        if let Err(err) = save_cached_versions(&path, &sorted) {
-            AppLogger::warn(
-                "version_cache",
-                format!("寫入版本快取失敗 ({})：{err}", path.display()),
-            );
+        {
+            let _guard = MC_VERSIONS_FILE_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Err(err) = save_cached_versions(&path, &sorted) {
+                AppLogger::warn(
+                    "version_cache",
+                    format!("寫入版本快取失敗 ({})：{err}", path.display()),
+                );
+            }
         }
         if let Ok(mut guard) = MEMORY_MC_CACHE.write() {
             guard.insert(
@@ -348,7 +358,7 @@ pub(super) fn save_unified_builds(path: &Path, data: &UnifiedLoaderBuildsFile) -
         let _ = SafeFileSystem::resolve_stable_directory(parent, true);
     }
 
-    let mut universal_out = serde_json::Map::new();
+    let mut universal_out: BTreeMap<String, ConsolidatedMcBuildBucket> = BTreeMap::new();
     for (slug, bucket) in &data.universal {
         let mut sorted_versions = bucket.versions.clone();
         for item in &mut sorted_versions {
@@ -357,40 +367,37 @@ pub(super) fn save_unified_builds(path: &Path, data: &UnifiedLoaderBuildsFile) -
         sort_and_dedup_cached_versions(&mut sorted_versions);
         universal_out.insert(
             slug.clone(),
-            serde_json::json!({
-                "updated_at_epoch_secs": bucket.updated_at_epoch_secs,
-                "versions": sorted_versions,
-            }),
+            ConsolidatedMcBuildBucket {
+                updated_at_epoch_secs: bucket.updated_at_epoch_secs,
+                versions: sorted_versions,
+            },
         );
     }
 
-    let mut by_mc_out = serde_json::Map::new();
+    let mut by_mc_out: BTreeMap<String, BTreeMap<String, ConsolidatedMcBuildBucket>> =
+        BTreeMap::new();
     for (slug, mc_map) in &data.by_mc_version {
-        let mut keys: Vec<&String> = mc_map.keys().collect();
-        keys.sort_by(|a, b| compare_version_desc(a, b));
-        let mut ordered_mc = serde_json::Map::new();
-        for key in keys {
-            if let Some(bucket) = mc_map.get(key) {
-                let mut sorted_versions = bucket.versions.clone();
-                sort_and_dedup_cached_versions(&mut sorted_versions);
-                ordered_mc.insert(
-                    key.clone(),
-                    serde_json::json!({
-                        "updated_at_epoch_secs": bucket.updated_at_epoch_secs,
-                        "versions": sorted_versions,
-                    }),
-                );
-            }
+        let mut ordered_mc: BTreeMap<String, ConsolidatedMcBuildBucket> = BTreeMap::new();
+        for (key, bucket) in mc_map {
+            let mut sorted_versions = bucket.versions.clone();
+            sort_and_dedup_cached_versions(&mut sorted_versions);
+            ordered_mc.insert(
+                key.clone(),
+                ConsolidatedMcBuildBucket {
+                    updated_at_epoch_secs: bucket.updated_at_epoch_secs,
+                    versions: sorted_versions,
+                },
+            );
         }
-        by_mc_out.insert(slug.clone(), serde_json::Value::Object(ordered_mc));
+        by_mc_out.insert(slug.clone(), ordered_mc);
     }
 
-    let root = serde_json::json!({
-        "schema_version": default_unified_schema_version(),
-        "universal": universal_out,
-        "by_mc_version": by_mc_out,
-    });
-    let json = serde_json::to_vec_pretty(&root)
+    let root = UnifiedLoaderBuildsFile {
+        schema_version: default_unified_schema_version(),
+        universal: universal_out,
+        by_mc_version: by_mc_out,
+    };
+    let json = serde_json::to_vec(&root)
         .map_err(|e| CoreError::config(format!("序列化統一建置快取失敗：{e}")))?;
     SafeFileSystem::write_atomic(path, &json)
 }
@@ -445,7 +452,23 @@ pub fn read_loader_build_entries_memory(
         return Some(entry.versions.clone());
     }
 
-    let unified = load_and_migrate_unified_builds(cache_dir);
+    let unified_key = PathBuf::from(cache_dir.to_string_lossy().to_ascii_lowercase());
+    let unified = if let Ok(guard) = MEMORY_UNIFIED_CACHE.read()
+        && let Some(cached) = guard.get(&unified_key)
+    {
+        cached.clone()
+    } else {
+        let loaded = {
+            let _file_guard = UNIFIED_BUILDS_FILE_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            load_and_migrate_unified_builds(cache_dir)
+        };
+        if let Ok(mut guard) = MEMORY_UNIFIED_CACHE.write() {
+            guard.insert(unified_key, loaded.clone());
+        }
+        loaded
+    };
     let slug = loader_slug(loader);
     let bucket_opt = if is_universal_loader_builds(loader) {
         unified.universal.get(slug)
@@ -549,7 +572,17 @@ pub fn write_loader_build_entries_memory(
     }
 
     let now = now_epoch_secs();
-    let mut unified = load_and_migrate_unified_builds(cache_dir);
+    let unified_key = PathBuf::from(cache_dir.to_string_lossy().to_ascii_lowercase());
+    let _file_guard = UNIFIED_BUILDS_FILE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut unified = if let Ok(guard) = MEMORY_UNIFIED_CACHE.read()
+        && let Some(cached) = guard.get(&unified_key)
+    {
+        cached.clone()
+    } else {
+        load_and_migrate_unified_builds(cache_dir)
+    };
     let slug = loader_slug(loader).to_owned();
     if universal {
         unified.universal.insert(
@@ -578,6 +611,9 @@ pub fn write_loader_build_entries_memory(
                 target_path.display()
             ),
         );
+    }
+    if let Ok(mut guard) = MEMORY_UNIFIED_CACHE.write() {
+        guard.insert(unified_key, unified);
     }
     if let Ok(mut guard) = MEMORY_LOADER_CACHE.write() {
         guard.insert(

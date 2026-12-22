@@ -79,7 +79,8 @@ impl LocalModScanner {
         {
             let entry = entry.map_err(|e| CoreError::io(format!("列舉模組檔失敗：{e}")))?;
             let path = entry.path();
-            if !path.is_file() {
+            let meta = entry.metadata().ok();
+            if !meta.as_ref().is_some_and(std::fs::Metadata::is_file) {
                 continue;
             }
             let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
@@ -95,7 +96,6 @@ impl LocalModScanner {
             };
             live_names.push(file_name.to_owned());
 
-            let meta = fs::metadata(&path).ok();
             let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
             let modified_secs = meta
                 .as_ref()
@@ -106,8 +106,7 @@ impl LocalModScanner {
             let mtime_ticks = meta
                 .as_ref()
                 .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| (d.as_nanos() / 100) as i64)
+                .map(crate::java::detector::system_time_to_dotnet_ticks)
                 .unwrap_or(0);
             let modified_time = format_unix_secs(modified_secs);
 
@@ -228,8 +227,8 @@ impl LocalModScanner {
 
         if let Some(c) = cache.as_mut() {
             c.cleanup_stale(&live_names);
-            if cache_dirty {
-                let _ = c.save();
+            if cache_dirty && let Err(err) = c.save() {
+                crate::AppLogger::warn("mods", format!("寫入模組索引快取失敗：{err}"));
             }
         }
 
@@ -627,8 +626,7 @@ pub fn compute_file_sha512_cached(
     let mtime_ticks = meta
         .modified()
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| (d.as_nanos() / 100) as i64 + 621_355_968_000_000_000)
+        .map(crate::java::detector::system_time_to_dotnet_ticks)
         .unwrap_or(0);
 
     if let Some(c) = cache.as_deref()

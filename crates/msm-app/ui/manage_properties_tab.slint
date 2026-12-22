@@ -5,6 +5,7 @@ import {
     Switch,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
+import { AccentButton, TabButton } from "components.slint";
 
 export struct UiAdvancedPropertyItem {
     key: string,
@@ -53,15 +54,15 @@ export component ManagePropertiesTab inherits VerticalLayout {
         HorizontalLayout {
             spacing: 8px;
 
-            Button {
+            TabButton {
                 text: "常用設定";
-                primary: !properties-raw-mode;
+                active: !properties-raw-mode;
                 clicked => { properties-raw-mode = false; }
             }
 
-            Button {
+            TabButton {
                 text: "進階設定 (\{advanced-properties.length})";
-                primary: properties-raw-mode;
+                active: properties-raw-mode;
                 clicked => { properties-raw-mode = true; }
             }
         }
@@ -74,9 +75,8 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 clicked => { root.reload-properties-requested(); }
             }
 
-            Button {
+            AccentButton {
                 text: "驗證並儲存";
-                primary: true;
                 clicked => {
                     root.save-visual-properties-requested();
                 }

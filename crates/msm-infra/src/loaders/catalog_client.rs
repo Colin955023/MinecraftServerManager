@@ -128,31 +128,41 @@ impl LoaderCatalogClient {
                 write_mc_versions_cache(cache_dir, loader, &entries);
                 Ok(versions)
             }
-            Ok(_) | Err(_) if read_mc_versions_cache(cache_dir, loader, true).is_some() => {
-                AppLogger::warn(
-                    "loader_catalog",
-                    format!(
-                        "抓取 {} 版本清單失敗或為空，改用過期快取",
-                        loader.descriptor().display_name
-                    ),
-                );
-                Ok(read_mc_versions_cache(cache_dir, loader, true)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|e| e.version)
-                    .collect())
+            Ok(other) => {
+                if let Some(stale) = read_mc_versions_cache(cache_dir, loader, true) {
+                    AppLogger::warn(
+                        "loader_catalog",
+                        format!(
+                            "抓取 {} 版本清單為空，改用過期快取",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                    Ok(stale.into_iter().map(|e| e.version).collect())
+                } else {
+                    Ok(other)
+                }
             }
             Err(err) => {
-                AppLogger::warn(
-                    "loader_catalog",
-                    format!(
-                        "抓取 {} 版本清單失敗：{err}",
-                        loader.descriptor().display_name
-                    ),
-                );
-                Err(err)
+                if let Some(stale) = read_mc_versions_cache(cache_dir, loader, true) {
+                    AppLogger::warn(
+                        "loader_catalog",
+                        format!(
+                            "抓取 {} 版本清單失敗（{err}），改用過期快取",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                    Ok(stale.into_iter().map(|e| e.version).collect())
+                } else {
+                    AppLogger::warn(
+                        "loader_catalog",
+                        format!(
+                            "抓取 {} 版本清單失敗：{err}",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                    Err(err)
+                }
             }
-            Ok(empty) => Ok(empty),
         }
     }
 

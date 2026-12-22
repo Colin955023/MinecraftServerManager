@@ -1,6 +1,11 @@
 import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
-import { DangerButton, SectionCard } from "components.slint";
+import {
+    AccentButton,
+    DangerButton,
+    SectionCard,
+    TabButton,
+} from "components.slint";
 
 export struct UiModItem {
     file-name: string,
@@ -96,6 +101,7 @@ export component ModsPage inherits VerticalLayout {
     callback batch-toggle-mods-requested(bool);
     callback toggle-mod-selected-requested(string, bool);
     callback select-all-mods-requested(bool);
+    callback scroll-top-requested();
 
     spacing: 16px;
 
@@ -148,11 +154,10 @@ export component ModsPage inherits VerticalLayout {
                 clicked => { root.open-dir-requested(); }
             }
 
-            Button {
+            AccentButton {
                 text: selected-mod-count > 0
                     ? "檢查更新 (已勾選 \{selected-mod-count})"
                     : "檢查更新 (Modrinth)";
-                primary: true;
                 enabled: target-server != "" && selected-mod-count > 0;
                 clicked => { root.check-updates-requested(); }
             }
@@ -175,21 +180,21 @@ export component ModsPage inherits VerticalLayout {
         spacing: 8px;
         alignment: start;
 
-        Button {
+        TabButton {
             text: "已安裝清單 (\{mod-items.length})";
-            primary: active-tab == 0;
+            active: active-tab == 0;
             clicked => { active-tab = 0; }
         }
 
-        Button {
+        TabButton {
             text: "安裝佇列 (\{queue-items.length})";
-            primary: active-tab == 1;
+            active: active-tab == 1;
             clicked => { active-tab = 1; }
         }
 
-        Button {
+        TabButton {
             text: "網路瀏覽 (Modrinth)";
-            primary: active-tab == 2;
+            active: active-tab == 2;
             clicked => { active-tab = 2; }
         }
     }
@@ -296,9 +301,8 @@ export component ModsPage inherits VerticalLayout {
                         }
                     }
 
-                    Button {
+                    AccentButton {
                         text: "更新";
-                        primary: true;
                         clicked => { root.apply-update-requested(upd.local-file-name); }
                     }
                 }
@@ -382,7 +386,7 @@ export component ModsPage inherits VerticalLayout {
                                 text: item.enabled ? "已啟用" : "已停用";
                                 font-size: 11px;
                                 font-weight: 600;
-                                color: item.enabled ? AppTheme.success : AppTheme.warning;
+                                color: item.enabled ? AppTheme.success : AppTheme.danger;
                                 vertical-alignment: center;
                             }
                         }
@@ -408,6 +412,7 @@ export component ModsPage inherits VerticalLayout {
                         alignment: end;
 
                         Button {
+                            height: 30px;
                             text: item.enabled ? "停用" : "啟用";
                             clicked => {
                                 root.toggle-mod-requested(item.file-name);
@@ -457,9 +462,8 @@ export component ModsPage inherits VerticalLayout {
             spacing: 8px;
             alignment: start;
 
-            Button {
+            AccentButton {
                 text: "執行安裝";
-                primary: true;
                 enabled: target-server != "" && queue-items.length > 0;
                 clicked => { root.run-queue-requested(); }
             }
@@ -574,9 +578,8 @@ export component ModsPage inherits VerticalLayout {
                 }
             }
 
-            Button {
+            AccentButton {
                 text: "搜尋";
-                primary: true;
                 enabled: target-server != "";
                 clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, 0); }
             }
@@ -743,9 +746,8 @@ export component ModsPage inherits VerticalLayout {
                             }
                         }
 
-                        Button {
+                        AccentButton {
                             text: "安裝最新版";
-                            primary: true;
                             enabled: target-server != "";
                             clicked => {
                                 root.modrinth-install-requested(hit.project-id, hit.title);
@@ -753,6 +755,17 @@ export component ModsPage inherits VerticalLayout {
                         }
                     }
                 }
+            }
+        }
+
+        if modrinth-hits.length >= 5: HorizontalLayout {
+            alignment: end;
+            padding-top: 4px;
+
+            Button {
+                height: 30px;
+                text: "↑ 回到頂部";
+                clicked => { root.scroll-top-requested(); }
             }
         }
     }

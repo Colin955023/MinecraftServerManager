@@ -1,6 +1,5 @@
 //! 5 大載入器核心 JAR／安裝器下載執行服務。
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -46,33 +45,38 @@ impl LoaderInstallerService {
         let hosts = allowed_hosts_for_loader(loader);
         let mc = mc_version.trim();
         let catalog = LoaderCatalogClient::new()?;
-        let effective_loader_ver = if loader_version.trim().is_empty() {
-            catalog
-                .fetch_loader_versions(loader, mc)?
-                .into_iter()
-                .next()
-                .ok_or_else(|| {
-                    CoreError::http(format!(
-                        "找不到 {} 對應 Minecraft {mc} 的可用載入器版本",
-                        loader.descriptor().display_name
-                    ))
-                })?
-        } else {
-            loader_version.trim().to_owned()
-        };
+        let effective_loader_ver =
+            if loader != LoaderKind::Paper && loader_version.trim().is_empty() {
+                catalog
+                    .fetch_loader_versions(loader, mc)?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| {
+                        CoreError::http(format!(
+                            "找不到 {} 對應 Minecraft {mc} 的可用載入器版本",
+                            loader.descriptor().display_name
+                        ))
+                    })?
+            } else {
+                loader_version.trim().to_owned()
+            };
 
         match loader {
             LoaderKind::Paper => {
                 let builds_url = format!("{PAPER_FILL_V3_PROJECT_URL}/versions/{mc}/builds");
                 let builds_json = http.get_text(&builds_url, hosts, MAX_API_JSON_BYTES)?;
                 let builds = parse_paper_fill_v3_builds(&builds_json)?;
-                let selected = builds
-                    .iter()
-                    .find(|b| b.build_id == effective_loader_ver)
-                    .or_else(|| builds.first())
-                    .ok_or_else(|| {
-                        CoreError::http(format!("Paper {mc} 無可用的 STABLE 伺服器下載建置"))
-                    })?;
+                let selected = if effective_loader_ver.is_empty() {
+                    builds.first()
+                } else {
+                    builds
+                        .iter()
+                        .find(|b| b.build_id == effective_loader_ver)
+                        .or_else(|| builds.first())
+                }
+                .ok_or_else(|| {
+                    CoreError::http(format!("Paper {mc} 無可用的 STABLE 伺服器下載建置"))
+                })?;
                 let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
                 if let Some(sha256) = selected.sha256.as_deref() {
                     http.download_verified(
@@ -196,10 +200,10 @@ impl LoaderInstallerService {
 }
 
 fn run_java_installer(java_exe: &Path, working_dir: &Path, args: &[String]) -> CoreResult<()> {
-    let mut env_overrides = BTreeMap::new();
-    for key in ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"] {
-        env_overrides.insert(key.to_owned(), None);
-    }
+    let env_overrides = msm_core::JvmOptionPolicy::create_server_process_env_overrides(
+        std::env::vars().map(|(k, _)| k),
+        None,
+    );
     let spec = ProcessLaunchSpec {
         program: java_exe.to_path_buf(),
         args: args.to_vec(),

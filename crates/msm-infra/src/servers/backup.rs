@@ -144,7 +144,15 @@ impl ServerBackupService {
             );
         }
 
-        let pruned_files = if let Some(limit) = retention_count {
+        let pruned_files = if !critical_skipped.is_empty() {
+            crate::AppLogger::warn(
+                "backup",
+                format!(
+                    "伺服器「{server_name}」本次即時備份略過重要檔案，為避免遺失完整備份，已跳過舊備份輪替"
+                ),
+            );
+            Vec::new()
+        } else if let Some(limit) = retention_count {
             let keep = limit.max(ServerDefaults::MIN_BACKUP_RETENTION_COUNT) as usize;
             self.prune_old_backups(server_name, &stable_backup, keep)?
         } else {
@@ -274,7 +282,8 @@ impl ServerBackupService {
 
         let server_existed = server_dir.is_dir();
         let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
-        let mut snapshot_done = false;
+        let mut snapshot_started = false;
+        let mut staging_move_started = false;
         let mut has_preserved = false;
 
         let result = (|| -> CoreResult<()> {
@@ -291,18 +300,18 @@ impl ServerBackupService {
 
             // 階段 1：先於 staging 解壓縮驗證完整性（失敗時原伺服器完全未動）
             SafeZipArchive::extract_to_directory(&backup_path, &staging_dir)?;
-            clear_readonly_recursive(&staging_dir);
 
             // 階段 2：建立 rollback 快照（略過既有 backups/）
             SafeFileSystem::resolve_stable_directory(&rollback_dir, true)?;
+            snapshot_started = true;
             move_children(
                 &stable_server,
                 &rollback_dir,
                 Some(ServerDefaults::BACKUPS_DIR),
             )?;
-            snapshot_done = true;
 
             // 階段 3：將 staging 內容移入伺服器目錄（略過備份內的 backups/）
+            staging_move_started = true;
             move_children(
                 &staging_dir,
                 &stable_server,
@@ -317,8 +326,10 @@ impl ServerBackupService {
         })();
 
         let mut rollback_succeeded = true;
-        if result.is_err() && snapshot_done {
-            remove_restored_leftovers(&stable_server);
+        if result.is_err() && snapshot_started {
+            if staging_move_started {
+                remove_restored_leftovers(&stable_server);
+            }
             if move_children(
                 &rollback_dir,
                 &stable_server,
@@ -337,7 +348,11 @@ impl ServerBackupService {
             }
         }
 
-        if rollback_succeeded {
+        let rollback_empty = !rollback_dir.is_dir()
+            || fs::read_dir(&rollback_dir)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false);
+        if rollback_succeeded && (!snapshot_started || rollback_empty || result.is_ok()) {
             let _ = fs::remove_dir_all(&rollback_dir);
             if result.is_err()
                 && !server_existed
@@ -348,6 +363,14 @@ impl ServerBackupService {
             {
                 let _ = fs::remove_dir(&stable_server);
             }
+        } else if rollback_dir.is_dir() && result.is_err() {
+            crate::AppLogger::error(
+                "backup",
+                format!(
+                    "回滾快照目錄仍有檔案，保留供人工確認：{}",
+                    rollback_dir.display()
+                ),
+            );
         }
         let _ = fs::remove_dir_all(&staging_dir);
         let _ = fs::remove_dir_all(&preserved_dir);
@@ -368,7 +391,12 @@ impl ServerBackupService {
                 pruned.push(name.to_owned());
             }
             clear_readonly_attribute(&old);
-            let _ = fs::remove_file(&old);
+            if let Err(err) = fs::remove_file(&old) {
+                crate::AppLogger::warn(
+                    "backup",
+                    format!("輪替刪除舊備份失敗 ({})：{err}", old.display()),
+                );
+            }
         }
         Ok(pruned)
     }
@@ -493,7 +521,12 @@ fn merge_missing_files(
             SafeFileSystem::resolve_stable_directory(parent, true)?;
         }
         if !dst.exists() {
-            let _ = fs::copy(&entry.full_path, &dst);
+            if let Err(err) = fs::copy(&entry.full_path, &dst) {
+                crate::AppLogger::warn(
+                    "backup",
+                    format!("還原後回寫日誌檔失敗 ({})：{err}", dst.display()),
+                );
+            }
         } else if preserve_latest_log_conflict
             && dst
                 .file_name()
@@ -512,8 +545,16 @@ fn merge_missing_files(
                     "latest.log.pre-restore-{y:04}{m:02}{d:02}_{h:02}{min:02}{s:02}"
                 ));
             }
-            if !pre_restore.exists() {
-                let _ = fs::copy(&entry.full_path, &pre_restore);
+            if !pre_restore.exists()
+                && let Err(err) = fs::copy(&entry.full_path, &pre_restore)
+            {
+                crate::AppLogger::warn(
+                    "backup",
+                    format!(
+                        "保留還原前 latest.log 備份失敗 ({})：{err}",
+                        pre_restore.display()
+                    ),
+                );
             }
         }
     }

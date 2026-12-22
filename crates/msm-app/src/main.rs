@@ -11,10 +11,16 @@ use std::time::{Duration, SystemTime};
 
 mod handlers;
 mod ui_helpers;
+mod ui_sync_mods;
+mod ui_sync_monitor;
+mod ui_sync_servers;
 use ui_helpers::{
     format_backup_schedule_status, loader_kind_from_index, open_directory_in_explorer,
     to_empty_model, to_model, to_slint_color, to_string_model, to_ui_server_item,
 };
+use ui_sync_mods::*;
+use ui_sync_monitor::*;
+use ui_sync_servers::*;
 
 use msm_app::app_shell::{AppShellState, NavPage, SINGLE_INSTANCE_MUTEX_NAME, ToastSeverity};
 use msm_app::java_and_settings::{
@@ -86,6 +92,38 @@ struct PendingLiveBackup {
     retention: u32,
     deadline: std::time::Instant,
     fell_back_save_all: bool,
+    scheduled_key: Option<String>,
+    coordinator: msm_core::LiveBackupCoordinator,
+}
+
+impl PendingLiveBackup {
+    fn new(
+        server_name: String,
+        root: PathBuf,
+        user_dir: PathBuf,
+        retention: u32,
+        scheduled_key: Option<String>,
+    ) -> (Self, Vec<&'static str>) {
+        let mut coordinator = msm_core::LiveBackupCoordinator::new(Duration::from_secs(30));
+        let mut cmds = Vec::with_capacity(2);
+        if let Ok(pause_cmd) = coordinator.begin_pause_save() {
+            cmds.push(pause_cmd);
+        }
+        if let Ok(flush_cmd) = coordinator.begin_flush_save() {
+            cmds.push(flush_cmd);
+        }
+        let job = Self {
+            server_name,
+            root,
+            user_dir,
+            retention,
+            deadline: std::time::Instant::now() + coordinator.save_timeout(),
+            fell_back_save_all: false,
+            scheduled_key,
+            coordinator,
+        };
+        (job, cmds)
+    }
 }
 
 type ModsListCacheEntry = (
@@ -98,6 +136,7 @@ thread_local! {
     static MODS_ITEMS_MODEL: RefCell<Option<Rc<VecModel<UiModItem>>>> = const { RefCell::new(None) };
     static MODS_LIST_CACHE: RefCell<Option<ModsListCacheEntry>> = const { RefCell::new(None) };
     static CREATE_FORM_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SKIP_SAVE_ON_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
         const { RefCell::new((String::new(), Vec::new())) };
     static MODS_FILTER_DEBOUNCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -141,6 +180,9 @@ enum PendingConfirmAction {
     ResetCreateJvm,
     ResetAccentColor,
     ShutdownWithRunningServers,
+    ConfirmForceKillShutdown,
+    EnterTrialMode,
+    CloseTrialMode,
     OpenJavaPageForInstall {
         required_major: u32,
     },
@@ -545,6 +587,25 @@ fn run_gui(
         });
     }
 
+    {
+        let confirm_trial = pending_confirm.clone();
+        let weak_trial = window.as_weak();
+        window.on_initial_setup_trial_requested(move || {
+            if let Some(w) = weak_trial.upgrade() {
+                *confirm_trial.borrow_mut() = Some(PendingConfirmAction::EnterTrialMode);
+                w.set_confirm_title("進入試用模式確認".into());
+                w.set_confirm_message(
+                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。"
+                        .into(),
+                );
+                w.set_confirm_ok_text("開始試用".into());
+                w.set_confirm_cancel_text("取消".into());
+                w.set_confirm_danger(false);
+                w.set_confirm_visible(true);
+            }
+        });
+    }
+
     // 原生檔案／資料夾瀏覽按鈕回呼（共用 helper）
     const JAVA_FILTERS: &[(&str, &str)] = &[("Java 執行檔", "java.exe"), ("所有檔案", "*.*")];
     const BACKUP_TITLE: &str = "選擇外部備份目錄";
@@ -884,7 +945,7 @@ fn run_gui(
         restored_bounds: &restored_bounds,
         caps,
     };
-    handlers::register_all(&ctx);
+    let _timers = handlers::register_all(&ctx);
     // 標題列原生控制回呼（支援 Win10 / Win11 拖曳、Aero Snap、最大化與關閉）
     {
         let weak_drag = window.as_weak();
@@ -939,6 +1000,20 @@ fn run_gui(
         let bounds_close = restored_bounds.clone();
         window.on_titlebar_close_requested(move || {
             if let Some(w) = weak_close.upgrade() {
+                if state_close.borrow().is_trial_mode() {
+                    *confirm_close.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
+                    w.set_confirm_title("結束試用模式".into());
+                    w.set_confirm_message(
+                        "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次新建且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
+                            .into(),
+                    );
+                    w.set_confirm_ok_text("清除並關閉".into());
+                    w.set_confirm_secondary_text("保留並關閉".into());
+                    w.set_confirm_cancel_text("取消".into());
+                    w.set_confirm_danger(true);
+                    w.set_confirm_visible(true);
+                    return;
+                }
                 let is_running = monitor_close
                     .borrow()
                     .as_ref()
@@ -995,7 +1070,9 @@ fn run_gui(
                     w.set_confirm_visible(true);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
-                if let Some(hwnd) = window_hwnd(&w) {
+                if !SKIP_SAVE_ON_CLOSE.with(std::cell::Cell::get)
+                    && let Some(hwnd) = window_hwnd(&w)
+                {
                     save_main_window_placement(hwnd, &state_sys_close, &bounds_sys_close);
                 }
             }
@@ -1203,14 +1280,7 @@ fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>) {
         move || detect_java_runtimes(&cache_dir),
         |w, res| match res {
             Ok(rows) => {
-                let count = rows.len();
                 apply_java_rows_to_ui(&w, rows);
-                show_toast(
-                    &w,
-                    "Java 掃描完成",
-                    &format!("已更新快取與畫面，共偵測到 {count} 個 Java 環境。"),
-                    ToastSeverity::Success,
-                );
             }
             Err(err) => {
                 AppLogger::warn("java", format!("掃描 Java 失敗：{err}"));
@@ -1224,521 +1294,9 @@ fn show_confirm(window: &MainWindow, title: &str, message: &str, ok_text: &str, 
     window.set_confirm_title(title.into());
     window.set_confirm_message(message.into());
     window.set_confirm_ok_text(ok_text.into());
+    window.set_confirm_cancel_text("取消".into());
     window.set_confirm_danger(danger);
     window.set_confirm_visible(true);
-}
-
-fn refresh_mods_ui(
-    window: &MainWindow,
-    state: &Rc<RefCell<AppShellState>>,
-    queue: &Rc<RefCell<ModInstallQueue>>,
-    keyword: &Rc<RefCell<String>>,
-    preferred_server: Option<&str>,
-) {
-    let status_idx = window.get_mods_status_filter_index();
-    refresh_mods_ui_filtered(window, state, queue, keyword, status_idx, preferred_server);
-}
-
-fn refresh_mods_ui_filtered(
-    window: &MainWindow,
-    state: &Rc<RefCell<AppShellState>>,
-    queue: &Rc<RefCell<ModInstallQueue>>,
-    keyword: &Rc<RefCell<String>>,
-    status_filter: i32,
-    preferred_server: Option<&str>,
-) {
-    refresh_mods_ui_filtered_inner(
-        window,
-        state,
-        queue,
-        keyword,
-        status_filter,
-        preferred_server,
-        false,
-    );
-}
-
-fn refresh_mods_ui_filtered_cached(
-    window: &MainWindow,
-    state: &Rc<RefCell<AppShellState>>,
-    queue: &Rc<RefCell<ModInstallQueue>>,
-    keyword: &Rc<RefCell<String>>,
-    status_filter: i32,
-    preferred_server: Option<&str>,
-) {
-    refresh_mods_ui_filtered_inner(
-        window,
-        state,
-        queue,
-        keyword,
-        status_filter,
-        preferred_server,
-        true,
-    );
-}
-
-fn refresh_mods_ui_filtered_inner(
-    window: &MainWindow,
-    state: &Rc<RefCell<AppShellState>>,
-    queue: &Rc<RefCell<ModInstallQueue>>,
-    keyword: &Rc<RefCell<String>>,
-    status_filter: i32,
-    preferred_server: Option<&str>,
-    use_cache: bool,
-) {
-    let (user_dir, root) = {
-        let borrowed = state.borrow();
-        (
-            borrowed.user_data_dir().clone(),
-            borrowed.servers_root_path(),
-        )
-    };
-    let servers = SERVER_SIZE_CACHE
-        .with(|c| list_servers_with_size_cache(&user_dir, &root, &c.borrow()))
-        .unwrap_or_default();
-    let names: Vec<SharedString> = servers.iter().map(|s| s.name.clone().into()).collect();
-    window.set_mods_available_servers(to_model(names));
-
-    let target_name = preferred_server
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            let cur = window.get_mods_target_server().to_string();
-            (!cur.is_empty()).then_some(cur)
-        })
-        .filter(|n| servers.iter().any(|s| s.name.eq_ignore_ascii_case(n)))
-        .or_else(|| servers.first().map(|s| s.name.clone()));
-
-    if let Some(name) = target_name {
-        let kw = keyword.borrow().clone();
-        let kw_lower = kw.trim().to_ascii_lowercase();
-        let server_key_lookup = name.to_ascii_lowercase();
-        let loaded = if use_cache {
-            MODS_LIST_CACHE.with(|slot| {
-                slot.borrow().as_ref().and_then(|(k, tgt, items)| {
-                    if k == &server_key_lookup {
-                        Some((tgt.clone(), items.clone()))
-                    } else {
-                        None
-                    }
-                })
-            })
-        } else {
-            None
-        }
-        .or_else(|| {
-            let res = scan_server_mods(&root, &name, "").ok()?;
-            MODS_LIST_CACHE.with(|slot| {
-                *slot.borrow_mut() = Some((
-                    res.0.name.to_ascii_lowercase(),
-                    res.0.clone(),
-                    res.1.clone(),
-                ));
-            });
-            Some(res)
-        });
-        if let Some((target, all_mods)) = loaded {
-            let mods: Vec<_> = if kw_lower.is_empty() {
-                all_mods
-            } else {
-                all_mods
-                    .into_iter()
-                    .filter(|m| {
-                        m.name.to_ascii_lowercase().contains(&kw_lower)
-                            || m.id.to_ascii_lowercase().contains(&kw_lower)
-                            || m.file_name.to_ascii_lowercase().contains(&kw_lower)
-                    })
-                    .collect()
-            };
-            window.set_mods_target_server(target.name.clone().into());
-            window.set_mods_content_dir(target.content_dir.display().to_string().into());
-            let server_key = target.name.to_ascii_lowercase();
-            let all_file_keys: std::collections::HashSet<String> = mods
-                .iter()
-                .map(|m| m.file_name.to_ascii_lowercase())
-                .collect();
-            let selected_snapshot: std::collections::HashSet<String> =
-                SELECTED_MOD_FILES.with(|slot| {
-                    let mut guard = slot.borrow_mut();
-                    if guard.0 != server_key {
-                        guard.0 = server_key.clone();
-                        guard.1.clear();
-                    } else if kw.trim().is_empty() {
-                        guard.1.retain(|k| all_file_keys.contains(k));
-                    }
-                    guard.1.clone()
-                });
-            let ui_mods: Vec<UiModItem> = mods
-                .into_iter()
-                .filter(|m| match status_filter {
-                    1 => m.enabled,
-                    2 => !m.enabled,
-                    _ => true,
-                })
-                .map(|m| {
-                    let is_sel = selected_snapshot.contains(&m.file_name.to_ascii_lowercase());
-                    UiModItem {
-                        file_name: m.file_name.into(),
-                        name: m.name.into(),
-                        mod_id: m.id.into(),
-                        version: m.version.into(),
-                        loader_hint: m.loader_hint.into(),
-                        size_label: format_mod_size(m.file_size).into(),
-                        authors: m.authors.into(),
-                        description: m.description.into(),
-                        enabled: m.enabled,
-                        selected: is_sel,
-                    }
-                })
-                .collect();
-            let selected_count = ui_mods.iter().filter(|m| m.selected).count() as i32;
-            window.set_mods_selected_count(selected_count);
-            let model = Rc::new(VecModel::from(ui_mods));
-            MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(model.clone()));
-            window.set_mods_items(ModelRc::from(model));
-        }
-    } else {
-        window.set_mods_target_server("".into());
-        window.set_mods_content_dir("".into());
-        window.set_mods_selected_count(0);
-        let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
-        MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
-        window.set_mods_items(ModelRc::from(empty_model));
-    }
-
-    let ui_queue: Vec<UiModQueueItem> = queue
-        .borrow()
-        .items()
-        .iter()
-        .map(|item| UiModQueueItem {
-            id: item.id as i32,
-            display_name: item.display_name.clone().into(),
-            source: item.source_path.clone().into(),
-            status_label: item.status.status_label().into(),
-            status_code: item.status.status_code(),
-            detail: item.detail.clone().into(),
-        })
-        .collect();
-    window.set_mods_queue_items(to_model(ui_queue));
-}
-
-fn sync_monitor_ui(
-    window: &MainWindow,
-    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
-    reload_disk_metadata: bool,
-) {
-    sync_monitor_ui_delta(window, monitor, reload_disk_metadata, None);
-}
-
-fn sync_monitor_ui_delta(
-    window: &MainWindow,
-    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
-    reload_disk_metadata: bool,
-    delta: Option<&MonitorPollDelta>,
-) {
-    let borrowed = monitor.borrow();
-    let Some(session) = borrowed.as_ref() else {
-        window.set_monitor_server_name("".into());
-        window.set_monitor_is_running(false);
-        window.set_monitor_is_ready(false);
-        window.set_monitor_memory_label("0 MB".into());
-        window.set_monitor_cpu_label("0.0%".into());
-        window.set_monitor_uptime_label("00:00:00".into());
-        window.set_monitor_online_count(0);
-        let empty_model = Rc::new(VecModel::<UiConsoleRow>::default());
-        MONITOR_CONSOLE_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
-        window.set_monitor_console_rows(ModelRc::from(empty_model));
-        return;
-    };
-
-    let full_sync = delta.is_none();
-    let state_changed = full_sync || delta.is_some_and(|d| d.state_changed);
-    let stats_changed = full_sync || state_changed || delta.is_some_and(|d| d.stats_changed);
-    let players_changed = full_sync
-        || reload_disk_metadata
-        || state_changed
-        || delta.is_some_and(|d| d.players_changed);
-    let console_changed = full_sync || state_changed || delta.is_some_and(|d| d.console_changed);
-
-    if full_sync || state_changed {
-        window.set_monitor_server_name(session.server_name().into());
-        window.set_monitor_is_running(session.is_running());
-        window.set_monitor_is_ready(session.is_ready());
-    }
-    if stats_changed {
-        window.set_monitor_memory_label(format!("{} MB", session.memory_mb()).into());
-        window.set_monitor_cpu_label(session.cpu_percent_label().into());
-        window.set_monitor_uptime_label(session.uptime_label().into());
-    }
-
-    if players_changed {
-        let players = session.online_players();
-        window.set_monitor_online_count(players.len() as i32);
-        let roster = build_player_roster(session.server_dir(), &players);
-        let roster_models: Vec<UiMonitorPlayerRow> = roster
-            .into_iter()
-            .map(|p| UiMonitorPlayerRow {
-                name: p.name.into(),
-                is_online: p.is_online,
-                is_op: p.is_op,
-                is_whitelisted: p.is_whitelisted,
-                is_banned: p.is_banned,
-            })
-            .collect();
-        window.set_monitor_player_roster(to_model(roster_models));
-    }
-
-    if console_changed {
-        let bumped;
-        let can_incremental =
-            delta.is_some_and(|d| !d.full_console_rebuild && !d.appended_rows.is_empty());
-        if can_incremental
-            && let Some(d) = delta
-            && let Some(existing) = MONITOR_CONSOLE_MODEL.with(|slot| slot.borrow().clone())
-        {
-            for (tag, text, severity) in &d.appended_rows {
-                existing.push(UiConsoleRow {
-                    tag: tag.clone().into(),
-                    text: text.clone().into(),
-                    severity: *severity,
-                });
-            }
-            while existing.row_count() > msm_app::console_log::DEFAULT_HIGH_WATERMARK {
-                existing.remove(0);
-            }
-            bumped = true;
-        } else {
-            let rows: Vec<UiConsoleRow> = session
-                .displayed_rows()
-                .into_iter()
-                .map(|(tag, text, severity)| UiConsoleRow {
-                    tag: tag.into(),
-                    text: text.into(),
-                    severity,
-                })
-                .collect();
-            let row_count = rows.len();
-            let model = MONITOR_CONSOLE_MODEL.with(|slot| {
-                if let Some(existing) = slot.borrow().clone() {
-                    existing.set_vec(rows);
-                    existing
-                } else {
-                    let created = Rc::new(VecModel::from(rows));
-                    *slot.borrow_mut() = Some(created.clone());
-                    window.set_monitor_console_rows(ModelRc::from(created.clone()));
-                    created
-                }
-            });
-            let _ = model;
-            bumped = row_count > 0;
-        }
-        if bumped {
-            let next_tick = window.get_monitor_console_scroll_tick().wrapping_add(1);
-            window.set_monitor_console_scroll_tick(next_tick);
-        }
-    }
-
-    if reload_disk_metadata {
-        let dir = session.server_dir();
-        let summary = load_player_lists_summary(dir);
-        window.set_monitor_op_names(to_string_model(&summary.op_names));
-        window.set_monitor_whitelist_names(to_string_model(&summary.whitelist_names));
-        window.set_monitor_banned_names(to_string_model(&summary.banned_names));
-        window.set_monitor_banned_ips(to_string_model(&summary.banned_ips));
-
-        let reports = list_crash_reports(dir);
-        let ui_reports: Vec<UiCrashReportRow> = reports
-            .iter()
-            .map(|r| UiCrashReportRow {
-                file_name: r.file_name.clone().into(),
-                size_label: r.size_label.clone().into(),
-            })
-            .collect();
-        window.set_monitor_crash_reports(to_model(ui_reports));
-        if let Some(first) = reports.first() {
-            let current = window.get_monitor_selected_crash_file().to_string();
-            if current.is_empty() || !reports.iter().any(|r| r.file_name == current) {
-                let text = read_crash_report(dir, &first.file_name).unwrap_or_default();
-                window.set_monitor_selected_crash_file(first.file_name.clone().into());
-                window.set_monitor_crash_report_content(text.into());
-            }
-        } else {
-            window.set_monitor_selected_crash_file("".into());
-            window.set_monitor_crash_report_content("".into());
-        }
-    }
-}
-
-fn refresh_server_list(
-    window: &MainWindow,
-    state: &Rc<RefCell<AppShellState>>,
-    preferred_selection: Option<&str>,
-) {
-    let (user_dir, root) = {
-        let borrowed = state.borrow();
-        (
-            borrowed.user_data_dir().clone(),
-            borrowed.servers_root_path(),
-        )
-    };
-    window.set_servers_root_label(root.display().to_string().into());
-
-    let rows = if root.as_os_str().is_empty() {
-        Vec::new()
-    } else {
-        SERVER_SIZE_CACHE.with(|cache| {
-            match list_servers_with_size_cache(&user_dir, &root, &cache.borrow()) {
-                Ok(list) => list,
-                Err(err) => {
-                    AppLogger::warn("servers", format!("讀取伺服器清單失敗：{err}"));
-                    Vec::new()
-                }
-            }
-        })
-    };
-    let running_count = rows.iter().filter(|r| r.is_running).count();
-    state
-        .borrow_mut()
-        .set_cached_counts(rows.len(), running_count);
-    window.set_server_count(rows.len() as i32);
-    window.set_running_count(running_count as i32);
-
-    let ui_items: Vec<UiServerItem> = rows.iter().map(to_ui_server_item).collect();
-    window.set_server_items(to_model(ui_items));
-
-    if !rows.is_empty()
-        && SERVER_SIZE_SCAN_IN_FLIGHT
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Relaxed,
-            )
-            .is_ok()
-    {
-        let paths_to_measure: Vec<(String, PathBuf)> = rows
-            .iter()
-            .map(|r| (r.path.to_ascii_lowercase(), PathBuf::from(&r.path)))
-            .collect();
-        let weak_sz = window.as_weak();
-        std::thread::spawn(move || {
-            let computed: Vec<(String, String)> = paths_to_measure
-                .into_iter()
-                .map(|(key, dir)| {
-                    let label = msm_infra::servers::format_size_bytes(
-                        msm_infra::servers::calculate_directory_size_bytes(&dir),
-                    );
-                    (key, label)
-                })
-                .collect();
-            SERVER_SIZE_SCAN_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
-            let _ = slint::invoke_from_event_loop(move || {
-                SERVER_SIZE_CACHE.with(|cache| {
-                    let mut map = cache.borrow_mut();
-                    for (k, v) in &computed {
-                        map.insert(k.clone(), v.clone());
-                    }
-                });
-                if let Some(w) = weak_sz.upgrade() {
-                    let lookup: HashMap<String, String> = computed.into_iter().collect();
-                    let current = w.get_server_items();
-                    for i in 0..current.row_count() {
-                        if let Some(mut item) = current.row_data(i) {
-                            let key = item.path.as_str().to_ascii_lowercase();
-                            if let Some(label) = lookup.get(&key)
-                                && item.size_label.as_str() != label.as_str()
-                            {
-                                item.size_label = label.clone().into();
-                                current.set_row_data(i, item);
-                            }
-                        }
-                    }
-                }
-            });
-        });
-    }
-
-    let target_name = preferred_selection
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            let current = window.get_selected_server_name().to_string();
-            (!current.is_empty()).then_some(current)
-        });
-
-    let selected_row = target_name
-        .as_deref()
-        .and_then(|name| rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)))
-        .or_else(|| rows.first());
-
-    if let Some(row) = selected_row {
-        window.set_selected_server_name(row.name.clone().into());
-        window.set_selected_server_path(row.path.clone().into());
-        let status = if row.is_running {
-            format!("執行中  ｜  {}", row.integrity_summary)
-        } else {
-            format!("已停止  ｜  {}", row.integrity_summary)
-        };
-        window.set_selected_server_status(status.into());
-        window.set_edit_memory_max(row.memory_max_mb.to_string().into());
-        window.set_edit_memory_min(
-            row.memory_min_mb
-                .map(|m| m.to_string())
-                .unwrap_or_default()
-                .into(),
-        );
-        window.set_edit_java_path(row.java_path.clone().into());
-        window.set_edit_backup_path(row.backup_path.clone().into());
-        window.set_edit_jvm_args(row.jvm_args_joined.clone().into());
-
-        let props = load_properties_text(Path::new(&row.path)).unwrap_or_default();
-        apply_visual_properties_to_ui(window, &props);
-        window.set_properties_text(props.into());
-        sync_manage_players_ui(window, Path::new(&row.path));
-        let (_, edit_preview) = preview_java_and_recommended_jvm(
-            &user_dir,
-            &row.minecraft_version,
-            &row.java_path,
-            row.memory_max_mb,
-            0,
-        );
-        window.set_edit_recommended_jvm_preview(edit_preview.into());
-        let interval_hours = ServerRegistryStore::new(&root)
-            .find_by_str(&row.name)
-            .ok()
-            .flatten()
-            .map(|c| c.backup_interval_hours())
-            .unwrap_or(0);
-        let interval_idx = match interval_hours {
-            1 => 1,
-            3 => 2,
-            6 => 3,
-            12 => 4,
-            24 => 5,
-            _ => 0,
-        };
-        window.set_manage_backup_interval_index(interval_idx);
-        window.set_manage_backup_schedule_status(
-            format_backup_schedule_status(interval_hours).into(),
-        );
-        refresh_backups_for(window, &root, &user_dir, &row.name);
-    } else {
-        window.set_selected_server_name("".into());
-        window.set_selected_server_path("".into());
-        window.set_selected_server_status("".into());
-        window.set_properties_text("".into());
-        window.set_backup_files(to_empty_model::<SharedString>());
-        window.set_selected_backup_file("".into());
-    }
-}
-
-fn refresh_backups_for(window: &MainWindow, root: &Path, user_dir: &Path, server_name: &str) {
-    let files = list_server_backups(root, user_dir, server_name).unwrap_or_default();
-    let current = window.get_selected_backup_file().to_string();
-    if current.is_empty() || !files.iter().any(|f| f == &current) {
-        window.set_selected_backup_file(files.first().cloned().unwrap_or_default().into());
-    }
-    window.set_backup_files(to_string_model(&files));
 }
 
 fn resolve_current_theme(shell: &AppShellState, caps: &WindowVisualCapabilities) -> ResolvedTheme {
@@ -1900,125 +1458,28 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
         .parse::<u32>()
         .unwrap_or(4096);
     let loader_idx = window.get_create_loader_index();
-    let (hint, preview) =
-        preview_java_and_recommended_jvm(user_data_dir, &mc_ver, &java_path, mem_max, loader_idx);
-    window.set_create_java_hint(hint.into());
-    window.set_create_recommended_jvm_preview(preview.into());
-}
-
-fn apply_visual_properties_to_ui(window: &MainWindow, raw_text: &str) {
-    let form = ServerPropertiesForm::from_raw(raw_text);
-    window.set_prop_port(form.server_port.into());
-    window.set_prop_max_players(form.max_players.into());
-    window.set_prop_motd(form.motd.into());
-    window.set_prop_gamemode_index(form.gamemode_index);
-    window.set_prop_difficulty_index(form.difficulty_index);
-    window.set_prop_online_mode(form.online_mode);
-    window.set_prop_white_list(form.white_list);
-    window.set_prop_pvp(form.pvp);
-    window.set_prop_allow_flight(form.allow_flight);
-    window.set_prop_enable_command_block(form.enable_command_block);
-    window.set_prop_hardcore(form.hardcore);
-    window.set_prop_view_distance(form.view_distance.into());
-    window.set_prop_simulation_distance(form.simulation_distance.into());
-    window.set_prop_level_name(form.level_name.into());
-    window.set_prop_level_seed(form.level_seed.into());
-    let adv = build_advanced_property_entries(raw_text);
-    sync_advanced_properties_model(
-        window,
-        &adv,
-        window.get_manage_advanced_prop_category_index(),
-        window.get_manage_advanced_prop_search().as_str(),
-    );
-    ADVANCED_PROPS_CACHE.with(|cell| {
-        *cell.borrow_mut() = adv;
-    });
-}
-
-fn sync_manage_players_ui(window: &MainWindow, server_dir: &Path) {
-    let summary = load_player_lists_summary(server_dir);
-    window.set_manage_op_names(to_string_model(&summary.op_names));
-    window.set_manage_whitelist_names(to_string_model(&summary.whitelist_names));
-    window.set_manage_banned_names(to_string_model(&summary.banned_names));
-}
-
-thread_local! {
-    static ADVANCED_PROPS_CACHE: RefCell<Vec<AdvancedPropertyEntry>> = const { RefCell::new(Vec::new()) };
-}
-
-fn sync_advanced_properties_model(
-    window: &MainWindow,
-    entries: &[AdvancedPropertyEntry],
-    category_index: i32,
-    keyword: &str,
-) {
-    let target_cat = match category_index {
-        1 => Some("基本設定"),
-        2 => Some("遊戲設定"),
-        3 => Some("世界設定"),
-        4 => Some("網路與安全"),
-        5 => Some("遠端與進階"),
-        6 => Some("自訂屬性"),
-        _ => None,
-    };
-    let kw_lower = keyword.trim().to_ascii_lowercase();
-    let rows: Vec<UiAdvancedPropertyItem> = entries
-        .iter()
-        .filter(|e| target_cat.is_none_or(|c| e.category == c))
-        .filter(|e| {
-            kw_lower.is_empty()
-                || e.key.to_ascii_lowercase().contains(&kw_lower)
-                || e.description.to_ascii_lowercase().contains(&kw_lower)
-        })
-        .map(|e| UiAdvancedPropertyItem {
-            key: e.key.clone().into(),
-            category: e.category.clone().into(),
-            description: e.description.clone().into(),
-            value: e.value.clone().into(),
-            control_kind: e.control_kind,
-            bool_value: e.bool_value,
-            options: to_string_model(&e.options),
-            option_index: e.option_index,
-        })
-        .collect();
-    window.set_manage_advanced_properties(to_model(rows));
-}
-
-fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Path) {
-    if NETWORK_PROBE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        return;
-    }
-    let (configured_ip, port) = read_server_bind_endpoint(server_dir);
-    let filter = NetworkFilterMode::from_index(window.get_monitor_network_filter_index());
-    window.set_monitor_network_source_label(if configured_ip.is_some() {
-        "指定 server-ip".into()
-    } else {
-        "探測中...".into()
-    });
-    window.set_monitor_network_is_bound_ip(configured_ip.is_some());
-    window.set_monitor_network_port(i32::from(port));
-    window.set_monitor_network_port_status("正在檢查通訊埠與連線位址...".into());
+    let user_dir_bg = user_data_dir.to_path_buf();
     let weak = window.as_weak();
+    let form_gen = CREATE_FORM_GEN.with(|c| {
+        let next = c.get().wrapping_add(1);
+        c.set(next);
+        next
+    });
     std::thread::spawn(move || {
-        let status = NetworkProbeService::probe_with_options_blocking(
-            configured_ip.as_deref(),
-            port,
-            filter,
+        let (hint, preview) = preview_java_and_recommended_jvm(
+            &user_dir_bg,
+            &mc_ver,
+            &java_path,
+            mem_max,
+            loader_idx,
         );
-        NETWORK_PROBE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
         let _ = slint::invoke_from_event_loop(move || {
-            let Some(w) = weak.upgrade() else {
-                return;
-            };
-            w.set_monitor_network_source_label(status.source_label.into());
-            w.set_monitor_network_ip_raw(status.ip_address.into());
-            w.set_monitor_network_ip_masked(status.masked_ip.into());
-            w.set_monitor_network_port(i32::from(status.port));
-            w.set_monitor_network_is_vpn(status.is_vpn);
-            w.set_monitor_network_is_bound_ip(status.is_bound_ip);
-            w.set_monitor_network_port_open(status.external_port_open);
-            w.set_monitor_network_local_open(status.local_port_open);
-            w.set_monitor_network_port_status(status.port_status_label.into());
+            if let Some(w) = weak.upgrade()
+                && CREATE_FORM_GEN.with(std::cell::Cell::get) == form_gen
+            {
+                w.set_create_java_hint(hint.into());
+                w.set_create_recommended_jvm_preview(preview.into());
+            }
         });
     });
 }

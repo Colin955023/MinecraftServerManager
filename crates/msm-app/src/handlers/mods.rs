@@ -230,7 +230,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
             };
             let content_dir = target.content_dir;
-            let mut queue_snapshot = q_run.borrow().clone();
+            let pending = q_run.borrow().snapshot_pending_items();
             let state_done = state_run.clone();
             let q_done = q_run.clone();
             let kw_done = kw_run.clone();
@@ -238,26 +238,26 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 &w,
                 "正在安裝模組佇列...",
                 move || {
-                    let res = queue_snapshot.process_pending(&content_dir);
-                    (queue_snapshot, res)
+                    msm_app::mods_page::ModInstallQueue::process_pending_snapshot(
+                        &pending,
+                        &content_dir,
+                    )
                 },
-                move |w, (updated_queue, res)| {
-                    *q_done.borrow_mut() = updated_queue;
-                    match res {
-                        Ok(count) => {
-                            refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                            AppLogger::info("mods", format!("佇列安裝完成，共 {count} 個項目"));
-                            show_toast(
-                                &w,
-                                "佇列執行完成",
-                                &format!("成功安裝 {count} 個模組／外掛"),
-                                ToastSeverity::Success,
-                            );
-                        }
-                        Err(err) => {
-                            AppLogger::warn("mods", format!("佇列執行失敗：{err}"));
-                            show_toast(&w, "佇列執行失敗", &err.to_string(), ToastSeverity::Error);
-                        }
+                move |w, res| match res {
+                    Ok((count, outcomes)) => {
+                        q_done.borrow_mut().apply_item_outcomes(&outcomes);
+                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
+                        AppLogger::info("mods", format!("佇列安裝完成，共 {count} 個項目"));
+                        show_toast(
+                            &w,
+                            "佇列執行完成",
+                            &format!("成功安裝 {count} 個模組／外掛"),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        AppLogger::warn("mods", format!("佇列執行失敗：{err}"));
+                        show_toast(&w, "佇列執行失敗", &err.to_string(), ToastSeverity::Error);
                     }
                 },
             );

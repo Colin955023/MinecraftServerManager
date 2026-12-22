@@ -8,7 +8,14 @@ import {
     ScrollView,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
-import { DangerButton, SectionCard, StatCard } from "components.slint";
+import {
+    AccentButton,
+    DangerButton,
+    SectionCard,
+    StatCard,
+    SuccessButton,
+    TabButton,
+} from "components.slint";
 
 export struct UiConsoleRow {
     tag: string,
@@ -123,9 +130,8 @@ export component MonitorPage inherits VerticalLayout {
             spacing: 8px;
             alignment: end;
 
-            Button {
+            SuccessButton {
                 text: "啟動伺服器";
-                primary: true;
                 enabled: server-name != "" && !is-running;
                 clicked => { root.start-requested(); }
             }
@@ -143,11 +149,13 @@ export component MonitorPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "重新整理";
                 clicked => { root.refresh-requested(); }
             }
 
             Button {
+                height: 30px;
                 text: "返回管理頁";
                 clicked => { root.back-to-manage(); }
             }
@@ -253,7 +261,7 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     font-weight: 600;
                     color: network-port-open ? AppTheme.success
-                        : (network-local-open ? AppTheme.warning : AppTheme.text-muted);
+                        : (network-local-open ? AppTheme.warning : AppTheme.danger);
                     vertical-alignment: center;
                 }
             }
@@ -297,27 +305,27 @@ export component MonitorPage inherits VerticalLayout {
         spacing: 8px;
         alignment: start;
 
-        Button {
+        TabButton {
             text: "主控台";
-            primary: active-tab == 0;
+            active: active-tab == 0;
             clicked => {
                 active-tab = 0;
                 root.console-tab-activated();
             }
         }
 
-        Button {
+        TabButton {
             text: "玩家列表與名單 (\{player-roster.length})";
-            primary: active-tab == 1;
+            active: active-tab == 1;
             clicked => {
                 active-tab = 1;
                 root.refresh-requested();
             }
         }
 
-        Button {
+        TabButton {
             text: "崩潰報告 (\{crash-reports.length})";
-            primary: active-tab == 2;
+            active: active-tab == 2;
             clicked => {
                 active-tab = 2;
                 root.refresh-requested();
@@ -478,9 +486,8 @@ export component MonitorPage inherits VerticalLayout {
                     }
                 }
 
-                Button {
+                AccentButton {
                     text: "送出指令";
-                    primary: true;
                     enabled: is-running;
                     clicked => {
                         root.send-command-requested(command-input);
@@ -604,16 +611,19 @@ export component MonitorPage inherits VerticalLayout {
 
         HorizontalLayout {
             spacing: 12px;
+            alignment: start;
 
             SectionCard {
                 horizontal-stretch: 1;
                 heading: "管理員 (\{op-names.length})";
 
                 HorizontalLayout {
+                    height: 32px;
                     spacing: 6px;
 
                     LineEdit {
                         horizontal-stretch: 1;
+                        height: 30px;
                         placeholder-text: "新增玩家名稱";
                         text <=> root.op-input;
                         accepted(val) => {
@@ -625,6 +635,7 @@ export component MonitorPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "新增";
                         enabled: root.op-input != "";
                         clicked => {
@@ -639,20 +650,30 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                for p in op-names: HorizontalLayout {
-                    spacing: 6px;
+                if op-names.length > 0: ScrollView {
+                    height: min(190px, op-names.length * 36px);
+                    content-height: op-names.length * 36px;
 
-                    Text {
-                        horizontal-stretch: 1;
-                        text: p;
-                        font-size: 12px;
-                        color: AppTheme.text-primary;
-                        vertical-alignment: center;
-                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        for p in op-names: HorizontalLayout {
+                            height: 30px;
+                            spacing: 6px;
 
-                    Button {
-                        text: "移除";
-                        clicked => { root.remove-player-requested(0, p); }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: p;
+                                font-size: 12px;
+                                color: AppTheme.text-primary;
+                                vertical-alignment: center;
+                            }
+
+                            Button {
+                                height: 26px;
+                                text: "移除";
+                                clicked => { root.remove-player-requested(0, p); }
+                            }
+                        }
                     }
                 }
             }
@@ -662,10 +683,12 @@ export component MonitorPage inherits VerticalLayout {
                 heading: "白名單 (\{whitelist-names.length})";
 
                 HorizontalLayout {
+                    height: 32px;
                     spacing: 6px;
 
                     LineEdit {
                         horizontal-stretch: 1;
+                        height: 30px;
                         placeholder-text: "新增玩家名稱";
                         text <=> root.whitelist-input;
                         accepted(val) => {
@@ -677,6 +700,7 @@ export component MonitorPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "新增";
                         enabled: root.whitelist-input != "";
                         clicked => {
@@ -691,20 +715,30 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                for p in whitelist-names: HorizontalLayout {
-                    spacing: 6px;
+                if whitelist-names.length > 0: ScrollView {
+                    height: min(190px, whitelist-names.length * 36px);
+                    content-height: whitelist-names.length * 36px;
 
-                    Text {
-                        horizontal-stretch: 1;
-                        text: p;
-                        font-size: 12px;
-                        color: AppTheme.text-primary;
-                        vertical-alignment: center;
-                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        for p in whitelist-names: HorizontalLayout {
+                            height: 30px;
+                            spacing: 6px;
 
-                    Button {
-                        text: "移除";
-                        clicked => { root.remove-player-requested(1, p); }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: p;
+                                font-size: 12px;
+                                color: AppTheme.text-primary;
+                                vertical-alignment: center;
+                            }
+
+                            Button {
+                                height: 26px;
+                                text: "移除";
+                                clicked => { root.remove-player-requested(1, p); }
+                            }
+                        }
                     }
                 }
             }
@@ -712,16 +746,19 @@ export component MonitorPage inherits VerticalLayout {
 
         HorizontalLayout {
             spacing: 12px;
+            alignment: start;
 
             SectionCard {
                 horizontal-stretch: 1;
                 heading: "封鎖玩家 (\{banned-names.length})";
 
                 HorizontalLayout {
+                    height: 32px;
                     spacing: 6px;
 
                     LineEdit {
                         horizontal-stretch: 1;
+                        height: 30px;
                         placeholder-text: "新增玩家名稱";
                         text <=> root.banned-input;
                         accepted(val) => {
@@ -733,6 +770,7 @@ export component MonitorPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "新增";
                         enabled: root.banned-input != "";
                         clicked => {
@@ -747,20 +785,30 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                for p in banned-names: HorizontalLayout {
-                    spacing: 6px;
+                if banned-names.length > 0: ScrollView {
+                    height: min(190px, banned-names.length * 36px);
+                    content-height: banned-names.length * 36px;
 
-                    Text {
-                        horizontal-stretch: 1;
-                        text: p;
-                        font-size: 12px;
-                        color: AppTheme.danger;
-                        vertical-alignment: center;
-                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        for p in banned-names: HorizontalLayout {
+                            height: 30px;
+                            spacing: 6px;
 
-                    Button {
-                        text: "解除封鎖";
-                        clicked => { root.remove-player-requested(2, p); }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: p;
+                                font-size: 12px;
+                                color: AppTheme.danger;
+                                vertical-alignment: center;
+                            }
+
+                            Button {
+                                height: 26px;
+                                text: "解除封鎖";
+                                clicked => { root.remove-player-requested(2, p); }
+                            }
+                        }
                     }
                 }
             }
@@ -770,10 +818,12 @@ export component MonitorPage inherits VerticalLayout {
                 heading: "封鎖 IP (\{banned-ips.length})";
 
                 HorizontalLayout {
+                    height: 32px;
                     spacing: 6px;
 
                     LineEdit {
                         horizontal-stretch: 1;
+                        height: 30px;
                         placeholder-text: "輸入 IP 或玩家名稱";
                         text <=> root.banned-ip-input;
                         accepted(val) => {
@@ -785,6 +835,7 @@ export component MonitorPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "封鎖";
                         enabled: root.banned-ip-input != "";
                         clicked => {
@@ -799,21 +850,31 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                for ip in banned-ips: HorizontalLayout {
-                    spacing: 6px;
+                if banned-ips.length > 0: ScrollView {
+                    height: min(190px, banned-ips.length * 36px);
+                    content-height: banned-ips.length * 36px;
 
-                    Text {
-                        horizontal-stretch: 1;
-                        text: ip;
-                        font-size: 12px;
-                        font-family: "Consolas";
-                        color: AppTheme.danger;
-                        vertical-alignment: center;
-                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        for ip in banned-ips: HorizontalLayout {
+                            height: 30px;
+                            spacing: 6px;
 
-                    Button {
-                        text: "解除封鎖";
-                        clicked => { root.remove-player-requested(3, ip); }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: ip;
+                                font-size: 12px;
+                                font-family: "Consolas";
+                                color: AppTheme.danger;
+                                vertical-alignment: center;
+                            }
+
+                            Button {
+                                height: 26px;
+                                text: "解除封鎖";
+                                clicked => { root.remove-player-requested(3, ip); }
+                            }
+                        }
                     }
                 }
             }

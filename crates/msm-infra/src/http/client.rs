@@ -2,15 +2,16 @@
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use msm_core::{CoreError, CoreResult, DownloadExpectation, HashAlgorithm, HttpPort};
 use msm_win32::fs_handle::replace_file_atomic;
 use reqwest::{
     Client, Response, StatusCode,
+    dns::{Addrs, Name, Resolve, Resolving},
     header::{LOCATION, USER_AGENT},
     redirect::Policy,
     tls::Version,
@@ -52,6 +53,38 @@ fn shared_pacer() -> &'static HostRateLimitPacer {
     SHARED_RATE_PACER.get_or_init(HostRateLimitPacer::default)
 }
 
+struct PublicIpDnsResolver;
+
+impl Resolve for PublicIpDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?
+                .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("主機 {host} 未解析到任何位址"),
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            for addr in &addrs {
+                if !HttpUrlPolicy::is_public_ip(addr.ip()) {
+                    return Err(Box::new(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        format!("主機 {host} 解析到非公開位址：{}", addr.ip()),
+                    ))
+                        as Box<dyn std::error::Error + Send + Sync>);
+                }
+            }
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 fn shared_http_client() -> CoreResult<&'static Client> {
     if let Some(c) = SHARED_HTTP_CLIENT.get() {
         return Ok(c);
@@ -59,6 +92,7 @@ fn shared_http_client() -> CoreResult<&'static Client> {
     let client = Client::builder()
         .min_tls_version(Version::TLS_1_2)
         .redirect(Policy::none())
+        .dns_resolver(Arc::new(PublicIpDnsResolver))
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(90))
         .pool_max_idle_per_host(6)
@@ -110,19 +144,21 @@ impl HttpDownloadClient {
             if self.breaker.is_open(&host) {
                 return Err(CoreError::http(format!("主機 {host} 暫時熔斷中")));
             }
-            verify_dns_public(&host, 443).await?;
             self.pacer.wait_if_needed(&host).await;
+            ensure_ip_literal_public(&host)?;
 
-            let response = match self
+            let send_fut = self
                 .client
                 .get(current.clone())
                 .header(USER_AGENT, &self.user_agent)
-                .timeout(self.timeout)
-                .send()
-                .await
-            {
-                Ok(resp) => {
-                    self.breaker.record_success(&host);
+                .send();
+            let response = match tokio::time::timeout(self.timeout, send_fut).await {
+                Ok(Ok(resp)) => {
+                    if is_circuit_failure_status(resp.status()) {
+                        self.breaker.record_failure(&host);
+                    } else {
+                        self.breaker.record_success(&host);
+                    }
                     self.pacer.observe_response_at(
                         &host,
                         resp.headers(),
@@ -130,9 +166,16 @@ impl HttpDownloadClient {
                     );
                     resp
                 }
-                Err(err) => {
+                Ok(Err(err)) => {
                     self.breaker.record_failure(&host);
                     return Err(CoreError::http(format!("連線至 {host} 失敗：{err}")));
+                }
+                Err(_) => {
+                    self.breaker.record_failure(&host);
+                    return Err(CoreError::http(format!(
+                        "連線至 {host} 逾時（等待回應標頭超過 {} 秒）",
+                        self.timeout.as_secs()
+                    )));
                 }
             };
 
@@ -183,28 +226,37 @@ impl HttpDownloadClient {
             if self.breaker.is_open(&host) {
                 return Err(CoreError::http(format!("主機 {host} 暫時熔斷中")));
             }
-            verify_dns_public(&host, 443).await?;
             self.pacer.wait_if_needed(&host).await;
+            ensure_ip_literal_public(&host)?;
 
-            let mut resp = match self
+            let send_fut = self
                 .client
                 .post(parsed)
                 .header(USER_AGENT, &self.user_agent)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .timeout(self.timeout)
                 .body(json_body.to_owned())
-                .send()
-                .await
-            {
-                Ok(r) => {
-                    self.breaker.record_success(&host);
+                .send();
+            let mut resp = match tokio::time::timeout(self.timeout, send_fut).await {
+                Ok(Ok(r)) => {
+                    if is_circuit_failure_status(r.status()) {
+                        self.breaker.record_failure(&host);
+                    } else {
+                        self.breaker.record_success(&host);
+                    }
                     self.pacer
                         .observe_response_at(&host, r.headers(), std::time::Instant::now());
                     r
                 }
-                Err(err) => {
+                Ok(Err(err)) => {
                     self.breaker.record_failure(&host);
                     return Err(CoreError::http(format!("POST 連線至 {host} 失敗：{err}")));
+                }
+                Err(_) => {
+                    self.breaker.record_failure(&host);
+                    return Err(CoreError::http(format!(
+                        "POST 連線至 {host} 逾時（等待回應標頭超過 {} 秒）",
+                        self.timeout.as_secs()
+                    )));
                 }
             };
             if !resp.status().is_success() {
@@ -214,10 +266,8 @@ impl HttpDownloadClient {
                 )));
             }
             let mut out = Vec::new();
-            while let Some(chunk) = resp
-                .chunk()
-                .await
-                .map_err(|e| CoreError::http(format!("讀取 POST 回應失敗：{e}")))?
+            while let Some(chunk) =
+                next_chunk_with_idle_timeout(&mut resp, self.timeout, "讀取 POST 回應").await?
             {
                 if (out.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
                     return Err(CoreError::http(format!(
@@ -254,18 +304,17 @@ impl HttpDownloadClient {
         let temp_path = SafeFileSystem::create_temp_sibling_path(&stable_dest);
         let res = self.runtime.block_on(async {
             let mut resp = self.send_get_with_redirects(url, allowed_hosts).await?;
-            let mut file = OpenOptions::new()
+            let file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&temp_path)
                 .map_err(|e| CoreError::http(format!("建立下載暫存檔失敗：{e}")))?;
+            let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
 
             let mut hasher = verify.map(|(alg, _)| StreamingHasher::new(alg));
             let mut total = 0u64;
-            while let Some(chunk) = resp
-                .chunk()
-                .await
-                .map_err(|e| CoreError::http(format!("下載串流失敗：{e}")))?
+            while let Some(chunk) =
+                next_chunk_with_idle_timeout(&mut resp, self.timeout, "下載串流").await?
             {
                 total = total.saturating_add(chunk.len() as u64);
                 if total > max_bytes {
@@ -273,12 +322,19 @@ impl HttpDownloadClient {
                         "下載檔案大小超過上限 {max_bytes} 位元組"
                     )));
                 }
-                file.write_all(&chunk)
+                writer
+                    .write_all(&chunk)
                     .map_err(|e| CoreError::http(format!("寫入下載暫存檔失敗：{e}")))?;
                 if let Some(h) = hasher.as_mut() {
                     h.update(&chunk);
                 }
             }
+            writer
+                .flush()
+                .map_err(|e| CoreError::http(format!("沖寫下載暫存檔失敗：{e}")))?;
+            let file = writer
+                .into_inner()
+                .map_err(|e| CoreError::http(format!("完成下載暫存檔寫入失敗：{e}")))?;
             file.sync_all()
                 .map_err(|e| CoreError::http(format!("同步下載暫存檔失敗：{e}")))?;
             drop(file);
@@ -310,10 +366,8 @@ impl HttpPort for HttpDownloadClient {
         self.runtime.block_on(async {
             let mut resp = self.send_get_with_redirects(url, allowed_hosts).await?;
             let mut buf = Vec::new();
-            while let Some(chunk) = resp
-                .chunk()
-                .await
-                .map_err(|e| CoreError::http(format!("讀取回應內容失敗：{e}")))?
+            while let Some(chunk) =
+                next_chunk_with_idle_timeout(&mut resp, self.timeout, "讀取回應內容").await?
             {
                 if (buf.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
                     return Err(CoreError::http(format!(
@@ -460,29 +514,30 @@ fn is_redirect_status(status: StatusCode) -> bool {
     )
 }
 
-async fn verify_dns_public(host: &str, port: u16) -> CoreResult<()> {
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return if HttpUrlPolicy::is_public_ip(ip) {
-            Ok(())
-        } else {
-            Err(CoreError::http(format!("拒絕連線至非公開 IP：{ip}")))
-        };
+fn is_circuit_failure_status(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
+}
+
+async fn next_chunk_with_idle_timeout(
+    resp: &mut Response,
+    idle_timeout: Duration,
+    label: &str,
+) -> CoreResult<Option<Vec<u8>>> {
+    match tokio::time::timeout(idle_timeout, resp.chunk()).await {
+        Ok(Ok(chunk)) => Ok(chunk.map(|c| c.to_vec())),
+        Ok(Err(err)) => Err(CoreError::http(format!("{label}失敗：{err}"))),
+        Err(_) => Err(CoreError::http(format!(
+            "{label}逾時（閒置超過 {} 秒未收到資料）",
+            idle_timeout.as_secs()
+        ))),
     }
-    let addrs = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|e| CoreError::http(format!("DNS 解析失敗 ({host})：{e}")))?;
-    let mut saw_any = false;
-    for addr in addrs {
-        saw_any = true;
-        if !HttpUrlPolicy::is_public_ip(addr.ip()) {
-            return Err(CoreError::http(format!(
-                "主機 {host} 解析到非公開位址：{}",
-                addr.ip()
-            )));
-        }
-    }
-    if !saw_any {
-        return Err(CoreError::http(format!("主機 {host} 未解析到任何位址")));
+}
+
+fn ensure_ip_literal_public(host: &str) -> CoreResult<()> {
+    if let Ok(ip) = host.parse::<IpAddr>()
+        && !HttpUrlPolicy::is_public_ip(ip)
+    {
+        return Err(CoreError::http(format!("拒絕連線至非公開 IP：{ip}")));
     }
     Ok(())
 }

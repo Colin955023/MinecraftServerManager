@@ -113,105 +113,107 @@ pub fn parse_modrinth_search_hits(json: &str) -> CoreResult<Vec<ModrinthProjectH
     Ok(out)
 }
 
-/// 解析 Modrinth /v2/project/{id}/version 回應 JSON。
-pub fn parse_modrinth_versions(json: &str) -> CoreResult<Vec<ModrinthVersionInfo>> {
-    let items: Vec<Value> = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Modrinth 版本清單失敗：{e}")))?;
-    let mut out = Vec::new();
-    for item in items {
-        let Some(id) = item.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let files: Vec<ModrinthVersionFile> = item
-            .get("files")
+/// 從單一 Modrinth 版本 JSON 物件解析 `ModrinthVersionInfo`。
+pub fn parse_modrinth_version_value(item: &Value) -> Option<ModrinthVersionInfo> {
+    let id = item.get("id").and_then(Value::as_str)?;
+    let files: Vec<ModrinthVersionFile> = item
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|f| {
+                    let filename = f.get("filename")?.as_str()?.to_owned();
+                    let url = f.get("url")?.as_str()?.to_owned();
+                    let sha512 = f
+                        .get("hashes")
+                        .and_then(|h| h.get("sha512"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    Some(ModrinthVersionFile {
+                        filename,
+                        url,
+                        sha512,
+                        size: f.get("size").and_then(Value::as_u64).unwrap_or(0),
+                        primary: f.get("primary").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if files.is_empty() {
+        return None;
+    }
+    Some(ModrinthVersionInfo {
+        id: id.to_owned(),
+        project_id: item
+            .get("project_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        version_number: item
+            .get("version_number")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        name: item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        game_versions: item
+            .get("game_versions")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        loaders: item
+            .get("loaders")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        files,
+        dependencies: item
+            .get("dependencies")
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|f| {
-                        let filename = f.get("filename")?.as_str()?.to_owned();
-                        let url = f.get("url")?.as_str()?.to_owned();
-                        let sha512 = f
-                            .get("hashes")
-                            .and_then(|h| h.get("sha512"))
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        Some(ModrinthVersionFile {
-                            filename,
-                            url,
-                            sha512,
-                            size: f.get("size").and_then(Value::as_u64).unwrap_or(0),
-                            primary: f.get("primary").and_then(Value::as_bool).unwrap_or(false),
+                    .filter_map(|d| {
+                        let project_id = d.get("project_id")?.as_str()?.to_owned();
+                        let kind = match d.get("dependency_type")?.as_str()? {
+                            "required" => DependencyKind::Required,
+                            "optional" => DependencyKind::Optional,
+                            "incompatible" => DependencyKind::Incompatible,
+                            "embedded" => DependencyKind::Embedded,
+                            _ => return None,
+                        };
+                        Some(ModDependencyRef {
+                            project_id,
+                            dependency_type: kind,
                         })
                     })
                     .collect()
             })
-            .unwrap_or_default();
-        if files.is_empty() {
-            continue;
-        }
-        out.push(ModrinthVersionInfo {
-            id: id.to_owned(),
-            project_id: item
-                .get("project_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
-            version_number: item
-                .get("version_number")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
-            name: item
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
-            game_versions: item
-                .get("game_versions")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            loaders: item
-                .get("loaders")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            files,
-            dependencies: item
-                .get("dependencies")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|d| {
-                            let project_id = d.get("project_id")?.as_str()?.to_owned();
-                            let kind = match d.get("dependency_type")?.as_str()? {
-                                "required" => DependencyKind::Required,
-                                "optional" => DependencyKind::Optional,
-                                "incompatible" => DependencyKind::Incompatible,
-                                "embedded" => DependencyKind::Embedded,
-                                _ => return None,
-                            };
-                            Some(ModDependencyRef {
-                                project_id,
-                                dependency_type: kind,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        });
-    }
-    Ok(out)
+            .unwrap_or_default(),
+    })
+}
+
+/// 解析 Modrinth /v2/project/{id}/version 回應 JSON。
+pub fn parse_modrinth_versions(json: &str) -> CoreResult<Vec<ModrinthVersionInfo>> {
+    let items: Vec<Value> = serde_json::from_str(json)
+        .map_err(|e| CoreError::http(format!("解析 Modrinth 版本清單失敗：{e}")))?;
+    Ok(items
+        .iter()
+        .filter_map(parse_modrinth_version_value)
+        .collect())
 }
 
 /// 簡易 URL query 編碼。
@@ -420,11 +422,7 @@ impl ModrinthClient {
             let map: serde_json::Map<String, Value> = serde_json::from_str(&body)
                 .map_err(|e| CoreError::http(format!("解析 Modrinth 更新回應失敗：{e}")))?;
             for (hash_key, val) in map {
-                let wrapped = serde_json::to_string(&vec![val])
-                    .map_err(|e| CoreError::http(format!("轉換版本 JSON 失敗：{e}")))?;
-                if let Ok(mut parsed) = parse_modrinth_versions(&wrapped)
-                    && let Some(ver) = parsed.pop()
-                {
+                if let Some(ver) = parse_modrinth_version_value(&val) {
                     out.insert(hash_key.to_ascii_lowercase(), ver);
                 }
             }

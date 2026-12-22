@@ -46,6 +46,100 @@ impl SafeScriptValidator {
         Ok(())
     }
 
+    /// 驗證 JVM 啟動命令本身：接受純指令名稱（如 `java.exe`），否則必須為本機磁碟絕對路徑且檔名符合白名單。
+    pub fn validate_java_command(java_path: &str) -> CoreResult<()> {
+        let trimmed = java_path.trim();
+        Self::validate_quoted_script_token(trimmed, "Java 路徑")?;
+        if Self::is_java_executable_name(trimmed) {
+            return Ok(());
+        }
+        if !Self::is_local_drive_absolute_path(trimmed) {
+            return Err(CoreError::validation(format!(
+                "Java 路徑必須為本機磁碟絕對路徑：{trimmed}"
+            )));
+        }
+        let path = Path::new(trimmed);
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            return Err(CoreError::validation(format!(
+                "Java 執行檔名稱無效：{trimmed}"
+            )));
+        };
+        if !Self::is_java_executable_name(name) {
+            return Err(CoreError::validation(format!(
+                "不允許的 Java 執行檔名稱：{name}"
+            )));
+        }
+        if msm_win32::fs_handle::is_reparse_point(path).unwrap_or(false) {
+            return Err(CoreError::validation(format!(
+                "拒絕使用符號連結或 Junction 作為 Java 路徑：{trimmed}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// 驗證啟動目標（`server.jar` 或 `@libraries/.../win_args.txt`）：
+    /// 拒絕 UNC、裝置路徑、`..` 穿越，並展開驗證 `@argfile` 內的所有參數與路徑邊界。
+    pub fn validate_launch_target(server_dir: &Path, launch_target: &str) -> CoreResult<()> {
+        let trimmed = launch_target.trim();
+        Self::validate_quoted_script_token(trimmed, "啟動目標")?;
+        let rel_target = trimmed
+            .strip_prefix('@')
+            .map(|s| s.trim_matches('"'))
+            .unwrap_or(trimmed);
+        if rel_target.starts_with(r"\\") || rel_target.starts_with("//") {
+            return Err(CoreError::validation(format!(
+                "啟動目標禁止使用 UNC 或裝置路徑：{launch_target}"
+            )));
+        }
+        let clean_rel = SafeFileSystem::sanitize_relative_path(rel_target, false)?;
+        if trimmed.starts_with('@') {
+            let rel_str = clean_rel.to_string_lossy();
+            Self::validate_java_argfile(server_dir, &rel_str)?;
+        }
+        Ok(())
+    }
+
+    /// 展開並驗證 Java `@argfile`（明確將 `\x0B` 垂直定位字元視為空白分隔符，避免解析脫鉤）。
+    pub fn validate_java_argfile(server_dir: &Path, rel_path: &str) -> CoreResult<()> {
+        let stable_root = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
+        let resolved = SafeFileSystem::resolve_under_root(&stable_root, rel_path)?;
+        if msm_win32::fs_handle::is_reparse_point(&resolved).unwrap_or(true) {
+            return Err(CoreError::validation(format!(
+                "拒絕讀取符號連結或無效的 argfile：{rel_path}"
+            )));
+        }
+        let bytes = SafeFileSystem::read_bytes_bounded(&resolved, 256 * 1024)?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|e| CoreError::validation(format!("argfile 非有效 UTF-8：{e}")))?;
+
+        let tokens = tokenize_java_argfile(text);
+        let mut expect_path_value = false;
+        for token in tokens {
+            if expect_path_value {
+                expect_path_value = false;
+                validate_argfile_path_list(&stable_root, &token)?;
+                continue;
+            }
+            if JvmOptionPolicy::is_rejected_custom_argument(&token) {
+                return Err(CoreError::validation(format!(
+                    "argfile 包含不安全的 JVM 選項：{token}"
+                )));
+            }
+            if matches!(
+                token.as_str(),
+                "-jar" | "-cp" | "-classpath" | "-p" | "--module-path"
+            ) {
+                expect_path_value = true;
+            } else if let Some(val) = token
+                .strip_prefix("--module-path=")
+                .or_else(|| token.strip_prefix("-Djava.library.path="))
+            {
+                validate_argfile_path_list(&stable_root, val)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 驗證雙引號包住的批次檔 token（禁止換行、NUL、%、"）。
     pub fn validate_quoted_script_token(token: &str, label: &str) -> CoreResult<()> {
         if token.trim().is_empty() {
@@ -90,8 +184,8 @@ impl StartScriptWriter {
             java_major,
         } = *params;
         SafeScriptValidator::validate_jvm_args(jvm_args)?;
-        SafeScriptValidator::validate_quoted_script_token(java_path, "Java 路徑")?;
-        SafeScriptValidator::validate_quoted_script_token(launch_target, "啟動目標")?;
+        SafeScriptValidator::validate_java_command(java_path)?;
+        SafeScriptValidator::validate_launch_target(server_dir, launch_target)?;
 
         let mut tokens = Vec::new();
         if !JvmOptionPolicy::has_gc_option(jvm_args) {
@@ -175,4 +269,77 @@ fn format_batch_arg(arg: &str) -> String {
     } else {
         arg.to_owned()
     }
+}
+
+/// 依 OpenJDK `args.c` 規則拆解 `@argfile`（明確將 `\x0B` 垂直定位字元視為空白分隔符）。
+fn tokenize_java_argfile(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else if c == '\\'
+                && let Some(&next) = chars.peek()
+            {
+                let _ = chars.next();
+                match next {
+                    'n' => current.push('\n'),
+                    'r' => current.push('\r'),
+                    't' => current.push('\t'),
+                    other => current.push(other),
+                }
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+        if c == '#' && current.is_empty() {
+            for comment_ch in chars.by_ref() {
+                if comment_ch == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            continue;
+        }
+        if c == '\x0B' || c.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        current.push(c);
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn validate_argfile_path_list(stable_root: &Path, raw_list: &str) -> CoreResult<()> {
+    for part in raw_list.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        if part.starts_with(r"\\") || part.starts_with("//") {
+            return Err(CoreError::validation(format!(
+                "argfile 路徑禁止指向 UNC 或裝置路徑：{part}"
+            )));
+        }
+        let candidate = Path::new(part);
+        let resolved = if candidate.is_absolute() {
+            SafeFileSystem::resolve_stable_path(candidate, false)?
+        } else {
+            SafeFileSystem::resolve_under_root(stable_root, part)?
+        };
+        if !SafeFileSystem::is_same_or_descendant(stable_root, &resolved) {
+            return Err(CoreError::validation(format!(
+                "argfile 路徑超出伺服器目錄邊界：{part}"
+            )));
+        }
+    }
+    Ok(())
 }
