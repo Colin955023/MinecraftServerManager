@@ -404,8 +404,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 PendingConfirmAction::CloseTrialMode => {
                     let mut to_stop = collect_running_sessions(&monitor_ok, &bg_mon_ok);
-                    let user_dir = state_ok.borrow().user_data_dir().clone();
-                    let state_clean = state_ok.clone();
+                    let (user_dir, (trial_dir, official_dir)) = {
+                        let borrowed = state_ok.borrow();
+                        (
+                            borrowed.user_data_dir().clone(),
+                            borrowed.trial_cleanup_targets(),
+                        )
+                    };
                     spawn_ui_task(
                         &w,
                         "正在停止試用伺服器並清除資料...",
@@ -416,10 +421,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 Duration::from_secs(30),
                                 true,
                             );
+                            msm_app::app_shell::cleanup_trial_dirs(
+                                trial_dir.as_deref(),
+                                official_dir.as_deref(),
+                            );
                         },
                         move |win, ()| {
                             SKIP_SAVE_ON_CLOSE.with(|f| f.set(true));
-                            state_clean.borrow().cleanup_trial_data();
                             if let Some(hwnd) = window_hwnd(&win) {
                                 close_window(hwnd);
                             }

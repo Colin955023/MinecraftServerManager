@@ -1027,7 +1027,7 @@ fn run_gui(
                         Some(PendingConfirmAction::ShutdownWithRunningServers);
                     w.set_confirm_title("尚有伺服器執行中".into());
                     w.set_confirm_message(
-                        "關閉程式前將先送出 stop 安全停服（逾時將強制終止），確定要關閉嗎？".into(),
+                        "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
                     );
                     w.set_confirm_ok_text("停服並關閉".into());
                     w.set_confirm_danger(true);
@@ -1063,7 +1063,7 @@ fn run_gui(
                         Some(PendingConfirmAction::ShutdownWithRunningServers);
                     w.set_confirm_title("尚有伺服器執行中".into());
                     w.set_confirm_message(
-                        "關閉程式前將先送出 stop 安全停服（逾時將強制終止），確定要關閉嗎？".into(),
+                        "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
                     );
                     w.set_confirm_ok_text("停服並關閉".into());
                     w.set_confirm_danger(true);

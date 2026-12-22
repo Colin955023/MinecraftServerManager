@@ -174,22 +174,17 @@ impl AppShellState {
         Ok(servers_root)
     }
 
+    /// 取得試用模式清理目標路徑（供背景執行緒清理，避免阻塞 UI 執行緒）。
+    pub fn trial_cleanup_targets(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        (self.trial_dir.clone(), self.official_dir_to_clean.clone())
+    }
+
     /// 清理試用模式產生的臨時目錄（以及本次啟動新建且無使用者資料的正式空資料夾）。
     pub fn cleanup_trial_data(&self) {
-        // 先釋放全域日誌檔案控制代碼，否則 Windows 上會因檔案被鎖住導致 remove_dir_all 失敗。
-        msm_infra::AppLogger::close_global_for_cleanup();
-        if let Some(trial) = &self.trial_dir
-            && trial.exists()
-            && !msm_win32::fs_handle::is_reparse_point(trial).unwrap_or(true)
-        {
-            let _ = std::fs::remove_dir_all(trial);
-        }
-        if let Some(official) = &self.official_dir_to_clean
-            && is_empty_fresh_official_dir(official)
-            && !msm_win32::fs_handle::is_reparse_point(official).unwrap_or(true)
-        {
-            let _ = std::fs::remove_dir_all(official);
-        }
+        cleanup_trial_dirs(
+            self.trial_dir.as_deref(),
+            self.official_dir_to_clean.as_deref(),
+        );
     }
 
     pub fn default_servers_root(&self) -> PathBuf {
@@ -373,6 +368,27 @@ impl AppShellState {
 }
 
 /// 判斷正式資料夾是否僅含剛啟動時建立的空設定／日誌／快取（無使用者伺服器紀錄）。
+/// 清理試用模式臨時目錄與空的正式初始目錄（可於背景執行緒呼叫）。
+pub fn cleanup_trial_dirs(
+    trial_dir: Option<&std::path::Path>,
+    official_dir_to_clean: Option<&std::path::Path>,
+) {
+    // 先釋放全域日誌檔案控制代碼，否則 Windows 上會因檔案被鎖住導致 remove_dir_all 失敗。
+    msm_infra::AppLogger::close_global_for_cleanup();
+    if let Some(trial) = trial_dir
+        && trial.exists()
+        && !msm_win32::fs_handle::is_reparse_point(trial).unwrap_or(true)
+    {
+        let _ = std::fs::remove_dir_all(trial);
+    }
+    if let Some(official) = official_dir_to_clean
+        && is_empty_fresh_official_dir(official)
+        && !msm_win32::fs_handle::is_reparse_point(official).unwrap_or(true)
+    {
+        let _ = std::fs::remove_dir_all(official);
+    }
+}
+
 fn is_empty_fresh_official_dir(dir: &std::path::Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;

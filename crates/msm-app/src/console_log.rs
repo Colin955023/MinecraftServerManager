@@ -97,6 +97,11 @@ impl ConsoleLogBuffer {
         }
     }
 
+    /// 目前是否未套用等級與關鍵字篩選。
+    pub fn is_unfiltered(&self) -> bool {
+        self.level_filter == LevelFilter::All && self.keyword_lower.is_empty()
+    }
+
     /// 附加一批原始日誌行；超水位時採增量修剪，不重掃整份清單。
     pub fn push_batch<I, S>(&mut self, lines: I)
     where

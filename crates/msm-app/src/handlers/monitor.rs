@@ -783,7 +783,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         let mut saved = false;
                         let mut unknown = false;
                         for line in lines {
-                            match msm_core::LiveBackupCoordinator::classify_output_line(line) {
+                            let clean = msm_app::console_log::strip_ansi_codes(line);
+                            match msm_core::LiveBackupCoordinator::classify_output_line(&clean) {
                                 msm_core::SaveOutputSignal::WorldSaved => saved = true,
                                 msm_core::SaveOutputSignal::UnknownCommand => unknown = true,
                                 _ => {}
@@ -832,12 +833,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 for act in tick_actions {
                     match act {
                         LiveBackupTickAction::SendCmd { server_name, cmd } => {
-                            let _ = send_command_to_running_session(
+                            if !send_command_to_running_session(
                                 &monitor_poll,
                                 &bg_mon_poll,
                                 &server_name,
                                 cmd,
-                            );
+                            ) {
+                                AppLogger::warn(
+                                    "backup",
+                                    format!(
+                                        "即時備份流程無法送出指令 `{cmd}` 至執行中伺服器：{server_name}"
+                                    ),
+                                );
+                            }
                         }
                         LiveBackupTickAction::FinishWithToast {
                             scheduled_key,
@@ -999,7 +1007,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     });
                     Some(*entry)
                 };
-                let is_busy = in_flight.borrow().contains(&key);
+                let is_busy = in_flight.borrow().contains(&key)
+                    || PENDING_LIVE_BACKUPS.with(|slot| {
+                        slot.borrow()
+                            .iter()
+                            .any(|p| p.server_name.eq_ignore_ascii_case(&name))
+                    });
                 if !ScheduledBackupPolicy::should_trigger(&cfg, ready, is_busy, now, scheduled_at) {
                     continue;
                 }

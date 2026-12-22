@@ -730,7 +730,10 @@ impl ServerMonitorSession {
             delta.console_changed = true;
             let disp = self.log_buffer.displayed_entries();
             let raw_len = delta.raw_output_lines.len();
-            if disp.len() >= prev_displayed_len && disp.len() < DEFAULT_HIGH_WATERMARK {
+            if self.log_buffer.is_unfiltered()
+                && disp.len() >= prev_displayed_len
+                && disp.len() < DEFAULT_HIGH_WATERMARK
+            {
                 delta.appended_rows = disp
                     .iter()
                     .skip(prev_displayed_len)
@@ -748,7 +751,11 @@ impl ServerMonitorSession {
                         )
                     })
                     .collect();
-            } else if prev_displayed_len > 0 && raw_len <= disp.len() && raw_len <= 256 {
+            } else if self.log_buffer.is_unfiltered()
+                && prev_displayed_len > 0
+                && raw_len <= disp.len()
+                && raw_len <= 256
+            {
                 let tail_start = disp.len().saturating_sub(raw_len);
                 let removed = prev_displayed_len.saturating_sub(tail_start);
                 if removed <= prev_displayed_len

@@ -128,14 +128,12 @@ impl ManagedProcessPort for ManagedProcess {
     }
 
     fn wait(&self) -> CoreResult<i32> {
-        let mut child = self
-            .child
-            .lock()
-            .map_err(|_| CoreError::process("子行程鎖異常"))?;
-        let status = child
-            .wait()
-            .map_err(|e| CoreError::process(format!("等待子行程結束失敗：{e}")))?;
-        Ok(status.code().unwrap_or(-1))
+        loop {
+            if let Some(code) = self.try_wait()? {
+                return Ok(code);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn kill(&self) -> CoreResult<()> {

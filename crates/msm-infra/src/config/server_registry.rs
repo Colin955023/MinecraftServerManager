@@ -303,12 +303,7 @@ impl ServerRegistryPort for ServerRegistryStore {
     }
 
     fn find(&self, name: &ServerName) -> CoreResult<Option<ServerConfig>> {
-        let snapshot = self.snapshot()?;
-        let target = name.as_str();
-        Ok(snapshot
-            .iter()
-            .find(|(k, v)| k.eq_ignore_ascii_case(target) || v.name.eq_ignore_ascii_case(target))
-            .and_then(|(_, v)| v.to_domain(&self.servers_root)))
+        self.find_by_str(name.as_str())
     }
 
     fn upsert(&self, config: ServerConfig) -> CoreResult<()> {
