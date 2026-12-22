@@ -1,12 +1,13 @@
 use msm_domain::LoaderKind;
 use msm_infra::java::parse_winget_list_has_update;
 use msm_infra::loaders::{
-    CachedLoaderVersion, filter_neoforge_for_mc, has_official_server_jar,
-    is_official_release_version, neoforge_mc_versions, parse_fabric_game_versions,
-    parse_fabric_loader_versions, parse_forge_loader_versions, parse_forge_mc_versions,
-    parse_maven_metadata_release, parse_neoforge_versions, parse_paper_builds,
-    parse_paper_fill_v3_builds, parse_paper_versions, read_mc_versions_cache,
-    write_mc_versions_cache,
+    CachedLoaderVersion, derive_mc_version_from_neoforge, filter_neoforge_for_mc,
+    has_official_server_jar, is_neoforge_compatible, is_official_release_version,
+    neoforge_mc_versions, parse_fabric_game_versions, parse_fabric_loader_versions,
+    parse_forge_loader_versions, parse_forge_mc_versions, parse_maven_metadata_release,
+    parse_neoforge_versions, parse_paper_builds, parse_paper_fill_v3_builds, parse_paper_versions,
+    read_loader_build_entries_stale, read_mc_versions_cache, strip_loader_version_label,
+    write_loader_build_entries_memory, write_mc_versions_cache,
 };
 
 #[test]
@@ -126,5 +127,96 @@ fn parses_paper_fill_v3_and_caches_versions() {
     let read_back = read_mc_versions_cache(&temp, LoaderKind::Paper, false).expect("cached");
     assert_eq!(read_back.len(), 1);
     assert_eq!(read_back[0].version, "1.21.4");
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn neoforge_derivation_filtering_and_label_stripping_match_cs_semantics() {
+    assert!(!is_neoforge_compatible("1.20"));
+    assert!(!is_neoforge_compatible("1.19.4"));
+    assert!(is_neoforge_compatible("1.20.1"));
+    assert!(is_neoforge_compatible("1.21.4"));
+    assert!(is_neoforge_compatible("26.1"));
+    assert!(is_neoforge_compatible("26.1.2"));
+
+    assert_eq!(
+        derive_mc_version_from_neoforge("47.1.106").as_deref(),
+        Some("1.20.1")
+    );
+    assert_eq!(
+        derive_mc_version_from_neoforge("20.6.119").as_deref(),
+        Some("1.20.6")
+    );
+    assert_eq!(
+        derive_mc_version_from_neoforge("21.4.12-beta").as_deref(),
+        Some("1.21.4")
+    );
+    assert_eq!(
+        derive_mc_version_from_neoforge("21.0.50").as_deref(),
+        Some("1.21")
+    );
+    assert_eq!(
+        derive_mc_version_from_neoforge("26.1.0.5").as_deref(),
+        Some("26.1")
+    );
+    assert_eq!(
+        derive_mc_version_from_neoforge("26.1.2.36").as_deref(),
+        Some("26.1.2")
+    );
+    assert_eq!(derive_mc_version_from_neoforge("19.0.1"), None);
+
+    let all = vec![
+        "47.1.106".to_owned(),
+        "47.1.99".to_owned(),
+        "21.4.25".to_owned(),
+        "21.4.12-beta".to_owned(),
+        "26.1.0.5".to_owned(),
+        "26.1.2.36".to_owned(),
+        "26.1.2.10".to_owned(),
+    ];
+    assert_eq!(
+        neoforge_mc_versions(&all),
+        vec!["26.1.2", "26.1", "1.21.4", "1.20.1"]
+    );
+    assert_eq!(
+        filter_neoforge_for_mc(&all, "1.20.1"),
+        vec!["47.1.106", "47.1.99"]
+    );
+    assert!(filter_neoforge_for_mc(&all, "1.20").is_empty());
+    assert_eq!(filter_neoforge_for_mc(&all, "26.1"), vec!["26.1.0.5"]);
+    assert_eq!(
+        filter_neoforge_for_mc(&all, "26.1.2"),
+        vec!["26.1.2.36", "26.1.2.10"]
+    );
+
+    assert_eq!(strip_loader_version_label("21.4.12（穩定）"), "21.4.12");
+    assert_eq!(strip_loader_version_label("47.2.0（建議／最新）"), "47.2.0");
+    assert_eq!(strip_loader_version_label("26.1.2.36"), "26.1.2.36");
+}
+
+#[test]
+fn stale_loader_build_cache_returns_disk_entries() {
+    let temp = std::env::temp_dir().join(format!(
+        "msm_stale_builds_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let entries = vec![CachedLoaderVersion {
+        version: "21.4.25".to_owned(),
+        url: None,
+        stable: true,
+        build: None,
+        sha256: None,
+        minecraft_version: Some("1.21.4".to_owned()),
+        java_major: None,
+        channel: Some("stable".to_owned()),
+    }];
+    write_loader_build_entries_memory(&temp, LoaderKind::NeoForge, "1.21.4", &entries);
+    let stale = read_loader_build_entries_stale(&temp, LoaderKind::NeoForge, "1.21.4")
+        .expect("should read persisted loader build entries");
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].version, "21.4.25");
     let _ = std::fs::remove_dir_all(&temp);
 }

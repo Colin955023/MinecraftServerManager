@@ -7,7 +7,7 @@ pub mod winget;
 
 pub use detector::{
     JAVA_CACHE_FILE_NAME, JavaCacheEntry, JavaCachePayload, JavaRuntimeDetector,
-    system_time_to_dotnet_ticks,
+    invalidate_java_memory_cache, system_time_to_dotnet_ticks,
 };
 pub use pe_inspector::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,

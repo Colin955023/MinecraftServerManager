@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use msm_core::JavaInstallerPort;
+use msm_core::{JavaDetectorPort, JavaInstallerPort};
 use msm_infra::java::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, JAVA_CACHE_FILE_NAME, JavaCacheEntry,
     JavaCachePayload, system_time_to_dotnet_ticks,
@@ -116,6 +116,44 @@ fn detector_filters_shims_and_loads_compatible_cache() {
     assert_eq!(hit.len(), 1);
     assert_eq!(hit[0].major_version, 21);
     assert!(detector.load_cache("wrong-fingerprint").is_none());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn detect_all_fresh_bypasses_stale_cache_and_rewrites_file() {
+    let root = make_temp_dir("fresh");
+    let fake_java = root.join("java.exe");
+    fs::write(&fake_java, b"fake").unwrap();
+    let meta = fs::metadata(&fake_java).unwrap();
+    let ticks = system_time_to_dotnet_ticks(meta.modified().unwrap());
+
+    let detector = JavaRuntimeDetector::new(root.clone(), vec![root.clone()]);
+    let fp = detector.compute_fingerprint();
+    let payload = JavaCachePayload {
+        candidates: vec![JavaCacheEntry {
+            path: fake_java.to_string_lossy().into_owned(),
+            major: 17,
+            is_64_bit: true,
+            javaw_path: None,
+            vendor: Some("Microsoft".to_owned()),
+            last_write_ticks: ticks,
+            file_size: meta.len(),
+            detailed_version: Some("17.0.10".to_owned()),
+        }],
+        source_fingerprint: Some(fp.clone()),
+    };
+    let json = serde_json::to_vec_pretty(&payload).unwrap();
+    fs::write(root.join(JAVA_CACHE_FILE_NAME), json).unwrap();
+
+    // 一般 detect_all 命中既有磁碟快取
+    assert_eq!(detector.detect_all().unwrap().len(), 1);
+    // detect_all_fresh 必須略過舊快取並重新探測／覆寫（假 java 無法執行，會更新為空清單）
+    let fresh = detector.detect_all_fresh().unwrap();
+    assert!(fresh.is_empty());
+    let updated_raw = fs::read_to_string(root.join(JAVA_CACHE_FILE_NAME)).unwrap();
+    let updated: JavaCachePayload = serde_json::from_str(&updated_raw).unwrap();
+    assert!(updated.candidates.is_empty());
 
     let _ = fs::remove_dir_all(&root);
 }

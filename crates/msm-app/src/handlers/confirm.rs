@@ -401,7 +401,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         format!("正在掃描本機 Java，請安裝 Java {required_major} 以啟動伺服器。")
                             .into(),
                     );
-                    spawn_java_scan(&w, &state_ok);
+                    spawn_java_scan(&w, &state_ok, false);
                 }
                 PendingConfirmAction::EnterTrialMode => {
                     let res = state_ok.borrow_mut().enter_trial_mode();

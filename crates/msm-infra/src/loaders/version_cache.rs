@@ -432,6 +432,41 @@ pub fn strip_loader_version_label(display: &str) -> &str {
     }
 }
 
+fn load_unified_builds_cached(cache_dir: &Path) -> UnifiedLoaderBuildsFile {
+    let unified_key = PathBuf::from(cache_dir.to_string_lossy().to_ascii_lowercase());
+    if let Ok(guard) = MEMORY_UNIFIED_CACHE.read()
+        && let Some(cached) = guard.get(&unified_key)
+    {
+        return cached.clone();
+    }
+    let loaded = {
+        let _file_guard = UNIFIED_BUILDS_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        load_and_migrate_unified_builds(cache_dir)
+    };
+    if let Ok(mut guard) = MEMORY_UNIFIED_CACHE.write() {
+        guard.insert(unified_key, loaded.clone());
+    }
+    loaded
+}
+
+fn lookup_unified_bucket<'a>(
+    unified: &'a UnifiedLoaderBuildsFile,
+    loader: LoaderKind,
+    mc_version: &str,
+) -> Option<&'a ConsolidatedMcBuildBucket> {
+    let slug = loader_slug(loader);
+    if is_universal_loader_builds(loader) {
+        unified.universal.get(slug)
+    } else {
+        unified
+            .by_mc_version
+            .get(slug)
+            .and_then(|m| m.get(mc_version.trim()))
+    }
+}
+
 /// 讀取指定 (loader, mc_version) 的載入器建置版本快取條目（含 `channel` 與 `stable` 標註）。
 pub fn read_loader_build_entries_memory(
     cache_dir: &Path,
@@ -443,7 +478,7 @@ pub fn read_loader_build_entries_memory(
     } else {
         mc_version.trim().to_owned()
     };
-    let key = (cache_dir.to_path_buf(), loader, mem_mc_key.clone());
+    let key = (cache_dir.to_path_buf(), loader, mem_mc_key);
     let now = now_epoch_secs();
     if let Ok(guard) = MEMORY_LOADER_CACHE.read()
         && let Some(entry) = guard.get(&key)
@@ -452,32 +487,8 @@ pub fn read_loader_build_entries_memory(
         return Some(entry.versions.clone());
     }
 
-    let unified_key = PathBuf::from(cache_dir.to_string_lossy().to_ascii_lowercase());
-    let unified = if let Ok(guard) = MEMORY_UNIFIED_CACHE.read()
-        && let Some(cached) = guard.get(&unified_key)
-    {
-        cached.clone()
-    } else {
-        let loaded = {
-            let _file_guard = UNIFIED_BUILDS_FILE_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            load_and_migrate_unified_builds(cache_dir)
-        };
-        if let Ok(mut guard) = MEMORY_UNIFIED_CACHE.write() {
-            guard.insert(unified_key, loaded.clone());
-        }
-        loaded
-    };
-    let slug = loader_slug(loader);
-    let bucket_opt = if is_universal_loader_builds(loader) {
-        unified.universal.get(slug)
-    } else {
-        unified
-            .by_mc_version
-            .get(slug)
-            .and_then(|m| m.get(mc_version.trim()))
-    };
+    let unified = load_unified_builds_cached(cache_dir);
+    let bucket_opt = lookup_unified_bucket(&unified, loader, mc_version);
 
     if let Some(bucket) = bucket_opt
         && !bucket.versions.is_empty()
@@ -497,6 +508,22 @@ pub fn read_loader_build_entries_memory(
         return Some(sorted);
     }
     None
+}
+
+/// 讀取指定 (loader, mc_version) 的載入器建置版本磁碟快取條目（允許過期，不寫回記憶體快取，供離線／遠端失敗備援）。
+pub fn read_loader_build_entries_stale(
+    cache_dir: &Path,
+    loader: LoaderKind,
+    mc_version: &str,
+) -> Option<Vec<CachedLoaderVersion>> {
+    let unified = load_unified_builds_cached(cache_dir);
+    let bucket = lookup_unified_bucket(&unified, loader, mc_version)?;
+    if bucket.versions.is_empty() {
+        return None;
+    }
+    let mut sorted = bucket.versions.clone();
+    sort_and_dedup_cached_versions(&mut sorted);
+    Some(sorted)
 }
 
 /// 讀取指定 (loader, mc_version) 的載入器建置版本快取（記憶體 → 統一磁碟 JSON）。

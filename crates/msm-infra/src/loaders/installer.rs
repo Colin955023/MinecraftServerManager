@@ -19,7 +19,8 @@ use crate::process::ProcessRunner;
 
 pub use crate::loaders::catalog_client::LoaderCatalogClient;
 pub use crate::loaders::parsers::{
-    PaperBuildDownload, filter_neoforge_for_mc, neoforge_mc_versions, parse_fabric_game_versions,
+    PaperBuildDownload, derive_mc_version_from_neoforge, filter_neoforge_for_mc,
+    is_neoforge_compatible, neoforge_mc_versions, parse_fabric_game_versions,
     parse_fabric_loader_versions, parse_forge_loader_entries, parse_forge_loader_versions,
     parse_forge_maven_loader_versions, parse_forge_maven_mc_versions, parse_forge_mc_versions,
     parse_maven_metadata_release, parse_neoforge_versions, parse_paper_builds,

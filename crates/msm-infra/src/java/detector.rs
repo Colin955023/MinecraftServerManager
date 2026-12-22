@@ -271,6 +271,44 @@ impl JavaRuntimeDetector {
         Ok(all.into_iter().find(|r| r.major_version == target_major))
     }
 
+    /// 強制略過記憶體與磁碟快取，重新掃描系統 Java 環境並覆寫快取檔與記憶體快取。
+    pub fn detect_all_fresh(&self) -> CoreResult<Vec<JavaRuntimeInfo>> {
+        let fingerprint = self.compute_fingerprint();
+        let mem_key = (
+            PathBuf::from(self.cache_dir.to_string_lossy().to_ascii_lowercase()),
+            fingerprint.clone(),
+        );
+        Ok(self.scan_and_cache(&fingerprint, mem_key))
+    }
+
+    fn scan_and_cache(
+        &self,
+        fingerprint: &str,
+        mem_key: (PathBuf, String),
+    ) -> Vec<JavaRuntimeInfo> {
+        let candidates = self.collect_candidates();
+        let mut runtimes = Vec::new();
+        for candidate in candidates {
+            if let Some(info) = self.probe_runtime(&candidate) {
+                runtimes.push(info);
+            }
+        }
+        let sorted = normalize_runtimes(runtimes);
+        if let Err(err) = self.save_cache(&sorted, fingerprint) {
+            crate::AppLogger::warn("java", format!("寫入 Java 偵測快取失敗：{err}"));
+        }
+        if let Ok(mut guard) = JAVA_MEMORY_CACHE.lock() {
+            guard.insert(
+                mem_key,
+                JavaMemCacheEntry {
+                    runtimes: sorted.clone(),
+                    stored_at: Instant::now(),
+                },
+            );
+        }
+        sorted
+    }
+
     fn collect_candidates(&self) -> Vec<PathBuf> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -363,27 +401,7 @@ impl JavaDetectorPort for JavaRuntimeDetector {
             }
             return Ok(cached);
         }
-        let candidates = self.collect_candidates();
-        let mut runtimes = Vec::new();
-        for candidate in candidates {
-            if let Some(info) = self.probe_runtime(&candidate) {
-                runtimes.push(info);
-            }
-        }
-        let sorted = normalize_runtimes(runtimes);
-        if let Err(err) = self.save_cache(&sorted, &fingerprint) {
-            crate::AppLogger::warn("java", format!("寫入 Java 偵測快取失敗：{err}"));
-        }
-        if let Ok(mut guard) = JAVA_MEMORY_CACHE.lock() {
-            guard.insert(
-                mem_key,
-                JavaMemCacheEntry {
-                    runtimes: sorted.clone(),
-                    stored_at: Instant::now(),
-                },
-            );
-        }
-        Ok(sorted)
+        Ok(self.scan_and_cache(&fingerprint, mem_key))
     }
 }
 

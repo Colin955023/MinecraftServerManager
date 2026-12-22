@@ -161,7 +161,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 )
             };
             let mc_s = target_mc.to_string();
-            let lv_s = target_lv.to_string();
+            let lv_s =
+                msm_infra::loaders::strip_loader_version_label(target_lv.as_str()).to_owned();
             let current_mc_opt = ServerRegistryStore::new(&root)
                 .find_by_str(&selected)
                 .ok()

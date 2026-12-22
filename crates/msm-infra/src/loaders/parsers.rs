@@ -312,25 +312,85 @@ pub fn parse_neoforge_versions(json: &str) -> CoreResult<Vec<String>> {
     Ok(versions)
 }
 
-/// 由 NeoForge 版本號推導對應的 Minecraft 版本（例如 21.4.12 -> 1.21.4）。
+/// 判斷 Minecraft 版本是否支援 NeoForge（>= 1.20.1，含 26.x 以上）。
+pub fn is_neoforge_compatible(mc_version: &str) -> bool {
+    let trimmed = mc_version.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut parts = trimmed.split('.').map(|p| p.parse::<u32>());
+    let Some(Ok(major)) = parts.next() else {
+        return false;
+    };
+    let minor = match parts.next() {
+        Some(Ok(v)) => v,
+        None => 0,
+        Some(Err(_)) => return false,
+    };
+    let patch = match parts.next() {
+        Some(Ok(v)) => v,
+        None => 0,
+        Some(Err(_)) => return false,
+    };
+    major > 1 || (major == 1 && (minor > 20 || (minor == 20 && patch >= 1)))
+}
+
+/// 由單一 NeoForge 版本號推導對應的 Minecraft 版本（對齊 C# `MinecraftVersionSemantics.DeriveMinecraftVersionFromNeoForge`）。
+///
+/// - `47.x.y` → `1.20.1`
+/// - `26.x.y.z`（`major >= 26`）→ `26.x.y`（若修訂號為 0 則為 `26.x`）
+/// - `20.x.y`／`21.x.y`（`major >= 20`）→ `1.major` 或 `1.major.minor`
+pub fn derive_mc_version_from_neoforge(neoforge_version: &str) -> Option<String> {
+    let trimmed = neoforge_version.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let numeric_part = trimmed.split(['-', '+']).next()?.trim();
+    let mut numbers = Vec::with_capacity(4);
+    for seg in numeric_part.split('.') {
+        if numbers.len() >= 4 || seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        numbers.push(seg.parse::<u32>().ok()?);
+    }
+    if !(3..=4).contains(&numbers.len()) {
+        return None;
+    }
+    let major = numbers[0];
+    let minor = numbers[1];
+    if major == 47 {
+        return Some("1.20.1".to_owned());
+    }
+    if major >= 26 {
+        let patch = numbers[2];
+        return Some(if patch > 0 {
+            format!("{major}.{minor}.{patch}")
+        } else {
+            format!("{major}.{minor}")
+        });
+    }
+    if major >= 20 {
+        return Some(if minor == 0 {
+            format!("1.{major}")
+        } else {
+            format!("1.{major}.{minor}")
+        });
+    }
+    None
+}
+
+/// 由 NeoForge 版本號清單推導並排序對應的 Minecraft 版本清單（最新在前、去重）。
 pub fn neoforge_mc_versions(all_versions: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for ver in all_versions {
-        let mut parts = ver.split('.');
-        if let (Some(p0), Some(p1)) = (parts.next(), parts.next())
-            && let (Ok(major), Ok(minor)) = (p0.parse::<u32>(), p1.parse::<u32>())
+        if let Some(mc) = derive_mc_version_from_neoforge(ver)
+            && seen.insert(mc.clone())
         {
-            let mc = if minor == 0 {
-                format!("1.{major}")
-            } else {
-                format!("1.{major}.{minor}")
-            };
-            if seen.insert(mc.clone()) {
-                out.push(mc);
-            }
+            out.push(mc);
         }
     }
+    out.sort_by(|a, b| compare_mc_desc(a, b));
     out
 }
 
@@ -396,27 +456,29 @@ pub fn parse_forge_maven_loader_versions(xml: &str, mc_version: &str) -> Vec<Str
     out
 }
 
-/// 篩選符合指定 Minecraft 版本的 NeoForge 載入器版本（支援 1.21.x 與 26.x / 1.26.x）。
+/// 篩選符合指定 Minecraft 版本的 NeoForge 載入器版本（支援 1.20.1 / 47.x、1.20.2+、1.21.x 與 26.x）。
 pub fn filter_neoforge_for_mc(all_versions: &[String], mc_version: &str) -> Vec<String> {
     let trimmed = mc_version.trim();
-    let prefix = if let Some(rest) = trimmed.strip_prefix("1.") {
-        let mut iter = rest.split('.');
-        let maj = iter.next().unwrap_or("");
-        let min = iter.next().unwrap_or("0");
-        format!("{maj}.{min}.")
-    } else if let Some(maj_str) = trimmed.split('.').next()
-        && maj_str.parse::<u32>().is_ok_and(|m| m >= 26)
-    {
-        let mut iter = trimmed.split('.');
-        let maj = iter.next().unwrap_or("");
-        let min = iter.next().unwrap_or("0");
-        format!("{maj}.{min}.")
-    } else {
+    if !is_neoforge_compatible(trimmed) {
         return Vec::new();
-    };
+    }
+    let is_mc26_plus = trimmed
+        .split('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .is_some_and(|m| m >= 26);
+    let prefixed = is_mc26_plus.then(|| format!("1.{trimmed}"));
     let mut matched: Vec<String> = all_versions
         .iter()
-        .filter(|v| v.starts_with(&prefix))
+        .filter(|v| {
+            let Some(derived) = derive_mc_version_from_neoforge(v) else {
+                return false;
+            };
+            derived.eq_ignore_ascii_case(trimmed)
+                || prefixed
+                    .as_deref()
+                    .is_some_and(|p| derived.eq_ignore_ascii_case(p))
+        })
         .cloned()
         .collect();
     matched.sort_by(|a, b| compare_mc_desc(a, b));

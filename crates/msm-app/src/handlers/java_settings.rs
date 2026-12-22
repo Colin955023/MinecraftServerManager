@@ -13,7 +13,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         let weak_js = window.as_weak();
         window.on_java_scan_requested(move || {
             if let Some(w) = weak_js.upgrade() {
-                spawn_java_scan(&w, &state_js);
+                spawn_java_scan(&w, &state_js, true);
             }
         });
     }
@@ -73,7 +73,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 move || install_java_major(major_u32),
                 move |w, res| match res {
                     Ok(pkg) => {
-                        spawn_java_scan(&w, &state_done);
+                        spawn_java_scan(&w, &state_done, true);
                         AppLogger::info("java", format!("已安裝 {pkg}"));
                         show_toast(
                             &w,
@@ -106,7 +106,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 move || upgrade_java_package(&pkg).map(|()| pkg),
                 move |w, res| match res {
                     Ok(pkg) => {
-                        spawn_java_scan(&w, &state_done);
+                        spawn_java_scan(&w, &state_done, true);
                         AppLogger::info("java", format!("已完成 {pkg} 更新檢查"));
                     }
                     Err(err) => {

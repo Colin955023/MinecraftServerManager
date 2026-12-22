@@ -20,11 +20,21 @@ pub struct JavaCandidateRow {
     pub has_available_update: bool,
 }
 
-/// 掃描本機已安裝的 Java 環境並對應可能的 winget 升級套件 ID。
+/// 掃描本機已安裝的 Java 環境並對應可能的 winget 升級套件 ID（優先讀快取）。
 pub fn detect_java_runtimes(cache_dir: &Path) -> CoreResult<Vec<JavaCandidateRow>> {
     let detector = JavaRuntimeDetector::with_system_defaults(cache_dir.to_path_buf());
-    let runtimes = detector.detect_all()?;
-    let rows = runtimes
+    Ok(map_runtimes_to_rows(detector.detect_all()?))
+}
+
+/// 強制清除記憶體快取並略過磁碟快取，重新掃描本機 Java 環境並回寫 `java_candidates_cache.json`。
+pub fn detect_java_runtimes_fresh(cache_dir: &Path) -> CoreResult<Vec<JavaCandidateRow>> {
+    msm_infra::java::invalidate_java_memory_cache();
+    let detector = JavaRuntimeDetector::with_system_defaults(cache_dir.to_path_buf());
+    Ok(map_runtimes_to_rows(detector.detect_all_fresh()?))
+}
+
+fn map_runtimes_to_rows(runtimes: Vec<msm_core::JavaRuntimeInfo>) -> Vec<JavaCandidateRow> {
+    runtimes
         .into_iter()
         .map(|rt| {
             let upgrade_package_id =
@@ -54,8 +64,7 @@ pub fn detect_java_runtimes(cache_dir: &Path) -> CoreResult<Vec<JavaCandidateRow
                 has_available_update: false,
             }
         })
-        .collect();
-    Ok(rows)
+        .collect()
 }
 
 /// 透過 winget list 逐筆檢查各 Java 環境是否有可用更新。

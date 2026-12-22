@@ -16,8 +16,8 @@ use crate::loaders::parsers::{
 };
 use crate::loaders::version_cache::{
     CachedLoaderVersion, has_official_server_jar, is_official_release_version,
-    read_loader_build_entries_memory, read_mc_versions_cache, write_loader_build_entries_memory,
-    write_mc_versions_cache,
+    read_loader_build_entries_memory, read_loader_build_entries_stale, read_mc_versions_cache,
+    write_loader_build_entries_memory, write_mc_versions_cache,
 };
 use crate::logging::AppLogger;
 
@@ -179,14 +179,52 @@ impl LoaderCatalogClient {
         {
             return Ok(cached);
         }
-        let entries = self.fetch_loader_build_entries(loader, mc_version)?;
-        if !entries.is_empty() {
-            let existing = read_loader_build_entries_memory(cache_dir, loader, mc_version);
-            if existing.as_deref() != Some(entries.as_slice()) {
-                write_loader_build_entries_memory(cache_dir, loader, mc_version, &entries);
+        match self.fetch_loader_build_entries(loader, mc_version) {
+            Ok(entries) if !entries.is_empty() => {
+                let existing = read_loader_build_entries_memory(cache_dir, loader, mc_version);
+                if existing.as_deref() != Some(entries.as_slice()) {
+                    write_loader_build_entries_memory(cache_dir, loader, mc_version, &entries);
+                }
+                Ok(entries)
+            }
+            Ok(other) => {
+                if let Some(stale) = read_loader_build_entries_stale(cache_dir, loader, mc_version)
+                {
+                    AppLogger::warn(
+                        "loader_catalog",
+                        format!(
+                            "抓取 {}（{mc_version}）建置版本為空，改用過期快取",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                    Ok(stale)
+                } else {
+                    Ok(other)
+                }
+            }
+            Err(err) => {
+                if let Some(stale) = read_loader_build_entries_stale(cache_dir, loader, mc_version)
+                {
+                    AppLogger::warn(
+                        "loader_catalog",
+                        format!(
+                            "抓取 {}（{mc_version}）建置版本失敗（{err}），改用過期快取",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                    Ok(stale)
+                } else {
+                    AppLogger::warn(
+                        "loader_catalog",
+                        format!(
+                            "抓取 {}（{mc_version}）建置版本失敗：{err}",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                    Err(err)
+                }
             }
         }
-        Ok(entries)
     }
 
     /// 優先讀取記憶體快取取得載入器建置版本清單；缺少或 force_reload 時才連線抓取。
@@ -237,17 +275,13 @@ impl LoaderCatalogClient {
                     .map(|v| make_loader_entry(v, Some(mc.to_owned()), true, None))
                     .collect())
             }
-            LoaderKind::Fabric => {
-                let url = format!("https://meta.fabricmc.net/v2/versions/loader/{mc}");
-                let text = self.http.get_text(&url, hosts, MAX_API_JSON_BYTES)?;
-                Ok(parse_fabric_loader_versions(&text)?
-                    .into_iter()
-                    .map(|v| make_loader_entry(v, None, true, None))
-                    .collect())
-            }
-            LoaderKind::Quilt => {
-                let url = format!("https://meta.quiltmc.org/v3/versions/loader/{mc}");
-                let text = self.http.get_text(&url, hosts, MAX_API_JSON_BYTES)?;
+            LoaderKind::Fabric | LoaderKind::Quilt => {
+                let url = if loader == LoaderKind::Fabric {
+                    "https://meta.fabricmc.net/v2/versions/loader"
+                } else {
+                    "https://meta.quiltmc.org/v3/versions/loader"
+                };
+                let text = self.http.get_text(url, hosts, MAX_API_JSON_BYTES)?;
                 Ok(parse_fabric_loader_versions(&text)?
                     .into_iter()
                     .map(|v| make_loader_entry(v, None, true, None))

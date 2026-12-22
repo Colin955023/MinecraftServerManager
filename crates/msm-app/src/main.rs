@@ -688,7 +688,7 @@ fn run_gui(
                 if page == NavPage::Mods {
                     refresh_mods_ui(w, &state_sync, &mods_q_sync, &mods_kw_sync, None);
                 } else if page == NavPage::Java {
-                    spawn_java_scan(w, &state_sync);
+                    spawn_java_scan(w, &state_sync, false);
                 } else if page == NavPage::AboutPreferences {
                     let user_dir = state_sync.borrow().user_data_dir().clone();
                     spawn_data_dir_sizes_refresh(w, &user_dir);
@@ -1329,7 +1329,7 @@ fn apply_java_rows_to_ui(window: &MainWindow, rows: Vec<JavaCandidateRow>) {
     window.set_java_status_text(format!("已完成掃描，共偵測到 {count} 個 Java 環境。").into());
 }
 
-fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>) {
+fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>, force_rescan: bool) {
     let cache_dir = state
         .borrow()
         .user_data_dir()
@@ -1339,7 +1339,13 @@ fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>) {
     spawn_ui_task(
         window,
         "正在掃描 Java 環境...",
-        move || detect_java_runtimes(&cache_dir),
+        move || {
+            if force_rescan {
+                msm_app::java_and_settings::detect_java_runtimes_fresh(&cache_dir)
+            } else {
+                detect_java_runtimes(&cache_dir)
+            }
+        },
         |w, res| match res {
             Ok(rows) => {
                 apply_java_rows_to_ui(&w, rows);
