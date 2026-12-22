@@ -97,7 +97,7 @@ jobs:
 
       - name: 執行 cargo-audit
         run: |
-          cargo install --locked cargo-audit
+          cargo install --locked cargo-audit --version 0.23.0
           if ($LASTEXITCODE -ne 0) { throw "安裝 cargo-audit 失敗" }
           cargo audit
           if ($LASTEXITCODE -ne 0) { throw "cargo-audit 偵測到相依套件安全弱點" }

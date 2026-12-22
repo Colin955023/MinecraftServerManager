@@ -141,6 +141,7 @@ thread_local! {
         const { RefCell::new((String::new(), Vec::new())) };
     static MODS_FILTER_DEBOUNCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PENDING_LIVE_BACKUPS: RefCell<Vec<PendingLiveBackup>> = const { RefCell::new(Vec::new()) };
+    static PENDING_SAVE_ON_RETRY: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
@@ -673,23 +674,84 @@ fn run_gui(
 
     // 導覽切換
     {
+        const MAX_NAV_HISTORY: usize = 32;
+        let nav_back: Rc<RefCell<Vec<NavPage>>> = Rc::new(RefCell::new(Vec::new()));
+        let nav_forward: Rc<RefCell<Vec<NavPage>>> = Rc::new(RefCell::new(Vec::new()));
+        let sync_page = {
+            let state_sync = state.clone();
+            let mods_q_sync = mods_queue.clone();
+            let mods_kw_sync = mods_keyword.clone();
+            move |w: &MainWindow, page: NavPage| {
+                state_sync.borrow_mut().set_active_page(page);
+                w.set_active_page(page.as_index());
+                refresh_server_list(w, &state_sync, None);
+                if page == NavPage::Mods {
+                    refresh_mods_ui(w, &state_sync, &mods_q_sync, &mods_kw_sync, None);
+                } else if page == NavPage::Java {
+                    spawn_java_scan(w, &state_sync);
+                } else if page == NavPage::AboutPreferences {
+                    let user_dir = state_sync.borrow().user_data_dir().clone();
+                    spawn_data_dir_sizes_refresh(w, &user_dir);
+                }
+            }
+        };
+
         let state_nav = state.clone();
-        let mods_q_nav = mods_queue.clone();
-        let mods_kw_nav = mods_keyword.clone();
+        let back_nav = nav_back.clone();
+        let fwd_nav = nav_forward.clone();
+        let sync_nav = sync_page.clone();
         let weak_nav = window.as_weak();
         window.on_navigate_requested(move |index| {
-            let page = NavPage::from_index(index);
-            state_nav.borrow_mut().set_active_page(page);
-            if let Some(w) = weak_nav.upgrade() {
-                refresh_server_list(&w, &state_nav, None);
-                if page == NavPage::Mods {
-                    refresh_mods_ui(&w, &state_nav, &mods_q_nav, &mods_kw_nav, None);
-                } else if page == NavPage::Java {
-                    spawn_java_scan(&w, &state_nav);
-                } else if page == NavPage::AboutPreferences {
-                    let user_dir = state_nav.borrow().user_data_dir().clone();
-                    spawn_data_dir_sizes_refresh(&w, &user_dir);
+            let target = NavPage::from_index(index);
+            let current = state_nav.borrow().active_page();
+            if target != current {
+                let mut back = back_nav.borrow_mut();
+                if back.len() >= MAX_NAV_HISTORY {
+                    back.remove(0);
                 }
+                back.push(current);
+                fwd_nav.borrow_mut().clear();
+            }
+            if let Some(w) = weak_nav.upgrade() {
+                w.set_can_go_back(!back_nav.borrow().is_empty());
+                w.set_can_go_forward(!fwd_nav.borrow().is_empty());
+                sync_nav(&w, target);
+            }
+        });
+
+        let state_back = state.clone();
+        let back_cb = nav_back.clone();
+        let fwd_cb = nav_forward.clone();
+        let sync_back = sync_page.clone();
+        let weak_back = window.as_weak();
+        window.on_nav_back_requested(move || {
+            let Some(prev) = back_cb.borrow_mut().pop() else {
+                return;
+            };
+            let current = state_back.borrow().active_page();
+            fwd_cb.borrow_mut().push(current);
+            if let Some(w) = weak_back.upgrade() {
+                w.set_can_go_back(!back_cb.borrow().is_empty());
+                w.set_can_go_forward(!fwd_cb.borrow().is_empty());
+                sync_back(&w, prev);
+            }
+        });
+
+        let state_fwd = state.clone();
+        let back_f = nav_back.clone();
+        let fwd_f = nav_forward.clone();
+        let sync_fwd = sync_page.clone();
+        let weak_fwd = window.as_weak();
+        window.on_nav_forward_requested(move || {
+            let Some(next) = fwd_f.borrow_mut().pop() else {
+                return;
+            };
+            let current = state_fwd.borrow().active_page();
+            back_f.borrow_mut().push(current);
+            if let Some(w) = weak_fwd.upgrade() {
+                w.set_can_go_back(!back_f.borrow().is_empty());
+                w.set_can_go_forward(!fwd_f.borrow().is_empty());
+                sync_fwd(&w, next);
             }
         });
     }

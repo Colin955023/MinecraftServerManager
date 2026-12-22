@@ -384,10 +384,14 @@ export component FluentTitleBar inherits Rectangle {
     in property <image> app-icon;
     in property <bool> is-maximized: false;
     in property <bool> is-trial-mode: false;
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
     callback drag-requested();
     callback minimize-requested();
     callback toggle-maximize-requested();
     callback close-requested();
+    callback nav-back-requested();
+    callback nav-forward-requested();
 
     height: 40px;
     background: AppTheme.bg-titlebar;
@@ -400,6 +404,68 @@ export component FluentTitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
+        // 左上角上一頁 / 下一頁導覽箭頭
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 2px;
+            alignment: center;
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - 28px) / 2;
+                border-radius: AppTheme.radius-control;
+                background: (root.can-go-back && back-touch.has-hover) ? AppTheme.bg-hover : transparent;
+
+                Text {
+                    text: "←";
+                    font-size: 14px;
+                    color: root.can-go-back ? AppTheme.text-primary : AppTheme.text-muted;
+                    opacity: root.can-go-back ? 1.0 : 0.45;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                back-touch := TouchArea {
+                    enabled: root.can-go-back;
+                    mouse-cursor: root.can-go-back ? pointer : default;
+                    accessible-role: button;
+                    accessible-label: "返回上一頁";
+                    clicked => {
+                        root.nav-back-requested();
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - 28px) / 2;
+                border-radius: AppTheme.radius-control;
+                background: (root.can-go-forward && fwd-touch.has-hover) ? AppTheme.bg-hover : transparent;
+
+                Text {
+                    text: "→";
+                    font-size: 14px;
+                    color: root.can-go-forward ? AppTheme.text-primary : AppTheme.text-muted;
+                    opacity: root.can-go-forward ? 1.0 : 0.45;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                fwd-touch := TouchArea {
+                    enabled: root.can-go-forward;
+                    mouse-cursor: root.can-go-forward ? pointer : default;
+                    accessible-role: button;
+                    accessible-label: "前往下一頁";
+                    clicked => {
+                        root.nav-forward-requested();
+                    }
+                }
+            }
+        }
+
         // 拖曳區（圖示 + 標題 + 空白區域）
         Rectangle {
             horizontal-stretch: 1;

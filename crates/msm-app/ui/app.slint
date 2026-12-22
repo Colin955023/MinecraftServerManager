@@ -60,6 +60,8 @@ export component MainWindow inherits Window {
     in property <image> app-icon;
     in-out property <bool> window-maximized: false;
     in-out property <int> active-page: 0; // 0=建立, 1=管理, 2=模組, 3=關於與設定, 4=匯入, 5=監控, 6=Java
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
     in-out property <bool> sidebar-compact: false;
     in-out property <bool> needs-initial-setup: false;
     in-out property <string> initial-setup-path: "";
@@ -126,6 +128,7 @@ export component MainWindow inherits Window {
     // 建立伺服器表單
     in-out property <string> create-name: "";
     in-out property <string> create-mc-version: "";
+    in-out property <int> create-mc-version-index: 0;
     in property <[string]> create-mc-versions: [];
     in-out property <int> create-loader-index: 0;
     in-out property <string> create-loader-version: "";
@@ -235,6 +238,8 @@ export component MainWindow inherits Window {
     callback titlebar-close-requested();
 
     callback navigate-requested(int);
+    callback nav-back-requested();
+    callback nav-forward-requested();
     callback open-folder-requested();
     callback theme-mode-selected(int);
     callback ui-scale-selected(int);
@@ -456,10 +461,14 @@ export component MainWindow inherits Window {
                 app-icon: root.app-icon;
                 is-maximized: window-maximized;
                 is-trial-mode: root.is-trial-mode;
+                can-go-back: root.can-go-back;
+                can-go-forward: root.can-go-forward;
                 drag-requested => { root.titlebar-drag-requested(); }
                 minimize-requested => { root.titlebar-minimize-requested(); }
                 toggle-maximize-requested => { root.titlebar-toggle-maximize-requested(); }
                 close-requested => { root.titlebar-close-requested(); }
+                nav-back-requested => { root.nav-back-requested(); }
+                nav-forward-requested => { root.nav-forward-requested(); }
             }
 
             HorizontalLayout {
@@ -636,6 +645,7 @@ export component MainWindow inherits Window {
                                 servers-root-label: servers-root-label;
                                 server-name <=> create-name;
                                 mc-version <=> create-mc-version;
+                                mc-version-index <=> create-mc-version-index;
                                 mc-versions: create-mc-versions;
                                 loader-index <=> create-loader-index;
                                 loader-version <=> create-loader-version;

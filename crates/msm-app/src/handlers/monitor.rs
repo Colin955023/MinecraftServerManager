@@ -839,6 +839,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                 &server_name,
                                 cmd,
                             ) {
+                                if cmd == "save-on" {
+                                    PENDING_SAVE_ON_RETRY.with(|slot| {
+                                        let mut list = slot.borrow_mut();
+                                        if !list.iter().any(|n| n.eq_ignore_ascii_case(&server_name))
+                                        {
+                                            list.push(server_name.clone());
+                                        }
+                                    });
+                                }
                                 AppLogger::warn(
                                     "backup",
                                     format!(
@@ -862,6 +871,47 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         LiveBackupTickAction::StartArchive(job) => ready_backups.push(job),
                     }
                 }
+                // 重試先前送出失敗的 save-on，直到成功送出或伺服器停止。
+                let retry_names: Vec<String> = PENDING_SAVE_ON_RETRY.with(|slot| {
+                    let mut list = slot.borrow_mut();
+                    std::mem::take(&mut *list)
+                });
+                let mut still_pending_save_on = Vec::new();
+                for srv_name in retry_names {
+                    if !is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name) {
+                        continue;
+                    }
+                    if send_command_to_running_session(
+                        &monitor_poll,
+                        &bg_mon_poll,
+                        &srv_name,
+                        "save-on",
+                    ) {
+                        AppLogger::info(
+                            "backup",
+                            format!("已自動重試並成功送出 save-on 至伺服器：{srv_name}"),
+                        );
+                        show_toast(
+                            &w,
+                            "已恢復自動存檔",
+                            &format!("已成功對「{srv_name}」補送 `save-on` 指令。"),
+                            ToastSeverity::Success,
+                        );
+                    } else {
+                        still_pending_save_on.push(srv_name);
+                    }
+                }
+                if !still_pending_save_on.is_empty() {
+                    PENDING_SAVE_ON_RETRY.with(|slot| {
+                        let mut list = slot.borrow_mut();
+                        for name in still_pending_save_on {
+                            if !list.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                                list.push(name);
+                            }
+                        }
+                    });
+                }
+
                 for job in ready_backups {
                     let selected = job.server_name;
                     let root_bg = job.root;
@@ -890,6 +940,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                             if let Some(key_done) = sched_key {
                                 in_flight_done.borrow_mut().remove(&key_done);
                             }
+                            let mut save_on_failed = false;
                             if let Some(resume_cmd) = coordinator.begin_resume_save() {
                                 if send_command_to_running_session(
                                     &monitor_done,
@@ -899,11 +950,21 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                 ) {
                                     coordinator.finish_resume();
                                 } else {
+                                    save_on_failed = true;
                                     coordinator.abort_keeping_recovery_flag();
+                                    PENDING_SAVE_ON_RETRY.with(|slot| {
+                                        let mut list = slot.borrow_mut();
+                                        if !list
+                                            .iter()
+                                            .any(|n| n.eq_ignore_ascii_case(&selected_for_resume))
+                                        {
+                                            list.push(selected_for_resume.clone());
+                                        }
+                                    });
                                     AppLogger::warn(
                                         "backup",
                                         format!(
-                                            "即時備份後無法送出 save-on 至執行中伺服器：{selected_for_resume}"
+                                            "即時備份後無法送出 save-on 至執行中伺服器：{selected_for_resume}（已加入自動重試佇列）"
                                         ),
                                     );
                                 }
@@ -922,7 +983,17 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                             result.file_name, result.summary.entry_count
                                         ),
                                     );
-                                    if !result.critical_skipped.is_empty() {
+                                    if save_on_failed {
+                                        show_toast(
+                                            &w,
+                                            "即時熱備份已建立（請手動執行 save-on）",
+                                            &format!(
+                                                "已建立 {}，但無法自動送出 `save-on` 恢復自動存檔。請至伺服器主控台手動輸入 `save-on`，以免世界停止自動存檔。",
+                                                result.file_name
+                                            ),
+                                            ToastSeverity::Warning,
+                                        );
+                                    } else if !result.critical_skipped.is_empty() {
                                         show_toast(
                                             &w,
                                             "即時熱備份完成（有警告）",
@@ -947,10 +1018,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                     }
                                 }
                                 Err(err) => {
+                                    let msg = if save_on_failed {
+                                        format!("{err}\n（另無法自動送出 `save-on`，請至主控台手動輸入 `save-on` 恢復自動存檔）")
+                                    } else {
+                                        err.to_string()
+                                    };
                                     show_toast(
                                         &w,
                                         "建立備份失敗",
-                                        &err.to_string(),
+                                        &msg,
                                         ToastSeverity::Error,
                                     );
                                 }

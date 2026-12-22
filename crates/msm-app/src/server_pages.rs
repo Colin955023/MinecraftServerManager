@@ -822,38 +822,67 @@ pub fn import_server_online(
     let (imported, manifest) =
         ServerImportWorkflow::prepare_from_mrpack(servers_root, Path::new(source_raw), name)?;
 
-    let downloaded_count =
-        ServerImportWorkflow::download_mrpack_files(&manifest, &imported.server_dir)?;
+    let finish_res: CoreResult<usize> = (|| {
+        let downloaded_count =
+            ServerImportWorkflow::download_mrpack_files(&manifest, &imported.server_dir)?;
 
-    if manifest.loader_type.descriptor().supports_creation {
-        let (java_exe, _) =
-            resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
-        let launch_target = LoaderInstallerService::install_loader(
-            &imported.server_dir,
-            manifest.loader_type,
-            manifest.minecraft_version.as_str(),
-            &manifest.loader_version,
-            &java_exe,
-        )?;
-        let eff_min = resolve_effective_min_memory_mb(
-            imported.config.memory_min_mb(),
-            imported.config.memory_max_mb(),
-        );
-        let java_exe_text = java_exe.to_string_lossy();
-        StartScriptWriter::write_start_bat(
-            &imported.server_dir,
-            &msm_infra::config::StartScriptParams {
-                launch_target: &launch_target,
-                memory_max_mb: imported.config.memory_max_mb(),
-                memory_min_mb: eff_min,
-                java_path: &java_exe_text,
-                jvm_args: imported.config.jvm_args(),
-                loader: manifest.loader_type,
-                java_major: None,
-            },
-        )?;
-        cleanup_legacy_startup_scripts(&imported.server_dir);
-    }
+        if manifest.loader_type.descriptor().supports_creation {
+            let (java_exe, _) =
+                resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
+            let launch_target = LoaderInstallerService::install_loader(
+                &imported.server_dir,
+                manifest.loader_type,
+                manifest.minecraft_version.as_str(),
+                &manifest.loader_version,
+                &java_exe,
+            )?;
+            let eff_min = resolve_effective_min_memory_mb(
+                imported.config.memory_min_mb(),
+                imported.config.memory_max_mb(),
+            );
+            let java_exe_text = java_exe.to_string_lossy();
+            StartScriptWriter::write_start_bat(
+                &imported.server_dir,
+                &msm_infra::config::StartScriptParams {
+                    launch_target: &launch_target,
+                    memory_max_mb: imported.config.memory_max_mb(),
+                    memory_min_mb: eff_min,
+                    java_path: &java_exe_text,
+                    jvm_args: imported.config.jvm_args(),
+                    loader: manifest.loader_type,
+                    java_major: None,
+                },
+            )?;
+            cleanup_legacy_startup_scripts(&imported.server_dir);
+        }
+        Ok(downloaded_count)
+    })();
+
+    let downloaded_count = match finish_res {
+        Ok(count) => count,
+        Err(err) => {
+            if let Err(rerr) = ServerRegistryStore::new(servers_root)
+                .remove_by_name(imported.config.name().as_str())
+            {
+                msm_infra::AppLogger::warn(
+                    "import",
+                    format!("MRPack 匯入失敗後清理清單登記失敗：{rerr}"),
+                );
+            }
+            if imported.server_dir.is_dir()
+                && let Err(rerr) = std::fs::remove_dir_all(&imported.server_dir)
+            {
+                msm_infra::AppLogger::warn(
+                    "import",
+                    format!(
+                        "MRPack 匯入失敗後清理暫存目錄失敗 ({})：{rerr}",
+                        imported.server_dir.display()
+                    ),
+                );
+            }
+            return Err(err);
+        }
+    };
 
     let (source_removed, transfer_note) = if input.transfer_mode == ImportTransferMode::Move {
         ServerImportWorkflow::remove_source_after_move(
@@ -1015,7 +1044,10 @@ pub fn preview_java_and_recommended_jvm(
     };
 
     let rec_args = JvmOptionPolicy::recommend_gc_args(memory_max_mb, detected_major, loader, None);
-    let gc_mode = if detected_major.unwrap_or(21) >= 21 {
+    let gc_mode = if rec_args
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case("-XX:+UseZGC"))
+    {
         "Java 21+ 推薦 ZGC"
     } else {
         "Java 8–17 推薦 G1GC (Aikar's Flags)"

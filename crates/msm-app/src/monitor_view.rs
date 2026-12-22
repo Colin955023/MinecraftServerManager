@@ -652,33 +652,66 @@ impl ServerMonitorSession {
     }
 
     /// 強制終止伺服器行程並移除 running_servers.json 登記。
+    /// 若 `kill()` 失敗，保留 `self.process` 與執行中登記，讓上層仍能追蹤並阻止誤刪資料。
     pub fn force_kill(&mut self, user_data_dir: &Path) -> CoreResult<()> {
-        if let Some(proc) = self.process.take() {
-            let pid = proc.pid();
-            if let Err(err) = proc.kill() {
-                AppLogger::warn(
-                    "monitor",
-                    format!("強制終止子行程失敗 ({})：{err}", self.server_name),
-                );
-            }
-            proc.join_output_readers();
-            if let Err(err) =
-                RunningServerRegistry::with_win32(user_data_dir).remove(&self.server_name)
-            {
-                AppLogger::warn(
-                    "monitor",
-                    format!("清理執行中伺服器註冊表失敗 ({})：{err}", self.server_name),
-                );
-            }
-            self.ingest_lines(&[format!("[System] 已強制終止伺服器行程（PID={pid}）")]);
-            self.is_ready = false;
-            self.memory_mb = 0;
-            self.cpu_percent_tenths = 0;
-            self.last_cpu_sample = None;
-            self.last_stats_tick = None;
-            self.started_at = None;
-            self.players.clear();
+        let Some(proc) = self.process.as_ref() else {
+            return Ok(());
+        };
+        let pid = proc.pid();
+        if let Err(err) = proc.kill() {
+            AppLogger::error(
+                "monitor",
+                format!("強制終止子行程失敗 ({})：{err}", self.server_name),
+            );
+            return Err(err);
         }
+        let exit_deadline = Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match proc.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < exit_deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Ok(None) => {
+                    return Err(CoreError::process(format!(
+                        "已送出強制終止，但伺服器行程 PID {pid} 在 10 秒內仍未確認退出"
+                    )));
+                }
+                Err(err) => {
+                    AppLogger::error(
+                        "monitor",
+                        format!("無法確認伺服器行程 PID {pid} 已退出：{err}"),
+                    );
+                    return Err(err);
+                }
+            }
+        }
+        if let Some(proc) = self.process.take()
+            && !proc.join_output_readers_timeout(std::time::Duration::from_secs(3))
+        {
+            AppLogger::warn(
+                "monitor",
+                format!(
+                    "強制終止後等待輸出讀取執行緒逾時 ({})，略過阻塞等待",
+                    self.server_name
+                ),
+            );
+        }
+        if let Err(err) = RunningServerRegistry::with_win32(user_data_dir).remove(&self.server_name)
+        {
+            AppLogger::warn(
+                "monitor",
+                format!("清理執行中伺服器註冊表失敗 ({})：{err}", self.server_name),
+            );
+        }
+        self.ingest_lines(&[format!("[System] 已強制終止伺服器行程（PID={pid}）")]);
+        self.is_ready = false;
+        self.memory_mb = 0;
+        self.cpu_percent_tenths = 0;
+        self.last_cpu_sample = None;
+        self.last_stats_tick = None;
+        self.started_at = None;
+        self.players.clear();
         Ok(())
     }
 
@@ -881,13 +914,21 @@ pub fn stop_all_sessions(
         std::thread::sleep(std::time::Duration::from_millis(150));
     }
     if force_kill_on_timeout {
-        for s in sessions.iter_mut() {
+        let mut failed = Vec::new();
+        for mut s in std::mem::take(sessions) {
             if s.is_running() {
-                let _ = s.force_kill(user_data_dir);
+                if let Err(err) = s.force_kill(user_data_dir) {
+                    AppLogger::error(
+                        "monitor",
+                        format!("強制終止伺服器失敗 ({})：{err}", s.server_name()),
+                    );
+                    failed.push(s);
+                } else if s.is_running() {
+                    failed.push(s);
+                }
             }
         }
-        sessions.clear();
-        Vec::new()
+        failed
     } else {
         let taken = std::mem::take(sessions);
         taken

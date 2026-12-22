@@ -234,6 +234,15 @@ impl ServerImportWorkflow {
     ) -> CoreResult<(ImportServerResult, crate::servers::mrpack::MrpackManifest)> {
         let manifest = MrpackPackageReader::inspect(mrpack_path)?;
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
+        if ServerRegistryStore::new(&stable_root)
+            .find_by_str(name.as_str())?
+            .is_some()
+        {
+            return Err(CoreError::validation(format!(
+                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
+                name.as_str()
+            )));
+        }
         let dest_dir = stable_root.join(name.as_str());
         if dest_dir.exists() {
             return Err(CoreError::validation(format!(
@@ -242,17 +251,42 @@ impl ServerImportWorkflow {
             )));
         }
         SafeFileSystem::resolve_stable_directory(&dest_dir, true)?;
-        MrpackPackageReader::extract_overrides(mrpack_path, &dest_dir)?;
-
-        let imported = Self::finalize_imported_dir(
-            &stable_root,
-            &dest_dir,
-            name,
-            Some(manifest.minecraft_version.clone()),
-            Some(manifest.loader_type),
-            manifest.loader_version.clone(),
-        )?;
-        Ok((imported, manifest))
+        let res = (|| -> CoreResult<ImportServerResult> {
+            MrpackPackageReader::extract_overrides(mrpack_path, &dest_dir)?;
+            Self::finalize_imported_dir(
+                &stable_root,
+                &dest_dir,
+                name.clone(),
+                Some(manifest.minecraft_version.clone()),
+                Some(manifest.loader_type),
+                manifest.loader_version.clone(),
+            )
+        })();
+        match res {
+            Ok(imported) => Ok((imported, manifest)),
+            Err(err) => {
+                if let Err(rerr) =
+                    ServerRegistryStore::new(&stable_root).remove_by_name(name.as_str())
+                {
+                    crate::logging::AppLogger::warn(
+                        "import",
+                        format!("MRPack 準備失敗後清理清單登記失敗：{rerr}"),
+                    );
+                }
+                if dest_dir.is_dir()
+                    && let Err(rerr) = fs::remove_dir_all(&dest_dir)
+                {
+                    crate::logging::AppLogger::warn(
+                        "import",
+                        format!(
+                            "MRPack 準備失敗後清理目錄失敗 ({})：{rerr}",
+                            dest_dir.display()
+                        ),
+                    );
+                }
+                Err(err)
+            }
+        }
     }
 
     fn finalize_imported_dir(
@@ -360,19 +394,31 @@ impl ServerImportWorkflow {
             "mediafilez.forgecdn.net",
         ];
 
+        const MAX_MRPACK_SINGLE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+        const MAX_MRPACK_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
         let next_idx = AtomicUsize::new(0);
         let downloaded = AtomicUsize::new(0);
+        let total_bytes = std::sync::atomic::AtomicU64::new(0);
         let first_error: Mutex<Option<String>> = Mutex::new(None);
         let worker_count = entries.len().min(4);
 
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
                 scope.spawn(|| {
-                    let Ok(http) = crate::http::HttpDownloadClient::new(
+                    let http = match crate::http::HttpDownloadClient::new(
                         "MinecraftServerManager/3.0",
                         Duration::from_secs(45),
-                    ) else {
-                        return;
+                    ) {
+                        Ok(client) => client,
+                        Err(err) => {
+                            if let Ok(mut g) = first_error.lock()
+                                && g.is_none()
+                            {
+                                *g = Some(format!("建立 MRPack 下載用戶端失敗：{err}"));
+                            }
+                            return;
+                        }
                     };
                     loop {
                         let i = next_idx.fetch_add(1, Ordering::Relaxed);
@@ -401,7 +447,33 @@ impl ServerImportWorkflow {
                             continue;
                         }
 
-                        let max_bytes = entry.file_size.saturating_add(1024).max(256 * 1024 * 1024);
+                        if entry.file_size > MAX_MRPACK_SINGLE_FILE_BYTES {
+                            if let Ok(mut g) = first_error.lock()
+                                && g.is_none()
+                            {
+                                *g = Some(format!(
+                                    "拒絕下載超過單檔上限 (256 MiB) 的模組包檔案：{}（{} bytes）",
+                                    entry.path, entry.file_size
+                                ));
+                            }
+                            continue;
+                        }
+                        let reserved = total_bytes.fetch_add(entry.file_size, Ordering::Relaxed);
+                        if reserved.saturating_add(entry.file_size) > MAX_MRPACK_TOTAL_BYTES {
+                            total_bytes.fetch_sub(entry.file_size, Ordering::Relaxed);
+                            if let Ok(mut g) = first_error.lock()
+                                && g.is_none()
+                            {
+                                *g = Some(
+                                    "模組包累積下載大小超過安全上限 (4 GiB)，已中止下載".to_owned(),
+                                );
+                            }
+                            break;
+                        }
+                        let max_bytes = entry
+                            .file_size
+                            .saturating_add(1024)
+                            .min(MAX_MRPACK_SINGLE_FILE_BYTES);
                         let mut ok = false;
                         let mut last_err = String::new();
                         for url in &entry.downloads {

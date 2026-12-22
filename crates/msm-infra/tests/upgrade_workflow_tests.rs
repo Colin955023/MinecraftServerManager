@@ -158,3 +158,113 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn upgrade_reports_partial_rollback_when_restore_backup_fails() {
+    struct FailRestoreHooks {
+        backup_zip: PathBuf,
+    }
+    impl UpgradeHooks for FailRestoreHooks {
+        fn create_pre_upgrade_backup(&self, _config: &ServerConfig) -> CoreResult<PathBuf> {
+            Ok(self.backup_zip.clone())
+        }
+        fn apply_new_core(
+            &self,
+            _config: &ServerConfig,
+            _target_mc: &MinecraftVersion,
+            _target_loader_ver: &str,
+        ) -> CoreResult<()> {
+            Ok(())
+        }
+        fn verify_server_boots(&self, _server_dir: &Path) -> CoreResult<bool> {
+            Ok(false)
+        }
+        fn restore_backup(&self, _config: &ServerConfig, _backup_zip: &Path) -> CoreResult<()> {
+            Err(msm_core::CoreError::backup("磁碟空間不足"))
+        }
+    }
+
+    let root = make_temp_dir("fail_restore");
+    let server_dir = root.join("Main");
+    fs::create_dir_all(&server_dir).unwrap();
+    let cfg = sample_config(&server_dir);
+    ServerRegistryStore::new(&root).set(&cfg).unwrap();
+    let backup_zip = root.join("b_fail.zip");
+    let hooks = FailRestoreHooks {
+        backup_zip: backup_zip.clone(),
+    };
+
+    let err = ServerUpgradeWorkflow::execute(
+        &root,
+        &cfg,
+        MinecraftVersion::parse("1.21.4").unwrap(),
+        "0.16.10",
+        &hooks,
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("自動回復未完全成功"), "實際訊息：{msg}");
+    assert!(msg.contains("磁碟空間不足"), "實際訊息：{msg}");
+    assert!(
+        msg.contains(&backup_zip.display().to_string()),
+        "應包含備份檔路徑：{msg}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn upgrade_skips_rollback_when_verify_process_kill_fails() {
+    struct KillFailHooks {
+        backup_zip: PathBuf,
+        restored: AtomicBool,
+    }
+    impl UpgradeHooks for KillFailHooks {
+        fn create_pre_upgrade_backup(&self, _config: &ServerConfig) -> CoreResult<PathBuf> {
+            Ok(self.backup_zip.clone())
+        }
+        fn apply_new_core(
+            &self,
+            _config: &ServerConfig,
+            _target_mc: &MinecraftVersion,
+            _target_loader_ver: &str,
+        ) -> CoreResult<()> {
+            Ok(())
+        }
+        fn verify_server_boots(&self, _server_dir: &Path) -> CoreResult<bool> {
+            Err(msm_core::CoreError::process(
+                "驗證行程未確認退出：強制終止失敗：Access denied",
+            ))
+        }
+        fn restore_backup(&self, _config: &ServerConfig, _backup_zip: &Path) -> CoreResult<()> {
+            self.restored.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let root = make_temp_dir("kill_fail");
+    let server_dir = root.join("Main");
+    fs::create_dir_all(&server_dir).unwrap();
+    let cfg = sample_config(&server_dir);
+    ServerRegistryStore::new(&root).set(&cfg).unwrap();
+    let hooks = KillFailHooks {
+        backup_zip: root.join("b_kill.zip"),
+        restored: AtomicBool::new(false),
+    };
+
+    let err = ServerUpgradeWorkflow::execute(
+        &root,
+        &cfg,
+        MinecraftVersion::parse("1.21.4").unwrap(),
+        "0.16.10",
+        &hooks,
+    )
+    .unwrap_err();
+    assert!(
+        !hooks.restored.load(Ordering::SeqCst),
+        "驗證行程未能確認終止時禁止執行備份回復"
+    );
+    assert!(err.to_string().contains("已中止自動回復"));
+
+    let _ = fs::remove_dir_all(&root);
+}

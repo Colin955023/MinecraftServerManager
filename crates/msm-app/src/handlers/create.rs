@@ -117,17 +117,32 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                     match res {
                         Ok((mc_list, picked_mc, loader_list)) => {
+                            let mc_count = mc_list.len();
+                            let loader_count = loader_list.len();
+                            let picked_idx = mc_list
+                                .iter()
+                                .position(|v| v == &picked_mc)
+                                .unwrap_or(0) as i32;
                             let mc_model: Vec<SharedString> =
                                 mc_list.into_iter().map(Into::into).collect();
                             let lv_model: Vec<SharedString> =
                                 loader_list.iter().cloned().map(Into::into).collect();
                             w.set_create_mc_versions(to_model(mc_model));
+                            w.set_create_mc_version_index(picked_idx);
                             w.set_create_mc_version(picked_mc.clone().into());
                             maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
                             w.set_create_loader_versions(to_model(lv_model));
                             w.set_create_loader_version(
                                 loader_list.first().cloned().unwrap_or_default().into(),
                             );
+                            let msg = if mc_count == 0 {
+                                "已是最新狀態，目前沒有新的版本資料。".to_owned()
+                            } else {
+                                format!(
+                                    "已更新 Minecraft 版本清單（共 {mc_count} 筆）與載入器版本（共 {loader_count} 筆）。"
+                                )
+                            };
+                            show_toast(&w, "已刷新官方版本清單", &msg, ToastSeverity::Success);
                         }
                         Err(err) => {
                             AppLogger::warn("catalog", format!("載入版本清單失敗：{err}"));
@@ -298,22 +313,28 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             };
             let user_dir = state_cj.borrow().user_data_dir().clone();
             let mc_ver = w.get_create_mc_version().to_string();
-            match auto_detect_java_for_mc(&user_dir, &mc_ver) {
-                Ok((java_path, hint)) => {
-                    w.set_create_java_path(java_path.into());
-                    w.set_create_java_hint(hint.into());
-                    refresh_create_jvm_preview(&w, &user_dir);
-                }
-                Err(err) => {
-                    w.set_create_java_hint(err.to_string().into());
-                    show_toast(
-                        &w,
-                        "自動偵測 Java 失敗",
-                        &err.to_string(),
-                        ToastSeverity::Warning,
-                    );
-                }
-            }
+            let user_dir_bg = user_dir.clone();
+            spawn_ui_task(
+                &w,
+                "正在自動偵測相容的 Java 環境...",
+                move || auto_detect_java_for_mc(&user_dir_bg, &mc_ver),
+                move |w, res| match res {
+                    Ok((java_path, hint)) => {
+                        w.set_create_java_path(java_path.into());
+                        w.set_create_java_hint(hint.into());
+                        refresh_create_jvm_preview(&w, &user_dir);
+                    }
+                    Err(err) => {
+                        w.set_create_java_hint(err.to_string().into());
+                        show_toast(
+                            &w,
+                            "自動偵測 Java 失敗",
+                            &err.to_string(),
+                            ToastSeverity::Warning,
+                        );
+                    }
+                },
+            );
         });
     }
     {

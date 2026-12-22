@@ -46,6 +46,7 @@ tests/
 
 ## 建置與安全工具鏈
 
-- `scripts/rust_quality_gate.ps1`：`cargo fmt --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` → `betterleaks` v2（`fs --config .betterleaks.toml`）（本機與 CI 皆強制通過）。
-- `scripts/rust_build.ps1`：以 `cargo build --release --locked` 建置單一執行檔至 `output\MinecraftServerManager.exe` 並印出 SHA-256 與耗時。
+- `scripts/rust_quality_gate.ps1`：`cargo fmt --all` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --locked` → 版本一致性與網站 JS 語法檢查 → `betterleaks` 掃描（本機與 CI 皆強制通過）。
+- `scripts/rust_build.ps1`：以 `cargo build --release --locked` 建置單一執行檔至 `output\MinecraftServerManager.exe` 並印出大小、SHA-256 與耗時。
+- `.github/workflows/ci-test.yml`：額外執行 `dependency-audit`（釘選 `cargo-audit` `0.23.0`）。
 - `.github/workflows/build-release.yml`：使用 Anchore `syft` v1.58.0 產生 `SPDX-2.3` SBOM 並搭配 GitHub `actions/attest` 進行 provenance 與 SBOM 簽證。

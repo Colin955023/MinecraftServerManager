@@ -20,6 +20,43 @@ fn collect_running_sessions(
     to_stop
 }
 
+fn restore_running_sessions(
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    mut sessions: Vec<ServerMonitorSession>,
+) -> Vec<String> {
+    sessions.retain(ServerMonitorSession::is_running);
+    let names = sessions
+        .iter()
+        .map(|session| session.server_name().to_owned())
+        .collect();
+    if monitor.borrow().is_none() && !sessions.is_empty() {
+        *monitor.borrow_mut() = Some(sessions.remove(0));
+    }
+    let mut background = bg.borrow_mut();
+    for session in sessions {
+        background.insert(session.server_name().to_ascii_lowercase(), session);
+    }
+    names
+}
+
+fn restore_and_toast_stop_failure(
+    win: &MainWindow,
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    failed: Vec<ServerMonitorSession>,
+    title: &str,
+    message_prefix: &str,
+) {
+    let names = restore_running_sessions(monitor, bg, failed);
+    show_toast(
+        win,
+        title,
+        &format!("{message_prefix}{}", names.join(", ")),
+        ToastSeverity::Error,
+    );
+}
+
 fn spawn_graceful_shutdown(
     w: &MainWindow,
     monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
@@ -301,8 +338,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             cached_mc.iter().map(|v| v.clone().into()).collect();
                         w.set_create_mc_versions(to_model(mc_model));
                     }
-                    // 先清空再指派以強制 Slint ComboBox 重新同步為最新預設版本
-                    w.set_create_mc_version("".into());
+                    // 同時重設 current-index 與 value，強制 Slint ComboBox 切回最新預設版本
+                    w.set_create_mc_version_index(0);
                     w.set_create_mc_version(picked_mc.clone().into());
                     w.set_create_name(default_server_name_for(0, &picked_mc).into());
                     if !picked_mc.is_empty()
@@ -411,22 +448,38 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             borrowed.trial_cleanup_targets(),
                         )
                     };
+                    let mon_restore = monitor_ok.clone();
+                    let bg_restore = bg_mon_ok.clone();
                     spawn_ui_task(
                         &w,
                         "正在停止試用伺服器並清除資料...",
                         move || {
-                            let _ = msm_app::monitor_view::stop_all_sessions(
+                            let still_running = msm_app::monitor_view::stop_all_sessions(
                                 &mut to_stop,
                                 &user_dir,
                                 Duration::from_secs(30),
                                 true,
                             );
-                            msm_app::app_shell::cleanup_trial_dirs(
-                                trial_dir.as_deref(),
-                                official_dir.as_deref(),
-                            );
+                            if still_running.is_empty() {
+                                msm_app::app_shell::cleanup_trial_dirs(
+                                    trial_dir.as_deref(),
+                                    official_dir.as_deref(),
+                                );
+                            }
+                            still_running
                         },
-                        move |win, ()| {
+                        move |win, still_running| {
+                            if !still_running.is_empty() {
+                                restore_and_toast_stop_failure(
+                                    &win,
+                                    &mon_restore,
+                                    &bg_restore,
+                                    still_running,
+                                    "無法清除試用資料",
+                                    "以下伺服器無法停止，為保護資料已取消刪除：",
+                                );
+                                return;
+                            }
                             SKIP_SAVE_ON_CLOSE.with(|f| f.set(true));
                             if let Some(hwnd) = window_hwnd(&win) {
                                 close_window(hwnd);
@@ -444,22 +497,46 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 PendingConfirmAction::ConfirmForceKillShutdown => {
                     let user_dir = state_ok.borrow().user_data_dir().clone();
                     let mut to_stop = collect_running_sessions(&monitor_ok, &bg_mon_ok);
-                    w.set_busy_message("正在強制結束尚未退出的伺服器...".into());
-                    let weak_done = w.as_weak();
-                    std::thread::spawn(move || {
-                        for s in &mut to_stop {
-                            if s.is_running() {
-                                let _ = s.force_kill(&user_dir);
+                    let monitor_restore = monitor_ok.clone();
+                    let bg_restore = bg_mon_ok.clone();
+                    spawn_ui_task(
+                        &w,
+                        "正在強制結束尚未退出的伺服器...",
+                        move || {
+                        let mut failed = Vec::new();
+                        for mut session in to_stop.drain(..) {
+                            if session.is_running()
+                                && let Err(err) = session.force_kill(&user_dir)
+                            {
+                                AppLogger::error(
+                                    "monitor",
+                                    format!(
+                                        "關閉程式前強制終止伺服器失敗 ({}): {err}",
+                                        session.server_name()
+                                    ),
+                                );
+                                failed.push(session);
                             }
                         }
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(win) = weak_done.upgrade()
-                                && let Some(hwnd) = window_hwnd(&win)
-                            {
+                        failed
+                        },
+                        move |win, failed| {
+                            if !failed.is_empty() {
+                                restore_and_toast_stop_failure(
+                                    &win,
+                                    &monitor_restore,
+                                    &bg_restore,
+                                    failed,
+                                    "無法安全關閉程式",
+                                    "以下伺服器仍無法停止，程式保持開啟以保留行程追蹤：",
+                                );
+                                return;
+                            }
+                            if let Some(hwnd) = window_hwnd(&win) {
                                 close_window(hwnd);
                             }
-                        });
-                    });
+                        },
+                    );
                 }
             }
         });
@@ -479,23 +556,36 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 Some(PendingConfirmAction::CloseTrialMode) => {
                     let mut to_stop = collect_running_sessions(&monitor_sec, &bg_sec);
                     let user_dir = state_sec.borrow().user_data_dir().clone();
-                    w.set_busy_message("正在安全停止試用伺服器並保留資料...".into());
-                    let weak_done = w.as_weak();
-                    std::thread::spawn(move || {
-                        let _ = msm_app::monitor_view::stop_all_sessions(
-                            &mut to_stop,
-                            &user_dir,
-                            Duration::from_secs(30),
-                            true,
-                        );
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(win) = weak_done.upgrade()
-                                && let Some(hwnd) = window_hwnd(&win)
-                            {
+                    let monitor_restore = monitor_sec.clone();
+                    let bg_restore = bg_sec.clone();
+                    spawn_ui_task(
+                        &w,
+                        "正在安全停止試用伺服器並保留資料...",
+                        move || {
+                            msm_app::monitor_view::stop_all_sessions(
+                                &mut to_stop,
+                                &user_dir,
+                                Duration::from_secs(30),
+                                true,
+                            )
+                        },
+                        move |win, still_running| {
+                            if !still_running.is_empty() {
+                                restore_and_toast_stop_failure(
+                                    &win,
+                                    &monitor_restore,
+                                    &bg_restore,
+                                    still_running,
+                                    "無法安全關閉程式",
+                                    "以下伺服器仍無法停止，程式保持開啟以保留行程追蹤：",
+                                );
+                                return;
+                            }
+                            if let Some(hwnd) = window_hwnd(&win) {
                                 close_window(hwnd);
                             }
-                        });
-                    });
+                        },
+                    );
                 }
                 Some(PendingConfirmAction::ConfirmForceKillShutdown) => {
                     let user_dir = state_sec.borrow().user_data_dir().clone();

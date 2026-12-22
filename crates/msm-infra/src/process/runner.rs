@@ -61,6 +61,30 @@ impl ManagedProcess {
         }
     }
 
+    /// 有限時間等待背景輸出讀取執行緒結束；逾時時回傳 false，避免管線未關閉造成永久卡死。
+    pub fn join_output_readers_timeout(&self, timeout: Duration) -> bool {
+        let mut handles = match self.readers.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return true,
+        };
+        let deadline = Instant::now() + timeout;
+        while !handles.is_empty() && Instant::now() < deadline {
+            handles.retain(|h| !h.is_finished());
+            if !handles.is_empty() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        handles.retain(|h| !h.is_finished());
+        if handles.is_empty() {
+            true
+        } else {
+            if let Ok(mut guard) = self.readers.lock() {
+                guard.extend(handles);
+            }
+            false
+        }
+    }
+
     /// 方便快速取得結束代碼與合併文字輸出（供短行程偵測與工具呼叫，預設 60 秒逾時並終止）。
     pub fn wait_with_collected_output(&self) -> CoreResult<(i32, String)> {
         self.wait_with_collected_output_timeout(DEFAULT_COLLECT_TIMEOUT)

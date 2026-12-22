@@ -185,9 +185,23 @@ impl AppUpdateService {
         if let Err(err) = replace_file_atomic(&stable_target, &replacement) {
             SafeFileSystem::try_delete_file(&replacement);
             if had_existing && backup_path.exists() {
-                let _ = fs::rename(&backup_path, &stable_target);
+                if let Err(rerr) = fs::rename(&backup_path, &stable_target) {
+                    crate::AppLogger::error(
+                        "updater",
+                        format!(
+                            "替換執行檔失敗且無法回復舊版 ({} -> {})：{rerr}",
+                            backup_path.display(),
+                            stable_target.display()
+                        ),
+                    );
+                    return Err(CoreError::io(format!(
+                        "替換執行檔失敗（{err}），且回復舊版失敗（{rerr}）。舊版仍保留於 {}，請手動改名復原",
+                        backup_path.display()
+                    )));
+                }
+                return Err(CoreError::io(format!("替換執行檔失敗，已回復舊版：{err}")));
             }
-            return Err(CoreError::io(format!("替換執行檔失敗，已回復舊版：{err}")));
+            return Err(CoreError::io(format!("替換執行檔失敗：{err}")));
         }
 
         SafeFileSystem::try_delete_file(&backup_path);
@@ -201,11 +215,24 @@ impl AppUpdateService {
         std::path::PathBuf::from(os)
     }
 
-    /// 啟動時清理前次自動更新留下的 .exe.old 舊版殘留檔。
+    /// 啟動時清理前次自動更新留下的 .exe.old 舊版殘留檔；若正式執行檔遺失則優先回復而非刪除唯一副本。
     pub fn cleanup_stale_backup(current_exe: &Path) {
         let backup = Self::stale_backup_path(current_exe);
-        if backup.is_file() {
-            SafeFileSystem::try_delete_file(&backup);
+        if !backup.is_file() {
+            return;
         }
+        if !current_exe.exists() {
+            if let Err(err) = fs::rename(&backup, current_exe) {
+                crate::AppLogger::error(
+                    "updater",
+                    format!(
+                        "偵測到正式執行檔遺失且無法自動回復 {}：{err}",
+                        backup.display()
+                    ),
+                );
+            }
+            return;
+        }
+        SafeFileSystem::try_delete_file(&backup);
     }
 }

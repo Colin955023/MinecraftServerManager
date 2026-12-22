@@ -325,8 +325,12 @@ impl ServerBackupService {
             Ok(())
         })();
 
+        let diag_preserve_failed = result
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.to_string().contains("保留現場診斷暫存目錄"));
         let mut rollback_succeeded = true;
-        if result.is_err() && snapshot_started {
+        if result.is_err() && snapshot_started && !diag_preserve_failed {
             if staging_move_started {
                 remove_restored_leftovers(&stable_server);
             }
@@ -373,7 +377,9 @@ impl ServerBackupService {
             );
         }
         let _ = fs::remove_dir_all(&staging_dir);
-        let _ = fs::remove_dir_all(&preserved_dir);
+        if !diag_preserve_failed {
+            let _ = fs::remove_dir_all(&preserved_dir);
+        }
 
         result
     }
@@ -508,6 +514,7 @@ fn merge_missing_files(
 ) -> CoreResult<()> {
     SafeFileSystem::resolve_stable_directory(target_dir, true)?;
     let entries = SafeFileSystem::enumerate_tree_bounded(source_dir, 100_000, 64)?;
+    let mut copy_failures = 0usize;
     for entry in entries {
         if entry.is_reparse_point {
             continue;
@@ -522,6 +529,7 @@ fn merge_missing_files(
         }
         if !dst.exists() {
             if let Err(err) = fs::copy(&entry.full_path, &dst) {
+                copy_failures += 1;
                 crate::AppLogger::warn(
                     "backup",
                     format!("還原後回寫日誌檔失敗 ({})：{err}", dst.display()),
@@ -548,6 +556,7 @@ fn merge_missing_files(
             if !pre_restore.exists()
                 && let Err(err) = fs::copy(&entry.full_path, &pre_restore)
             {
+                copy_failures += 1;
                 crate::AppLogger::warn(
                     "backup",
                     format!(
@@ -557,6 +566,12 @@ fn merge_missing_files(
                 );
             }
         }
+    }
+    if copy_failures > 0 {
+        return Err(CoreError::backup(format!(
+            "還原已完成但有 {copy_failures} 個現場診斷檔案回寫失敗，保留現場診斷暫存目錄：{}",
+            source_dir.display()
+        )));
     }
     Ok(())
 }
