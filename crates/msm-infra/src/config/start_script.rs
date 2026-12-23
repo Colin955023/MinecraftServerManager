@@ -148,12 +148,22 @@ impl SafeScriptValidator {
         if token
             .chars()
             .any(|c| matches!(c, '\r' | '\n' | '\0' | '%' | '"'))
+            || token.ends_with('\\')
         {
             return Err(CoreError::validation(format!(
-                "{label} 包含不安全字元：{token}"
+                "{label} 包含不安全字元（含換行、%、雙引號或結尾反斜線）：{token}"
             )));
         }
         Ok(())
+    }
+
+    /// 判斷既有 `start_server.bat` 是否為本程式產生的受管格式（依固定表頭辨識）。
+    pub fn is_managed_start_script(content: &str) -> bool {
+        const HEADER: [&str; 3] = ["@echo off", "chcp 65001 > nul", "cd /d \"%~dp0\""];
+        let mut lines = content.lines();
+        HEADER
+            .iter()
+            .all(|expected| lines.next().is_some_and(|line| line.trim() == *expected))
     }
 }
 
@@ -335,7 +345,7 @@ fn validate_argfile_path_list(stable_root: &Path, raw_list: &str) -> CoreResult<
         } else {
             SafeFileSystem::resolve_under_root(stable_root, part)?
         };
-        if !SafeFileSystem::is_same_or_descendant(stable_root, &resolved) {
+        if !SafeFileSystem::is_same_or_descendant(&resolved, stable_root) {
             return Err(CoreError::validation(format!(
                 "argfile 路徑超出伺服器目錄邊界：{part}"
             )));

@@ -241,6 +241,47 @@ pub struct ModrinthSearchRequest<'a> {
     pub limit: usize,
 }
 
+/// 統一產生 Modrinth API 查詢用的載入器清單（`quilt` 同時相容 `fabric`，安裝／版本選擇與更新檢查共用同一規則）。
+pub fn effective_loaders_for_query(loader_slug: &str) -> Vec<&'static str> {
+    match loader_slug.trim().to_ascii_lowercase().as_str() {
+        "" => Vec::new(),
+        "quilt" => vec!["quilt", "fabric"],
+        "fabric" => vec!["fabric"],
+        "forge" => vec!["forge"],
+        "neoforge" => vec!["neoforge"],
+        "paper" => vec!["paper"],
+        "spigot" => vec!["spigot"],
+        "purpur" => vec!["purpur"],
+        "velocity" => vec!["velocity"],
+        "waterfall" => vec!["waterfall"],
+        "bungeecord" => vec!["bungeecord"],
+        _ => Vec::new(),
+    }
+}
+
+static PROJECT_TITLE_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, String>>,
+> = std::sync::OnceLock::new();
+
+fn project_title_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    PROJECT_TITLE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+const PROJECT_VERSIONS_CACHE_TTL: Duration = Duration::from_secs(300);
+const PROJECT_VERSIONS_CACHE_MAX_ENTRIES: usize = 256;
+
+type ProjectVersionsCacheMap = std::collections::HashMap<
+    (String, String, String),
+    (std::time::Instant, Vec<ModrinthVersionInfo>),
+>;
+
+static PROJECT_VERSIONS_CACHE: std::sync::OnceLock<std::sync::Mutex<ProjectVersionsCacheMap>> =
+    std::sync::OnceLock::new();
+
+fn project_versions_cache() -> &'static std::sync::Mutex<ProjectVersionsCacheMap> {
+    PROJECT_VERSIONS_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 /// Modrinth 線上搜尋與下載驗證用戶端。
 pub struct ModrinthClient {
     http: HttpDownloadClient,
@@ -288,14 +329,37 @@ impl ModrinthClient {
         parse_modrinth_search_hits(&text)
     }
 
-    /// 取得專案符合指定載入器與 MC 版本的版本清單。
+    /// 取得專案符合指定載入器與 MC 版本的版本清單（含 5 分鐘短期記憶體快取，鎖外執行 HTTP）。
     pub fn get_project_versions(
         &self,
         project_id: &str,
         loader_slug: &str,
         mc_version: &str,
     ) -> CoreResult<Vec<ModrinthVersionInfo>> {
-        let loaders_json = format!("[\"{}\"]", loader_slug.trim().to_ascii_lowercase());
+        let effective = effective_loaders_for_query(loader_slug);
+        let loaders_key = if !effective.is_empty() {
+            effective.join(",")
+        } else {
+            loader_slug.trim().to_ascii_lowercase()
+        };
+        let cache_key = (
+            project_id.trim().to_ascii_lowercase(),
+            loaders_key.clone(),
+            mc_version.trim().to_owned(),
+        );
+        if let Ok(guard) = project_versions_cache().lock()
+            && let Some((ts, cached)) = guard.get(&cache_key)
+            && ts.elapsed() < PROJECT_VERSIONS_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+
+        let loaders_json = if !effective.is_empty() {
+            let quoted: Vec<String> = effective.iter().map(|l| format!("\"{l}\"")).collect();
+            format!("[{}]", quoted.join(","))
+        } else {
+            format!("[\"{}\"]", loader_slug.trim().to_ascii_lowercase())
+        };
         let game_versions_json = format!("[\"{}\"]", mc_version.trim());
         let url = format!(
             "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}",
@@ -306,7 +370,139 @@ impl ModrinthClient {
         let text = self
             .http
             .get_text(&url, MODRINTH_ALLOWED_HOSTS, MAX_API_JSON_BYTES)?;
-        parse_modrinth_versions(&text)
+        let versions = parse_modrinth_versions(&text)?;
+        if let Ok(mut guard) = project_versions_cache().lock() {
+            if guard.len() >= PROJECT_VERSIONS_CACHE_MAX_ENTRIES {
+                let now = std::time::Instant::now();
+                guard.retain(|_, (ts, _)| {
+                    now.saturating_duration_since(*ts) < PROJECT_VERSIONS_CACHE_TTL
+                });
+                if guard.len() >= PROJECT_VERSIONS_CACHE_MAX_ENTRIES
+                    && let Some(oldest_key) = guard
+                        .iter()
+                        .min_by_key(|(_, (ts, _))| *ts)
+                        .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest_key);
+                }
+            }
+            guard.insert(cache_key, (std::time::Instant::now(), versions.clone()));
+        }
+        Ok(versions)
+    }
+
+    /// 批次查詢 Modrinth 專案名稱（`project_id -> title`，具全域記憶體快取與去重，每批最多 50 筆）。
+    pub fn resolve_project_titles(
+        &self,
+        project_ids: &[String],
+    ) -> std::collections::HashMap<String, String> {
+        let mut result = std::collections::HashMap::new();
+        let mut missing = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        let cache_snapshot = project_title_cache()
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        for raw_id in project_ids {
+            let trimmed = raw_id.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = trimmed.to_ascii_lowercase();
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            if let Some(title) = cache_snapshot.get(&key) {
+                result.insert(key, title.clone());
+            } else {
+                missing.push(trimmed.to_owned());
+            }
+        }
+
+        if missing.is_empty() {
+            return result;
+        }
+
+        for chunk in missing.chunks(50) {
+            let ids_json = serde_json::to_string(chunk).unwrap_or_else(|_| "[]".to_owned());
+            let url = format!(
+                "https://api.modrinth.com/v2/projects?ids={}",
+                encode_query_component(&ids_json)
+            );
+            match self
+                .http
+                .get_text(&url, MODRINTH_ALLOWED_HOSTS, MAX_API_JSON_BYTES)
+            {
+                Ok(body) => {
+                    if let Ok(items) = serde_json::from_str::<Vec<Value>>(&body) {
+                        let mut updates = Vec::new();
+                        for item in items {
+                            let Some(pid) = item.get("id").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            let Some(title) = item
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            else {
+                                continue;
+                            };
+                            let key = pid.to_ascii_lowercase();
+                            result.insert(key.clone(), title.to_owned());
+                            updates.push((key, title.to_owned()));
+                        }
+                        if !updates.is_empty()
+                            && let Ok(mut guard) = project_title_cache().lock()
+                        {
+                            for (k, v) in updates {
+                                guard.insert(k, v);
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    crate::logging::AppLogger::warn_with_detail(
+                        "modrinth",
+                        "批次查詢 Modrinth 專案名稱失敗",
+                        &err,
+                    );
+                }
+            }
+        }
+        result
+    }
+
+    /// 批次以 SHA-512 反查本機 JAR 對應的 Modrinth 版本與專案資訊（POST /v2/version_files）。
+    pub fn lookup_versions_by_sha512(
+        &self,
+        hashes: &[String],
+    ) -> CoreResult<std::collections::HashMap<String, ModrinthVersionInfo>> {
+        let mut out = std::collections::HashMap::new();
+        if hashes.is_empty() {
+            return Ok(out);
+        }
+        for chunk in hashes.chunks(50) {
+            let payload = serde_json::json!({
+                "hashes": chunk,
+                "algorithm": "sha512",
+            });
+            let body = self.http.post_json_text(
+                "https://api.modrinth.com/v2/version_files",
+                &payload.to_string(),
+                MODRINTH_ALLOWED_HOSTS,
+                MAX_API_JSON_BYTES,
+            )?;
+            let map: std::collections::HashMap<String, Value> = serde_json::from_str(&body)
+                .map_err(|e| CoreError::http(format!("解析 Modrinth 雜湊反查回應失敗：{e}")))?;
+            for (hash, val) in map {
+                if let Some(ver) = parse_modrinth_version_value(&val) {
+                    out.insert(hash.to_ascii_lowercase(), ver);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// 下載 Modrinth 檔案至目標目錄（驗證 SHA-512 與單一檔名安全檢查）。
@@ -396,11 +592,7 @@ impl ModrinthClient {
         if hashes.is_empty() {
             return Ok(out);
         }
-        let loaders: Vec<&str> = match loader_slug.trim().to_ascii_lowercase().as_str() {
-            "" => Vec::new(),
-            "quilt" => vec!["quilt", "fabric"],
-            _ => vec![loader_slug.trim()],
-        };
+        let loaders = effective_loaders_for_query(loader_slug);
         let game_versions: Vec<&str> = if mc_version.trim().is_empty() {
             Vec::new()
         } else {

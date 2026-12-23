@@ -295,7 +295,7 @@ impl MrpackPackageReader {
             };
             let rel = SafeFileSystem::sanitize_relative_path(rel_raw, false)?;
             let target = dest_root.join(rel);
-            if !SafeFileSystem::is_same_or_descendant(&dest_root, &target) {
+            if !SafeFileSystem::is_same_or_descendant(&target, &dest_root) {
                 return Err(CoreError::validation(format!(
                     "覆寫檔路徑超出伺服器目錄：{raw}"
                 )));

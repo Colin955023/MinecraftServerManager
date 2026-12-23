@@ -329,7 +329,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 PendingConfirmAction::ResetCreateForm => {
                     let user_dir = state_ok.borrow().user_data_dir().clone();
-                    CREATE_FORM_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+                    CREATE_CATALOG_GEN.with(|g| g.set(g.get().wrapping_add(1)));
                     w.set_create_loader_index(0);
                     let cached_mc = try_read_cached_mc_versions(&user_dir, 0).unwrap_or_default();
                     let picked_mc = cached_mc.first().cloned().unwrap_or_default();
@@ -369,6 +369,70 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     w.set_create_jvm_args("".into());
                     refresh_create_jvm_preview(&w, &user_dir);
                     AppLogger::info("create", "已重設建立伺服器 JVM 參數為推薦預設值");
+                }
+                PendingConfirmAction::ApplyUiScaleAndRestart {
+                    percent,
+                    previous_index,
+                } => {
+                    let any_running = monitor_ok
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(ServerMonitorSession::is_running)
+                        || bg_mon_ok
+                            .borrow()
+                            .values()
+                            .any(ServerMonitorSession::is_running);
+                    if any_running {
+                        w.set_ui_scale_index(previous_index);
+                        show_toast(
+                            &w,
+                            "無法立即重新啟動",
+                            "尚有伺服器正在執行中，請先安全停服後再調整介面縮放倍率。",
+                            ToastSeverity::Warning,
+                        );
+                        return;
+                    }
+                    if let Err(err) = state_ok.borrow_mut().set_ui_scale(percent) {
+                        w.set_ui_scale_index(previous_index);
+                        show_toast(
+                            &w,
+                            "儲存縮放倍率失敗",
+                            &err.to_string(),
+                            ToastSeverity::Error,
+                        );
+                        return;
+                    }
+                    let Ok(exe) = std::env::current_exe() else {
+                        show_toast(
+                            &w,
+                            "無法自動重新啟動",
+                            "設定已儲存，但無法取得目前執行檔路徑，請手動重新開啟程式。",
+                            ToastSeverity::Warning,
+                        );
+                        return;
+                    };
+                    // 釋放單一執行個體鎖並移除繼承之舊 SLINT_SCALE_FACTOR，確保新行程讀到新縮放倍率
+                    INSTANCE_GUARD.with(|cell| {
+                        let _ = cell.borrow_mut().take();
+                    });
+                    match Command::new(exe).env_remove("SLINT_SCALE_FACTOR").spawn() {
+                        Ok(_) => {
+                            if let Some(hwnd) = window_hwnd(&w) {
+                                close_window(hwnd);
+                            } else {
+                                let _ = slint::quit_event_loop();
+                            }
+                        }
+                        Err(err) => {
+                            AppLogger::warn("ui", format!("自動重新啟動失敗：{err}"));
+                            show_toast(
+                                &w,
+                                "無法自動重新啟動",
+                                &format!("設定已儲存，請手動重新啟動程式：{err}"),
+                                ToastSeverity::Warning,
+                            );
+                        }
+                    }
                 }
                 PendingConfirmAction::ResetAccentColor => {
                     let (save_res, resolved) = {
@@ -597,8 +661,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     }
     {
         let confirm_cancel = pending_confirm.clone();
+        let weak_cancel = window.as_weak();
         window.on_confirm_cancelled(move || {
-            let _ = confirm_cancel.borrow_mut().take();
+            if let Some(PendingConfirmAction::ApplyUiScaleAndRestart { previous_index, .. }) =
+                confirm_cancel.borrow_mut().take()
+                && let Some(w) = weak_cancel.upgrade()
+            {
+                w.set_ui_scale_index(previous_index);
+            }
         });
     }
 }

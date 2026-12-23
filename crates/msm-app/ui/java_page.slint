@@ -71,6 +71,7 @@ export component JavaPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "檢查 winget 更新";
                 clicked => { root.check-updates-requested(); }
             }
@@ -86,6 +87,7 @@ export component JavaPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "安裝選定版本";
                 clicked => {
                     root.install-major-requested(

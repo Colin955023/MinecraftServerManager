@@ -201,3 +201,32 @@ fn properties_store_and_start_scripts_validate_and_write() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn validate_launch_target_allows_forge_shim_and_win_args_within_server_dir() {
+    let dir = std::env::temp_dir().join(format!(
+        "msm-argfile-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let args_dir = dir.join("libraries/net/minecraftforge/forge/26.4.1-68.0.1");
+    std::fs::create_dir_all(&args_dir).unwrap();
+    std::fs::write(dir.join("forge-26.4.1-68.0.1-shim.jar"), b"jar").unwrap();
+    std::fs::write(
+        args_dir.join("win_args.txt"),
+        "-Djava.net.preferIPv6Addresses=system -jar forge-26.4.1-68.0.1-shim.jar\n",
+    )
+    .unwrap();
+
+    let res = msm_infra::config::SafeScriptValidator::validate_launch_target(
+        &dir,
+        "@libraries/net/minecraftforge/forge/26.4.1-68.0.1/win_args.txt",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        res.is_ok(),
+        "預期官方 win_args.txt 相對路徑通過驗證，實際：{res:?}"
+    );
+}

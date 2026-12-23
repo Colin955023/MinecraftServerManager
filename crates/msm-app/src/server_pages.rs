@@ -172,6 +172,18 @@ pub fn import_server(
     servers_root: &Path,
     input: ImportServerFormInput,
 ) -> CoreResult<ImportServerOutcome> {
+    import_server_with_progress(servers_root, input, |_, _| {})
+}
+
+/// 從資料夾、ZIP 或 .mrpack 匯入既有伺服器，並透過 `on_progress(percent, message)` 回報進度。
+pub fn import_server_with_progress<F>(
+    servers_root: &Path,
+    input: ImportServerFormInput,
+    on_progress: F,
+) -> CoreResult<ImportServerOutcome>
+where
+    F: Fn(i32, &str),
+{
     let source_raw = input.source_path.trim();
     if source_raw.is_empty() {
         return Err(CoreError::validation("請先輸入匯入來源路徑"));
@@ -187,8 +199,10 @@ pub fn import_server(
 
     match input.source_kind {
         ImportSourceKind::Mrpack => {
+            on_progress(10, "正在讀取並解壓 .mrpack 模組包...");
             let (imported, manifest) =
                 ServerImportWorkflow::prepare_from_mrpack(servers_root, &source_path, name)?;
+            on_progress(100, "模組包準備完成");
             Ok(ImportServerOutcome {
                 server_name: imported.config.name().as_str().to_owned(),
                 server_dir: imported.server_dir,
@@ -216,22 +230,24 @@ pub fn import_server(
             };
             let imported = match input.source_kind {
                 ImportSourceKind::Directory => {
-                    ServerImportWorkflow::import_from_directory_with_mode(
+                    ServerImportWorkflow::import_from_directory_with_progress(
                         servers_root,
                         &source_path,
                         name,
                         mc_ver,
                         loader_override,
                         input.transfer_mode,
+                        on_progress,
                     )?
                 }
-                ImportSourceKind::Zip => ServerImportWorkflow::import_from_zip_with_mode(
+                ImportSourceKind::Zip => ServerImportWorkflow::import_from_zip_with_progress(
                     servers_root,
                     &source_path,
                     name,
                     mc_ver,
                     loader_override,
                     input.transfer_mode,
+                    on_progress,
                 )?,
                 ImportSourceKind::Mrpack => unreachable!(),
             };
@@ -738,6 +754,19 @@ pub fn create_server_online(
     user_data_dir: &Path,
     input: CreateServerFormInput,
 ) -> CoreResult<CreateServerResult> {
+    create_server_online_with_progress(servers_root, user_data_dir, input, |_, _| {})
+}
+
+/// 完整線上建立伺服器，並透過 `on_progress(percent, message)` 回報下載與安裝器進度。
+pub fn create_server_online_with_progress<F>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    input: CreateServerFormInput,
+    on_progress: F,
+) -> CoreResult<CreateServerResult>
+where
+    F: Fn(i32, &str) + Send + Sync,
+{
     let name = ServerName::parse(input.name.trim())
         .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
     let minecraft_version = MinecraftVersion::parse(input.minecraft_version.trim())
@@ -762,12 +791,13 @@ pub fn create_server_online(
     }
     SafeFileSystem::resolve_stable_directory(&server_dir, true)?;
 
-    let install_res = LoaderInstallerService::install_loader(
+    let install_res = LoaderInstallerService::install_loader_with_progress(
         &server_dir,
         loader_type,
         minecraft_version.as_str(),
         input.loader_version.trim(),
         &java_exe,
+        on_progress,
     );
     let launch_target = match install_res {
         Ok(target) => target,
@@ -810,8 +840,21 @@ pub fn import_server_online(
     user_data_dir: &Path,
     input: ImportServerFormInput,
 ) -> CoreResult<ImportServerOutcome> {
+    import_server_online_with_progress(servers_root, user_data_dir, input, |_, _| {})
+}
+
+/// 完整線上匯入伺服器並透過 `on_progress(percent, message)` 回報百分比進度。
+pub fn import_server_online_with_progress<F>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    input: ImportServerFormInput,
+    on_progress: F,
+) -> CoreResult<ImportServerOutcome>
+where
+    F: Fn(i32, &str) + Send + Sync,
+{
     if input.source_kind != ImportSourceKind::Mrpack {
-        return import_server(servers_root, input);
+        return import_server_with_progress(servers_root, input, on_progress);
     }
     let source_raw = input.source_path.trim();
     if source_raw.is_empty() {
@@ -819,22 +862,29 @@ pub fn import_server_online(
     }
     let name = ServerName::parse(input.name.trim())
         .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
+    on_progress(5, "正在讀取並解壓 .mrpack 覆寫檔...");
     let (imported, manifest) =
         ServerImportWorkflow::prepare_from_mrpack(servers_root, Path::new(source_raw), name)?;
 
     let finish_res: CoreResult<usize> = (|| {
+        on_progress(20, "正在平行下載 .mrpack 模組資源...");
         let downloaded_count =
             ServerImportWorkflow::download_mrpack_files(&manifest, &imported.server_dir)?;
 
         if manifest.loader_type.descriptor().supports_creation {
+            on_progress(55, "正在驗證 Java 並安裝載入器核心...");
             let (java_exe, _) =
                 resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
-            let launch_target = LoaderInstallerService::install_loader(
+            let launch_target = LoaderInstallerService::install_loader_with_progress(
                 &imported.server_dir,
                 manifest.loader_type,
                 manifest.minecraft_version.as_str(),
                 &manifest.loader_version,
                 &java_exe,
+                |inst_pct, inst_msg| {
+                    let mapped = 55 + ((inst_pct.clamp(0, 100) * 40) / 100);
+                    on_progress(mapped, inst_msg);
+                },
             )?;
             let eff_min = resolve_effective_min_memory_mb(
                 imported.config.memory_min_mb(),
@@ -940,12 +990,12 @@ pub fn upgrade_server_core(
     )
 }
 
-/// 依 Minecraft 版本自動偵測本機最相容的 Java 執行檔路徑與提示文字。
+/// 依 Minecraft 版本自動偵測本機最相容的 Java 執行檔路徑與提示文字（快取未命中時自動補抓單筆 Mojang 官方 JSON）。
 pub fn auto_detect_java_for_mc(
     user_data_dir: &Path,
     mc_version: &str,
 ) -> CoreResult<(String, String)> {
-    let required = resolve_required_java_major_cached_only(user_data_dir, mc_version);
+    let required = resolve_required_java_major(user_data_dir, mc_version);
     let cache_dir = user_data_dir.join("Cache").join("versions");
     let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
     let runtimes = detector.detect_all().unwrap_or_default();
@@ -999,19 +1049,20 @@ pub fn preview_java_and_recommended_jvm(
     let runtimes = detector.detect_all().unwrap_or_default();
 
     let trimmed_java = java_path.trim();
-    let (detected_major, java_hint) = if !trimmed_java.is_empty() {
+    // 推薦 JVM 參數一律以 MC 版本官方所需 Java 為準；僅在尚未取得官方需求時才退回手動指定之 Java 版本
+    let (recommended_major, java_hint) = if !trimmed_java.is_empty() {
         let matched = runtimes
             .iter()
             .find(|rt| rt.path.eq_ignore_ascii_case(trimmed_java));
         match (required, matched) {
             (Some(req), Some(rt)) if rt.major_version == req => (
-                Some(rt.major_version),
+                Some(req),
                 format!("需要 Java {req} · 已指定 (Java {})", rt.major_version),
             ),
             (Some(req), Some(rt)) => (
-                Some(rt.major_version),
+                Some(req),
                 format!(
-                    "需要 Java {req} · 目前指定為 Java {}（建議使用 Java {req}）",
+                    "需要 Java {req} · 目前指定為 Java {}（建議使用 Java {req}，可點「自動偵測」切換）",
                     rt.major_version
                 ),
             ),
@@ -1030,7 +1081,7 @@ pub fn preview_java_and_recommended_jvm(
                 rt.detailed_version.clone()
             };
             (
-                Some(rt.major_version),
+                Some(req),
                 format!("需要 Java {req} · 本機已就緒 ({ver})，留空將自動使用"),
             )
         } else {
@@ -1039,18 +1090,23 @@ pub fn preview_java_and_recommended_jvm(
                 format!("缺少 Java {req} · 請至「Java 管理」安裝或手動瀏覽指定"),
             )
         }
+    } else if !mc_version.trim().is_empty() {
+        (None, "正在取得此版本官方 Java 需求...".to_owned())
     } else {
         (None, "留空將自動偵測並使用本機相容 Java".to_owned())
     };
 
-    let rec_args = JvmOptionPolicy::recommend_gc_args(memory_max_mb, detected_major, loader, None);
+    let rec_args =
+        JvmOptionPolicy::recommend_gc_args(memory_max_mb, recommended_major, loader, None);
     let gc_mode = if rec_args
         .iter()
         .any(|a| a.eq_ignore_ascii_case("-XX:+UseZGC"))
     {
         "Java 21+ 推薦 ZGC"
-    } else {
+    } else if recommended_major.is_some() {
         "Java 8–17 推薦 G1GC (Aikar's Flags)"
+    } else {
+        "預設推薦 G1GC (Aikar's Flags)"
     };
     let preview = format!("{gc_mode}：{}", rec_args.join(" "));
     (java_hint, preview)
@@ -1140,11 +1196,17 @@ pub fn create_server_online_and_verify<F>(
     mut on_stage: F,
 ) -> CoreResult<(CreateServerResult, InitialBootVerification)>
 where
-    F: FnMut(&str),
+    F: FnMut(&str) + Send + Sync,
 {
     let accept_eula = input.accept_eula;
     on_stage("步驟 1/3：正在驗證 Java 並下載安裝載入器核心...");
-    let created = create_server_online(servers_root, user_data_dir, input)?;
+    let on_stage_ref = std::sync::Mutex::new(&mut on_stage);
+    let created =
+        create_server_online_with_progress(servers_root, user_data_dir, input, |pct, msg| {
+            if let Ok(mut guard) = on_stage_ref.lock() {
+                guard(&format!("步驟 1/3（{pct}%）：{msg}"));
+            }
+        })?;
 
     if !accept_eula {
         return Ok((

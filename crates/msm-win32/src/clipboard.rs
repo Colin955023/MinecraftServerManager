@@ -4,6 +4,7 @@
 #[cfg(windows)]
 pub fn copy_text_to_clipboard(text: &str) -> bool {
     use std::ptr;
+    use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
@@ -28,12 +29,16 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
         }
         let dst = GlobalLock(hmem).cast::<u16>();
         if dst.is_null() {
+            let _ = GlobalFree(hmem);
             let _ = CloseClipboard();
             return false;
         }
         ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
         let _ = GlobalUnlock(hmem);
         let ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
+        if !ok {
+            let _ = GlobalFree(hmem);
+        }
         let _ = CloseClipboard();
         ok
     }

@@ -92,9 +92,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let user_dir = state_cat.borrow().user_data_dir().clone();
+            let user_dir_done = user_dir.clone();
             let loader_idx = w.get_create_loader_index();
             let current_mc = w.get_create_mc_version().to_string();
-            let req_gen = CREATE_FORM_GEN.with(|g| g.get());
+            let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
             spawn_ui_task(
                 &w,
                 "正在重新載入官方版本快取...",
@@ -112,7 +113,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     Ok::<_, msm_core::CoreError>((mc_list, picked_mc, loader_list))
                 },
                 move |w, res| {
-                    if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                    if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
                     match res {
@@ -131,6 +132,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             w.set_create_mc_version_index(picked_idx);
                             w.set_create_mc_version(picked_mc.clone().into());
                             maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
+                            refresh_create_jvm_preview(&w, &user_dir_done);
                             w.set_create_loader_versions(to_model(lv_model));
                             w.set_create_loader_version(
                                 loader_list.first().cloned().unwrap_or_default().into(),
@@ -171,10 +173,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 let picked_mc = mc_list.first().cloned().unwrap_or_default();
                 let mc_model: Vec<SharedString> = mc_list.into_iter().map(Into::into).collect();
                 w.set_create_mc_versions(to_model(mc_model));
+                w.set_create_mc_version_index(0);
                 if !picked_mc.is_empty() {
                     w.set_create_mc_version(picked_mc.clone().into());
                     maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
                 }
+                refresh_create_jvm_preview(&w, &user_dir);
                 if let Some(lv) = try_read_cached_loader_versions(&user_dir, loader_idx, &picked_mc)
                 {
                     let lv_model: Vec<SharedString> = lv.iter().cloned().map(Into::into).collect();
@@ -184,7 +188,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 if !picked_mc.is_empty() {
                     let mc_bg = picked_mc.clone();
-                    let req_gen = CREATE_FORM_GEN.with(|g| g.get());
+                    let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
                     spawn_ui_task(
                         &w,
                         "正在取得載入器版本...",
@@ -194,7 +198,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             )
                         },
                         move |w, res| {
-                            if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                            if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                                 return;
                             }
                             if let Ok(loader_list) = res {
@@ -210,7 +214,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 return;
             }
-            let req_gen = CREATE_FORM_GEN.with(|g| g.get());
+            let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
+            let user_dir_done = user_dir.clone();
             spawn_ui_task(
                 &w,
                 "正在切換載入器版本清單...",
@@ -229,7 +234,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     Ok::<_, msm_core::CoreError>((mc_list, picked_mc, loader_list))
                 },
                 move |w, res| {
-                    if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                    if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
                     match res {
@@ -239,10 +244,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             let lv_model: Vec<SharedString> =
                                 loader_list.iter().cloned().map(Into::into).collect();
                             w.set_create_mc_versions(to_model(mc_model));
+                            w.set_create_mc_version_index(0);
                             if !picked_mc.is_empty() {
                                 w.set_create_mc_version(picked_mc.clone().into());
                                 maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
                             }
+                            refresh_create_jvm_preview(&w, &user_dir_done);
                             w.set_create_loader_versions(to_model(lv_model));
                             w.set_create_loader_version(
                                 loader_list.first().cloned().unwrap_or_default().into(),
@@ -272,6 +279,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let user_dir = state_mc.borrow().user_data_dir().clone();
             let loader_idx = w.get_create_loader_index();
             let mc = mc_ver.to_string();
+            w.set_create_mc_version(mc.clone().into());
             maybe_apply_default_server_name(&w, loader_idx, &mc);
             refresh_create_jvm_preview(&w, &user_dir);
             if let Some(loader_list) = try_read_cached_loader_versions(&user_dir, loader_idx, &mc) {
@@ -283,13 +291,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 );
                 return;
             }
-            let req_gen = CREATE_FORM_GEN.with(|g| g.get());
+            let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
             spawn_ui_task(
                 &w,
                 "正在取得載入器版本...",
                 move || fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &mc, false),
                 move |w, res| {
-                    if CREATE_FORM_GEN.with(|g| g.get()) != req_gen {
+                    if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
                     if let Ok(loader_list) = res {
@@ -523,7 +531,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             );
                         }
                         Err(err) => {
-                            AppLogger::warn("create", format!("建立伺服器失敗：{err}"));
+                            AppLogger::warn_with_detail("create", "建立伺服器失敗", &err);
                             show_toast(
                                 &w,
                                 "建立伺服器失敗",
@@ -595,11 +603,28 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 transfer_mode,
             };
             let state_done = state_import.clone();
-            w.set_busy_progress(20);
+            let weak_imp_prog = w.as_weak();
+            w.set_busy_progress(5);
             spawn_ui_task(
                 &w,
-                "正在匯入伺服器與下載模組包資源...",
-                move || import_server_online(&root, &user_dir, input),
+                "正在準備匯入伺服器...",
+                move || {
+                    import_server_online_with_progress(
+                        &root,
+                        &user_dir,
+                        input,
+                        |pct, msg| {
+                            let msg_owned = msg.to_owned();
+                            let weak_cb = weak_imp_prog.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(win) = weak_cb.upgrade() {
+                                    win.set_busy_progress(pct.clamp(0, 100));
+                                    win.set_busy_message(msg_owned.into());
+                                }
+                            });
+                        },
+                    )
+                },
                 move |w, res| match res {
                     Ok(outcome) => {
                         w.set_import_source_path("".into());

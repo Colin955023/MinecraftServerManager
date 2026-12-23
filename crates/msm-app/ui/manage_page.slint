@@ -177,27 +177,20 @@ export component ManagePage inherits VerticalLayout {
             spacing: 10px;
             alignment: start;
 
-            AccentButton {
-                text: "建立伺服器";
-                clicked => { root.go-create-requested(); }
-            }
-
             Button {
-                text: "匯入伺服器";
-                clicked => { root.go-import-requested(); }
-            }
-
-            Button {
+                height: 30px;
                 text: "開啟根目錄";
                 clicked => { root.open-root-requested(); }
             }
 
             Button {
+                height: 30px;
                 text: "重新偵測";
                 clicked => { root.scan-servers-requested(); }
             }
 
             Button {
+                height: 30px;
                 text: "重新整理";
                 clicked => { root.refresh-servers-requested(); }
             }
@@ -326,6 +319,7 @@ export component ManagePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "重新偵測";
                             clicked => {
                                 root.redetect-server-requested(item.name);
@@ -333,6 +327,7 @@ export component ManagePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "開啟目錄";
                             clicked => {
                                 root.open-server-dir-requested(item.path);
@@ -373,6 +368,7 @@ export component ManagePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "重新偵測伺服器";
                             clicked => {
                                 root.redetect-server-requested(context-menu-server);
@@ -381,6 +377,7 @@ export component ManagePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "開啟資料夾";
                             clicked => {
                                 root.open-server-dir-requested(context-menu-path);
@@ -389,6 +386,7 @@ export component ManagePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "移除伺服器";
                             clicked => {
                                 root.delete-server-requested(context-menu-server, delete-files-flag);
@@ -397,6 +395,7 @@ export component ManagePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "關閉";
                             clicked => { root.context-menu-server = ""; }
                         }
@@ -823,6 +822,7 @@ export component ManagePage inherits VerticalLayout {
                 alignment: start;
 
                 Button {
+                    height: 30px;
                     text: "載入版本清單";
                     clicked => { root.upgrade-load-versions-requested(); }
                 }

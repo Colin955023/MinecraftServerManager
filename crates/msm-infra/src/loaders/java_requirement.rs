@@ -189,16 +189,13 @@ impl MinecraftJavaRequirementService {
         guard.map.get(key).copied().filter(|&v| v >= 8)
     }
 
-    /// 僅查詢本機快取（必要時載入磁碟快取一次，絕不觸發網路請求）。
+    /// 僅查詢本機快取（每次透過 mtime/size 輕量檢查檔案是否已更新，絕不觸發網路請求）。
     pub fn get_cached_only(&self, minecraft_version: &str) -> Option<u32> {
         let key = minecraft_version.trim();
         if key.is_empty() {
             return None;
         }
-        let needs_load = self.memory.lock().map(|g| !g.loaded).unwrap_or(true);
-        if needs_load {
-            let _ = self.load_cache();
-        }
+        let _ = self.load_cache();
         self.get_cached(key)
     }
 
@@ -292,8 +289,8 @@ impl MinecraftJavaRequirementService {
             return Ok(0);
         }
 
-        let mut fetched = Vec::new();
-        // 適度並行抓取（每批最多 6 條執行緒），避免阻塞啟動或觸發官方限流
+        let mut added = 0usize;
+        // 適度並行抓取（每批最多 6 條執行緒），每完成一批即增量寫回快取，避免冷啟動期間長時間空白
         for chunk in missing.chunks(6) {
             let results: Vec<(String, Option<u32>)> = std::thread::scope(|s| {
                 let handles: Vec<_> = chunk
@@ -325,36 +322,37 @@ impl MinecraftJavaRequirementService {
                     .collect();
                 handles.into_iter().filter_map(|h| h.join().ok()).collect()
             });
+            let mut batch = Vec::new();
             for (ver, maybe_major) in results {
                 if let Some(major) = maybe_major {
-                    fetched.push((ver, major));
+                    batch.push((ver, major));
                 }
             }
-        }
-
-        if fetched.is_empty() {
-            return Ok(0);
-        }
-        let added = fetched.len();
-        let snapshot = {
-            let mut guard = self
-                .memory
-                .lock()
-                .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
-            for (ver, major) in fetched {
-                guard.map.insert(ver, major);
+            if batch.is_empty() {
+                continue;
             }
-            guard.loaded = true;
-            guard.map.clone()
-        };
-        let bytes = serde_json::to_vec(&snapshot)
-            .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
-        SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
-        if let Ok(meta) = fs::metadata(&self.cache_path)
-            && let Ok(mut guard) = self.memory.lock()
-        {
-            guard.last_modified = meta.modified().ok();
-            guard.last_len = meta.len();
+            let batch_count = batch.len();
+            let snapshot = {
+                let mut guard = self
+                    .memory
+                    .lock()
+                    .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
+                for (ver, major) in batch {
+                    guard.map.insert(ver, major);
+                }
+                guard.loaded = true;
+                guard.map.clone()
+            };
+            let bytes = serde_json::to_vec(&snapshot)
+                .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
+            SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
+            if let Ok(meta) = fs::metadata(&self.cache_path)
+                && let Ok(mut guard) = self.memory.lock()
+            {
+                guard.last_modified = meta.modified().ok();
+                guard.last_len = meta.len();
+            }
+            added += batch_count;
         }
         Ok(added)
     }

@@ -420,7 +420,8 @@ export component FluentTitleBar inherits Rectangle {
 
                 Text {
                     text: "←";
-                    font-size: 14px;
+                    font-size: 17px;
+                    font-weight: 800;
                     color: root.can-go-back ? AppTheme.text-primary : AppTheme.text-muted;
                     opacity: root.can-go-back ? 1.0 : 0.45;
                     horizontal-alignment: center;
@@ -447,7 +448,8 @@ export component FluentTitleBar inherits Rectangle {
 
                 Text {
                     text: "→";
-                    font-size: 14px;
+                    font-size: 17px;
+                    font-weight: 800;
                     color: root.can-go-forward ? AppTheme.text-primary : AppTheme.text-muted;
                     opacity: root.can-go-forward ? 1.0 : 0.45;
                     horizontal-alignment: center;

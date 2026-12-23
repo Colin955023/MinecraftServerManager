@@ -7,7 +7,7 @@
 | **系統** | Windows 10（2004 / Build 19041+）與 Windows 11 x64 |
 | **語言** | Rust（edition 2024）、靜態 CRT（`+crt-static`） |
 | **介面** | Slint（`FemtoVG` ＋ `Software` 自動備援）、自訂無框 `FluentTitleBar` |
-| **打包** | 真正單一 `.exe`，不解壓、不寫 `%TEMP%` |
+| **打包** | 真正單一 `.exe`，一般正式模式不解壓、不寫 `%TEMP%`（僅「試用模式」使用 `%TEMP%` 獨立暫存目錄） |
 | **安全編譯** | `control-flow-guard`、`/CETCOMPAT`、`lto = "fat"`、`panic = "abort"` |
 | **授權** | `GPL-3.0-only` |
 
@@ -32,9 +32,9 @@ tests/
 
 1. **資料相容**：固定放 `%LOCALAPPDATA%\Programs\MinecraftServerManager`（支援 `MSM_USER_DATA_DIR` 覆寫），100% 相容 C# v2.3.3 的 `user_settings.json`、`servers.json`、`running_servers.json` 與啟動腳本。
 2. **安全檔案與壓縮**：用 Win32 控制代碼驗證真實路徑（防路徑逃逸與 Junction），原子替換寫檔；解壓防 Zip Slip、Zip Bomb，還原前先暫存 `logs/` 與 `crash-reports/`。
-3. **行程與安全**：直接呼叫 `CreateProcessW` 啟動 `java.exe`（不經 `cmd.exe`）；短命工具綁定 Job Object；過濾危險 JVM 參數與敏感環境變數；Java 版本只依 Mojang 官方 JSON 判斷。
+3. **行程與安全**：直接呼叫 `CreateProcessW` 啟動 `java.exe`（不經 `cmd.exe`）；短命工具綁定 Job Object；過濾危險 JVM 參數與敏感環境變數；Java 版本只依 Mojang 官方 JSON 判斷（快取未命中時於背景單筆補抓，且安裝／升級／手動掃描會強制略過快取重掃並覆寫 `java_candidates_cache.json`）。
 4. **網路與更新**：僅走公開 HTTPS、TLS 1.2/1.3、逐跳檢查重新導向主機、限流與熔斷；自動更新只接受 GitHub 不可變 Release 並驗證 `.sha256`（不買商業憑證）。
-5. **Win10/11 視覺**：啟動時用 `RtlGetVersion` 判斷真實版本；Win11 用原生 Mica 與圓角，Win10 用深色標題列與模擬 Mica 柔和底色。
+5. **Win10/11 視覺與 DPI**：啟動時用 `RtlGetVersion` 判斷真實版本；Win11 用原生 Mica 與圓角，Win10 用深色標題列與模擬 Mica 柔和底色；介面縮放倍率透過 `SLINT_SCALE_FACTOR` 套用，變更確認後會釋放單一執行個體鎖並移除繼承的舊環境變數後自動重啟。
 
 ## 架構測試規則（`tests/msm-arch-tests`）
 

@@ -153,12 +153,6 @@ export component MonitorPage inherits VerticalLayout {
                 text: "重新整理";
                 clicked => { root.refresh-requested(); }
             }
-
-            Button {
-                height: 30px;
-                text: "返回管理頁";
-                clicked => { root.back-to-manage(); }
-            }
         }
     }
 
@@ -611,7 +605,6 @@ export component MonitorPage inherits VerticalLayout {
 
         HorizontalLayout {
             spacing: 12px;
-            alignment: start;
 
             SectionCard {
                 horizontal-stretch: 1;
@@ -651,8 +644,8 @@ export component MonitorPage inherits VerticalLayout {
                     color: AppTheme.text-muted;
                 }
                 if op-names.length > 0: ScrollView {
-                    height: min(190px, op-names.length * 36px);
-                    content-height: op-names.length * 36px;
+                    height: min(174px, op-names.length * 34px);
+                    content-height: op-names.length * 34px;
 
                     VerticalLayout {
                         spacing: 4px;
@@ -666,6 +659,7 @@ export component MonitorPage inherits VerticalLayout {
                                 font-size: 12px;
                                 color: AppTheme.text-primary;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
 
                             Button {
@@ -716,8 +710,8 @@ export component MonitorPage inherits VerticalLayout {
                     color: AppTheme.text-muted;
                 }
                 if whitelist-names.length > 0: ScrollView {
-                    height: min(190px, whitelist-names.length * 36px);
-                    content-height: whitelist-names.length * 36px;
+                    height: min(174px, whitelist-names.length * 34px);
+                    content-height: whitelist-names.length * 34px;
 
                     VerticalLayout {
                         spacing: 4px;
@@ -731,6 +725,7 @@ export component MonitorPage inherits VerticalLayout {
                                 font-size: 12px;
                                 color: AppTheme.text-primary;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
 
                             Button {
@@ -742,11 +737,6 @@ export component MonitorPage inherits VerticalLayout {
                     }
                 }
             }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
 
             SectionCard {
                 horizontal-stretch: 1;
@@ -786,8 +776,8 @@ export component MonitorPage inherits VerticalLayout {
                     color: AppTheme.text-muted;
                 }
                 if banned-names.length > 0: ScrollView {
-                    height: min(190px, banned-names.length * 36px);
-                    content-height: banned-names.length * 36px;
+                    height: min(174px, banned-names.length * 34px);
+                    content-height: banned-names.length * 34px;
 
                     VerticalLayout {
                         spacing: 4px;
@@ -801,6 +791,7 @@ export component MonitorPage inherits VerticalLayout {
                                 font-size: 12px;
                                 color: AppTheme.danger;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
 
                             Button {
@@ -851,8 +842,8 @@ export component MonitorPage inherits VerticalLayout {
                     color: AppTheme.text-muted;
                 }
                 if banned-ips.length > 0: ScrollView {
-                    height: min(190px, banned-ips.length * 36px);
-                    content-height: banned-ips.length * 36px;
+                    height: min(174px, banned-ips.length * 34px);
+                    content-height: banned-ips.length * 34px;
 
                     VerticalLayout {
                         spacing: 4px;

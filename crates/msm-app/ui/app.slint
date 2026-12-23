@@ -1,9 +1,12 @@
 import {
+    Button,
+    CheckBox,
     Palette,
     ScrollView,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import {
+    AccentButton,
     ConfirmDialog,
     FluentTitleBar,
     InitialSetupDialog,
@@ -69,6 +72,7 @@ export component MainWindow inherits Window {
     in-out property <int> busy-progress: -1;
     in-out property <int> theme-mode-index: 0; // 0=跟隨系統, 1=深色, 2=淺色
     in-out property <int> ui-scale-index: 0; // 0=跟隨系統, 1=90%, 2=100%, 3=110%, 4=125%, 5=150%
+    in property <int> system-scale-percent: 100;
     in-out property <string> accent-hex: "#0078D4";
     in-out property <string> accent-input: "#0078D4";
     in-out property <bool> sound-enabled: true;
@@ -195,6 +199,9 @@ export component MainWindow inherits Window {
     in property <[UiModUpdateItem]> mods-update-items: [];
     in property <[string]> mods-compatibility-warnings: [];
     in property <int> mods-selected-count: 0;
+    in property <string> mods-queue-compat-summary: "";
+    in property <bool> mods-queue-has-conflict: false;
+    in-out property <bool> mods-update-modal-open: false;
     in-out property <int> mods-status-filter-index: 0;
     in property <string> mods-picker-project-id: "";
     in property <string> mods-picker-project-title: "";
@@ -329,6 +336,14 @@ export component MainWindow inherits Window {
     callback mods-modrinth-close-picker-requested();
     callback mods-check-updates-requested();
     callback mods-apply-update-requested(string);
+    callback mods-apply-selected-updates-requested();
+    callback mods-toggle-update-selected-requested(string, bool);
+    callback mods-select-all-updates-requested(bool);
+    callback mods-close-update-modal-requested();
+    callback mods-enqueue-modrinth-requested(string, string, string);
+    callback mods-reveal-mod-requested(string);
+    callback mods-copy-mod-info-requested(string);
+    callback mods-open-mod-page-requested(string);
     callback mods-batch-toggle-requested(bool);
     callback mods-toggle-selected-requested(string, bool);
     callback mods-select-all-requested(bool);
@@ -781,6 +796,9 @@ export component MainWindow inherits Window {
                                 picker-versions: mods-picker-versions;
                                 modrinth-sort-index <=> mods-modrinth-sort-index;
                                 modrinth-page: mods-modrinth-page;
+                                queue-compat-summary: mods-queue-compat-summary;
+                                queue-has-conflict: mods-queue-has-conflict;
+                                update-modal-open: mods-update-modal-open;
                                 local-jar-input <=> mods-local-jar-input;
                                 select-server-requested(name) => { root.mods-select-server-requested(name); }
                                 refresh-requested => { root.mods-refresh-requested(); }
@@ -803,6 +821,14 @@ export component MainWindow inherits Window {
                                 modrinth-close-picker-requested => { root.mods-modrinth-close-picker-requested(); }
                                 check-updates-requested => { root.mods-check-updates-requested(); }
                                 apply-update-requested(file) => { root.mods-apply-update-requested(file); }
+                                apply-selected-updates-requested => { root.mods-apply-selected-updates-requested(); }
+                                toggle-update-selected-requested(f, sel) => { root.mods-toggle-update-selected-requested(f, sel); }
+                                select-all-updates-requested(sel) => { root.mods-select-all-updates-requested(sel); }
+                                close-update-modal-requested => { root.mods-close-update-modal-requested(); }
+                                enqueue-modrinth-requested(pid, vid, title) => { root.mods-enqueue-modrinth-requested(pid, vid, title); }
+                                reveal-mod-requested(f) => { root.mods-reveal-mod-requested(f); }
+                                copy-mod-info-requested(f) => { root.mods-copy-mod-info-requested(f); }
+                                open-mod-page-requested(f) => { root.mods-open-mod-page-requested(f); }
                                 batch-toggle-mods-requested(en) => { root.mods-batch-toggle-requested(en); }
                                 toggle-mod-selected-requested(f, sel) => { root.mods-toggle-selected-requested(f, sel); }
                                 select-all-mods-requested(sel) => { root.mods-select-all-requested(sel); }
@@ -820,6 +846,8 @@ export component MainWindow inherits Window {
                                 log-size-label: root.log-size-label;
                                 theme-mode-index <=> root.theme-mode-index;
                                 ui-scale-index <=> root.ui-scale-index;
+                                system-scale-percent: root.system-scale-percent;
+                                is-trial-mode: root.is-trial-mode;
                                 accent-hex: root.accent-hex;
                                 accent-input <=> root.accent-input;
                                 sound-enabled <=> root.sound-enabled;
@@ -1003,6 +1031,140 @@ export component MainWindow inherits Window {
         }
 
         // 全視窗模態確認對話框（置於最頂層，遮罩側邊欄、標題列與初次設定對話框，避免誤觸或無法點擊）
+        if mods-update-modal-open: Rectangle {
+            background: #00000080;
+
+            TouchArea { }
+
+            Rectangle {
+                width: min(parent.width - 64px, 720px);
+                height: min(parent.height - 80px, 520px);
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: AppTheme.radius-card;
+                border-width: 1px;
+                border-color: AppTheme.border-subtle;
+                background: AppTheme.bg-card;
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+
+                        Text {
+                            text: "模組更新檢查結果（共 \{mods-update-items.length} 個可更新）";
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: AppTheme.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "關閉";
+                            clicked => { root.mods-close-update-modal-requested(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Button {
+                            height: 30px;
+                            text: "全選";
+                            clicked => { root.mods-select-all-updates-requested(true); }
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "全不選";
+                            clicked => { root.mods-select-all-updates-requested(false); }
+                        }
+
+                        Text {
+                            text: "更新時將一併自動補齊勾選項目所缺少的必裝依賴";
+                            font-size: 12px;
+                            color: AppTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            spacing: 8px;
+
+                            for upd in mods-update-items: Rectangle {
+                                border-radius: AppTheme.radius-control;
+                                border-width: 1px;
+                                border-color: upd.has-conflict ? AppTheme.danger : AppTheme.border-subtle;
+                                background: AppTheme.bg-root;
+
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 10px;
+
+                                    CheckBox {
+                                        width: 24px;
+                                        checked: upd.selected;
+                                        toggled => {
+                                            root.mods-toggle-update-selected-requested(upd.local-file-name, self.checked);
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: upd.mod-name;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: AppTheme.text-primary;
+                                        }
+
+                                        Text {
+                                            text: "\{upd.current-version}  →  \{upd.latest-version}";
+                                            font-size: 12px;
+                                            color: AppTheme.success;
+                                        }
+
+                                        if upd.dep-summary != "": Text {
+                                            text: upd.dep-summary;
+                                            font-size: 11px;
+                                            color: upd.has-conflict ? AppTheme.danger : AppTheme.warning;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+
+                        Button {
+                            height: 30px;
+                            text: "取消";
+                            clicked => { root.mods-close-update-modal-requested(); }
+                        }
+
+                        AccentButton {
+                            text: "一鍵更新所選";
+                            enabled: mods-update-items.length > 0;
+                            clicked => { root.mods-apply-selected-updates-requested(); }
+                        }
+                    }
+                }
+            }
+        }
+
         if confirm-visible: ConfirmDialog {
             width: parent.width;
             height: parent.height;

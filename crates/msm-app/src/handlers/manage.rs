@@ -189,21 +189,33 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 move |w, res| match res {
                     Ok(outcome) => {
                         let srv = outcome.updated_config.name().as_str().to_owned();
+                        let mc_ver = outcome.updated_config.minecraft_version().as_str().to_owned();
+                        let loader_ver = outcome.updated_config.loader_version().to_owned();
+                        let supports_mods = outcome.updated_config.loader_type().descriptor().supports_creation;
                         refresh_server_list(&w, &state_done, Some(&srv));
                         AppLogger::info("upgrade", format!("{srv} 升級完成"));
                         show_toast(
                             &w,
                             "核心升級完成",
-                            &format!(
-                                "{srv} 已升級至 {} {}",
-                                outcome.updated_config.minecraft_version().as_str(),
-                                outcome.updated_config.loader_version()
-                            ),
+                            &format!("{srv} 已升級至 {mc_ver} {loader_ver}"),
                             ToastSeverity::Success,
                         );
+                        if supports_mods {
+                            let hwnd = window_hwnd(&w).unwrap_or(0);
+                            let prompt = format!(
+                                "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查模組／外掛更新？"
+                            );
+                            if confirm_yes_no(hwnd, "檢查模組／外掛更新", &prompt) {
+                                w.set_active_page(NavPage::Mods.as_index());
+                                state_done.borrow_mut().set_active_page(NavPage::Mods);
+                                w.invoke_mods_select_server_requested(srv.clone().into());
+                                w.invoke_mods_select_all_requested(true);
+                                w.invoke_mods_check_updates_requested();
+                            }
+                        }
                     }
                     Err(err) => {
-                        AppLogger::error("upgrade", format!("核心升級失敗：{err}"));
+                        AppLogger::error_with_detail("upgrade", "核心升級失敗", &err);
                         show_toast(&w, "核心升級失敗", &err.to_string(), ToastSeverity::Error);
                     }
                 },

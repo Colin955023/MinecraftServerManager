@@ -122,12 +122,47 @@ impl SafeZipArchive {
         Self::extract_to_directory_with_limits(archive_path, destination_dir, ZipLimits::default())
     }
 
+    /// 依預設限制解壓縮至目標目錄，並回報 `(extracted, total)` 進度。
+    pub fn extract_to_directory_with_progress<F>(
+        archive_path: &Path,
+        destination_dir: &Path,
+        on_progress: F,
+    ) -> CoreResult<()>
+    where
+        F: FnMut(usize, usize),
+    {
+        Self::extract_to_directory_with_limits_and_progress(
+            archive_path,
+            destination_dir,
+            ZipLimits::default(),
+            on_progress,
+        )
+    }
+
     /// 依自訂限制解壓縮至目標目錄，串流階段即時驗證位元組與壓縮比。
     pub fn extract_to_directory_with_limits(
         archive_path: &Path,
         destination_dir: &Path,
         limits: ZipLimits,
     ) -> CoreResult<()> {
+        Self::extract_to_directory_with_limits_and_progress(
+            archive_path,
+            destination_dir,
+            limits,
+            |_, _| {},
+        )
+    }
+
+    /// 依自訂限制解壓縮至目標目錄，並於解壓期間節流回報 `(extracted, total)`。
+    pub fn extract_to_directory_with_limits_and_progress<F>(
+        archive_path: &Path,
+        destination_dir: &Path,
+        limits: ZipLimits,
+        mut on_progress: F,
+    ) -> CoreResult<()>
+    where
+        F: FnMut(usize, usize),
+    {
         let stable_archive = SafeFileSystem::resolve_stable_path(archive_path, false)?;
         let file = File::open(&stable_archive)
             .map_err(|e| CoreError::archive(format!("開啟壓縮檔失敗：{e}")))?;
@@ -232,6 +267,9 @@ impl SafeZipArchive {
                     SafeFileSystem::try_delete_file(&target);
                     return Err(err);
                 }
+            }
+            if i == 0 || i + 1 == count || (i + 1).is_multiple_of(8) {
+                on_progress(i + 1, count);
             }
         }
 

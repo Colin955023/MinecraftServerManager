@@ -35,6 +35,9 @@ export struct UiModUpdateItem {
     current-version: string,
     latest-version: string,
     version-id: string,
+    selected: bool,
+    dep-summary: string,
+    has-conflict: bool,
 }
 
 export struct UiModrinthVersion {
@@ -70,6 +73,9 @@ export component ModsPage inherits VerticalLayout {
     in property <[UiModrinthVersion]> picker-versions: [];
     in-out property <int> modrinth-sort-index: 0; // 0=相關度, 1=下載數, 2=更新時間, 3=最新發布
     in property <int> modrinth-page: 0;
+    in property <string> queue-compat-summary: "";
+    in property <bool> queue-has-conflict: false;
+    in property <bool> update-modal-open: false;
 
     in-out property <int> active-tab: 0; // 0=已安裝清單, 1=安裝佇列, 2=網路瀏覽
     in-out property <int> status-filter-index: 0; // 0=全部, 1=已啟用, 2=已停用
@@ -98,6 +104,14 @@ export component ModsPage inherits VerticalLayout {
     callback modrinth-close-picker-requested();
     callback check-updates-requested();
     callback apply-update-requested(string);
+    callback apply-selected-updates-requested();
+    callback toggle-update-selected-requested(string, bool);
+    callback select-all-updates-requested(bool);
+    callback close-update-modal-requested();
+    callback enqueue-modrinth-requested(string, string, string);
+    callback reveal-mod-requested(string);
+    callback copy-mod-info-requested(string);
+    callback open-mod-page-requested(string);
     callback batch-toggle-mods-requested(bool);
     callback toggle-mod-selected-requested(string, bool);
     callback select-all-mods-requested(bool);
@@ -143,12 +157,14 @@ export component ModsPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "重新掃描";
                 enabled: target-server != "";
                 clicked => { root.refresh-requested(); }
             }
 
             Button {
+                height: 30px;
                 text: "開啟內容目錄";
                 enabled: target-content-dir != "";
                 clicked => { root.open-dir-requested(); }
@@ -163,6 +179,7 @@ export component ModsPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "全部啟用";
                 enabled: target-server != "" && mod-items.length > 0;
                 clicked => { root.batch-toggle-mods-requested(true); }
@@ -262,50 +279,21 @@ export component ModsPage inherits VerticalLayout {
             }
         }
 
-        if update-items.length > 0: VerticalLayout {
-            spacing: 6px;
+        if update-items.length > 0: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
 
             Text {
-                text: "偵測到 \{update-items.length} 個可用更新（Modrinth SHA-512 比對）：";
+                text: "偵測到 \{update-items.length} 個可用更新";
                 font-size: 12px;
                 font-weight: 600;
                 color: AppTheme.accent;
+                vertical-alignment: center;
             }
 
-            for upd in update-items: Rectangle {
-                border-radius: AppTheme.radius-control;
-                border-width: 1px;
-                border-color: AppTheme.accent;
-                background: AppTheme.bg-hover;
-
-                HorizontalLayout {
-                    padding: 10px;
-                    spacing: 10px;
-                    alignment: space-between;
-
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-
-                        Text {
-                            text: upd.mod-name;
-                            font-size: 13px;
-                            font-weight: 600;
-                            color: AppTheme.text-primary;
-                        }
-
-                        Text {
-                            text: "\{upd.current-version}  →  \{upd.latest-version}";
-                            font-size: 12px;
-                            color: AppTheme.success;
-                        }
-                    }
-
-                    AccentButton {
-                        text: "更新";
-                        clicked => { root.apply-update-requested(upd.local-file-name); }
-                    }
-                }
+            AccentButton {
+                text: "開啟更新勾選視窗";
+                clicked => { root.apply-selected-updates-requested(); }
             }
         }
 
@@ -397,6 +385,13 @@ export component ModsPage inherits VerticalLayout {
                             color: AppTheme.text-muted;
                         }
 
+                        if item.description != "": Text {
+                            text: item.description;
+                            font-size: 11px;
+                            color: AppTheme.text-muted;
+                            overflow: elide;
+                        }
+
                         Text {
                             text: item.file-name;
                             font-size: 11px;
@@ -410,6 +405,24 @@ export component ModsPage inherits VerticalLayout {
                         horizontal-stretch: 0;
                         spacing: 6px;
                         alignment: end;
+
+                        Button {
+                            height: 30px;
+                            text: "顯示";
+                            clicked => { root.reveal-mod-requested(item.file-name); }
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "複製";
+                            clicked => { root.copy-mod-info-requested(item.file-name); }
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "網頁";
+                            clicked => { root.open-mod-page-requested(item.file-name); }
+                        }
 
                         Button {
                             height: 30px;
@@ -472,6 +485,23 @@ export component ModsPage inherits VerticalLayout {
                 text: "清除已完成";
                 enabled: queue-items.length > 0;
                 clicked => { root.clear-queue-requested(); }
+            }
+        }
+
+        if queue-compat-summary != "": Rectangle {
+            border-radius: AppTheme.radius-control;
+            border-width: 1px;
+            border-color: queue-has-conflict ? AppTheme.danger : AppTheme.accent;
+            background: AppTheme.bg-hover;
+
+            Text {
+                x: 10px;
+                y: 8px;
+                width: parent.width - 20px;
+                text: queue-compat-summary;
+                font-size: 12px;
+                color: queue-has-conflict ? AppTheme.danger : AppTheme.text-primary;
+                wrap: word-wrap;
             }
         }
 
@@ -667,10 +697,20 @@ export component ModsPage inherits VerticalLayout {
                             }
                         }
 
-                        Button {
-                            text: "安裝此版本";
-                            primary: true;
-                            clicked => { root.modrinth-install-version-requested(picker-project-id, ver.version-id, picker-project-title); }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+
+                            Button {
+                                height: 30px;
+                                text: "加入佇列";
+                                clicked => { root.enqueue-modrinth-requested(picker-project-id, ver.version-id, picker-project-title); }
+                            }
+
+                            AccentButton {
+                                text: "安裝此版本";
+                                clicked => { root.modrinth-install-version-requested(picker-project-id, ver.version-id, picker-project-title); }
+                            }
                         }
                     }
                 }
@@ -743,6 +783,15 @@ export component ModsPage inherits VerticalLayout {
                             enabled: target-server != "";
                             clicked => {
                                 root.modrinth-pick-versions-requested(hit.project-id, hit.title);
+                            }
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "加入佇列";
+                            enabled: target-server != "";
+                            clicked => {
+                                root.enqueue-modrinth-requested(hit.project-id, "", hit.title);
                             }
                         }
 

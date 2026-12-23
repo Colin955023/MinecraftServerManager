@@ -220,3 +220,68 @@ fn stale_loader_build_cache_returns_disk_entries() {
     assert_eq!(stale[0].version, "21.4.25");
     let _ = std::fs::remove_dir_all(&temp);
 }
+
+#[test]
+fn java_req_get_cached_only_reloads_when_file_appears_later() {
+    let temp = std::env::temp_dir().join(format!(
+        "msm_java_req_reload_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&temp).unwrap();
+    let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(&temp);
+    // 初次檔案不存在，快取應為空且不應卡死在「已載入空表」
+    assert_eq!(svc.get_cached_only("1.21.4"), None);
+    // 之後寫入官方快取檔，get_cached_only 必須偵測到變更並回傳正確主版本
+    std::fs::write(svc.cache_path(), r#"{"1.21.4":21,"1.16.5":8}"#).unwrap();
+    assert_eq!(svc.get_cached_only("1.21.4"), Some(21));
+    assert_eq!(svc.get_cached_only("1.16.5"), Some(8));
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn installer_progress_estimator_advances_monotonically() {
+    let mut est = msm_infra::loaders::installer::InstallerProgressEstimator::new();
+    assert_eq!(est.current(), 30);
+    assert!(est.feed_output("Downloading library foo.jar") > 30);
+    assert!(est.feed_output("Processing data 50%") >= 50);
+    assert!(est.feed_output("Patching server jar") >= 85);
+    assert_eq!(est.feed_output("Successfully installed server"), 98);
+    // 後續一般輸出不應倒退
+    assert!(est.feed_output("Done") >= 92);
+}
+
+#[test]
+fn installer_cache_cleanup_keeps_latest_two_and_removes_part_files() {
+    let dir = std::env::temp_dir().join(format!(
+        "msm-inst-cache-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f1 = dir.join("forge-1.20.1-47.1.0-installer.jar");
+    let f2 = dir.join("forge-1.20.1-47.2.0-installer.jar");
+    let f3 = dir.join("forge-1.20.1-47.3.0-installer.jar");
+    let f3_part = dir.join("forge-1.20.1-47.3.0-installer.jar.part");
+    std::fs::write(&f1, b"1").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&f2, b"2").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&f3, b"3").unwrap();
+    std::fs::write(&f3_part, b"part").unwrap();
+
+    msm_infra::loaders::installer::cleanup_old_cached_installers(
+        &dir,
+        msm_domain::LoaderKind::Forge,
+        &f3,
+    );
+    assert!(f3.is_file());
+    assert!(f2.is_file());
+    assert!(!f1.is_file());
+    assert!(!f3_part.is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -32,8 +32,8 @@ use msm_app::mods_page::{
     ModInstallQueue, apply_modrinth_update, batch_set_mods_enabled,
     check_modrinth_updates_for_selection, delete_server_mod, export_server_mods_to_file,
     format_mod_size, install_modrinth_project, install_modrinth_version,
-    list_modrinth_project_versions_with_deps, resolve_mod_target, scan_server_mods,
-    search_modrinth_for_server, search_modrinth_paged, toggle_server_mod,
+    list_modrinth_project_versions_with_deps, scan_server_mods, search_modrinth_for_server,
+    search_modrinth_paged, toggle_server_mod,
 };
 use msm_app::monitor_view::{
     MonitorPollDelta, PlayerListKind, ServerMonitorSession, add_player_to_list,
@@ -46,11 +46,12 @@ use msm_app::server_pages::{
     build_advanced_property_entries, combine_recommended_and_custom_jvm_args, create_live_backup,
     create_offline_backup, create_server_online_and_verify, default_server_name_for, delete_server,
     delete_server_backup, delete_server_backups_for, fetch_loader_versions_for_mc_cached,
-    fetch_mc_versions_for_loader_cached, get_server_backup_files_if_any, import_server_online,
-    list_server_backups, list_servers_with_size_cache, load_properties_text,
-    preview_java_and_recommended_jvm, prewarm_version_caches, relocate_servers_root,
-    restore_server_backup, save_properties_text, try_read_cached_loader_versions,
-    try_read_cached_mc_versions, update_server_settings, upgrade_server_core,
+    fetch_mc_versions_for_loader_cached, get_server_backup_files_if_any,
+    import_server_online_with_progress, list_server_backups, list_servers_with_size_cache,
+    load_properties_text, preview_java_and_recommended_jvm, prewarm_version_caches,
+    relocate_servers_root, restore_server_backup, save_properties_text,
+    try_read_cached_loader_versions, try_read_cached_mc_versions, update_server_settings,
+    upgrade_server_core,
 };
 use msm_app::server_pages::{
     UpdateServerSettingsInput, redetect_single_server, save_server_backup_path,
@@ -135,7 +136,9 @@ type ModsListCacheEntry = (
 thread_local! {
     static MODS_ITEMS_MODEL: RefCell<Option<Rc<VecModel<UiModItem>>>> = const { RefCell::new(None) };
     static MODS_LIST_CACHE: RefCell<Option<ModsListCacheEntry>> = const { RefCell::new(None) };
-    static CREATE_FORM_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CREATE_CATALOG_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CREATE_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static INSTANCE_GUARD: RefCell<Option<SingleInstanceGuard>> = const { RefCell::new(None) };
     static SKIP_SAVE_ON_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
         const { RefCell::new((String::new(), Vec::new())) };
@@ -180,6 +183,10 @@ enum PendingConfirmAction {
     ResetCreateForm,
     ResetCreateJvm,
     ResetAccentColor,
+    ApplyUiScaleAndRestart {
+        percent: Option<u32>,
+        previous_index: i32,
+    },
     ShutdownWithRunningServers,
     ConfirmForceKillShutdown,
     EnterTrialMode,
@@ -242,7 +249,7 @@ fn main() {
         AppUpdateService::cleanup_stale_backup(&current_exe);
     }
 
-    let _instance_guard = if !smoke_test {
+    let instance_guard = if !smoke_test {
         match SingleInstanceGuard::try_acquire(SINGLE_INSTANCE_MUTEX_NAME) {
             Ok(Some(guard)) => Some(guard),
             Ok(None) => {
@@ -254,6 +261,9 @@ fn main() {
     } else {
         None
     };
+    INSTANCE_GUARD.with(|cell| {
+        *cell.borrow_mut() = instance_guard;
+    });
 
     let backend_name = if force_software
         || std::env::var("SLINT_BACKEND")
@@ -314,17 +324,6 @@ fn main() {
         );
         let versions_cache_dir = user_data_dir.join("Cache").join("versions");
         consolidate_all_legacy_loader_caches(&versions_cache_dir);
-        std::thread::spawn(move || {
-            let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(&versions_cache_dir);
-            if let Ok(added) = svc.preload_all_stable_requirements()
-                && added > 0
-            {
-                AppLogger::info(
-                    "java_req",
-                    format!("背景預載完成，新增 {added} 筆官方 Java 版本需求快取"),
-                );
-            }
-        });
         std::panic::set_hook(Box::new(|info| {
             let msg = format!("未預期異常（panic）：{info}");
             AppLogger::error("panic", &msg);
@@ -444,6 +443,9 @@ fn run_gui(
             Some(150) => 5,
             _ => 0,
         });
+        let sys_scale_pct =
+            (msm_win32::window_layout::primary_display().scale * 100.0).round() as i32;
+        window.set_system_scale_percent(sys_scale_pct.max(100));
         window.set_needs_initial_setup(borrowed.needs_initial_setup());
         window.set_initial_setup_path(
             borrowed
@@ -596,7 +598,7 @@ fn run_gui(
                 *confirm_trial.borrow_mut() = Some(PendingConfirmAction::EnterTrialMode);
                 w.set_confirm_title("進入試用模式確認".into());
                 w.set_confirm_message(
-                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。"
+                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n提醒：試用期間不支援需自動重啟程式的設定（例如「介面縮放倍率」）。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。"
                         .into(),
                 );
                 w.set_confirm_ok_text("開始試用".into());
@@ -816,11 +818,34 @@ fn run_gui(
         });
     }
 
-    // 介面縮放倍率切換（透過 SLINT_SCALE_FACTOR，需重啟生效）
+    // 介面縮放倍率切換（透過 SLINT_SCALE_FACTOR，確認後儲存並自動重啟生效）
     {
         let state_scale = state.clone();
+        let confirm_scale = pending_confirm.clone();
         let weak_scale = window.as_weak();
         window.on_ui_scale_selected(move |index| {
+            let Some(w) = weak_scale.upgrade() else {
+                return;
+            };
+            let previous_percent = state_scale.borrow().ui_scale();
+            let previous_index = match previous_percent {
+                Some(90) => 1,
+                Some(100) => 2,
+                Some(110) => 3,
+                Some(125) => 4,
+                Some(150) => 5,
+                _ => 0,
+            };
+            if state_scale.borrow().is_trial_mode() {
+                w.set_ui_scale_index(previous_index);
+                show_toast(
+                    &w,
+                    "試用模式不支援變更",
+                    "變更介面縮放倍率需自動重啟程式，請切換至正式模式後再調整。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let percent = match index {
                 1 => Some(90),
                 2 => Some(100),
@@ -829,30 +854,25 @@ fn run_gui(
                 5 => Some(150),
                 _ => None,
             };
-            let save_res = state_scale.borrow_mut().set_ui_scale(percent);
-            if let Some(w) = weak_scale.upgrade() {
-                match save_res {
-                    Ok(()) => {
-                        let label = percent
-                            .map(|p| format!("{p}%"))
-                            .unwrap_or_else(|| "跟隨系統".to_owned());
-                        show_toast(
-                            &w,
-                            "已儲存縮放倍率",
-                            &format!("已設為「{label}」，請重新啟動程式以套用新縮放比例。"),
-                            ToastSeverity::Info,
-                        );
-                    }
-                    Err(err) => {
-                        show_toast(
-                            &w,
-                            "儲存縮放倍率失敗",
-                            &err.to_string(),
-                            ToastSeverity::Error,
-                        );
-                    }
-                }
+            if percent == previous_percent {
+                return;
             }
+            let label = percent
+                .map(|p| format!("{p}%"))
+                .unwrap_or_else(|| format!("跟隨系統 ({}%)", w.get_system_scale_percent()));
+            *confirm_scale.borrow_mut() = Some(PendingConfirmAction::ApplyUiScaleAndRestart {
+                percent,
+                previous_index,
+            });
+            show_confirm(
+                &w,
+                "變更介面縮放倍率",
+                &format!(
+                    "將介面縮放倍率變更為「{label}」需要自動重新啟動程式才會套用。\n\n確定要儲存並立即重新啟動嗎？"
+                ),
+                "儲存並重新啟動",
+                false,
+            );
         });
     }
 
@@ -956,6 +976,26 @@ fn run_gui(
             );
         }
         let weak_prewarm = window.as_weak();
+        let user_dir_prewarm_ui = user_dir_prewarm.clone();
+        let weak_java_req = window.as_weak();
+        let user_dir_java_req = user_dir_prewarm.clone();
+        std::thread::spawn(move || {
+            let versions_cache_dir = user_dir_java_req.join("Cache").join("versions");
+            let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(&versions_cache_dir);
+            if let Ok(added) = svc.preload_all_stable_requirements()
+                && added > 0
+            {
+                AppLogger::info(
+                    "java_req",
+                    format!("背景預載完成，新增 {added} 筆官方 Java 版本需求快取"),
+                );
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak_java_req.upgrade() {
+                        refresh_create_jvm_preview(&w, &user_dir_java_req);
+                    }
+                });
+            }
+        });
         std::thread::spawn(move || {
             prewarm_version_caches(&user_dir_prewarm);
             let mc_opt = try_read_cached_mc_versions(&user_dir_prewarm, initial_loader_idx);
@@ -980,6 +1020,7 @@ fn run_gui(
                                 lv.iter().cloned().map(Into::into).collect();
                             w.set_create_mc_versions(to_model(mc_model));
                             if !picked.is_empty() {
+                                w.set_create_mc_version_index(0);
                                 w.set_create_mc_version(picked.clone().into());
                                 maybe_apply_default_server_name(&w, initial_loader_idx, &picked);
                             }
@@ -987,6 +1028,7 @@ fn run_gui(
                             w.set_create_loader_version(
                                 lv.first().cloned().unwrap_or_default().into(),
                             );
+                            refresh_create_jvm_preview(&w, &user_dir_prewarm_ui);
                         }
                     }
                 });
@@ -1195,17 +1237,14 @@ fn run_gui(
 fn maybe_apply_default_server_name(window: &MainWindow, loader_idx: i32, mc_version: &str) {
     let current = window.get_create_name();
     let trimmed = current.trim();
+    const DEFAULT_NAMES: &[&str] = &["Paper", "Fabric", "Quilt", "Forge", "NeoForge", "Vanilla"];
     let looks_like_default = trimmed.is_empty()
-        || [
-            "Paper-",
-            "Fabric-",
-            "Quilt-",
-            "Forge-",
-            "NeoForge-",
-            "Vanilla-",
-        ]
-        .iter()
-        .any(|prefix| trimmed.starts_with(prefix));
+        || DEFAULT_NAMES.iter().any(|name| {
+            trimmed.eq_ignore_ascii_case(name)
+                || trimmed
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with('-'))
+        });
     if looks_like_default {
         window.set_create_name(default_server_name_for(loader_idx, mc_version).into());
     }
@@ -1528,12 +1567,13 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
     let loader_idx = window.get_create_loader_index();
     let user_dir_bg = user_data_dir.to_path_buf();
     let weak = window.as_weak();
-    let form_gen = CREATE_FORM_GEN.with(|c| {
+    let preview_gen = CREATE_JVM_PREVIEW_GEN.with(|c| {
         let next = c.get().wrapping_add(1);
         c.set(next);
         next
     });
     std::thread::spawn(move || {
+        // 1. 先立即以本機快取計算並更新 UI（零網路延遲）
         let (hint, preview) = preview_java_and_recommended_jvm(
             &user_dir_bg,
             &mc_ver,
@@ -1541,13 +1581,37 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
             mem_max,
             loader_idx,
         );
+        let weak_first = weak.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            if let Some(w) = weak.upgrade()
-                && CREATE_FORM_GEN.with(std::cell::Cell::get) == form_gen
+            if let Some(w) = weak_first.upgrade()
+                && CREATE_JVM_PREVIEW_GEN.with(std::cell::Cell::get) == preview_gen
             {
                 w.set_create_java_hint(hint.into());
                 w.set_create_recommended_jvm_preview(preview.into());
             }
         });
+
+        // 2. 若選取的 MC 版本尚未命中快取，立即於背景單筆補抓 Mojang 官方 JSON 並寫入快取後再刷新 UI
+        if !mc_ver.trim().is_empty()
+            && msm_app::server_pages::resolve_required_java_major_cached_only(&user_dir_bg, &mc_ver)
+                .is_none()
+            && msm_app::server_pages::resolve_required_java_major(&user_dir_bg, &mc_ver).is_some()
+        {
+            let (updated_hint, updated_preview) = preview_java_and_recommended_jvm(
+                &user_dir_bg,
+                &mc_ver,
+                &java_path,
+                mem_max,
+                loader_idx,
+            );
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak.upgrade()
+                    && CREATE_JVM_PREVIEW_GEN.with(std::cell::Cell::get) == preview_gen
+                {
+                    w.set_create_java_hint(updated_hint.into());
+                    w.set_create_recommended_jvm_preview(updated_preview.into());
+                }
+            });
+        }
     });
 }

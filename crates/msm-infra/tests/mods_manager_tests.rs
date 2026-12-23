@@ -207,3 +207,19 @@ version: "2.21.0" # 正式版
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn modrinth_effective_loaders_unifies_quilt_with_fabric() {
+    assert_eq!(
+        msm_infra::mods::modrinth::effective_loaders_for_query("quilt"),
+        vec!["quilt", "fabric"]
+    );
+    assert_eq!(
+        msm_infra::mods::modrinth::effective_loaders_for_query("Quilt"),
+        vec!["quilt", "fabric"]
+    );
+    assert_eq!(
+        msm_infra::mods::modrinth::effective_loaders_for_query("forge"),
+        vec!["forge"]
+    );
+}

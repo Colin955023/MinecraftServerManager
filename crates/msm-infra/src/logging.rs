@@ -143,6 +143,30 @@ impl AppLogger {
         }
     }
 
+    /// 寫入一筆附帶完整錯誤鏈（Display + Debug）的 WARN 等級日誌，便於精準除錯。
+    pub fn warn_with_detail<E: std::fmt::Display + std::fmt::Debug>(
+        target: &str,
+        summary: impl AsRef<str>,
+        err: &E,
+    ) {
+        if let Some(logger) = GLOBAL_LOGGER.get() {
+            let msg = format!("{}：{err} | detail={err:?}", summary.as_ref());
+            logger.write_line("WARN", target, &msg);
+        }
+    }
+
+    /// 寫入一筆附帶完整錯誤鏈（Display + Debug）的 ERROR 等級日誌，便於精準除錯。
+    pub fn error_with_detail<E: std::fmt::Display + std::fmt::Debug>(
+        target: &str,
+        summary: impl AsRef<str>,
+        err: &E,
+    ) {
+        if let Some(logger) = GLOBAL_LOGGER.get() {
+            let msg = format!("{}：{err} | detail={err:?}", summary.as_ref());
+            logger.write_line("ERROR", target, &msg);
+        }
+    }
+
     /// 標記本工作階段已正常結束並移除 session.marker。
     pub fn mark_clean_shutdown() {
         if let Some(logger) = GLOBAL_LOGGER.get() {

@@ -414,29 +414,145 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
 }
 
 fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<String> {
+    let bytes = content.as_bytes();
     let mut in_mods_section = false;
-    for raw in content.lines() {
-        let line = raw.trim();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let line_start = pos;
+        let line_end = content[pos..]
+            .find('\n')
+            .map(|offset| pos + offset)
+            .unwrap_or(content.len());
+        let line = content[line_start..line_end].trim();
+        let next_line = (line_end + 1).min(content.len());
         if line.is_empty() || line.starts_with('#') {
+            pos = next_line;
             continue;
         }
         if line.starts_with('[') {
             in_mods_section = line == "[[mods]]";
+            pos = next_line;
             continue;
         }
         if !in_mods_section {
+            pos = next_line;
             continue;
         }
-        if let Some((k, v)) = line.split_once('=')
-            && k.trim() == key_target
-        {
-            let cleaned = v.trim().trim_matches('"').trim_matches('\'').trim();
-            if !cleaned.is_empty() && cleaned != "\"\"" {
-                return Some(cleaned.to_owned());
+        if let Some(eq_rel) = content[line_start..line_end].find('=') {
+            let key = content[line_start..line_start + eq_rel].trim();
+            let val_start = line_start + eq_rel + 1;
+            let (value, consumed_to) = extract_toml_value_at(content, val_start);
+            if key == key_target {
+                let cleaned = value.trim();
+                if !cleaned.is_empty() && cleaned != "\"\"" && cleaned != "''" {
+                    return Some(cleaned.to_owned());
+                }
+                return None;
             }
+            pos = consumed_to.max(next_line);
+            continue;
         }
+        pos = next_line;
     }
     None
+}
+
+/// 支援 TOML 多行常值字串（`'''...'''`）、多行基本字串（`"""..."""`）、單雙引號與行內註解剝離（對齊 C# `ForgeTomlReader`）。
+fn extract_toml_value_at(content: &str, mut pos: usize) -> (String, usize) {
+    let bytes = content.as_bytes();
+    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r' | b'\n') {
+        pos += 1;
+    }
+    if pos >= bytes.len() {
+        return (String::new(), content.len());
+    }
+    if content[pos..].starts_with("'''") {
+        let start = pos + 3;
+        return match content[start..].find("'''") {
+            Some(rel) => {
+                let end = start + rel;
+                (content[start..end].trim().to_owned(), end + 3)
+            }
+            None => (content[start..].trim().to_owned(), content.len()),
+        };
+    }
+    if content[pos..].starts_with("\"\"\"") {
+        let start = pos + 3;
+        return match find_unescaped_toml_quote(content, start, "\"\"\"") {
+            Some(end) => (unescape_toml_string(content[start..end].trim()), end + 3),
+            None => (unescape_toml_string(content[start..].trim()), content.len()),
+        };
+    }
+    if bytes[pos] == b'\'' {
+        let start = pos + 1;
+        return match content[start..].find('\'') {
+            Some(rel) => {
+                let end = start + rel;
+                (content[start..end].trim().to_owned(), end + 1)
+            }
+            None => (content[start..].trim().to_owned(), content.len()),
+        };
+    }
+    if bytes[pos] == b'"' {
+        let start = pos + 1;
+        return match find_unescaped_toml_quote(content, start, "\"") {
+            Some(end) => (unescape_toml_string(content[start..end].trim()), end + 1),
+            None => (unescape_toml_string(content[start..].trim()), content.len()),
+        };
+    }
+    let eol = content[pos..]
+        .find('\n')
+        .map(|rel| pos + rel)
+        .unwrap_or(content.len());
+    let raw = &content[pos..eol];
+    let stripped = raw.split('#').next().unwrap_or(raw).trim();
+    (stripped.to_owned(), (eol + 1).min(content.len()))
+}
+
+fn find_unescaped_toml_quote(content: &str, start: usize, quote: &str) -> Option<usize> {
+    let mut search = start;
+    while let Some(rel) = content[search..].find(quote) {
+        let idx = search + rel;
+        let mut backslashes = 0usize;
+        let bytes = content.as_bytes();
+        let mut j = idx;
+        while j > start && bytes[j - 1] == b'\\' {
+            backslashes += 1;
+            j -= 1;
+        }
+        if backslashes.is_multiple_of(2) {
+            return Some(idx);
+        }
+        search = idx + 1;
+    }
+    None
+}
+
+fn unescape_toml_string(value: &str) -> String {
+    if !value.contains('\\') {
+        return value.to_owned();
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn format_unix_secs(secs: u64) -> String {

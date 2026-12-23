@@ -23,6 +23,8 @@ export component SettingsPage inherits VerticalLayout {
 
     in-out property <int> theme-mode-index: 0;
     in-out property <int> ui-scale-index: 0;
+    in property <int> system-scale-percent: 100;
+    in property <bool> is-trial-mode: false;
     in property <string> accent-hex: "#0078D4";
     in-out property <string> accent-input: "#0078D4";
     in-out property <bool> sound-enabled: true;
@@ -193,11 +195,21 @@ export component SettingsPage inherits VerticalLayout {
 
             SectionCard {
                 heading: "介面縮放倍率";
-                subtitle: "調整視窗與文字整體縮放比例（變更後需重新啟動程式生效）。";
+                subtitle: is-trial-mode
+                    ? "試用模式期間不支援變更介面縮放倍率（變更需自動重啟程式，切換至正式模式後即可調整）。"
+                    : "調整視窗與文字整體縮放比例（變更後會提示並自動重新啟動程式生效）。";
 
                 ComboBox {
-                    width: 180px;
-                    model: ["跟隨系統", "90%", "100%", "110%", "125%", "150%"];
+                    width: 210px;
+                    enabled: !is-trial-mode;
+                    model: [
+                        "跟隨系統 (\{system-scale-percent}%)",
+                        "90%",
+                        "100%",
+                        "110%",
+                        "125%",
+                        "150%"
+                    ];
                     current-index: ui-scale-index;
                     selected(_) => {
                         ui-scale-index = self.current-index;

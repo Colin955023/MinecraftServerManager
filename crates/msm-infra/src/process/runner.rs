@@ -90,6 +90,49 @@ impl ManagedProcess {
         self.wait_with_collected_output_timeout(DEFAULT_COLLECT_TIMEOUT)
     }
 
+    /// 以指定逾時輪詢等待子行程結束，並即時將每行輸出交給回呼（適合安裝器進度估算）。
+    pub fn wait_with_line_callback_timeout<F>(
+        &self,
+        timeout: Duration,
+        mut on_line: F,
+    ) -> CoreResult<(i32, String)>
+    where
+        F: FnMut(&str),
+    {
+        let deadline = Instant::now() + timeout;
+        let mut collected: VecDeque<String> = VecDeque::with_capacity(128);
+        let code = loop {
+            for line in self.drain_output_lines() {
+                on_line(&line.text);
+                if collected.len() >= 128 {
+                    collected.pop_front();
+                }
+                collected.push_back(line.text);
+            }
+            if let Some(status) = self.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = self.kill();
+                return Err(CoreError::process(format!(
+                    "等待子行程結束逾時（超過 {} 秒），已強制終止",
+                    timeout.as_secs()
+                )));
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        self.join_output_readers();
+        for line in self.drain_output_lines() {
+            on_line(&line.text);
+            if collected.len() >= 128 {
+                collected.pop_front();
+            }
+            collected.push_back(line.text);
+        }
+        let combined = collected.into_iter().collect::<Vec<_>>().join("\n");
+        Ok((code, combined))
+    }
+
     /// 以指定逾時輪詢等待子行程結束；逾時則強制終止並回傳錯誤，避免卡死執行緒。
     pub fn wait_with_collected_output_timeout(
         &self,

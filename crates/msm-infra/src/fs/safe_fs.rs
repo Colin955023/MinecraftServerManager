@@ -375,8 +375,26 @@ impl SafeFileSystem {
         max_entries: usize,
         max_depth: usize,
     ) -> CoreResult<usize> {
+        Self::copy_tree_bounded_with_progress(src, dst, max_entries, max_depth, |_, _| {})
+    }
+
+    /// 以有界方式遞迴複製目錄樹，並透過 `on_progress(done, total)` 回報檔案複製進度。
+    pub fn copy_tree_bounded_with_progress<F>(
+        src: &Path,
+        dst: &Path,
+        max_entries: usize,
+        max_depth: usize,
+        mut on_progress: F,
+    ) -> CoreResult<usize>
+    where
+        F: FnMut(usize, usize),
+    {
         Self::resolve_stable_directory(dst, true)?;
         let entries = Self::enumerate_tree_bounded(src, max_entries, max_depth)?;
+        let total_files = entries
+            .iter()
+            .filter(|e| !e.is_reparse_point && !e.is_dir)
+            .count();
         let mut copied = 0usize;
         for entry in entries {
             if entry.is_reparse_point {
@@ -393,6 +411,9 @@ impl SafeFileSystem {
                     CoreError::io(format!("複製檔案失敗 {}：{e}", target.display()))
                 })?;
                 copied += 1;
+                if copied == 1 || copied == total_files || copied.is_multiple_of(8) {
+                    on_progress(copied, total_files);
+                }
             }
         }
         Ok(copied)
