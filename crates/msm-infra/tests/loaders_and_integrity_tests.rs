@@ -108,3 +108,63 @@ fn five_loaders_allowlists_and_creation_workflow_work() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn forge_strict_integrity_and_paper_priority_detection() {
+    let root = make_temp_dir("strict_forge");
+    let forge_dir = root.join("ForgeStrict");
+    let ver_dir = forge_dir.join("libraries/net/minecraftforge/forge/1.20.1-47.3.0");
+    let mc_lib_dir = forge_dir.join("libraries/net/minecraft/server/1.20.1");
+    fs::create_dir_all(&ver_dir).unwrap();
+    fs::create_dir_all(&mc_lib_dir).unwrap();
+    let req_jar = forge_dir.join("libraries/org/example/core.jar");
+    fs::create_dir_all(req_jar.parent().unwrap()).unwrap();
+    fs::write(&req_jar, b"jar").unwrap();
+    fs::write(
+        ver_dir.join("win_args.txt"),
+        "-cp libraries/org/example/core.jar\n",
+    )
+    .unwrap();
+    fs::write(forge_dir.join("user_jvm_args.txt"), "-Xmx4G\n").unwrap();
+    fs::write(forge_dir.join("start_server.bat"), "@echo off\n").unwrap();
+    fs::write(forge_dir.join("eula.txt"), "eula=true\n").unwrap();
+
+    // 完整時必須通過
+    assert!(ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge).is_valid);
+
+    // 缺少任一必要檔案或引用 JAR 必須判定無效
+    fs::remove_file(forge_dir.join("user_jvm_args.txt")).unwrap();
+    assert!(!ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge).is_valid);
+    fs::write(forge_dir.join("user_jvm_args.txt"), "-Xmx4G\n").unwrap();
+
+    fs::remove_file(&req_jar).unwrap();
+    assert!(!ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge).is_valid);
+    fs::write(&req_jar, b"jar").unwrap();
+
+    fs::remove_file(forge_dir.join("eula.txt")).unwrap();
+    assert!(!ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge).is_valid);
+
+    // Paper 優先權：同時含 server.jar 與 paper-*.jar 必須偵測為 Paper
+    let paper_dir = root.join("PaperWithServerJar");
+    fs::create_dir_all(&paper_dir).unwrap();
+    fs::write(paper_dir.join("server.jar"), b"jar").unwrap();
+    fs::write(paper_dir.join("paper-26.2-12.jar"), b"jar").unwrap();
+    let detected = msm_infra::servers::ServerInspector::inspect_directory(&paper_dir);
+    assert_eq!(detected.loader_type, LoaderKind::Paper);
+
+    // Paper 以 server.jar 命名且無根目錄 paper-*.jar 時，透過 libraries/io/papermc 仍必偵測為 Paper
+    let paper_bundled = root.join("PaperBundled");
+    fs::create_dir_all(paper_bundled.join("libraries/io/papermc/paper")).unwrap();
+    fs::write(paper_bundled.join("server.jar"), b"jar").unwrap();
+    let detected_bundled = msm_infra::servers::ServerInspector::inspect_directory(&paper_bundled);
+    assert_eq!(detected_bundled.loader_type, LoaderKind::Paper);
+
+    // EULA 內容檢查
+    assert!(!msm_infra::loaders::is_eula_accepted(&paper_bundled));
+    fs::write(paper_bundled.join("eula.txt"), "#comment\neula=false\n").unwrap();
+    assert!(!msm_infra::loaders::is_eula_accepted(&paper_bundled));
+    fs::write(paper_bundled.join("eula.txt"), "eula=true\r\n").unwrap();
+    assert!(msm_infra::loaders::is_eula_accepted(&paper_bundled));
+
+    let _ = fs::remove_dir_all(&root);
+}

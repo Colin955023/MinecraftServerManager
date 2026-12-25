@@ -35,12 +35,12 @@ pub fn to_pixels(dip: f64, scale: f64) -> i32 {
 pub fn is_title_bar_visible(window: RectPx, work_area: RectPx, scale: f64) -> bool {
     let left = window.x.max(work_area.x);
     let right = (window.x + window.width).min(work_area.x + work_area.width);
-    let top = window.y.max(work_area.y);
+    let top = window.y.max(work_area.y - 8);
     let bottom =
         (window.y + to_pixels(TITLE_BAR_HEIGHT_DIP, scale)).min(work_area.y + work_area.height);
     right - left >= to_pixels(MIN_VISIBLE_TITLE_BAR_WIDTH_DIP, scale)
         && bottom > top
-        && window.y >= work_area.y
+        && window.y >= work_area.y - 8
 }
 
 /// 依儲存的實體座標與邏輯尺寸，以標題列中心找出所屬螢幕並換算還原範圍；
@@ -102,20 +102,85 @@ pub fn center_within(reference: RectPx, work_area: RectPx, width: i32, height: i
     (x.clamp(work_area.x, max_x), y.clamp(work_area.y, max_y))
 }
 
-#[cfg(windows)]
+/// 計算螢幕座標與 `WINDOWPLACEMENT` workspace 座標間的偏移量（`rcWork.origin - rcMonitor.origin`）。
+pub const fn workspace_origin_offset(display: DisplayMetrics) -> (i32, i32) {
+    (
+        display.work_area.x - display.outer_bounds.x,
+        display.work_area.y - display.outer_bounds.y,
+    )
+}
+
+/// 將螢幕座標矩形轉為 `WINDOWPLACEMENT` workspace 座標矩形。
+pub const fn screen_to_workspace_rect(screen: RectPx, offset: (i32, i32)) -> RectPx {
+    RectPx {
+        x: screen.x - offset.0,
+        y: screen.y - offset.1,
+        width: screen.width,
+        height: screen.height,
+    }
+}
+
+/// 將 `WINDOWPLACEMENT` workspace 座標矩形轉回螢幕座標矩形。
+pub const fn workspace_to_screen_rect(ws: RectPx, offset: (i32, i32)) -> RectPx {
+    RectPx {
+        x: ws.x + offset.0,
+        y: ws.y + offset.1,
+        width: ws.width,
+        height: ws.height,
+    }
+}
+
+/// 依儲存值與目前螢幕配置計算主視窗初始目標螢幕矩形（實體像素）、DPI 縮放與是否沿用儲存座標。
+pub fn compute_initial_window_bounds(
+    displays: &[DisplayMetrics],
+    primary: DisplayMetrics,
+    saved_x: Option<i32>,
+    saved_y: Option<i32>,
+    width_dip: i32,
+    height_dip: i32,
+) -> (RectPx, f64, bool) {
+    let safe_w_dip = if width_dip > 0 { width_dip } else { 1350 };
+    let safe_h_dip = if height_dip > 0 { height_dip } else { 820 };
+
+    if let (Some(x), Some(y)) = (saved_x, saved_y)
+        && let Some((bounds, scale)) =
+            resolve_restore_bounds(displays, x, y, safe_w_dip, safe_h_dip)
+    {
+        return (bounds, scale, true);
+    }
+
+    let width =
+        to_pixels(safe_w_dip as f64, primary.scale).clamp(1, primary.work_area.width.max(1));
+    let height =
+        to_pixels(safe_h_dip as f64, primary.scale).clamp(1, primary.work_area.height.max(1));
+    let (x, y) = center_within(primary.work_area, primary.work_area, width, height);
+    (
+        RectPx {
+            x,
+            y,
+            width,
+            height,
+        },
+        primary.scale,
+        false,
+    )
+}
+
 mod win32_impl {
     use super::{
-        DEFAULT_DPI, DisplayMetrics, RectPx, center_within, resolve_restore_bounds, to_pixels,
+        DEFAULT_DPI, DisplayMetrics, RectPx, screen_to_workspace_rect, workspace_origin_offset,
+        workspace_to_screen_rect,
     };
     use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-        MonitorFromPoint, MonitorFromRect,
+        MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
     };
-    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, IsIconic, SW_MAXIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
-        ShowWindow,
+        GetWindowPlacement, GetWindowRect, IsIconic, SW_MAXIMIZE, SW_SHOWMAXIMIZED, SW_SHOWNORMAL,
+        SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPlacement, SetWindowPos, ShowWindow,
+        WINDOWPLACEMENT,
     };
     use windows_sys::core::BOOL;
 
@@ -231,6 +296,84 @@ mod win32_impl {
         dpi_scale_for_monitor(monitor)
     }
 
+    /// 取得視窗所屬螢幕的有效 DPI 縮放比例（優先 `GetDpiForWindow`，失敗時回傳 `None`）。
+    pub fn get_window_dpi_scale(hwnd: isize) -> Option<f64> {
+        if hwnd == 0 {
+            return None;
+        }
+        // Safety: 傳入有效 HWND。
+        let dpi = unsafe { GetDpiForWindow(hwnd as HWND) };
+        if dpi > 0 {
+            Some(dpi as f64 / DEFAULT_DPI)
+        } else {
+            None
+        }
+    }
+
+    fn monitor_offset_for_rect(rect: RectPx) -> (i32, i32) {
+        let win_rect = RECT {
+            left: rect.x,
+            top: rect.y,
+            right: rect.x + rect.width,
+            bottom: rect.y + rect.height,
+        };
+        let monitor = unsafe { MonitorFromRect(&raw const win_rect, MONITOR_DEFAULTTOPRIMARY) };
+        monitor_metrics(monitor)
+            .map(workspace_origin_offset)
+            .unwrap_or((0, 0))
+    }
+
+    fn monitor_offset_for_hwnd(hwnd: isize) -> (i32, i32) {
+        let monitor = unsafe { MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTOPRIMARY) };
+        monitor_metrics(monitor)
+            .map(workspace_origin_offset)
+            .unwrap_or((0, 0))
+    }
+
+    /// 透過 Win32 `GetWindowPlacement` 取得視窗的權威還原矩形（已轉為螢幕座標）與是否最大化。
+    pub fn get_window_normal_placement(hwnd: isize) -> Option<(RectPx, bool)> {
+        if hwnd == 0 {
+            return None;
+        }
+        let mut wp: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+        wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        if unsafe { GetWindowPlacement(hwnd as HWND, &raw mut wp) } == 0 {
+            return None;
+        }
+        let is_max = wp.showCmd == SW_SHOWMAXIMIZED as u32;
+        let offset = monitor_offset_for_hwnd(hwnd);
+        let screen_rect = workspace_to_screen_rect(rect_to_px(wp.rcNormalPosition), offset);
+        Some((screen_rect, is_max))
+    }
+
+    /// 以 `SetWindowPlacement` 成對設定視窗還原矩形（自動轉為 workspace 座標）與顯示狀態。
+    pub fn apply_window_placement(hwnd: isize, screen_bounds: RectPx, maximized: bool) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        let offset = monitor_offset_for_rect(screen_bounds);
+        let ws = screen_to_workspace_rect(screen_bounds, offset);
+        let wp = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            flags: 0,
+            showCmd: if maximized {
+                SW_SHOWMAXIMIZED as u32
+            } else {
+                SW_SHOWNORMAL as u32
+            },
+            ptMinPosition: POINT { x: -1, y: -1 },
+            ptMaxPosition: POINT { x: -1, y: -1 },
+            rcNormalPosition: RECT {
+                left: ws.x,
+                top: ws.y,
+                right: ws.x + ws.width.max(1),
+                bottom: ws.y + ws.height.max(1),
+            },
+        };
+        // Safety: length 已正確設定，傳入 stack 上的 WINDOWPLACEMENT 指標。
+        unsafe { SetWindowPlacement(hwnd as HWND, &raw const wp) != 0 }
+    }
+
     /// 讀取視窗目前實體像素矩形。
     pub fn get_window_rect_px(hwnd: isize) -> Option<RectPx> {
         if hwnd == 0 {
@@ -279,53 +422,10 @@ mod win32_impl {
             }
         }
     }
-
-    /// 啟動時還原主視窗大小與位置；初次啟動或座標不可見時置中於主螢幕並夾限在螢幕範圍內。
-    /// 回傳還原後的實體像素矩形（供最大化狀態關閉時儲存）。
-    pub fn restore_or_center_main_window(
-        hwnd: isize,
-        saved_x: Option<i32>,
-        saved_y: Option<i32>,
-        width_dip: i32,
-        height_dip: i32,
-        maximized: bool,
-    ) -> RectPx {
-        let safe_w_dip = if width_dip > 0 { width_dip } else { 1350 };
-        let safe_h_dip = if height_dip > 0 { height_dip } else { 820 };
-
-        let displays = enumerate_displays();
-        let target = match (saved_x, saved_y) {
-            (Some(x), Some(y)) => {
-                resolve_restore_bounds(&displays, x, y, safe_w_dip, safe_h_dip).map(|(r, _)| r)
-            }
-            _ => None,
-        };
-
-        let bounds = target.unwrap_or_else(|| {
-            let primary = primary_display();
-            let width = to_pixels(safe_w_dip as f64, primary.scale)
-                .clamp(1, primary.work_area.width.max(1));
-            let height = to_pixels(safe_h_dip as f64, primary.scale)
-                .clamp(1, primary.work_area.height.max(1));
-            let (x, y) = center_within(primary.work_area, primary.work_area, width, height);
-            RectPx {
-                x,
-                y,
-                width,
-                height,
-            }
-        });
-
-        apply_window_bounds(hwnd, bounds);
-        if maximized {
-            maximize_window(hwnd);
-        }
-        bounds
-    }
 }
 
-#[cfg(windows)]
 pub use win32_impl::{
-    apply_window_bounds, enumerate_displays, get_window_rect_px, is_window_minimized,
-    maximize_window, monitor_scale_for_rect, primary_display, restore_or_center_main_window,
+    apply_window_bounds, apply_window_placement, enumerate_displays, get_window_dpi_scale,
+    get_window_normal_placement, get_window_rect_px, is_window_minimized, maximize_window,
+    monitor_scale_for_rect, primary_display,
 };

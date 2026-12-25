@@ -445,11 +445,21 @@ function initLightbox() {
   });
 
   dialog.addEventListener("command", (e) => {
+    if (clearSrcTimer) {
+      clearTimeout(clearSrcTimer);
+      clearSrcTimer = null;
+    }
     if (e.command === "show-modal" && e.source instanceof HTMLElement) openFromButton(e.source);
   });
 
+  let clearSrcTimer = null;
   dialog.addEventListener("close", () => {
-    if (imgEl) imgEl.removeAttribute("src");
+    if (!imgEl) return;
+    if (clearSrcTimer) clearTimeout(clearSrcTimer);
+    clearSrcTimer = setTimeout(() => {
+      if (!dialog.open) imgEl.removeAttribute("src");
+      clearSrcTimer = null;
+    }, 260);
   });
 
   if (!("closedBy" in HTMLDialogElement.prototype)) {

@@ -11,7 +11,7 @@
   <script src="assets/js/theme-init.js"></script>
   <title data-app-version>Minecraft 伺服器管理器 v3.0.0 — Windows 原生管理工具</title>
   <meta name="description"
-    content="以 Rust 與 Slint 打造的免解壓單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新。">
+    content="以 Rust 與 Slint 打造的免解壓縮單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新。">
   <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://colin955023.github.io/MinecraftServerManager/">
@@ -44,7 +44,7 @@
         "url": "https://colin955023.github.io/MinecraftServerManager/",
         "downloadUrl": "https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe",
         "codeRepository": "https://github.com/Colin955023/MinecraftServerManager",
-        "description": "以 Rust 與 Slint 打造的免解壓單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新。",
+        "description": "以 Rust 與 Slint 打造的免解壓縮單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新。",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -63,7 +63,7 @@
             "name": "執行主程式需要預先安裝任何執行階段或解壓縮嗎？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "不需要。本程式為免解壓的單一 MinecraftServerManager.exe，下載後直接按兩下即可使用。一般正式模式不會寫入 %TEMP%；若在首次啟動選擇「試用模式」，則會於 %TEMP% 下的獨立暫存資料夾建立體驗環境，關閉程式時可選擇「清除並關閉」一併刪除暫存與空的設定目錄。"
+              "text": "不需要。本程式為免解壓縮的單一 MinecraftServerManager.exe，下載後直接按兩下即可使用。一般正式模式不會寫入 %TEMP%；若在首次啟動選擇「試用模式」，則會於 %TEMP% 下的獨立暫存資料夾建立體驗環境，關閉程式時可選擇「清除並關閉」一併刪除暫存與空的設定目錄。"
             }
           },
           {
@@ -71,7 +71,7 @@
             "name": "支援哪些 Windows 版本，且啟動伺服器時如何決定 Java 版本？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "支援 Windows 10（2004 / Build 19041+）與 Windows 11 x64。介面採用 Rust + Slint（FemtoVG 硬體加速＋軟體渲染自動備援）。Java 主要版本完全依據 Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以 winget 安裝或更新，也可為個別伺服器指定專用 Java。"
+              "text": "支援 Windows 10（2004 / Build 19041+）與 Windows 11 x64。介面採用 Rust + Slint（FemtoVG 硬體加速＋軟體渲染自動備援）。Java 主要版本完全依據 Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以 winget 安裝、升級或解除安裝 JDK（Windows 10 21H1 及以下版本需先從 Microsoft Store 更新或安裝 App Installer／winget），也可為個別伺服器指定專用 Java。"
             }
           },
           {
@@ -87,7 +87,7 @@
             "name": "如果應用程式意外關閉，背景執行中的伺服器會怎樣？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "程式會記錄每台執行中的伺服器。下次啟動管理器時，程式會比對該清單與系統行程狀態偵測遺留行程，協助您直接處理而避免連接埠衝突或存檔損壞；若上次在執行中備份中途結束，也會提醒自動存檔可能仍關閉，建議結束後重新啟動。"
+              "text": "程式會記錄每台執行中的伺服器。下次啟動管理器時，程式會比對該清單與系統行程狀態偵測遺留行程，協助您直接處理而避免通訊埠衝突或存檔損壞；若上次在執行中備份中途結束，也會提醒自動存檔可能仍關閉，建議結束後重新啟動。"
             }
           },
           {
@@ -170,7 +170,7 @@
         <div class="hero-copy">
           <h1>Minecraft 伺服器管理器</h1>
           <p class="hero-lead">
-            免解壓、零額外執行期的 Windows 原生桌面工具。從建立、動態配對 Java、即時主控台監控，到模組管理與可回復備份還原，全部集中在一個視窗內完成。
+            免解壓縮、零額外執行期的 Windows 原生桌面工具。從建立、動態配對 Java、即時主控台監控，到模組管理與可回復備份還原，全部集中在一個視窗內完成。
           </p>
           <div class="hero-cta">
             <a class="btn btn-primary"
@@ -188,7 +188,7 @@
           </div>
           <ul class="hero-facts" aria-label="程式基本規格">
             <li>Windows 10/11 x64（2004+）</li>
-            <li>Rust + Slint 單檔約 16.1 MB</li>
+            <li>Rust + Slint 單檔約 16.6 MB</li>
             <li>內建免設定「試用模式」</li>
             <li>GPL-3.0-only 開源授權</li>
           </ul>
@@ -222,7 +222,7 @@
         <div class="section-head-row">
           <hgroup class="section-header">
             <h2>實機畫面導覽</h2>
-            <p class="section-lead">依使用情境切換分類與縮圖，點擊主預覽圖即可開啟完整解析度燈箱。</p>
+            <p class="section-lead">依使用情境切換分類與縮圖，點選主預覽圖即可開啟完整解析度燈箱。</p>
           </hgroup>
 
           <div class="stage-tabs" focusgroup="tablist nomemory" aria-label="實機畫面分類">
@@ -271,7 +271,7 @@
                   data-shot-srcset="assets/screenshots/server-monitor-640.avif 640w, assets/screenshots/server-monitor.avif 1688w"
                   data-shot-width="1688" data-shot-height="990"
                   data-shot-alt="伺服器監控頁面預覽，含 CPU 與記憶體指標、公網位址探測、即時日誌終端機與綠色啟動伺服器按鈕。" data-shot-title="即時主控台監控"
-                  data-shot-desc="內嵌於主視窗的監控分頁，提供 CPU／記憶體／線上人數統計、公網 IP 與通訊埠探測、一鍵複製連線位址，以及「主控台」、「玩家列表與名單」與「崩潰報告」三個子頁籤。"></span>
+                  data-shot-desc="內嵌於主視窗的監控分頁，提供 CPU／私人工作集記憶體（對齊工作管理員）／線上人數統計、公網 IP 與通訊埠探測、一鍵複製連線位址與主控台輸出，以及「主控台」、「玩家列表與名單」與「崩潰報告」三個子頁籤。"></span>
                 <span data-shot-src="assets/screenshots/player-management.avif"
                   data-shot-srcset="assets/screenshots/player-management-640.avif 640w, assets/screenshots/player-management.avif 1688w"
                   data-shot-width="1688" data-shot-height="990" data-shot-alt="伺服器玩家名單管理頁籤預覽，包含管理員、白名單、封鎖玩家與封鎖 IP 四個欄位。"
@@ -289,7 +289,7 @@
                 <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
                   data-shot-group="mods" data-shot-index="0" data-shot-src="assets/screenshots/mods-local.avif"
                   data-shot-title="模組與外掛本機清單"
-                  data-shot-desc="Fabric、Quilt、Forge 與 NeoForge 管理 mods/，Paper 管理 plugins/ 外掛；掃描 .jar / .jar.disabled，支援批次啟停、勾選更新與 TXT／JSON／HTML／XLSX 匯出。">
+                  data-shot-desc="Fabric、Quilt、Forge 與 NeoForge 管理 mods/，Paper 管理 plugins/ 外掛；掃描 .jar / .jar.disabled 與 Jar-in-Jar 內嵌相依，支援批次啟停、本機 JAR 安裝佇列、勾選更新（含跨主版本升級警示色）與 TXT／JSON／HTML／XLSX 匯出。">
                   <img srcset="assets/screenshots/mods-local-640.avif 640w, assets/screenshots/mods-local.avif 1688w"
                     sizes="(width >= 60rem) 86vw, 100vw" src="assets/screenshots/mods-local.avif" width="1688"
                     height="990" loading="lazy" fetchpriority="low" decoding="async"
@@ -319,12 +319,12 @@
                   data-shot-srcset="assets/screenshots/mods-modrinth-640.avif 640w, assets/screenshots/mods-modrinth.avif 1688w"
                   data-shot-width="1688" data-shot-height="990" data-shot-alt="Modrinth 線上瀏覽與搜尋分頁預覽，含搜尋列、排序選項與安裝按鈕。"
                   data-shot-title="Modrinth 線上搜尋與相依安裝"
-                  data-shot-desc="直接在「網路瀏覽 (Modrinth)」頁籤依目前伺服器的載入器與 Minecraft 版本搜尋模組或外掛，支援排序、分頁、選擇版本與自動處理相依項目。"></span>
+                  data-shot-desc="直接在「網路瀏覽 (Modrinth)」頁籤依目前伺服器的載入器與 Minecraft 版本搜尋模組或外掛（預設排除僅限用戶端／單人模組、支援 Quilt 相容 Fabric），提供排序、分頁、選擇版本與自動處理相依項目；直接加入佇列的僅限用戶端專案亦會顯示警告。"></span>
                 <span data-shot-src="assets/screenshots/import-server.avif"
                   data-shot-srcset="assets/screenshots/import-server-640.avif 640w, assets/screenshots/import-server.avif 1600w"
                   data-shot-width="1600" data-shot-height="920" data-shot-alt="匯入伺服器畫面預覽，包含來源類型選擇、路徑欄位與複製或遷移模式。"
                   data-shot-title="匯入伺服器與模組包"
-                  data-shot-desc="支援匯入既有伺服器資料夾、ZIP 壓縮檔與 Modrinth 模組包（.mrpack），提供複製或遷移模式並自動偵測載入器與版本。"></span>
+                  data-shot-desc="支援匯入既有伺服器資料夾、ZIP 壓縮檔與 Modrinth 模組包（.mrpack），提供複製或遷移模式並智慧分析頂層啟動腳本、抽取安全 JVM 參數與記憶體（驗證新腳本後清理原重複啟動腳本，保留輔助腳本）；匯入後同意 EULA 會自動補跑缺失載入器核心與初始化啟動驗證。"></span>
               </div>
             </div>
           </div>
@@ -368,7 +368,7 @@
                   data-shot-srcset="assets/screenshots/java-management-640.avif 640w, assets/screenshots/java-management.avif 1600w"
                   data-shot-width="1600" data-shot-height="920"
                   data-shot-alt="Java 管理頁面預覽，列出本機 Java 版本、廠商、路徑與 winget 安裝按鈕。" data-shot-title="Java 環境管理"
-                  data-shot-desc="自動掃描本機已安裝的 JDK／JRE 版本與路徑，缺少或需更新時可直接透過 winget 一鍵安裝或升級。"></span>
+                  data-shot-desc="自動掃描本機已安裝的 JDK／JRE 版本與路徑，缺少或需更新時可直接透過 winget 一鍵安裝、升級或解除安裝。"></span>
                 <span data-shot-src="assets/screenshots/about-settings.avif"
                   data-shot-srcset="assets/screenshots/about-settings-640.avif 640w, assets/screenshots/about-settings.avif 1688w"
                   data-shot-width="1688" data-shot-height="990"
@@ -411,7 +411,8 @@
           </div>
           <div class="spec-entry">
             <dt>Modrinth 來源驗證與更新</dt>
-            <dd>僅從 Modrinth 官方公開 HTTPS CDN 下載並驗證檔案雜湊；自動展開相依前置套件並於版本衝突時保留既有檔案，離線時可降級讀取先前版本快取。</dd>
+            <dd>僅從 Modrinth 官方公開 HTTPS CDN 下載並驗證檔案雜湊；支援 Hash-first 識別、Jar-in-Jar 內嵌相依、Quilt
+              展開、排除僅限用戶端／單人模組與跨主版本升級警示，自動展開相依前置套件並於版本衝突時保留既有檔案，離線時可降級讀取先前版本快取。</dd>
           </div>
         </dl>
 
@@ -434,7 +435,7 @@
                   <code>paper.jar</code>／<code>paper*.jar</code>／<code>server.jar</code>、<code>eula.txt</code>（已解包時另檢
                   <code>libraries/</code>）
                 </td>
-                <td><code>plugins/</code> 外掛（多人生存首選；於模組頁管理並可從 Modrinth 搜尋）</td>
+                <td><code>plugins/</code> 外掛（多人生存首選；於模組與外掛管理頁管理並可從 Modrinth 搜尋）</td>
               </tr>
               <tr>
                 <th scope="row">Fabric</th>
@@ -479,7 +480,7 @@
                 <td><code>server.jar</code>／<code>minecraft_server*.jar</code>、<code>eula.txt</code>（已解包時另檢
                   <code>libraries/</code>）
                 </td>
-                <td>官方純淨伺服器（無模組，不列入模組頁）</td>
+                <td>官方純淨伺服器（無模組，不列入模組與外掛管理頁）</td>
               </tr>
             </tbody>
           </table>
@@ -496,8 +497,10 @@
                     class="visually-hidden">（開啟新分頁）</span></a>，直接按兩下即可使用（自 v2.3.3 及更早版本升級請手動替換舊版程式，既有資料將保留並自動升級）。
               </li>
               <li>首次啟動可指定正式伺服器根目錄（自動建立 <code>servers\</code> 與 <code>servers.json</code>），或點選「試用模式」先於暫存目錄快速體驗。</li>
-              <li>於「建立伺服器」選擇載入器（建議 <strong>Paper</strong>）與版本，開啟 EULA 同意切換開關後點選建立，依提示完成首次初始化。</li>
-              <li>於「管理伺服器」點選伺服器以操作設定、備份與名單，按兩下清單或點擊「監控」即可開啟即時主控台；外部備份目錄可於「基本與 JVM」頁籤選填指定。</li>
+              <li>於「建立伺服器」選擇載入器（建議 <strong>Paper</strong>）與版本，開啟 EULA 同意切換開關後點選建立（<strong>未同意 EULA
+                  禁止建立</strong>），依提示完成首次初始化。</li>
+              <li>於「管理伺服器」點選伺服器以操作設定、備份（顯示建立時間 <code>YYYY/MM/DD hh:mm</code>
+                與檔案大小）與名單，按兩下清單或點選「監控」即可開啟即時主控台；外部備份目錄可於「基本與 JVM」頁籤選填指定。</li>
             </ol>
           </div>
 
@@ -564,7 +567,9 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
               <tr>
                 <th scope="row">版本與安裝器快取</th>
                 <td><code>%LOCALAPPDATA%\Programs\MinecraftServerManager\Cache\</code></td>
-                <td>版本清單快取 12 小時、安裝程式資訊快取 1 小時；離線時自動讀取舊快取</td>
+                <td>版本清單快取 12 小時（離線時自動讀取舊快取）；安裝器快取於 <code>Cache\installers\</code> 每種載入器保留最近 2 個並完整驗證
+                  <code>.sha256</code>
+                </td>
               </tr>
               <tr>
                 <th scope="row">程式日誌與工作階段標記</th>
@@ -574,7 +579,7 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
               <tr>
                 <th scope="row">模組索引快取</th>
                 <td><code>&lt;ServerDir&gt;\mods\.modcache\mod_index.json</code>（Paper 為 <code>plugins\</code>）</td>
-                <td>依檔案大小與 UTC 修改時間略過未異動 JAR 之重複雜湊解析</td>
+                <td>依檔案大小與 UTC 修改時間略過未異動 JAR 之重複雜湊解析（介面顯示轉為本機時間）</td>
               </tr>
             </tbody>
           </table>
@@ -592,7 +597,7 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
           <details class="faq-item">
             <summary>執行主程式需要預先安裝任何執行階段或解壓縮嗎？</summary>
             <div class="faq-body">
-              <p>不需要。本程式為免解壓的單一 <code>MinecraftServerManager.exe</code>，下載後直接按兩下即可使用。一般正式模式不會寫入
+              <p>不需要。本程式為免解壓縮的單一 <code>MinecraftServerManager.exe</code>，下載後直接按兩下即可使用。一般正式模式不會寫入
                 <code>%TEMP%</code>；若在首次啟動選擇「試用模式」，則會於 <code>%TEMP%</code>
                 下的獨立暫存資料夾建立體驗環境，關閉程式時可選擇「清除並關閉」一併刪除暫存與空的設定目錄。
               </p>
@@ -604,7 +609,8 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
             <div class="faq-body">
               <p>支援 Windows 10（2004 / Build 19041+）與 Windows 11 x64。介面採用 Rust + Slint（FemtoVG 硬體加速＋軟體渲染自動備援）。Java
                 主要版本完全依據 Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以
-                <code>winget</code> 安裝，或檢查並升級已安裝的 JDK；也可為個別伺服器指定專用 Java。
+                <code>winget</code> 安裝、升級或解除安裝 JDK（Windows 10 21H1 及以下版本需先從 Microsoft Store 更新或安裝 App
+                Installer／<code>winget</code>）；也可為個別伺服器指定專用 Java。
               </p>
             </div>
           </details>
@@ -622,7 +628,7 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
             <summary>如果應用程式意外關閉，背景執行中的伺服器會怎樣？</summary>
             <div class="faq-body">
               <p>
-                程式會記錄每台執行中的伺服器。下次啟動管理器時，程式會比對該清單與系統行程狀態偵測遺留行程，協助您直接處理而避免連接埠衝突或存檔損壞；若上次在執行中備份中途結束，也會提醒自動存檔可能仍關閉，建議結束後重新啟動。
+                程式會記錄每台執行中的伺服器。下次啟動管理器時，程式會比對該清單與系統行程狀態偵測遺留行程，協助您直接處理而避免通訊埠衝突或存檔損壞；若上次在執行中備份中途結束，也會提醒自動存檔可能仍關閉，建議結束後重新啟動。
               </p>
             </div>
           </details>
@@ -643,7 +649,7 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
   <footer class="site-footer">
     <div class="container footer-flex">
       <div>
-        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v3.0.0</span> · Copyright (C) 2025-2026 Colin955023 ·
+        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v3.0.0</span> · Copyright (C) 2025-2027 Colin955023 ·
         <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/LICENSE" target="_blank"
           rel="noopener noreferrer">GPL-3.0-only<span class="visually-hidden">（開啟新分頁）</span></a>
       </div>

@@ -57,6 +57,7 @@ impl ProcessInspectorPort for Win32ProcessInspector {
             .map_err(|e| CoreError::process(format!("查詢行程 {pid} CPU 時間失敗：{e}")))?;
         Ok(ProcessResourceSnapshot {
             working_set_bytes: mem.working_set_bytes,
+            private_working_set_bytes: mem.private_working_set_bytes,
             private_bytes: mem.private_bytes,
             kernel_time_100ns: times.kernel_100ns,
             user_time_100ns: times.user_100ns,

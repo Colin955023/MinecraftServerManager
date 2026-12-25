@@ -15,7 +15,7 @@ use crate::fs::SafeFileSystem;
 pub const JAVA_REQUIREMENTS_CACHE_FILE: &str = "minecraft_java_requirements.json";
 
 /// 從已解析的 Mojang 版本 JSON 物件取得 javaVersion.majorVersion。
-/// 依據官方規則：缺少 javaVersion 或 majorVersion 欄位時，回傳 Java 8（絕不以版本號硬猜）。
+/// 依據官方規則：缺少 javaVersion 或 majorVersion 欄位時，回傳 Java 8（絕不以版本號碼硬猜）。
 pub fn parse_java_major_from_value(value: &Value) -> CoreResult<u32> {
     if !value.is_object() {
         return Err(CoreError::java("Mojang 版本 JSON 根元素必須為物件"));
@@ -32,7 +32,7 @@ pub fn parse_java_major_from_value(value: &Value) -> CoreResult<u32> {
 }
 
 /// 解析 Mojang 官方版本套件 JSON 的 javaVersion.majorVersion。
-/// 依據官方規則：缺少 javaVersion 或 majorVersion 欄位時，回傳 Java 8（絕不以版本號硬猜）。
+/// 依據官方規則：缺少 javaVersion 或 majorVersion 欄位時，回傳 Java 8（絕不以版本號碼硬猜）。
 pub fn parse_java_major_from_version_json(json: &str) -> CoreResult<u32> {
     let value: Value = serde_json::from_str(json)
         .map_err(|e| CoreError::java(format!("解析 Mojang 版本 JSON 失敗：{e}")))?;

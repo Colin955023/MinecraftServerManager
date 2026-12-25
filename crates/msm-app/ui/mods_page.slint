@@ -38,6 +38,7 @@ export struct UiModUpdateItem {
     selected: bool,
     dep-summary: string,
     has-conflict: bool,
+    is-major-upgrade: bool,
 }
 
 export struct UiModrinthVersion {
@@ -186,6 +187,7 @@ export component ModsPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "全部停用";
                 enabled: target-server != "" && mod-items.length > 0;
                 clicked => { root.batch-toggle-mods-requested(false); }
@@ -243,36 +245,42 @@ export component ModsPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "全選";
                 enabled: target-server != "" && mod-items.length > 0;
                 clicked => { root.select-all-mods-requested(true); }
             }
 
             Button {
+                height: 30px;
                 text: "全不選";
                 enabled: target-server != "" && selected-mod-count > 0;
                 clicked => { root.select-all-mods-requested(false); }
             }
 
             Button {
+                height: 30px;
                 text: "匯出 TXT";
                 enabled: target-server != "";
                 clicked => { root.export-requested(0); }
             }
 
             Button {
+                height: 30px;
                 text: "匯出 JSON";
                 enabled: target-server != "";
                 clicked => { root.export-requested(1); }
             }
 
             Button {
+                height: 30px;
                 text: "匯出 HTML";
                 enabled: target-server != "";
                 clicked => { root.export-requested(2); }
             }
 
             Button {
+                height: 30px;
                 text: "匯出 XLSX";
                 enabled: target-server != "";
                 clicked => { root.export-requested(3); }
@@ -459,11 +467,13 @@ export component ModsPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "瀏覽...";
                 clicked => { root.browse-jar-requested(); }
             }
 
             Button {
+                height: 30px;
                 text: "加入佇列";
                 clicked => {
                     root.enqueue-jar-requested(local-jar-input);
@@ -482,6 +492,7 @@ export component ModsPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "清除已完成";
                 enabled: queue-items.length > 0;
                 clicked => { root.clear-queue-requested(); }
@@ -494,14 +505,18 @@ export component ModsPage inherits VerticalLayout {
             border-color: queue-has-conflict ? AppTheme.danger : AppTheme.accent;
             background: AppTheme.bg-hover;
 
-            Text {
-                x: 10px;
-                y: 8px;
-                width: parent.width - 20px;
-                text: queue-compat-summary;
-                font-size: 12px;
-                color: queue-has-conflict ? AppTheme.danger : AppTheme.text-primary;
-                wrap: word-wrap;
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+
+                Text {
+                    text: queue-compat-summary;
+                    font-size: 12px;
+                    color: queue-has-conflict ? AppTheme.danger : AppTheme.text-primary;
+                    wrap: word-wrap;
+                }
             }
         }
 
@@ -567,6 +582,7 @@ export component ModsPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "移除";
                         clicked => {
                             root.remove-queue-item-requested(q.id);
@@ -620,6 +636,7 @@ export component ModsPage inherits VerticalLayout {
             alignment: start;
 
             Button {
+                height: 30px;
                 text: "← 上一頁";
                 enabled: modrinth-page > 0;
                 clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, modrinth-page - 1); }
@@ -633,6 +650,7 @@ export component ModsPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "下一頁 →";
                 enabled: modrinth-hits.length >= 20;
                 clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, modrinth-page + 1); }
@@ -661,6 +679,7 @@ export component ModsPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "關閉";
                         clicked => { root.modrinth-close-picker-requested(); }
                     }
@@ -718,7 +737,7 @@ export component ModsPage inherits VerticalLayout {
         }
 
         if modrinth-hits.length == 0: Text {
-            text: target-server == "" ? "請先選取目標伺服器。" : "輸入關鍵字並點擊「搜尋」以瀏覽 Modrinth 專案。";
+            text: target-server == "" ? "請先選取目標伺服器。" : "輸入關鍵字並點選「搜尋」以瀏覽 Modrinth 專案。";
             font-size: 12px;
             color: AppTheme.text-muted;
         }
@@ -779,6 +798,7 @@ export component ModsPage inherits VerticalLayout {
                         alignment: end;
 
                         Button {
+                            height: 30px;
                             text: "版本與相依";
                             enabled: target-server != "";
                             clicked => {

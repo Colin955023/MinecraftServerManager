@@ -22,7 +22,7 @@ impl TrustedHostPolicy {
         }
         if parsed.port().is_some_and(|p| p != 443) {
             return Err(CoreError::http(format!(
-                "拒絕非預設 HTTPS 連接埠：{trimmed}"
+                "拒絕非預設 HTTPS 通訊埠：{trimmed}"
             )));
         }
         if !parsed.username().is_empty() || parsed.password().is_some() {

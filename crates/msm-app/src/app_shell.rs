@@ -179,7 +179,7 @@ impl AppShellState {
         (self.trial_dir.clone(), self.official_dir_to_clean.clone())
     }
 
-    /// 清理試用模式產生的臨時目錄（以及本次啟動新建且無使用者資料的正式空資料夾）。
+    /// 清理試用模式產生的臨時目錄（以及本次啟動建立且無使用者資料的正式空資料夾）。
     pub fn cleanup_trial_data(&self) {
         cleanup_trial_dirs(
             self.trial_dir.as_deref(),
@@ -310,7 +310,7 @@ impl AppShellState {
         self.settings_manager.save(&self.settings)
     }
 
-    /// 更新並原子儲存強調色（傳入 None 或空字串恢復系統預設藍）。
+    /// 更新並原子儲存強調色（傳入 None 或空字串還原系統預設藍）。
     pub fn set_accent_color(&mut self, hex: Option<String>) -> CoreResult<Option<String>> {
         let normalized = match hex.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {

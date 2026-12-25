@@ -37,7 +37,16 @@ pub(crate) fn refresh_server_list(
     window.set_running_count(running_count as i32);
 
     let ui_items: Vec<UiServerItem> = rows.iter().map(to_ui_server_item).collect();
-    window.set_server_items(to_model(ui_items));
+    let existing_model = window.get_server_items();
+    if existing_model.row_count() == ui_items.len() {
+        for (i, item) in ui_items.into_iter().enumerate() {
+            if existing_model.row_data(i) != Some(item.clone()) {
+                existing_model.set_row_data(i, item);
+            }
+        }
+    } else {
+        window.set_server_items(to_model(ui_items));
+    }
 
     if !rows.is_empty()
         && SERVER_SIZE_SCAN_IN_FLIGHT
@@ -175,6 +184,8 @@ pub(crate) fn refresh_server_list(
         window.set_selected_server_status("".into());
         window.set_properties_text("".into());
         window.set_backup_files(to_empty_model::<SharedString>());
+        window.set_backup_sizes(to_empty_model::<SharedString>());
+        window.set_backup_created_times(to_empty_model::<SharedString>());
         window.set_selected_backup_file("".into());
     }
 }
@@ -185,12 +196,34 @@ pub(crate) fn refresh_backups_for(
     user_dir: &Path,
     server_name: &str,
 ) {
-    let files = list_server_backups(root, user_dir, server_name).unwrap_or_default();
-    let current = window.get_selected_backup_file().to_string();
-    if current.is_empty() || !files.iter().any(|f| f == &current) {
-        window.set_selected_backup_file(files.first().cloned().unwrap_or_default().into());
-    }
-    window.set_backup_files(to_string_model(&files));
+    let weak = window.as_weak();
+    let root_bg = root.to_path_buf();
+    let user_bg = user_dir.to_path_buf();
+    let server_bg = server_name.to_owned();
+    std::thread::spawn(move || {
+        let entries =
+            msm_app::server_pages::list_server_backup_entries(&root_bg, &user_bg, &server_bg)
+                .unwrap_or_default();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            if w.get_selected_server_name().as_str() != server_bg {
+                return;
+            }
+            let files: Vec<String> = entries.iter().map(|e| e.file_name.clone()).collect();
+            let sizes: Vec<String> = entries.iter().map(|e| e.size_text.clone()).collect();
+            let created_times: Vec<String> =
+                entries.iter().map(|e| e.created_text.clone()).collect();
+            let current = w.get_selected_backup_file().to_string();
+            if current.is_empty() || !files.iter().any(|f| f == &current) {
+                w.set_selected_backup_file(files.first().cloned().unwrap_or_default().into());
+            }
+            w.set_backup_files(to_string_model(&files));
+            w.set_backup_sizes(to_string_model(&sizes));
+            w.set_backup_created_times(to_string_model(&created_times));
+        });
+    });
 }
 
 pub(crate) fn apply_visual_properties_to_ui(window: &MainWindow, raw_text: &str) {

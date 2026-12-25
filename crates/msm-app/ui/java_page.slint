@@ -14,14 +14,17 @@ export struct UiJavaItem {
 
 export component JavaPage inherits VerticalLayout {
     in property <[UiJavaItem]> java-items: [];
+    in property <[string]> install-versions: [];
     in property <string> status-text: "";
     in property <bool> status-is-ok: false;
-    in-out property <int> selected-install-index: 3; // 預設 Java 21
+    in-out property <int> selected-install-index: 0;
+    in-out property <int> selected-vendor-index: 0; // 0=Microsoft OpenJDK, 1=Eclipse Temurin
 
     callback scan-requested();
     callback check-updates-requested();
-    callback install-major-requested(int);
+    callback install-version-requested(string);
     callback upgrade-package-requested(string);
+    callback uninstall-package-requested(string);
 
     spacing: 16px;
 
@@ -81,8 +84,14 @@ export component JavaPage inherits VerticalLayout {
             }
 
             ComboBox {
-                width: 120px;
-                model: ["Java 8", "Java 11", "Java 17", "Java 21", "Java 25"];
+                width: 155px;
+                model: ["Microsoft OpenJDK", "Eclipse Temurin"];
+                current-index <=> selected-vendor-index;
+            }
+
+            ComboBox {
+                width: 100px;
+                model: install-versions;
                 current-index <=> selected-install-index;
             }
 
@@ -90,12 +99,9 @@ export component JavaPage inherits VerticalLayout {
                 height: 30px;
                 text: "安裝選定版本";
                 clicked => {
-                    root.install-major-requested(
-                        selected-install-index == 0 ? 8
-                        : selected-install-index == 1 ? 11
-                        : selected-install-index == 2 ? 17
-                        : selected-install-index == 3 ? 21
-                        : 25);
+                    if selected-install-index >= 0 && selected-install-index < install-versions.length {
+                        root.install-version-requested(install-versions[selected-install-index]);
+                    }
                 }
             }
         }
@@ -105,7 +111,7 @@ export component JavaPage inherits VerticalLayout {
         heading: "已偵測的 Java 環境（\{java-items.length}）";
 
         if java-items.length == 0: Text {
-            text: "尚未偵測到 Java 或尚未執行掃描，請點擊上方「重新掃描系統 Java」。";
+            text: "尚未偵測到 Java 或尚未執行掃描，請點選上方「重新掃描系統 Java」。";
             font-size: 12px;
             color: AppTheme.text-muted;
         }
@@ -170,10 +176,23 @@ export component JavaPage inherits VerticalLayout {
                         }
                     }
 
-                    if item.upgrade-package-id != "" && item.has-update: AccentButton {
-                        text: "有新版・winget 更新";
-                        clicked => {
-                            root.upgrade-package-requested(item.upgrade-package-id);
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+
+                        if item.upgrade-package-id != "" && item.has-update: AccentButton {
+                            text: "有新版・winget 更新";
+                            clicked => {
+                                root.upgrade-package-requested(item.upgrade-package-id);
+                            }
+                        }
+
+                        if item.upgrade-package-id != "": Button {
+                            height: 30px;
+                            text: "解除安裝";
+                            clicked => {
+                                root.uninstall-package-requested(item.upgrade-package-id);
+                            }
                         }
                     }
                 }

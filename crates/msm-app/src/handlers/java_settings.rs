@@ -2,11 +2,56 @@
 
 use crate::*;
 
+pub(crate) fn refresh_java_install_versions(
+    window: &MainWindow,
+    user_data_dir: &Path,
+    ensure_major: Option<u32>,
+) -> Option<i32> {
+    let mut majors: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let cache_dir = user_data_dir.join("Cache").join("versions");
+    if let Ok(map) =
+        msm_infra::loaders::MinecraftJavaRequirementService::new(&cache_dir).load_cache()
+    {
+        for &m in map.values() {
+            if m >= 8 {
+                majors.insert(m);
+            }
+        }
+    }
+    if let Some(req) = ensure_major
+        && req >= 8
+    {
+        majors.insert(req);
+    }
+    let labels: Vec<String> = majors.iter().map(|m| format!("Java {m}")).collect();
+    window.set_java_install_versions(to_string_model(&labels));
+    ensure_major.and_then(|req| majors.iter().position(|&m| m == req).map(|i| i as i32))
+}
+
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
     let pending_confirm = ctx.pending_confirm;
     let pending_update = ctx.pending_update;
+    {
+        let u_dir = state.borrow().user_data_dir().clone();
+        let _ = refresh_java_install_versions(window, &u_dir, None);
+    }
+    {
+        let weak_jl = window.as_weak();
+        window.on_java_install_label_requested(move |label| {
+            let Some(w) = weak_jl.upgrade() else {
+                return;
+            };
+            let trimmed = label.trim();
+            let major_str = trimmed.strip_prefix("Java ").unwrap_or(trimmed).trim();
+            if let Ok(major) = major_str.parse::<i32>()
+                && major >= 8
+            {
+                w.invoke_java_install_requested(major);
+            }
+        });
+    }
     // Java 管理回呼（背景執行緒避免凍結 UI）
     {
         let state_js = state.clone();
@@ -65,15 +110,21 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let major_u32 = major.max(0) as u32;
+            let vendor = if w.get_java_vendor_index() == 1 {
+                "temurin"
+            } else {
+                "microsoft"
+            };
             let busy = format!("正在透過 winget 安裝 Java {major_u32}...");
             let state_done = state_ji.clone();
             spawn_ui_task(
                 &w,
                 &busy,
-                move || install_java_major(major_u32),
+                move || install_java_major_with_vendor(major_u32, vendor),
                 move |w, res| match res {
                     Ok(pkg) => {
                         spawn_java_scan(&w, &state_done, true);
+                        refresh_server_list(&w, &state_done, None);
                         AppLogger::info("java", format!("已安裝 {pkg}"));
                         show_toast(
                             &w,
@@ -83,8 +134,52 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         );
                     }
                     Err(err) => {
-                        AppLogger::warn("java", format!("Java 安裝失敗：{err}"));
+                        AppLogger::warn_with_detail("java", "Java 安裝失敗", &err);
                         show_toast(&w, "Java 安裝失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+    {
+        let state_jun = state.clone();
+        let weak_jun = window.as_weak();
+        window.on_java_uninstall_package_requested(move |pkg_id| {
+            let Some(w) = weak_jun.upgrade() else {
+                return;
+            };
+            let pkg = pkg_id.to_string();
+            let hwnd = window_hwnd(&w).unwrap_or(0);
+            let prompt = format!("確定要透過 winget 解除安裝 {pkg} 嗎？");
+            if !confirm_yes_no(hwnd, "解除安裝 Java", &prompt) {
+                return;
+            }
+            let busy = format!("正在透過 winget 解除安裝 {pkg}...");
+            let state_done = state_jun.clone();
+            spawn_ui_task(
+                &w,
+                &busy,
+                move || uninstall_java_package(&pkg).map(|()| pkg),
+                move |w, res| match res {
+                    Ok(pkg) => {
+                        spawn_java_scan(&w, &state_done, true);
+                        refresh_server_list(&w, &state_done, None);
+                        AppLogger::info("java", format!("已解除安裝 {pkg}"));
+                        show_toast(
+                            &w,
+                            "Java 已解除安裝",
+                            &format!("已解除安裝 {pkg}"),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        AppLogger::warn_with_detail("java", "Java 解除安裝失敗", &err);
+                        show_toast(
+                            &w,
+                            "Java 解除安裝失敗",
+                            &err.to_string(),
+                            ToastSeverity::Error,
+                        );
                     }
                 },
             );
@@ -126,9 +221,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 *confirm_ac.borrow_mut() = Some(PendingConfirmAction::ResetAccentColor);
                 show_confirm(
                     &w,
-                    "恢復預設強調色確認",
+                    "還原預設強調色確認",
                     "確定要將強調色重設為預設經典藍（#0078D4）嗎？",
-                    "確認恢復",
+                    "確認還原",
                     true,
                 );
             }

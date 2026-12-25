@@ -136,3 +136,79 @@ fn mrpack_reader_validates_manifest_and_blocks_protected_overrides() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn relocate_deletes_old_root_when_only_registry_remains() {
+    let base = std::env::temp_dir().join(format!(
+        "msm-reloc-clean-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let user_dir = base.join("user");
+    let old_root = base.join("old/servers");
+    let new_root = base.join("new/servers");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::create_dir_all(&old_root).unwrap();
+    std::fs::write(old_root.join("servers.json"), "{}").unwrap();
+
+    let count = msm_infra::servers::ServersRootRelocator::relocate(&user_dir, &old_root, &new_root)
+        .unwrap();
+    assert_eq!(count, 0);
+    assert!(
+        !old_root.exists(),
+        "僅剩 servers.json 時應移除原 servers 目錄"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn relocate_preserves_old_root_when_unregistered_file_remains() {
+    let base = std::env::temp_dir().join(format!(
+        "msm-reloc-keep-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let user_dir = base.join("user");
+    let old_root = base.join("old/servers");
+    let new_root = base.join("new/servers");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::create_dir_all(&old_root).unwrap();
+    std::fs::write(old_root.join("servers.json"), "{}").unwrap();
+    std::fs::write(old_root.join("custom.txt"), "keep").unwrap();
+
+    let _ = msm_infra::servers::ServersRootRelocator::relocate(&user_dir, &old_root, &new_root)
+        .unwrap();
+    assert!(old_root.exists(), "仍有未登記檔案時應保留原 servers 目錄");
+    assert!(old_root.join("custom.txt").is_file());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn relocate_reads_settings_before_moving_dirs() {
+    let base = std::env::temp_dir().join(format!(
+        "msm-reloc-order-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let user_dir = base.join("user");
+    let old_root = base.join("old/servers");
+    let new_root = base.join("new/servers");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::create_dir_all(&old_root).unwrap();
+    // 建立同名目錄使 user_settings.json 無法讀取，驗證遷移不會提前搬走伺服器
+    std::fs::create_dir_all(user_dir.join("user_settings.json")).unwrap();
+    let srv_dir = old_root.join("MySrv");
+    std::fs::create_dir_all(&srv_dir).unwrap();
+    std::fs::write(old_root.join("servers.json"), "{}").unwrap();
+
+    let res = msm_infra::servers::ServersRootRelocator::relocate(&user_dir, &old_root, &new_root);
+    assert!(res.is_err());
+    assert!(srv_dir.is_dir(), "設定檔讀取失敗時不應搬移原伺服器目錄");
+    let _ = std::fs::remove_dir_all(&base);
+}

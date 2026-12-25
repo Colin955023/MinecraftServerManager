@@ -6,6 +6,7 @@ use std::io;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessMemoryStats {
     pub working_set_bytes: u64,
+    pub private_working_set_bytes: u64,
     pub private_bytes: u64,
 }
 
@@ -110,7 +111,7 @@ impl Drop for JobObject {
     }
 }
 
-/// 查詢指定 PID 的記憶體用量（使用輕量 K32GetProcessMemoryInfo）。
+/// 查詢指定 PID 的記憶體用量（優先使用 `PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize` 對齊工作管理員）。
 pub fn query_process_memory(pid: u32) -> io::Result<ProcessMemoryStats> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::ProcessStatus::{
@@ -118,11 +119,41 @@ pub fn query_process_memory(pid: u32) -> io::Result<ProcessMemoryStats> {
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct ProcessMemoryCountersEx2 {
+        cb: u32,
+        PageFaultCount: u32,
+        PeakWorkingSetSize: usize,
+        WorkingSetSize: usize,
+        QuotaPeakPagedPoolUsage: usize,
+        QuotaPagedPoolUsage: usize,
+        QuotaPeakNonPagedPoolUsage: usize,
+        QuotaNonPagedPoolUsage: usize,
+        PagefileUsage: usize,
+        PeakPagefileUsage: usize,
+        PrivateUsage: usize,
+        PrivateWorkingSetSize: usize,
+        SharedCommitUsage: u64,
+    }
+
     // Safety: 查詢限定資訊，完成後立即關閉行程 handle。
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
             return Err(io::Error::last_os_error());
+        }
+
+        let mut counters2: ProcessMemoryCountersEx2 = std::mem::zeroed();
+        let cb2 = std::mem::size_of::<ProcessMemoryCountersEx2>() as u32;
+        counters2.cb = cb2;
+        if K32GetProcessMemoryInfo(handle, (&raw mut counters2).cast(), cb2) != 0 {
+            CloseHandle(handle);
+            return Ok(ProcessMemoryStats {
+                working_set_bytes: counters2.WorkingSetSize as u64,
+                private_working_set_bytes: counters2.PrivateWorkingSetSize as u64,
+                private_bytes: counters2.PrivateUsage as u64,
+            });
         }
 
         let mut counters: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
@@ -141,6 +172,7 @@ pub fn query_process_memory(pid: u32) -> io::Result<ProcessMemoryStats> {
             Some(e) => Err(e),
             None => Ok(ProcessMemoryStats {
                 working_set_bytes: counters.WorkingSetSize as u64,
+                private_working_set_bytes: 0,
                 private_bytes: counters.PrivateUsage as u64,
             }),
         }
@@ -281,5 +313,22 @@ pub fn apply_process_mitigations() -> MitigationReport {
             no_remote_images,
             disable_extension_points,
         }
+    }
+}
+
+/// 查詢本機實體記憶體總量（MB）；失敗時回傳 0。
+pub fn query_system_total_memory_mb() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // Safety: status 結構已完成 dwLength 初始化且為可寫堆疊記憶體。
+    let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) };
+    if ok != 0 {
+        status.ullTotalPhys / (1024 * 1024)
+    } else {
+        0
     }
 }

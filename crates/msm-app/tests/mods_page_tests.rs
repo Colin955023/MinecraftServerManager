@@ -4,7 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_app::mods_page::{
     ModInstallQueue, QueueItemStatus, delete_server_mod, export_server_mods_to_file,
-    scan_server_mods, toggle_server_mod,
+    resolve_enabled_local_project_tokens, resolved_update_target_filename, scan_server_mods,
+    toggle_server_mod,
 };
 use msm_app::server_pages::{CreateServerFormInput, create_server};
 use msm_infra::mods::{DependencyKind, ModDependencyRef};
@@ -104,10 +105,12 @@ fn scan_toggle_delete_export_and_queue_flow() {
         &[
             ModDependencyRef {
                 project_id: "fabric-api".to_owned(),
+                version_id: None,
                 dependency_type: DependencyKind::Required,
             },
             ModDependencyRef {
                 project_id: "sodium".to_owned(),
+                version_id: None,
                 dependency_type: DependencyKind::Required,
             },
         ],
@@ -129,4 +132,63 @@ fn scan_toggle_delete_export_and_queue_flow() {
     assert!(!mods_dir.join("iris.jar").exists());
 
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn update_target_filename_preserves_disabled_suffix() {
+    assert_eq!(
+        resolved_update_target_filename("sodium-0.5.jar.disabled", "sodium-0.6.jar"),
+        "sodium-0.6.jar.disabled"
+    );
+    assert_eq!(
+        resolved_update_target_filename("sodium-0.5.jar.disabled", "sodium-0.6.jar.disabled"),
+        "sodium-0.6.jar.disabled"
+    );
+    assert_eq!(
+        resolved_update_target_filename("sodium-0.5.jar", "sodium-0.6.jar"),
+        "sodium-0.6.jar"
+    );
+}
+
+#[test]
+fn enabled_local_project_tokens_include_embedded_ids_only_for_enabled_mods() {
+    let dir = make_temp_dir("embedded_tokens");
+    let enabled_item = msm_infra::mods::InstalledModInfo {
+        file_name: "create.jar".to_owned(),
+        path: dir.join("create.jar"),
+        enabled: true,
+        id: "create".to_owned(),
+        name: "Create".to_owned(),
+        version: "6.0.8".to_owned(),
+        loader_hint: "Forge".to_owned(),
+        file_size: 100,
+        authors: String::new(),
+        description: String::new(),
+        minecraft_version: "1.20.1".to_owned(),
+        modified_time: String::new(),
+        embedded_ids: vec!["flywheel".to_owned(), "mixinextras".to_owned()],
+    };
+    let disabled_item = msm_infra::mods::InstalledModInfo {
+        file_name: "off.jar.disabled".to_owned(),
+        path: dir.join("off.jar.disabled"),
+        enabled: false,
+        id: "offmod".to_owned(),
+        name: "Off Mod".to_owned(),
+        version: "1.0.0".to_owned(),
+        loader_hint: "Forge".to_owned(),
+        file_size: 50,
+        authors: String::new(),
+        description: String::new(),
+        minecraft_version: "1.20.1".to_owned(),
+        modified_time: String::new(),
+        embedded_ids: vec!["hidden_dep".to_owned()],
+    };
+    let tokens =
+        resolve_enabled_local_project_tokens(None, &[enabled_item, disabled_item], &|| false);
+    assert!(tokens.contains("create"));
+    assert!(tokens.contains("flywheel"));
+    assert!(tokens.contains("mixinextras"));
+    assert!(!tokens.contains("offmod"));
+    assert!(!tokens.contains("hidden_dep"));
+    let _ = fs::remove_dir_all(&dir);
 }

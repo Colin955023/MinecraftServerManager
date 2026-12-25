@@ -14,6 +14,7 @@ export component CreatePage inherits VerticalLayout {
     in property <[string]> loader-versions: [];
     in-out property <string> memory-max-text: "4096";
     in-out property <string> memory-min-text: "1024";
+    in property <int> system-total-memory-mb: 0;
     in-out property <bool> use-recommended-jvm: true;
     in property <string> recommended-jvm-preview: "";
     in-out property <string> jvm-args-text: "";
@@ -105,6 +106,7 @@ export component CreatePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "重新載入";
                             clicked => { root.reload-catalog-requested(); }
                         }
@@ -164,6 +166,7 @@ export component CreatePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "重新載入";
                             clicked => { root.reload-loader-versions-requested(); }
                         }
@@ -214,6 +217,29 @@ export component CreatePage inherits VerticalLayout {
                         text <=> memory-min-text;
                     }
                 }
+            }
+
+            if (memory-min-text.to-float() > 0 && memory-max-text.to-float() > 0 && memory-min-text.to-float() > memory-max-text.to-float()): Text {
+                text: "⚠ 最小記憶體不可大於最大記憶體";
+                font-size: 12px;
+                font-weight: 600;
+                color: AppTheme.danger;
+                wrap: word-wrap;
+            }
+
+            if (system-total-memory-mb > 0 && memory-max-text.to-float() > system-total-memory-mb): Text {
+                text: "⚠ 最大記憶體超過系統實體總記憶體（\{system-total-memory-mb} MB）";
+                font-size: 12px;
+                font-weight: 600;
+                color: AppTheme.danger;
+                wrap: word-wrap;
+            }
+
+            if (system-total-memory-mb > 0 && memory-max-text.to-float() <= system-total-memory-mb && memory-max-text.to-float() > system-total-memory-mb / 2): Text {
+                text: "💡 建議最大記憶體不超過系統總記憶體的一半（\{round(system-total-memory-mb / 2)} MB），以免影響作業系統穩定度。";
+                font-size: 12px;
+                color: AppTheme.warning;
+                wrap: word-wrap;
             }
 
             VerticalLayout {
@@ -282,11 +308,13 @@ export component CreatePage inherits VerticalLayout {
                         }
 
                         Button {
+                            height: 30px;
                             text: "自動偵測";
                             clicked => { root.auto-detect-java-requested(); }
                         }
 
                         Button {
+                            height: 30px;
                             text: "瀏覽...";
                             clicked => { root.browse-java-requested(); }
                         }
@@ -306,13 +334,13 @@ export component CreatePage inherits VerticalLayout {
                 alignment: start;
 
                 Switch {
-                    text: accept-eula ? "已同意 Minecraft EULA（寫入 eula=true）" : "尚未同意 Minecraft EULA（寫入 eula=false）";
+                    text: accept-eula ? "已同意 Minecraft EULA（寫入 eula=true）" : "尚未同意 Minecraft EULA（需同意才可建立）";
                     checked <=> accept-eula;
                 }
 
                 Rectangle {
                     width: eula-link-text.preferred-width + 8px;
-                    height: 28px;
+                    height: 30px;
                     border-radius: 4px;
                     background: eula-touch.has-hover ? AppTheme.bg-hover : transparent;
 

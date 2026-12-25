@@ -1,6 +1,6 @@
 Minecraft Server Manager
-Copyright (C) 2025-2026 Minecraft Server Manager Team
-Copyright (C) 2025-2026 Colin955023
+Copyright (C) 2025-2027 Minecraft Server Manager Team
+Copyright (C) 2025-2027 Colin955023
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
@@ -45,10 +45,12 @@ added.
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-The update-check flow (resolving only missing required dependencies of the new
-versions and treating installed dependencies as satisfied) follows the behavior
-of Prism Launcher's mod update dialog. No code was copied for it; it is
-credited here as a courtesy.
+The update-check and compatibility flow (resolving only missing required
+dependencies, treating installed and Jar-in-Jar embedded dependencies as
+satisfied, expanding Quilt queries to include Fabric, filtering client-only
+projects, and warning on major-version jumps) follows the behavior of Prism
+Launcher's mod management dialogs. No code was copied for it; it is credited
+here as a courtesy.
 
 ---
 

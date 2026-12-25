@@ -130,3 +130,33 @@ fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn list_backups_sorts_newest_created_first() {
+    let root = make_temp_dir("sort_created");
+    let servers_root = root.join("servers");
+    let backup_dir = root.join("Backups");
+    fs::create_dir_all(&servers_root).unwrap();
+    fs::create_dir_all(&backup_dir).unwrap();
+
+    let first = backup_dir.join("Srv_backup_20261223_010000_aaaaaa.zip");
+    fs::write(&first, b"old").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let second = backup_dir.join("Srv_backup_20261223_020000_bbbbbb.zip");
+    fs::write(&second, b"new").unwrap();
+
+    let list = ServerBackupService::new(&servers_root)
+        .list_backups("Srv", &backup_dir)
+        .unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(
+        list[0].file_name().unwrap().to_str().unwrap(),
+        "Srv_backup_20261223_020000_bbbbbb.zip"
+    );
+    assert_eq!(
+        list[1].file_name().unwrap().to_str().unwrap(),
+        "Srv_backup_20261223_010000_aaaaaa.zip"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

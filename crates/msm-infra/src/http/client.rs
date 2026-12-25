@@ -112,7 +112,7 @@ pub struct HttpDownloadClient {
 }
 
 impl HttpDownloadClient {
-    /// 建立預設用戶端（強制 TLS 1.2+、禁用自動重導向、共用全域連線池／Tokio 執行期與熔斷／限流狀態）。
+    /// 建立預設用戶端（強制 TLS 1.2+、停用自動重導向、共用全域連線池／Tokio 執行期與熔斷／限流狀態）。
     pub fn new(user_agent: &str, timeout: Duration) -> CoreResult<Self> {
         let client = shared_http_client()?;
         let runtime = shared_runtime()?;

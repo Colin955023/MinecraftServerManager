@@ -39,6 +39,7 @@ pub struct JavaRuntimeInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessResourceSnapshot {
     pub working_set_bytes: u64,
+    pub private_working_set_bytes: u64,
     pub private_bytes: u64,
     pub kernel_time_100ns: u64,
     pub user_time_100ns: u64,

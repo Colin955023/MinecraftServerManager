@@ -311,7 +311,7 @@ pub fn show_error_message_box(title: &str, message: &str) {
 pub fn confirm_yes_no(owner_hwnd: isize, title: &str, message: &str) -> bool {
     let title_w = to_wide_null(title);
     let msg_w = to_wide_null(message);
-    // Safety: 傳入 null 結尾的 UTF-16 字串指標與有效的視窗句柄。
+    // Safety: 傳入 null 結尾的 UTF-16 字串指標與有效的視窗控制代碼。
     unsafe {
         MessageBoxW(
             owner_hwnd as HWND,

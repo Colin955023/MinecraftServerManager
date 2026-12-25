@@ -25,8 +25,8 @@ use ui_sync_servers::*;
 use msm_app::app_shell::{AppShellState, NavPage, SINGLE_INSTANCE_MUTEX_NAME, ToastSeverity};
 use msm_app::java_and_settings::{
     JavaCandidateRow, UpdateCheckStatus, check_java_updates_winget, detect_java_runtimes,
-    download_and_apply_update, fetch_latest_release_status, install_java_major,
-    upgrade_java_package,
+    download_and_apply_update, fetch_latest_release_status, install_java_major_with_vendor,
+    uninstall_java_package, upgrade_java_package,
 };
 use msm_app::mods_page::{
     ModInstallQueue, apply_modrinth_update, batch_set_mods_enabled,
@@ -47,11 +47,10 @@ use msm_app::server_pages::{
     create_offline_backup, create_server_online_and_verify, default_server_name_for, delete_server,
     delete_server_backup, delete_server_backups_for, fetch_loader_versions_for_mc_cached,
     fetch_mc_versions_for_loader_cached, get_server_backup_files_if_any,
-    import_server_online_with_progress, list_server_backups, list_servers_with_size_cache,
-    load_properties_text, preview_java_and_recommended_jvm, prewarm_version_caches,
-    relocate_servers_root, restore_server_backup, save_properties_text,
-    try_read_cached_loader_versions, try_read_cached_mc_versions, update_server_settings,
-    upgrade_server_core,
+    import_server_online_with_progress, list_servers_with_size_cache, load_properties_text,
+    preview_java_and_recommended_jvm, prewarm_version_caches, relocate_servers_root,
+    restore_server_backup, save_properties_text, try_read_cached_loader_versions,
+    try_read_cached_mc_versions, update_server_settings, upgrade_server_core,
 };
 use msm_app::server_pages::{
     UpdateServerSettingsInput, redetect_single_server, save_server_backup_path,
@@ -69,13 +68,14 @@ use msm_infra::{NetworkFilterMode, NetworkProbeService};
 use msm_win32::copy_text_to_clipboard;
 use msm_win32::{
     RectPx, SingleInstanceGuard, SystemSoundKind, WindowResizeEdge, WindowVisualCapabilities,
-    apply_process_mitigations, apply_window_icon_from_resource, apply_window_visual_style,
-    begin_window_drag, begin_window_resize, close_window, confirm_yes_no, get_window_rect_px,
-    is_system_dark_mode, is_window_maximized, is_window_minimized, load_icon_rgba_from_resource,
-    minimize_window, monitor_scale_for_rect, notify_existing_instance, pick_folder, pick_open_file,
-    pick_save_file, play_system_sound, restore_and_focus_window, restore_or_center_main_window,
-    set_current_process_eco_qos, show_error_message_box, spawn_wakeup_listener,
-    toggle_maximize_window,
+    apply_process_mitigations, apply_window_icon_from_resource, apply_window_placement,
+    apply_window_visual_style, begin_window_drag, begin_window_resize, close_window,
+    compute_initial_window_bounds, confirm_yes_no, enumerate_displays, get_window_dpi_scale,
+    get_window_normal_placement, get_window_rect_px, is_system_dark_mode, is_window_maximized,
+    is_window_minimized, load_icon_rgba_from_resource, minimize_window, monitor_scale_for_rect,
+    notify_existing_instance, pick_folder, pick_open_file, pick_save_file, play_system_sound,
+    primary_display, restore_and_focus_window, set_current_process_eco_qos, show_error_message_box,
+    spawn_wakeup_listener, toggle_maximize_window,
 };
 
 const SINGLE_INSTANCE_WAKEUP_PIPE: &str = r"\\.\pipe\MinecraftServerManager_Wakeup_v3";
@@ -140,6 +140,7 @@ thread_local! {
     static CREATE_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static INSTANCE_GUARD: RefCell<Option<SingleInstanceGuard>> = const { RefCell::new(None) };
     static SKIP_SAVE_ON_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WINDOW_PLACEMENT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
         const { RefCell::new((String::new(), Vec::new())) };
     static MODS_FILTER_DEBOUNCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -446,14 +447,10 @@ fn run_gui(
         let sys_scale_pct =
             (msm_win32::window_layout::primary_display().scale * 100.0).round() as i32;
         window.set_system_scale_percent(sys_scale_pct.max(100));
+        let total_mem_mb = msm_win32::process_safety::query_system_total_memory_mb();
+        window.set_system_total_memory_mb(total_mem_mb.min(i32::MAX as u64) as i32);
         window.set_needs_initial_setup(borrowed.needs_initial_setup());
-        window.set_initial_setup_path(
-            borrowed
-                .default_servers_root()
-                .to_string_lossy()
-                .into_owned()
-                .into(),
-        );
+        window.set_initial_setup_path("".into());
         let initial_sound = borrowed.sound_effects_enabled();
         set_global_sound_enabled(initial_sound);
         window.set_sound_enabled(initial_sound);
@@ -571,9 +568,36 @@ fn run_gui(
             let Some(w) = weak_init.upgrade() else {
                 return;
             };
-            let res = state_init
-                .borrow_mut()
-                .complete_initial_setup(PathBuf::from(raw_path.trim()));
+            let trimmed = raw_path.trim();
+            if trimmed.is_empty() {
+                show_toast(
+                    &w,
+                    "路徑不可為空",
+                    "請先選擇或輸入有效的伺服器存放根目錄。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            let chosen_path = PathBuf::from(trimmed);
+            if !chosen_path.is_absolute() {
+                show_toast(
+                    &w,
+                    "路徑格式無效",
+                    "請輸入完整的絕對路徑（例如 C:\\Users\\...\\servers）。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            if chosen_path.is_file() {
+                show_toast(
+                    &w,
+                    "路徑無效",
+                    "指定路徑是一個檔案，請選擇資料夾。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            let res = state_init.borrow_mut().complete_initial_setup(chosen_path);
             match res {
                 Ok(chosen) => {
                     let chosen_str = chosen.display().to_string();
@@ -598,7 +622,7 @@ fn run_gui(
                 *confirm_trial.borrow_mut() = Some(PendingConfirmAction::EnterTrialMode);
                 w.set_confirm_title("進入試用模式確認".into());
                 w.set_confirm_message(
-                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n提醒：試用期間不支援需自動重啟程式的設定（例如「介面縮放倍率」）。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。"
+                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n提醒：試用期間不支援需自動重新啟動程式的設定（例如「介面縮放倍率」）。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。"
                         .into(),
                 );
                 w.set_confirm_ok_text("開始試用".into());
@@ -690,6 +714,9 @@ fn run_gui(
                 if page == NavPage::Mods {
                     refresh_mods_ui(w, &state_sync, &mods_q_sync, &mods_kw_sync, None);
                 } else if page == NavPage::Java {
+                    let user_dir = state_sync.borrow().user_data_dir().clone();
+                    let _ =
+                        handlers::java_settings::refresh_java_install_versions(w, &user_dir, None);
                     spawn_java_scan(w, &state_sync, false);
                 } else if page == NavPage::AboutPreferences {
                     let user_dir = state_sync.borrow().user_data_dir().clone();
@@ -776,7 +803,7 @@ fn run_gui(
         });
     }
 
-    // 設定頁：點擊主程式資料路徑開啟檔案總管
+    // 設定頁：點選主程式資料路徑開啟檔案總管
     {
         let state_data_dir = state.clone();
         let weak_data_dir = window.as_weak();
@@ -818,7 +845,7 @@ fn run_gui(
         });
     }
 
-    // 介面縮放倍率切換（透過 SLINT_SCALE_FACTOR，確認後儲存並自動重啟生效）
+    // 介面縮放倍率切換（透過 SLINT_SCALE_FACTOR，確認後儲存並自動重新啟動生效）
     {
         let state_scale = state.clone();
         let confirm_scale = pending_confirm.clone();
@@ -841,7 +868,7 @@ fn run_gui(
                 show_toast(
                     &w,
                     "試用模式不支援變更",
-                    "變更介面縮放倍率需自動重啟程式，請切換至正式模式後再調整。",
+                    "變更介面縮放倍率需自動重新啟動程式，請切換至正式模式後再調整。",
                     ToastSeverity::Warning,
                 );
                 return;
@@ -992,6 +1019,11 @@ fn run_gui(
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_java_req.upgrade() {
                         refresh_create_jvm_preview(&w, &user_dir_java_req);
+                        let _ = handlers::java_settings::refresh_java_install_versions(
+                            &w,
+                            &user_dir_java_req,
+                            None,
+                        );
                     }
                 });
             }
@@ -1101,14 +1133,14 @@ fn run_gui(
         let monitor_close = monitor.clone();
         let bg_mon_close = background_monitors.clone();
         let confirm_close = pending_confirm.clone();
-        let bounds_close = restored_bounds.clone();
+        let _bounds_close = restored_bounds.clone();
         window.on_titlebar_close_requested(move || {
             if let Some(w) = weak_close.upgrade() {
                 if state_close.borrow().is_trial_mode() {
                     *confirm_close.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
                     w.set_confirm_title("結束試用模式".into());
                     w.set_confirm_message(
-                        "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次新建且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
+                        "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
                             .into(),
                     );
                     w.set_confirm_ok_text("清除並關閉".into());
@@ -1139,7 +1171,6 @@ fn run_gui(
                     return;
                 }
                 if let Some(hwnd) = window_hwnd(&w) {
-                    save_main_window_placement(hwnd, &state_close, &bounds_close);
                     close_window(hwnd);
                 }
             }
@@ -1190,7 +1221,34 @@ fn run_gui(
         });
     });
 
-    // 視窗建立完成後僅初始化套用一次圖示、還原大小與位置（初次啟動置中），並套用 DWM 樣式
+    // 先在 show() 前設定明確的實體尺寸與位置，讓 winit 標記 has_explicit_size=true，
+    // 避免建窗時先以 preferred-width/height 在預設 (128,128) 顯示後再覆寫還原矩形。
+    let saved_mw = state
+        .borrow()
+        .settings()
+        .window_preferences
+        .main_window
+        .clone();
+    let displays = enumerate_displays();
+    let primary = primary_display();
+    let (initial_bounds, initial_scale, used_saved_bounds) = compute_initial_window_bounds(
+        &displays,
+        primary,
+        saved_mw.x,
+        saved_mw.y,
+        saved_mw.width,
+        saved_mw.height,
+    );
+    window.window().set_size(slint::PhysicalSize::new(
+        initial_bounds.width.max(1) as u32,
+        initial_bounds.height.max(1) as u32,
+    ));
+    window.window().set_position(slint::PhysicalPosition::new(
+        initial_bounds.x,
+        initial_bounds.y,
+    ));
+
+    // 視窗建立完成後僅初始化套用一次圖示、SetWindowPlacement 還原大小位置與最大化狀態，並套用 DWM 樣式
     window.show()?;
     {
         let weak_wake = window.as_weak();
@@ -1205,30 +1263,112 @@ fn run_gui(
             });
         });
     }
-    {
-        if let Some(hwnd) = window_hwnd(&window) {
+    let _init_timer = {
+        // 在 i-slint-backend-winit 中，window.show() 僅排程建窗，HWND 要等到 run_event_loop() 啟動後才會建立；
+        // 因此若當下 window_hwnd() 為 None，則透過 event loop 計時器重試直到取得 HWND 再套用圖示、SetWindowPlacement 與 DWM 樣式。
+        let init_done = Rc::new(std::cell::Cell::new(false));
+        let init_attempts = Rc::new(std::cell::Cell::new(0u32));
+        let weak_init = window.as_weak();
+        let state_init = state.clone();
+        let bounds_init = restored_bounds.clone();
+        let expected_max = saved_mw.maximized;
+        let saved_x = saved_mw.x;
+        let saved_y = saved_mw.y;
+        let saved_w = saved_mw.width;
+        let saved_h = saved_mw.height;
+        let apply_when_ready = Rc::new(move |w: &MainWindow| -> bool {
+            let Some(hwnd) = window_hwnd(w) else {
+                return false;
+            };
+            if init_done.replace(true) {
+                return true;
+            }
             apply_window_icon_from_resource(hwnd, 1);
-            let saved_mw = state
-                .borrow()
-                .settings()
-                .window_preferences
-                .main_window
-                .clone();
-            let restored = restore_or_center_main_window(
-                hwnd,
-                saved_mw.x,
-                saved_mw.y,
-                saved_mw.width,
-                saved_mw.height,
-                saved_mw.maximized,
+            let placement_ok = apply_window_placement(hwnd, initial_bounds, expected_max);
+            if !placement_ok {
+                msm_win32::apply_window_bounds(hwnd, initial_bounds);
+                if expected_max {
+                    msm_win32::maximize_window(hwnd);
+                }
+            }
+            *bounds_init.borrow_mut() = Some(initial_bounds);
+            let actual_wp = get_window_normal_placement(hwnd);
+            let zoomed_now = is_window_maximized(hwnd);
+            let dpi_now = get_window_dpi_scale(hwnd).unwrap_or(initial_scale);
+            w.set_window_maximized(zoomed_now);
+            let resolved = {
+                let borrowed = state_init.borrow();
+                resolve_current_theme(&borrowed, &caps)
+            };
+            apply_win32_window_style(w, &resolved, &caps);
+            AppLogger::info(
+                "window",
+                format!(
+                    "啟動還原主視窗：saved=({saved_x:?}, {saved_y:?}, {saved_w}x{saved_h} DIP, max={expected_max}), target=({}, {}, {}x{} px, used_saved={used_saved_bounds}), placement_ok={placement_ok}, actual_normal={actual_wp:?}, zoomed={zoomed_now}, dpi_scale={dpi_now:.2}",
+                    initial_bounds.x, initial_bounds.y, initial_bounds.width, initial_bounds.height,
+                ),
             );
-            *restored_bounds.borrow_mut() = Some(restored);
-            window.set_window_maximized(is_window_maximized(hwnd));
+            // 首拍事件處理完後再次核對，防止 winit 初始化事件覆寫最大化狀態或還原矩形。
+            let weak_verify = w.as_weak();
+            Timer::single_shot(Duration::from_millis(60), move || {
+                if let Some(wv) = weak_verify.upgrade()
+                    && let Some(h) = window_hwnd(&wv)
+                {
+                    let z = is_window_maximized(h);
+                    let cur_wp = get_window_normal_placement(h);
+                    let needs_max_fix = expected_max && !z;
+                    let needs_rect_fix = !expected_max
+                        && cur_wp.is_some_and(|(r, _)| {
+                            (r.x - initial_bounds.x).abs() > 24
+                                || (r.y - initial_bounds.y).abs() > 24
+                                || (r.width - initial_bounds.width).abs() > 24
+                                || (r.height - initial_bounds.height).abs() > 24
+                        });
+                    if needs_max_fix || needs_rect_fix {
+                        let reapplied = apply_window_placement(h, initial_bounds, expected_max);
+                        let z_after = is_window_maximized(h);
+                        wv.set_window_maximized(z_after);
+                        AppLogger::info(
+                            "window",
+                            format!(
+                                "首拍校正主視窗：before={cur_wp:?}/zoomed={z}, reapplied={reapplied}, after_zoomed={z_after}"
+                            ),
+                        );
+                    } else {
+                        wv.set_window_maximized(z);
+                        AppLogger::info(
+                            "window",
+                            format!("首拍核對主視窗一致：actual={cur_wp:?}, zoomed={z}"),
+                        );
+                    }
+                }
+            });
+            true
+        });
+
+        if !apply_when_ready(&window) {
+            let init_timer = Rc::new(Timer::default());
+            let timer_ref = init_timer.clone();
+            let cb = apply_when_ready.clone();
+            init_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                let n = init_attempts.get().saturating_add(1);
+                init_attempts.set(n);
+                let done = weak_init.upgrade().is_none_or(|w| cb(&w));
+                if done || n >= 120 {
+                    if !done {
+                        AppLogger::warn(
+                            "window",
+                            "啟動後逾時仍未取得 HWND，跳過視窗還原與 DWM 套用",
+                        );
+                    }
+                    timer_ref.stop();
+                }
+            });
+            Some(init_timer)
+        } else {
+            None
         }
-        let borrowed = state.borrow();
-        let resolved = resolve_current_theme(&borrowed, &caps);
-        apply_win32_window_style(&window, &resolved, &caps);
-    }
+    };
 
     slint::run_event_loop()?;
     Ok(())
@@ -1255,17 +1395,39 @@ fn save_main_window_placement(
     state: &Rc<RefCell<AppShellState>>,
     restored_bounds: &Rc<RefCell<Option<RectPx>>>,
 ) {
-    let is_max = is_window_maximized(hwnd);
-    let is_min = is_window_minimized(hwnd);
-    let bounds = if is_max || is_min {
-        (*restored_bounds.borrow()).or_else(|| get_window_rect_px(hwnd))
-    } else {
-        get_window_rect_px(hwnd).or_else(|| *restored_bounds.borrow())
+    if WINDOW_PLACEMENT_SAVED.with(|f| f.replace(true)) {
+        return;
+    }
+    let (bounds, is_max) = match get_window_normal_placement(hwnd) {
+        Some((normal_rect, wp_max)) => {
+            let max_now = wp_max || is_window_maximized(hwnd);
+            let min_now = is_window_minimized(hwnd);
+            let rect = if !max_now && !min_now {
+                get_window_rect_px(hwnd)
+                    .filter(|r| r.width > 0 && r.height > 0)
+                    .unwrap_or(normal_rect)
+            } else if normal_rect.width > 0 && normal_rect.height > 0 {
+                normal_rect
+            } else {
+                (*restored_bounds.borrow()).unwrap_or(normal_rect)
+            };
+            (Some(rect), max_now)
+        }
+        None => {
+            let max_now = is_window_maximized(hwnd);
+            let min_now = is_window_minimized(hwnd);
+            let rect = if max_now || min_now {
+                (*restored_bounds.borrow()).or_else(|| get_window_rect_px(hwnd))
+            } else {
+                get_window_rect_px(hwnd).or_else(|| *restored_bounds.borrow())
+            };
+            (rect, max_now)
+        }
     };
-    let Some(rect) = bounds else {
+    let Some(rect) = bounds.filter(|r| r.width > 0 && r.height > 0) else {
         return;
     };
-    let scale = monitor_scale_for_rect(rect);
+    let scale = get_window_dpi_scale(hwnd).unwrap_or_else(|| monitor_scale_for_rect(rect));
     let width_dip = (rect.width as f64 / scale).round() as i32;
     let height_dip = (rect.height as f64 / scale).round() as i32;
     if let Err(err) = state
@@ -1273,6 +1435,14 @@ fn save_main_window_placement(
         .set_main_window_settings(width_dip, height_dip, rect.x, rect.y, is_max)
     {
         AppLogger::warn("window", format!("儲存主視窗大小與位置失敗：{err}"));
+    } else {
+        AppLogger::info(
+            "window",
+            format!(
+                "已儲存主視窗狀態：x={}, y={}, {}x{} px ({}x{} DIP @ {:.2}x), maximized={}",
+                rect.x, rect.y, rect.width, rect.height, width_dip, height_dip, scale, is_max
+            ),
+        );
     }
 }
 
@@ -1591,7 +1761,7 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
             }
         });
 
-        // 2. 若選取的 MC 版本尚未命中快取，立即於背景單筆補抓 Mojang 官方 JSON 並寫入快取後再刷新 UI
+        // 2. 若選取的 MC 版本尚未命中快取，立即於背景單筆補抓 Mojang 官方 JSON 並寫入快取後再更新 UI
         if !mc_ver.trim().is_empty()
             && msm_app::server_pages::resolve_required_java_major_cached_only(&user_dir_bg, &mc_ver)
                 .is_none()

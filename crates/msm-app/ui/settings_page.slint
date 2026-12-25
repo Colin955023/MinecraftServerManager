@@ -79,7 +79,7 @@ export component SettingsPage inherits VerticalLayout {
 
             SectionCard {
                 heading: "Minecraft Server Manager";
-                subtitle: "現代化單一執行檔 Minecraft 伺服器管理工具（v\{app-version}）";
+                subtitle: "Minecraft 伺服器管理工具（v\{app-version}）";
 
                 VerticalLayout {
                     spacing: 6px;
@@ -91,13 +91,7 @@ export component SettingsPage inherits VerticalLayout {
                     }
 
                     Text {
-                        text: "• 架構：Rust + Slint 原生桌面介面";
-                        font-size: 13px;
-                        color: AppTheme.text-muted;
-                    }
-
-                    Text {
-                        text: "• 視覺模式：\{os-label}";
+                        text: "• 架構：Rust（edition 2024）+ Slint（x64）";
                         font-size: 13px;
                         color: AppTheme.text-muted;
                         wrap: word-wrap;
@@ -107,6 +101,7 @@ export component SettingsPage inherits VerticalLayout {
                         text: "• 渲染後端：\{renderer-label}";
                         font-size: 13px;
                         color: AppTheme.text-muted;
+                        wrap: word-wrap;
                     }
                 }
             }
@@ -118,7 +113,7 @@ export component SettingsPage inherits VerticalLayout {
                     spacing: 6px;
 
                     Text {
-                        text: "• Copyright (C) 2025-2026 Colin955023";
+                        text: "• Copyright (C) 2025-2027 Colin955023";
                         font-size: 13px;
                         color: AppTheme.text-muted;
                     }
@@ -196,7 +191,7 @@ export component SettingsPage inherits VerticalLayout {
             SectionCard {
                 heading: "介面縮放倍率";
                 subtitle: is-trial-mode
-                    ? "試用模式期間不支援變更介面縮放倍率（變更需自動重啟程式，切換至正式模式後即可調整）。"
+                    ? "試用模式期間不支援變更介面縮放倍率（變更需自動重新啟動程式，切換至正式模式後即可調整）。"
                     : "調整視窗與文字整體縮放比例（變更後會提示並自動重新啟動程式生效）。";
 
                 ComboBox {
@@ -304,7 +299,7 @@ export component SettingsPage inherits VerticalLayout {
                     }
 
                     DangerButton {
-                        text: "恢復預設";
+                        text: "還原預設";
                         clicked => {
                             root.reset-accent-color-requested();
                         }
@@ -327,6 +322,7 @@ export component SettingsPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "試聽提示音";
                         clicked => { root.test-sound-requested(); }
                     }

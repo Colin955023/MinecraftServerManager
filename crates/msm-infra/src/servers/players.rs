@@ -140,7 +140,7 @@ fn read_list<T: DeserializeOwned>(
             let _ = SafeFileSystem::preserve_corrupt_file(&path);
             if required_for_editing {
                 Err(CoreError::config(format!(
-                    "玩家設定檔 {file_name} 格式損毀，已另存為 .bad：{err}"
+                    "玩家設定檔 {file_name} 格式損毀，已另存新檔為 .bad：{err}"
                 )))
             } else {
                 Ok(Vec::new())

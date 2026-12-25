@@ -54,7 +54,7 @@ fn terminate_and_confirm_exit(
     )))
 }
 
-/// 升級流程外部動作鉤子（方便串接真實備份服務與行程驗證，也利於完整單元測試）。
+/// 升級流程外部動作掛鉤（方便串接真實備份服務與行程驗證，也利於完整單元測試）。
 pub trait UpgradeHooks {
     fn create_pre_upgrade_backup(&self, config: &ServerConfig) -> CoreResult<PathBuf>;
     fn apply_new_core(
@@ -174,7 +174,7 @@ fn rollback_upgrade(
     }
 }
 
-/// 正式版核心升級鉤子（串接真實備份服務、載入器安裝器與結構完整性檢查）。
+/// 正式版核心升級掛鉤（串接真實備份服務、載入器安裝器與結構完整性檢查）。
 pub struct RealUpgradeHooks {
     pub servers_root: PathBuf,
     pub backup_root: PathBuf,

@@ -201,11 +201,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             ToastSeverity::Success,
                         );
                         if supports_mods {
+                            let term = outcome.updated_config.loader_type().content_term();
                             let hwnd = window_hwnd(&w).unwrap_or(0);
                             let prompt = format!(
-                                "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查模組／外掛更新？"
+                                "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查{term}更新？"
                             );
-                            if confirm_yes_no(hwnd, "檢查模組／外掛更新", &prompt) {
+                            if confirm_yes_no(hwnd, &format!("檢查{term}更新"), &prompt) {
                                 w.set_active_page(NavPage::Mods.as_index());
                                 state_done.borrow_mut().set_active_page(NavPage::Mods);
                                 w.invoke_mods_select_server_requested(srv.clone().into());
@@ -318,12 +319,16 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 選取伺服器
+    // 選取伺服器（已選取同一列時略過重建 VecModel，避免中斷雙擊開啟監控）
     {
         let state_sel = state.clone();
         let weak_sel = window.as_weak();
         window.on_select_server_requested(move |name| {
             if let Some(w) = weak_sel.upgrade() {
+                let current = w.get_selected_server_name();
+                if current.as_str().eq_ignore_ascii_case(name.as_str()) {
+                    return;
+                }
                 refresh_server_list(&w, &state_sel, Some(name.as_str()));
             }
         });
@@ -898,10 +903,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let root = {
-                let mut borrowed = state_mon.borrow_mut();
-                borrowed.set_active_page(NavPage::Monitor);
+                let borrowed = state_mon.borrow();
                 borrowed.servers_root_path()
             };
+            let current_page = state_mon.borrow().active_page();
+            if current_page != NavPage::Monitor {
+                w.invoke_navigate_requested(NavPage::Monitor.as_index());
+            }
             let target_dir = ServerRegistryStore::new(&root)
                 .find_by_str(name.as_str())
                 .ok()
@@ -980,7 +988,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 管理頁：右鍵／單一伺服器「重新偵測伺服器」
+    // 管理頁：單一伺服器「重新偵測伺服器」
     {
         let state_rd = state.clone();
         let weak_rd = window.as_weak();

@@ -19,7 +19,7 @@ Cargo.toml
 crates/
 ├─ msm-domain/      純資料、版本規則、名稱檢查（零系統相依）
 ├─ msm-core/        工作流程、備份協調、介面 Trait（只依賴 msm-domain）
-├─ msm-win32/       Windows API（視覺降級、安全開檔、Job Object、EcoQoS、防睡眠）
+├─ msm-win32/       Windows API（視覺降級、視窗位置／最大化還原與 DPI 換算、本機時區格式化、安全開檔、Job Object、EcoQoS、防睡眠）
 ├─ msm-infra/       檔案、ZIP、HTTP、行程、Java、設定檔實作
 └─ msm-app/         Slint 介面與程式進入點（ui/ 放 .slint）
 tests/
@@ -34,7 +34,8 @@ tests/
 2. **安全檔案與壓縮**：用 Win32 控制代碼驗證真實路徑（防路徑逃逸與 Junction），原子替換寫檔；解壓防 Zip Slip、Zip Bomb，還原前先暫存 `logs/` 與 `crash-reports/`。
 3. **行程與安全**：直接呼叫 `CreateProcessW` 啟動 `java.exe`（不經 `cmd.exe`）；短命工具綁定 Job Object；過濾危險 JVM 參數與敏感環境變數；Java 版本只依 Mojang 官方 JSON 判斷（快取未命中時於背景單筆補抓，且安裝／升級／手動掃描會強制略過快取重掃並覆寫 `java_candidates_cache.json`）。
 4. **網路與更新**：僅走公開 HTTPS、TLS 1.2/1.3、逐跳檢查重新導向主機、限流與熔斷；自動更新只接受 GitHub 不可變 Release 並驗證 `.sha256`（不買商業憑證）。
-5. **Win10/11 視覺與 DPI**：啟動時用 `RtlGetVersion` 判斷真實版本；Win11 用原生 Mica 與圓角，Win10 用深色標題列與模擬 Mica 柔和底色；介面縮放倍率透過 `SLINT_SCALE_FACTOR` 套用，變更確認後會釋放單一執行個體鎖並移除繼承的舊環境變數後自動重啟。
+5. **Win10/11 視覺與 DPI**：啟動時用 `RtlGetVersion` 判斷真實版本；Win11 用原生 Mica 與圓角，Win10 用深色標題列與模擬 Mica 柔和底色；主視窗於事件迴圈取得 `HWND` 後透過 `SetWindowPlacement` 還原座標、大小與最大化狀態；介面縮放倍率透過 `SLINT_SCALE_FACTOR` 套用，變更確認後會釋放單一執行個體鎖並移除繼承的舊環境變數後自動重新啟動。
+6. **模組與相依解析**：掃描 Jar-in-Jar 內嵌相依（`embedded_ids`），並與 Modrinth 查詢流程整合（Hash-first 補查、批次版本快取、Quilt 展開 `["quilt", "fabric"]`、排除僅限用戶端／單人模組與跨主版本升級警示）。
 
 ## 架構測試規則（`tests/msm-arch-tests`）
 

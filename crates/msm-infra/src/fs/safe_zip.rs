@@ -112,7 +112,7 @@ impl PathCollisionTracker {
     }
 }
 
-/// 安全 ZIP 讀取與解壓入口。
+/// 安全 ZIP 讀取與解壓縮入口。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SafeZipArchive;
 
@@ -153,7 +153,7 @@ impl SafeZipArchive {
         )
     }
 
-    /// 依自訂限制解壓縮至目標目錄，並於解壓期間節流回報 `(extracted, total)`。
+    /// 依自訂限制解壓縮至目標目錄，並於解壓縮期間節流回報 `(extracted, total)`。
     pub fn extract_to_directory_with_limits_and_progress<F>(
         archive_path: &Path,
         destination_dir: &Path,
@@ -245,7 +245,7 @@ impl SafeZipArchive {
                     Ok(_) => {
                         replace_file_atomic(&target, &temp_path).map_err(|e| {
                             SafeFileSystem::try_delete_file(&temp_path);
-                            CoreError::archive(format!("寫入解壓檔案失敗：{e}"))
+                            CoreError::archive(format!("寫入解壓縮檔案失敗：{e}"))
                         })?;
                     }
                     Err(err) => {
@@ -304,7 +304,7 @@ impl SafeZipArchive {
             .map_err(|e| CoreError::archive(format!("讀取成員內容失敗：{e}")))?;
         if out.len() as u64 > max_bytes {
             return Err(CoreError::archive(format!(
-                "壓縮檔成員 {member_name} 實際解壓大小超過上限 {max_bytes}"
+                "壓縮檔成員 {member_name} 實際解壓縮大小超過上限 {max_bytes}"
             )));
         }
         Ok(out)
@@ -720,13 +720,13 @@ fn copy_entry_bounded<R: Read>(
         .write(true)
         .create_new(true)
         .open(temp_path)
-        .map_err(|e| CoreError::archive(format!("建立解壓暫存檔失敗：{e}")))?;
+        .map_err(|e| CoreError::archive(format!("建立解壓縮暫存檔失敗：{e}")))?;
 
     let mut member_bytes = 0u64;
     loop {
         let n = entry
             .read(buf)
-            .map_err(|e| CoreError::archive(format!("解壓成員 {raw_name} 失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("解壓縮成員 {raw_name} 失敗：{e}")))?;
         if n == 0 {
             break;
         }
@@ -735,11 +735,11 @@ fn copy_entry_bounded<R: Read>(
 
         if member_bytes > limits.max_member_bytes {
             return Err(CoreError::archive(format!(
-                "壓縮檔成員實際解壓大小超過上限：{raw_name}"
+                "壓縮檔成員實際解壓縮大小超過上限：{raw_name}"
             )));
         }
         if *total_extracted > limits.max_total_bytes {
-            return Err(CoreError::archive("壓縮檔累計解壓總大小超過上限"));
+            return Err(CoreError::archive("壓縮檔累計解壓縮總大小超過上限"));
         }
         if member_bytes > limits.ratio_check_min_member_bytes
             && compressed_size > 0
@@ -750,7 +750,7 @@ fn copy_entry_bounded<R: Read>(
             )));
         }
         out.write_all(&buf[..n])
-            .map_err(|e| CoreError::archive(format!("寫入解壓暫存檔失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("寫入解壓縮暫存檔失敗：{e}")))?;
     }
 
     Ok(member_bytes)

@@ -93,6 +93,8 @@ export component MainWindow inherits Window {
     in property <string> selected-server-path: "";
     in property <string> selected-server-status: "";
     in property <[string]> backup-files: [];
+    in property <[string]> backup-sizes: [];
+    in property <[string]> backup-created-times: [];
     in-out property <string> edit-memory-max: "";
     in-out property <string> edit-memory-min: "";
     in-out property <string> edit-java-path: "";
@@ -212,6 +214,10 @@ export component MainWindow inherits Window {
 
     // Java 管理狀態
     in property <[UiJavaItem]> java-items: [];
+    in property <[string]> java-install-versions: [];
+    in-out property <int> java-vendor-index: 0;
+    in-out property <int> java-selected-install-index: 0;
+    in property <int> system-total-memory-mb: 0;
     in property <string> java-status-text: "";
     in property <bool> java-status-is-ok: false;
 
@@ -306,6 +312,7 @@ export component MainWindow inherits Window {
     callback monitor-refresh-requested();
     callback monitor-filter-changed(int, string);
     callback monitor-clear-logs-requested();
+    callback monitor-copy-logs-requested();
     callback monitor-console-tab-activated();
     callback monitor-send-command-requested(string);
     callback monitor-history-prev-requested();
@@ -352,7 +359,9 @@ export component MainWindow inherits Window {
     callback java-scan-requested();
     callback java-check-updates-requested();
     callback java-install-requested(int);
+    callback java-install-label-requested(string);
     callback java-upgrade-requested(string);
+    callback java-uninstall-package-requested(string);
 
     // 更新與備份偏好回呼
     callback auto-update-toggled(bool);
@@ -667,6 +676,7 @@ export component MainWindow inherits Window {
                                 loader-versions: create-loader-versions;
                                 memory-max-text <=> create-memory-max;
                                 memory-min-text <=> create-memory-min;
+                                system-total-memory-mb: root.system-total-memory-mb;
                                 use-recommended-jvm <=> create-use-recommended-jvm;
                                 recommended-jvm-preview: create-recommended-jvm-preview;
                                 jvm-args-text <=> create-jvm-args;
@@ -700,8 +710,11 @@ export component MainWindow inherits Window {
                                 selected-server-path: selected-server-path;
                                 selected-server-status: selected-server-status;
                                 backup-files: backup-files;
+                                backup-sizes: backup-sizes;
+                                backup-created-times: backup-created-times;
                                 edit-memory-max <=> edit-memory-max;
                                 edit-memory-min <=> edit-memory-min;
+                                system-total-memory-mb: root.system-total-memory-mb;
                                 edit-java-path <=> edit-java-path;
                                 edit-backup-path <=> edit-backup-path;
                                 edit-use-recommended-jvm <=> edit-use-recommended-jvm;
@@ -931,6 +944,7 @@ export component MainWindow inherits Window {
                                 }
                                 filter-changed(level, kw) => { root.monitor-filter-changed(level, kw); }
                                 clear-logs-requested => { root.monitor-clear-logs-requested(); }
+                                copy-logs-requested => { root.monitor-copy-logs-requested(); }
                                 console-tab-activated => { root.monitor-console-tab-activated(); }
                                 send-command-requested(cmd) => { root.monitor-send-command-requested(cmd); }
                                 history-prev-requested => { root.monitor-history-prev-requested(); }
@@ -947,8 +961,12 @@ export component MainWindow inherits Window {
                                 status-is-ok: java-status-is-ok;
                                 scan-requested => { root.java-scan-requested(); }
                                 check-updates-requested => { root.java-check-updates-requested(); }
-                                install-major-requested(major) => { root.java-install-requested(major); }
+                                install-versions: root.java-install-versions;
+                                install-version-requested(label) => { root.java-install-label-requested(label); }
                                 upgrade-package-requested(pkg) => { root.java-upgrade-requested(pkg); }
+                                uninstall-package-requested(pkg) => { root.java-uninstall-package-requested(pkg); }
+                                selected-vendor-index <=> root.java-vendor-index;
+                                selected-install-index <=> root.java-selected-install-index;
                             }
                         }
                     }
@@ -1030,7 +1048,7 @@ export component MainWindow inherits Window {
             trial-requested => { root.initial-setup-trial-requested(); }
         }
 
-        // 全視窗模態確認對話框（置於最頂層，遮罩側邊欄、標題列與初次設定對話框，避免誤觸或無法點擊）
+        // 全視窗模態確認對話框（置於最頂層，遮罩側邊欄、標題列與初次設定對話框，避免誤觸或無法點選）
         if mods-update-modal-open: Rectangle {
             background: #00000080;
 
@@ -1101,7 +1119,7 @@ export component MainWindow inherits Window {
                             for upd in mods-update-items: Rectangle {
                                 border-radius: AppTheme.radius-control;
                                 border-width: 1px;
-                                border-color: upd.has-conflict ? AppTheme.danger : AppTheme.border-subtle;
+                                border-color: upd.has-conflict ? AppTheme.danger : (upd.is-major-upgrade ? AppTheme.warning : AppTheme.border-subtle);
                                 background: AppTheme.bg-root;
 
                                 HorizontalLayout {
@@ -1130,7 +1148,7 @@ export component MainWindow inherits Window {
                                         Text {
                                             text: "\{upd.current-version}  →  \{upd.latest-version}";
                                             font-size: 12px;
-                                            color: AppTheme.success;
+                                            color: upd.is-major-upgrade ? AppTheme.warning : AppTheme.success;
                                         }
 
                                         if upd.dep-summary != "": Text {

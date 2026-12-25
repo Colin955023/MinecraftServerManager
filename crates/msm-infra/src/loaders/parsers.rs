@@ -228,7 +228,7 @@ pub fn parse_forge_loader_versions(json: &str, mc_version: &str) -> CoreResult<V
 }
 
 /// 解析 Forge promotions_slim.json，僅保留 recommended / latest 並標註 `channel`。
-/// 若兩者版本號相同，合併為單筆並標記 `channel = "recommended+latest"`。
+/// 若兩者版本號碼相同，合併為單筆並標記 `channel = "recommended+latest"`。
 pub fn parse_forge_loader_entries(
     json: &str,
     mc_version: &str,
@@ -335,7 +335,7 @@ pub fn is_neoforge_compatible(mc_version: &str) -> bool {
     major > 1 || (major == 1 && (minor > 20 || (minor == 20 && patch >= 1)))
 }
 
-/// 由單一 NeoForge 版本號推導對應的 Minecraft 版本（對齊 C# `MinecraftVersionSemantics.DeriveMinecraftVersionFromNeoForge`）。
+/// 由單一 NeoForge 版本號碼推導對應的 Minecraft 版本。
 ///
 /// - `47.x.y` → `1.20.1`
 /// - `26.x.y.z`（`major >= 26`）→ `26.x.y`（若修訂號為 0 則為 `26.x`）
@@ -379,7 +379,7 @@ pub fn derive_mc_version_from_neoforge(neoforge_version: &str) -> Option<String>
     None
 }
 
-/// 由 NeoForge 版本號清單推導並排序對應的 Minecraft 版本清單（最新在前、去重）。
+/// 由 NeoForge 版本號碼清單推導並排序對應的 Minecraft 版本清單（最新在前、去重）。
 pub fn neoforge_mc_versions(all_versions: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();

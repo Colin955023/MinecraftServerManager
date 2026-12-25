@@ -128,7 +128,7 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
 
             let mut fail_count: u32 = 0;
             loop {
-                // Safety: 建立僅允許本機入站且拒絕遠端客戶端的單一實例 Named Pipe。
+                // Safety: 建立僅允許本機入站且拒絕遠端用戶端的單一實例 Named Pipe。
                 let handle = unsafe {
                     CreateNamedPipeW(
                         wide.as_ptr(),

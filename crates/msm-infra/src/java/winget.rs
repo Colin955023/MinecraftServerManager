@@ -44,11 +44,23 @@ impl JavaWingetPackageCatalog {
         }
     }
 
-    /// 取得自動安裝指定 Java 主版本時優先使用的 winget 套件識別碼。
+    /// 取得自動安裝指定 Java 主版本時優先使用的 winget 套件識別碼（支援 Microsoft OpenJDK 與 Eclipse Temurin）。
     pub fn resolve_install_package_id(major_version: u32) -> CoreResult<String> {
-        match major_version {
-            8 => Ok("Oracle.JavaRuntimeEnvironment".to_owned()),
-            m if m > 8 => Ok(format!("Microsoft.OpenJDK.{m}")),
+        Self::resolve_install_package_id_with_vendor(major_version, "microsoft")
+    }
+
+    /// 依據指定廠商（`microsoft` / `temurin`）與主版本解析 winget 安裝套件識別碼。
+    pub fn resolve_install_package_id_with_vendor(
+        major_version: u32,
+        vendor: &str,
+    ) -> CoreResult<String> {
+        let is_temurin = vendor.trim().eq_ignore_ascii_case("temurin")
+            || vendor.trim().to_ascii_lowercase().contains("adoptium");
+        match (major_version, is_temurin) {
+            (8, true) => Ok("EclipseAdoptium.Temurin.8.JRE".to_owned()),
+            (8, false) => Ok("Oracle.JavaRuntimeEnvironment".to_owned()),
+            (m, true) if m > 8 => Ok(format!("EclipseAdoptium.Temurin.{m}.JDK")),
+            (m, false) if m > 8 => Ok(format!("Microsoft.OpenJDK.{m}")),
             _ => Err(CoreError::java(format!(
                 "不支援自動安裝 Java 主要版本 {major_version}，請手動前往官網下載"
             ))),
@@ -129,7 +141,7 @@ impl JavaWingetInstaller {
             Ok(candidate)
         } else {
             Err(CoreError::java(
-                "找不到系統 winget.exe（請確認已安裝 Microsoft App Installer）",
+                "找不到系統 winget.exe。Windows 10 21H1 及以下版本預設未內建 winget，請開啟 Microsoft Store 更新或安裝「應用程式安裝程式（App Installer）」，或手動至 microsoft/winget-cli Releases 下載安裝。",
             ))
         }
     }
@@ -163,6 +175,44 @@ impl JavaWingetInstaller {
             return Ok(false);
         }
         Ok(parse_winget_list_has_update(&output, package_id))
+    }
+
+    /// 透過 winget install 安裝指定的 Java 套件。
+    pub fn install_package(&self, package_id: &str) -> CoreResult<()> {
+        self.run_winget("install", package_id)
+    }
+
+    /// 透過 winget uninstall 解除安裝指定的 Java 套件。
+    pub fn uninstall_package(&self, package_id: &str) -> CoreResult<()> {
+        if !JavaWingetPackageCatalog::is_valid_package_id(package_id) {
+            return Err(CoreError::validation(format!(
+                "拒絕不安全的 winget 套件識別碼：{package_id}"
+            )));
+        }
+        let winget_exe = Self::resolve_winget_exe()?;
+        let spec = ProcessLaunchSpec {
+            program: winget_exe,
+            args: vec![
+                "uninstall".to_owned(),
+                "--id".to_owned(),
+                package_id.to_owned(),
+                "--exact".to_owned(),
+                "--source".to_owned(),
+                "winget".to_owned(),
+                "--accept-source-agreements".to_owned(),
+            ],
+            working_dir: PathBuf::new(),
+            env_overrides: BTreeMap::new(),
+            no_window: true,
+        };
+        let proc = self.runner.spawn_managed(&spec)?;
+        let (code, output) = proc.wait_with_collected_output()?;
+        if code != 0 {
+            return Err(CoreError::java(format!(
+                "winget uninstall 失敗（exit={code}）：{output}"
+            )));
+        }
+        Ok(())
     }
 
     fn run_winget(&self, subcommand: &str, package_id: &str) -> CoreResult<()> {

@@ -1,4 +1,4 @@
-//! 遠端載入器版本目錄客戶端（含記憶體與磁碟快取）。
+//! 遠端載入器版本目錄用戶端（含記憶體與磁碟快取）。
 
 use std::path::Path;
 use std::time::Duration;
@@ -25,7 +25,7 @@ pub(crate) const MAX_API_JSON_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const HTTP_USER_AGENT: &str = "MinecraftServerManager/3.0";
 pub(crate) const PAPER_FILL_V3_PROJECT_URL: &str = "https://fill.papermc.io/v3/projects/paper";
 
-/// 遠端載入器版本目錄客戶端。
+/// 遠端載入器版本目錄用戶端。
 pub struct LoaderCatalogClient {
     http: HttpDownloadClient,
 }
@@ -47,7 +47,38 @@ impl LoaderCatalogClient {
                         .get_text(PAPER_FILL_V3_PROJECT_URL, hosts, MAX_API_JSON_BYTES)?;
                 let mut candidates = parse_paper_versions(&text)?;
                 candidates.retain(|v| has_official_server_jar(v));
-                Ok(candidates)
+                // 僅保留至少有一個含 HTTPS 下載連結之 STABLE build 的 Paper 版本，避免無下載連結寫入快取。
+                let mut verified = Vec::with_capacity(candidates.len());
+                for ver in candidates {
+                    let builds_url = format!("{PAPER_FILL_V3_PROJECT_URL}/versions/{ver}/builds");
+                    match self
+                        .http
+                        .get_text(&builds_url, hosts, MAX_API_JSON_BYTES)
+                        .and_then(|json| crate::loaders::parsers::parse_paper_fill_v3_builds(&json))
+                    {
+                        Ok(builds)
+                            if builds
+                                .iter()
+                                .any(|b| b.download_url.starts_with("https://")) =>
+                        {
+                            verified.push(ver);
+                        }
+                        Ok(_) => {
+                            crate::logging::AppLogger::info(
+                                "catalog",
+                                format!("略過無 STABLE 下載連結的 Paper 版本：{ver}"),
+                            );
+                        }
+                        Err(err) => {
+                            crate::logging::AppLogger::warn_with_detail(
+                                "catalog",
+                                format!("檢查 Paper {ver} 下載建置失敗，略過不寫入快取"),
+                                &err,
+                            );
+                        }
+                    }
+                }
+                Ok(verified)
             }
             LoaderKind::Vanilla => {
                 let text = self.http.get_text(

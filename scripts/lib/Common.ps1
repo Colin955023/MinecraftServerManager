@@ -92,7 +92,7 @@ function Get-ChangelogSection
     )
 
     $escaped = [regex]::Escape($Version)
-    # 版本號後須為非版本字元，避免 2.2.1 誤配 2.2.10 或 2.3.0 誤配 2.3.0-beta
+    # 版本號碼後須為非版本字元，避免 2.2.1 誤配 2.2.10 或 2.3.0 誤配 2.3.0-beta
     $pattern = "(?ms)^##\s+\[?v?$escaped(?![\w.\-])\]?[^\r\n]*\r?\n(.*?)(?=^##\s+|\Z)"
     if ($Changelog -notmatch $pattern)
     {
@@ -216,7 +216,7 @@ function Get-ReleaseExeName
 {
     <#
     .SYNOPSIS
-        發布單一執行檔名稱（固定不含版本號，自動更新與 releases/latest/download 連結皆依此名稱）。
+        發布單一執行檔名稱（固定不含版本號碼，自動更新與 releases/latest/download 連結皆依此名稱）。
     #>
     [CmdletBinding()]
     param()
@@ -446,7 +446,7 @@ function Test-ReleaseTagAtHead
     $tagCommit = Get-RemoteTagCommit -Tag $Tag
     if ($null -ne $tagCommit -and $tagCommit -ne $headCommit)
     {
-        throw "Tag $Tag 已存在且指向不同 commit [$tagCommit]，請更新版本號"
+        throw "Tag $Tag 已存在且指向不同 commit [$tagCommit]，請更新版本號碼"
     }
 
     $global:LASTEXITCODE = 0

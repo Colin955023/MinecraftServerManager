@@ -122,7 +122,7 @@ pub fn compare_version_desc(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// 將版本條目去重並依版本號由新到舊排序。
+/// 將版本條目去重並依版本號碼由新到舊排序。
 pub(super) fn sort_and_dedup_cached_versions(versions: &mut Vec<CachedLoaderVersion>) {
     let mut seen = HashSet::new();
     versions.retain(|v| {
@@ -132,7 +132,7 @@ pub(super) fn sort_and_dedup_cached_versions(versions: &mut Vec<CachedLoaderVers
     versions.sort_by(|a, b| compare_version_desc(&a.version, &b.version));
 }
 
-/// 判斷是否為正式 Minecraft 版本號（例如 1.21.4、1.20），排除快照／預發布／RC。
+/// 判斷是否為正式 Minecraft 版本號碼（例如 1.21.4、1.20），排除快照／預發布／RC。
 pub fn is_official_release_version(version: &str) -> bool {
     let v = version.trim();
     if v.is_empty() {
@@ -422,7 +422,7 @@ pub fn format_loader_version_display(entry: &CachedLoaderVersion) -> String {
     }
 }
 
-/// 去除 UI 下拉選單顯示文字的 `（...）` 標籤，還原為純載入器版本號。
+/// 去除 UI 下拉選單顯示文字的 `（...）` 標籤，還原為純載入器版本號碼。
 pub fn strip_loader_version_label(display: &str) -> &str {
     let trimmed = display.trim();
     if let Some((ver, _)) = trimmed.split_once('（') {

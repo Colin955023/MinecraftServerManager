@@ -222,7 +222,7 @@ fn dispatch_nonclient_left_drag(hwnd: isize, hit_test: u32) {
     }
     let handle: HWND = hwnd as HWND;
     let lparam = current_cursor_lparam();
-    // Safety: 呼叫端傳入有效頂層視窗句柄，同步交由 DWM 處理拖曳／縮放後解除 Slint 指標鎖定。
+    // Safety: 呼叫端傳入有效頂層視窗控制代碼，同步交由 DWM 處理拖曳／縮放後解除 Slint 指標鎖定。
     unsafe {
         let _ = ReleaseCapture();
         let _ = SendMessageW(handle, WM_NCLBUTTONDOWN, hit_test as usize, lparam);
@@ -261,7 +261,7 @@ pub fn apply_window_icon_from_resource(hwnd: isize, resource_id: u16) {
         return;
     }
 
-    // Safety: 載入目前執行檔內嵌之 ICON 資源並設給有效視窗句柄；若舊圖示非空則安全釋放避免洩漏。
+    // Safety: 載入目前執行檔內嵌之 ICON 資源並設給有效視窗控制代碼；若舊圖示非空則安全釋放避免洩漏。
     unsafe {
         let hinstance = GetModuleHandleW(std::ptr::null());
         if hinstance.is_null() {
@@ -470,7 +470,7 @@ pub fn minimize_window(hwnd: isize) {
     if hwnd == 0 {
         return;
     }
-    // Safety: 呼叫端傳入有效頂層視窗句柄。
+    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
     unsafe {
         let _ = ShowWindow(hwnd as HWND, SW_MINIMIZE);
     }
@@ -484,7 +484,7 @@ pub fn is_window_maximized(hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
     }
-    // Safety: 呼叫端傳入有效頂層視窗句柄。
+    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
     unsafe { IsZoomed(hwnd as HWND) != 0 }
 }
 
@@ -502,7 +502,7 @@ pub fn toggle_maximize_window(hwnd: isize) -> bool {
     } else {
         SW_MAXIMIZE
     };
-    // Safety: 呼叫端傳入有效頂層視窗句柄。
+    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
     unsafe {
         let _ = ShowWindow(hwnd as HWND, cmd);
     }
@@ -517,7 +517,7 @@ pub fn close_window(hwnd: isize) {
     if hwnd == 0 {
         return;
     }
-    // Safety: 呼叫端傳入有效頂層視窗句柄。
+    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
     unsafe {
         let _ = PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0);
     }

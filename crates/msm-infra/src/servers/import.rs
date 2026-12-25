@@ -426,7 +426,7 @@ impl ServerImportWorkflow {
             memory_max_mb,
             memory_min_mb,
             path: server_dir.to_string_lossy().into_owned(),
-            jvm_args: Vec::new(),
+            jvm_args: detected.jvm_args.clone(),
             backup_path: String::new(),
             java_path: String::new(),
             backup_interval_hours: 0,
@@ -436,33 +436,22 @@ impl ServerImportWorkflow {
         if let Some(target) = detected.launch_target {
             let eff_min =
                 resolve_effective_min_memory_mb(config.memory_min_mb(), config.memory_max_mb());
-            let start_bat = server_dir.join("start_server.bat");
-            let existing_content = fs::read_to_string(&start_bat).ok();
-            let already_managed = existing_content
-                .as_deref()
-                .is_some_and(crate::config::SafeScriptValidator::is_managed_start_script);
-            if start_bat.is_file()
-                && !already_managed
-                && let Err(err) = fs::copy(&start_bat, server_dir.join("start_server.bat.bak"))
-            {
-                crate::AppLogger::warn_with_detail("import", "備份舊 start_server.bat 失敗", &err);
-            }
             if matches!(
                 config.loader_type(),
                 LoaderKind::Forge | LoaderKind::NeoForge
-            ) && !server_dir
-                .join(ServerDefaults::USER_JVM_ARGS_FILE)
-                .is_file()
-                && let Err(err) = StartScriptWriter::write_user_jvm_args(
-                    server_dir,
-                    config.memory_max_mb(),
-                    Some(eff_min),
-                    config.jvm_args(),
-                    config.loader_type(),
-                    None,
-                )
-            {
-                crate::AppLogger::warn_with_detail("import", "補寫 user_jvm_args.txt 失敗", &err);
+            ) && let Err(err) = StartScriptWriter::write_user_jvm_args(
+                server_dir,
+                config.memory_max_mb(),
+                Some(eff_min),
+                config.jvm_args(),
+                config.loader_type(),
+                None,
+            ) {
+                crate::AppLogger::warn_with_detail(
+                    "import",
+                    "同步寫入 user_jvm_args.txt 失敗",
+                    &err,
+                );
             }
             match StartScriptWriter::write_start_bat(
                 server_dir,
@@ -471,12 +460,28 @@ impl ServerImportWorkflow {
                     memory_max_mb: config.memory_max_mb(),
                     memory_min_mb: eff_min,
                     java_path: ServerDefaults::DEFAULT_JAVA_COMMAND,
-                    jvm_args: &[],
+                    jvm_args: config.jvm_args(),
                     loader: config.loader_type(),
                     java_major: None,
                 },
             ) {
-                Ok(()) => cleanup_redundant_startup_scripts(server_dir),
+                Ok(()) => {
+                    if let Err(err) = crate::config::verify_and_cleanup_startup_scripts(
+                        server_dir,
+                        &detected.startup_scripts,
+                        &target,
+                        eff_min,
+                        config.memory_max_mb(),
+                        config.jvm_args(),
+                    ) {
+                        crate::AppLogger::warn_with_detail(
+                            "import",
+                            "統一啟動腳本驗證失敗，已保留原始啟動腳本",
+                            &err,
+                        );
+                        script_note = Some(format!("原始啟動腳本已保留：{err}"));
+                    }
+                }
                 Err(err) => {
                     crate::AppLogger::warn_with_detail(
                         "import",
@@ -712,51 +717,6 @@ fn sanitize_suggested_name(raw: &str) -> String {
         .collect::<String>()
         .trim_matches([' ', '.'])
         .to_owned()
-}
-
-/// 刪除匯入伺服器頂層的重複舊啟動腳本。
-/// 僅保留受管的 `start_server.bat` 與 `start_server.bat.bak`。
-fn cleanup_redundant_startup_scripts(server_dir: &Path) {
-    const KNOWN_STEMS: &[&str] = &[
-        "start",
-        "run",
-        "server",
-        "launch",
-        "startserver",
-        "serverstart",
-        "minecraft_server",
-        "play",
-    ];
-    const EXTS: &[&str] = &["bat", "cmd", "ps1", "sh"];
-
-    let Ok(entries) = fs::read_dir(server_dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if file_name.eq_ignore_ascii_case("start_server.bat")
-            || file_name.eq_ignore_ascii_case("start_server.bat.bak")
-        {
-            continue;
-        }
-        let ext_ok = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)));
-        let stem_ok = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| KNOWN_STEMS.iter().any(|x| s.eq_ignore_ascii_case(x)));
-        if ext_ok && stem_ok {
-            let _ = fs::remove_file(&path);
-        }
-    }
 }
 
 fn map_progress(done: usize, total: usize, min_pct: i32, max_pct: i32, unknown_pct: i32) -> i32 {

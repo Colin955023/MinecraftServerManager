@@ -111,6 +111,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                     format!("缺少必要檔案：{}", report.missing_items.join("、"))
                                 };
                                 Err((None, msm_core::CoreError::validation(detail)))
+                            } else if !msm_infra::loaders::is_eula_accepted(session.server_dir()) {
+                                Err((
+                                    None,
+                                    msm_core::CoreError::validation(
+                                        "尚未同意 Minecraft EULA（eula.txt 不存在或非 eula=true），請先同意後再啟動伺服器",
+                                    ),
+                                ))
+                            } else if let Err(err) =
+                                msm_app::server_pages::validate_memory_against_system(
+                                    cfg.memory_max_mb(),
+                                    cfg.memory_min_mb(),
+                                )
+                            {
+                                Err((None, err))
                             } else {
                                 let required =
                                     msm_app::server_pages::resolve_required_java_major_cached_only(
@@ -129,20 +143,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                             ToastSeverity::Error,
                                         );
                                     }
-                                } else if let Some(req) = required {
-                                    let cache_dir = user_dir.join("Cache").join("versions");
-                                    let detected = msm_core::JavaDetectorPort::detect_all(
-                                        &msm_infra::java::JavaRuntimeDetector::with_system_defaults(cache_dir),
-                                    )
-                                    .unwrap_or_default();
-                                    if detected.iter().any(|rt| rt.major_version >= req) {
-                                        None
-                                    } else {
-                                        Some(req)
-                                    }
-                                } else {
-                                    None
-                                };
+                                } else { required.filter(|&req| !msm_app::server_pages::has_exact_java_runtime(&user_dir, req)) };
                                 if let Some(req) = missing_major {
                                     Err((
                                         Some(req),
@@ -193,26 +194,48 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             };
 
             if !auto_backup {
-                let result = {
-                    let mut guard = monitor_start.borrow_mut();
-                    match guard.as_mut() {
-                        Some(session) => session.start_server(&root, &user_dir),
-                        None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
-                    }
-                };
-                match result {
-                    Ok(pid) => {
-                        AppLogger::info(
-                            "server",
-                            format!("已送出啟動伺服器指令：{srv_name} (PID={pid})"),
-                        );
-                        sync_monitor_ui(&w, &monitor_start, true);
-                        refresh_server_list(&w, &state_start, None);
-                    }
-                    Err(err) => {
-                        show_toast(&w, "啟動伺服器失敗", &err.to_string(), ToastSeverity::Error);
-                    }
-                }
+                let root_bg = root.clone();
+                let user_bg = user_dir.clone();
+                let srv_bg = srv_name.clone();
+                let monitor_bg = monitor_start.clone();
+                let state_bg = state_start.clone();
+                spawn_ui_task(
+                    &w,
+                    &format!("正在準備啟動 {srv_name}..."),
+                    move || {
+                        ServerMonitorSession::prepare_start_server(&root_bg, &user_bg, &srv_bg)
+                    },
+                    move |w, prep_res| {
+                        let result = prep_res.and_then(|prepared| {
+                            ServerMonitorSession::check_port_available(&prepared.server_dir)?;
+                            let mut guard = monitor_bg.borrow_mut();
+                            match guard.as_mut() {
+                                Some(session) => session.spawn_prepared_server(prepared, &user_dir),
+                                None => {
+                                    Err(msm_core::CoreError::validation("尚未選擇監控的伺服器"))
+                                }
+                            }
+                        });
+                        match result {
+                            Ok(pid) => {
+                                AppLogger::info(
+                                    "server",
+                                    format!("已送出啟動伺服器指令：{srv_name} (PID={pid})"),
+                                );
+                                sync_monitor_ui(&w, &monitor_bg, true);
+                                refresh_server_list(&w, &state_bg, None);
+                            }
+                            Err(err) => {
+                                show_toast(
+                                    &w,
+                                    "啟動伺服器失敗",
+                                    &err.to_string(),
+                                    ToastSeverity::Error,
+                                );
+                            }
+                        }
+                    },
+                );
                 return;
             }
 
@@ -266,40 +289,55 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     } else {
                         refresh_backups_for(&w, &root, &user_dir, &srv_name);
                     }
-                    // 備份期間可能有其他伺服器佔用相同連接埠，啟動前再次檢查
-                    let start_res = {
-                        let mut guard = monitor_done.borrow_mut();
-                        match guard.as_mut() {
-                            Some(session) => {
-                                if let Err(err) =
-                                    ServerMonitorSession::check_port_available(session.server_dir())
-                                {
-                                    Err(err)
-                                } else {
-                                    session.start_server(&root, &user_dir)
+                    // 備份期間可能有其他伺服器佔用相同通訊埠，於背景重新準備啟動規格與 Java 解析
+                    let root_prep = root.clone();
+                    let user_prep = user_dir.clone();
+                    let srv_prep = srv_name.clone();
+                    let monitor_spawn = monitor_done.clone();
+                    let state_spawn = state_done.clone();
+                    spawn_ui_task(
+                        &w,
+                        &format!("正在準備啟動 {srv_name}..."),
+                        move || {
+                            ServerMonitorSession::prepare_start_server(
+                                &root_prep, &user_prep, &srv_prep,
+                            )
+                        },
+                        move |w, prep_res| {
+                            let start_res = prep_res.and_then(|prepared| {
+                                ServerMonitorSession::check_port_available(&prepared.server_dir)?;
+                                let mut guard = monitor_spawn.borrow_mut();
+                                match guard.as_mut() {
+                                    Some(session) => {
+                                        session.spawn_prepared_server(prepared, &user_dir)
+                                    }
+                                    None => {
+                                        Err(msm_core::CoreError::validation("尚未選擇監控的伺服器"))
+                                    }
+                                }
+                            });
+                            match start_res {
+                                Ok(pid) => {
+                                    AppLogger::info(
+                                        "server",
+                                        format!(
+                                            "啟動前備份完成並已送出啟動指令：{srv_name} (PID={pid})"
+                                        ),
+                                    );
+                                    sync_monitor_ui(&w, &monitor_spawn, true);
+                                    refresh_server_list(&w, &state_spawn, None);
+                                }
+                                Err(err) => {
+                                    show_toast(
+                                        &w,
+                                        "啟動伺服器失敗",
+                                        &err.to_string(),
+                                        ToastSeverity::Error,
+                                    );
                                 }
                             }
-                            None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
-                        }
-                    };
-                    match start_res {
-                        Ok(pid) => {
-                            AppLogger::info(
-                                "server",
-                                format!("啟動前備份完成並已送出啟動指令：{srv_name} (PID={pid})"),
-                            );
-                            sync_monitor_ui(&w, &monitor_done, true);
-                            refresh_server_list(&w, &state_done, None);
-                        }
-                        Err(err) => {
-                            show_toast(
-                                &w,
-                                "啟動伺服器失敗",
-                                &err.to_string(),
-                                ToastSeverity::Error,
-                            );
-                        }
-                    }
+                        },
+                    );
                 },
             );
         });
@@ -415,6 +453,46 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
         });
     }
 
+    // 監控視窗：複製主控台輸出
+    {
+        let monitor_copy = monitor.clone();
+        let weak_copy = window.as_weak();
+        window.on_monitor_copy_logs_requested(move || {
+            let Some(w) = weak_copy.upgrade() else {
+                return;
+            };
+            let text = monitor_copy
+                .borrow()
+                .as_ref()
+                .map(|session| session.export_console_text())
+                .unwrap_or_default();
+            if text.trim().is_empty() {
+                show_toast(
+                    &w,
+                    "尚無可複製內容",
+                    "目前主控台沒有任何輸出紀錄。",
+                    ToastSeverity::Info,
+                );
+                return;
+            }
+            if copy_text_to_clipboard(&text) {
+                show_toast(
+                    &w,
+                    "已複製主控台輸出",
+                    &format!("已複製 {} 行主控台輸出至剪貼簿。", text.lines().count()),
+                    ToastSeverity::Success,
+                );
+            } else {
+                show_toast(
+                    &w,
+                    "複製失敗",
+                    "無法將主控台輸出寫入系統剪貼簿。",
+                    ToastSeverity::Error,
+                );
+            }
+        });
+    }
+
     // 監控視窗：送出指令
     {
         let monitor_cmd = monitor.clone();
@@ -510,6 +588,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             match res {
                 Ok(()) => {
                     sync_monitor_ui(&w, &monitor_ap, true);
+                    let w_600 = w.as_weak();
+                    let m_600 = monitor_ap.clone();
+                    Timer::single_shot(Duration::from_millis(600), move || {
+                        if let Some(win) = w_600.upgrade() {
+                            sync_monitor_ui(&win, &m_600, true);
+                        }
+                    });
+                    let w_1500 = w.as_weak();
+                    let m_1500 = monitor_ap.clone();
+                    Timer::single_shot(Duration::from_millis(1500), move || {
+                        if let Some(win) = w_1500.upgrade() {
+                            sync_monitor_ui(&win, &m_1500, true);
+                        }
+                    });
                 }
                 Err(err) => {
                     show_toast(&w, "新增玩家失敗", &err.to_string(), ToastSeverity::Warning);
@@ -561,6 +653,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             match res {
                 Ok(()) => {
                     sync_monitor_ui(&w, &monitor_rp, true);
+                    let w_600 = w.as_weak();
+                    let m_600 = monitor_rp.clone();
+                    Timer::single_shot(Duration::from_millis(600), move || {
+                        if let Some(win) = w_600.upgrade() {
+                            sync_monitor_ui(&win, &m_600, true);
+                        }
+                    });
+                    let w_1500 = w.as_weak();
+                    let m_1500 = monitor_rp.clone();
+                    Timer::single_shot(Duration::from_millis(1500), move || {
+                        if let Some(win) = w_1500.upgrade() {
+                            sync_monitor_ui(&win, &m_1500, true);
+                        }
+                    });
                 }
                 Err(err) => {
                     show_toast(&w, "移除玩家失敗", &err.to_string(), ToastSeverity::Warning);
@@ -724,7 +830,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     show_toast(
                         &w,
                         &format!("伺服器啟動成功 — {srv_name}"),
-                        &format!("伺服器 {srv_name} 啟動完成！已在連接埠 {port} 開啟服務。"),
+                        &format!("伺服器 {srv_name} 啟動完成！已在通訊埠 {port} 開啟服務。"),
                         ToastSeverity::Success,
                     );
                     trigger_monitor_network_probe(&w, &srv_dir);

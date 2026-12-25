@@ -89,6 +89,7 @@ export component ImportPage inherits VerticalLayout {
                     }
 
                     Button {
+                        height: 30px;
                         text: "瀏覽...";
                         clicked => { root.browse-source-requested(); }
                     }
@@ -150,7 +151,7 @@ export component ImportPage inherits VerticalLayout {
             }
 
             if source-kind == 2: Text {
-                text: "提示：.mrpack 會自動讀取 manifest 內的 Minecraft 版本與載入器，並安全解壓 overrides/。";
+                text: "提示：.mrpack 會自動讀取 manifest 內的 Minecraft 版本與載入器，並安全解壓縮 overrides/。";
                 font-size: 12px;
                 color: AppTheme.text-muted;
                 wrap: word-wrap;

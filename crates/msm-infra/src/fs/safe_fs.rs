@@ -205,7 +205,30 @@ impl SafeFileSystem {
             file.write_all(data)?;
             file.sync_all()?;
             drop(file);
-            replace_file_atomic(&stable, &temp_path)?;
+            let mut last_err = None;
+            for attempt in 0..5u64 {
+                match replace_file_atomic(&stable, &temp_path) {
+                    Ok(()) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(err) => {
+                        let code = err.raw_os_error();
+                        // Windows 暫時性檔案鎖定／移除衝突（ERROR_SHARING_VIOLATION=32, ERROR_UNABLE_TO_REMOVE_REPLACED=1175）
+                        if attempt < 4 && matches!(code, Some(32) | Some(1175)) {
+                            std::thread::sleep(std::time::Duration::from_millis(
+                                25 * (attempt + 1),
+                            ));
+                            last_err = Some(err);
+                            continue;
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            if let Some(err) = last_err {
+                return Err(err);
+            }
             Ok(())
         })();
 
@@ -219,7 +242,7 @@ impl SafeFileSystem {
         Ok(())
     }
 
-    /// 將損毀或無法解析的檔案另存為 .bad（若已存在則加上序號避免覆蓋既有證據）。
+    /// 將損毀或無法解析的檔案另存新檔為 .bad（若已存在則加上序號避免覆蓋既有證據）。
     pub fn preserve_corrupt_file(path: &Path) -> CoreResult<PathBuf> {
         let stable = Self::resolve_stable_path(path, false)?;
         let mut candidate = PathBuf::from(format!("{}.bad", stable.display()));
@@ -339,7 +362,7 @@ impl FileSystemPort for SafeFileSystem {
 }
 
 impl SafeFileSystem {
-    /// 判斷 candidate 是否與 base 相同或為其子路徑（不分大小寫並剝除長路徑前綴）。
+    /// 判斷 candidate 是否與 base 相同或為其子路徑（不分大小寫並剝除長路徑字首）。
     pub fn is_same_or_descendant(candidate: &Path, base: &Path) -> bool {
         is_same_or_descendant(base, candidate)
     }

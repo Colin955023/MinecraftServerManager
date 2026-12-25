@@ -39,6 +39,12 @@ impl ModIndexPersistence {
         let stable_mods = SafeFileSystem::resolve_stable_directory(mods_dir, true)?;
         let cache_dir =
             SafeFileSystem::resolve_stable_directory(&stable_mods.join(".modcache"), true)?;
+        if !msm_win32::set_hidden_attribute(&cache_dir) {
+            crate::AppLogger::warn(
+                "mods",
+                format!("設定 .modcache 隱藏屬性失敗：{}", cache_dir.display()),
+            );
+        }
         let index_path = cache_dir.join("mod_index.json");
         let entries = if index_path.exists() {
             let raw = SafeFileSystem::read_bytes_bounded(&index_path, 8 * 1024 * 1024)?;

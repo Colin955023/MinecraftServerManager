@@ -162,7 +162,7 @@ pub fn replace_file_atomic(target: &Path, replacement: &Path) -> io::Result<()> 
     }
 }
 
-/// 移除 Windows 擴展長度前綴（\\?\UNC\ 還原為 \\；\\?\ 直接移除）。
+/// 移除 Windows 擴充長度字首（\\?\UNC\ 還原為 \\；\\?\ 直接移除）。
 pub fn strip_extended_length_prefix(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -217,5 +217,30 @@ pub fn clear_readonly_attribute(path: &Path) {
         if attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY) != 0 {
             let _ = SetFileAttributesW(wide.as_ptr(), attrs & !FILE_ATTRIBUTE_READONLY);
         }
+    }
+}
+
+/// 設定檔案或目錄的 Windows 隱藏屬性（保留既有屬性，回傳是否成功）。
+pub fn set_hidden_attribute(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_HIDDEN, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
+    };
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // Safety: wide 為有效 UTF-16 null-terminated 路徑。
+    unsafe {
+        let attrs = GetFileAttributesW(wide.as_ptr());
+        if attrs == INVALID_FILE_ATTRIBUTES {
+            return false;
+        }
+        if (attrs & FILE_ATTRIBUTE_HIDDEN) != 0 {
+            return true;
+        }
+        SetFileAttributesW(wide.as_ptr(), attrs | FILE_ATTRIBUTE_HIDDEN) != 0
     }
 }

@@ -1,4 +1,4 @@
-//! msm-app 共用模組匯出（供執行檔與外置測試共用）。
+//! msm-app 共用模組匯出（供執行檔與外部測試共用）。
 
 pub mod app_shell;
 pub mod console_log;

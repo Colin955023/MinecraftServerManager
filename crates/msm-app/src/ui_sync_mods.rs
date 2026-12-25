@@ -67,9 +67,11 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
             borrowed.servers_root_path(),
         )
     };
-    let servers = SERVER_SIZE_CACHE
+    let mut servers = SERVER_SIZE_CACHE
         .with(|c| list_servers_with_size_cache(&user_dir, &root, &c.borrow()))
         .unwrap_or_default();
+    // 模組／外掛管理頁僅顯示模組伺服器（Fabric/Quilt/Forge/NeoForge 等）與外掛伺服器（PaperMC），排除原版 Vanilla。
+    servers.retain(|s| !s.loader_display.eq_ignore_ascii_case("Vanilla"));
     let names: Vec<SharedString> = servers.iter().map(|s| s.name.clone().into()).collect();
     window.set_mods_available_servers(to_model(names));
 

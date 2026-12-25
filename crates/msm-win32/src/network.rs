@@ -37,7 +37,6 @@ pub struct VpnAdapterInfo {
 }
 
 /// 列舉本機所有已連線的 IPv4 網路介面（含 VPN 與區網，依優先順序排序並去除重複 IP）。
-#[cfg(windows)]
 #[must_use]
 pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
@@ -153,7 +152,6 @@ pub fn detect_vpn_ipv4() -> Option<VpnAdapterInfo> {
         })
 }
 
-#[cfg(windows)]
 fn wide_ptr_to_string(ptr: *const u16) -> String {
     if ptr.is_null() {
         return String::new();
@@ -167,7 +165,7 @@ fn wide_ptr_to_string(ptr: *const u16) -> String {
     }
 }
 
-/// 判斷是否為僅供虛擬機／容器內部通訊的虛擬網卡（降低優先順序）。
+/// 判斷是否為僅供虛擬機器／容器內部通訊的虛擬網路卡（降低優先順序）。
 fn is_virtual_host_adapter(combined_lower: &str) -> bool {
     combined_lower.contains("hyper-v")
         || combined_lower.contains("vethernet")
@@ -178,7 +176,7 @@ fn is_virtual_host_adapter(combined_lower: &str) -> bool {
         || combined_lower.contains("loopback")
 }
 
-/// 優先級越低越優先：1 = Radmin VPN，2 = Tailscale / ZeroTier / Hamachi，3 = WireGuard / OpenVPN。
+/// 優先順序越低越優先：1 = Radmin VPN，2 = Tailscale / ZeroTier / Hamachi，3 = WireGuard / OpenVPN。
 fn classify_vpn(combined_lower: &str, friendly: &str, ip: Ipv4Addr) -> Option<(u8, String, bool)> {
     let octets = ip.octets();
     if combined_lower.contains("radmin") || (octets[0] == 26 && combined_lower.contains("vpn")) {
@@ -207,16 +205,4 @@ fn classify_vpn(combined_lower: &str, friendly: &str, ip: Ipv4Addr) -> Option<(u
         return Some((3, label, false));
     }
     None
-}
-
-/// 非 Windows 編譯環境的相容實作（僅供跨平台檢查與測試）。
-#[cfg(not(windows))]
-#[must_use]
-pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
-    let _ = (
-        classify_vpn("", "", Ipv4Addr::UNSPECIFIED),
-        is_virtual_host_adapter(""),
-        HashSet::<Ipv4Addr>::new(),
-    );
-    Vec::new()
 }

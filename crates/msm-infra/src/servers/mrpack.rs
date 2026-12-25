@@ -201,7 +201,7 @@ impl MrpackPackageReader {
         })
     }
 
-    /// 安全提取 .mrpack 的 overrides/ 與 server-overrides/ 到伺服器目錄（單次開啟緩衝讀取、父目錄快取，新建檔案直寫免逐檔 sync_all）。
+    /// 安全提取 .mrpack 的 overrides/ 與 server-overrides/ 到伺服器目錄（單次開啟緩衝讀取、父目錄快取，建立檔案直寫免逐檔 sync_all）。
     pub fn extract_overrides(mrpack_path: &Path, server_dir: &Path) -> CoreResult<usize> {
         use std::collections::HashSet;
         use std::io::{BufReader, Read};
@@ -229,7 +229,7 @@ impl MrpackPackageReader {
                 .map_err(|e| CoreError::archive(format!("讀取 {MRPACK_INDEX_FILE} 失敗：{e}")))?;
             if index_bytes.len() as u64 > MAX_INDEX_BYTES {
                 return Err(CoreError::archive(format!(
-                    "{MRPACK_INDEX_FILE} 實際解壓大小超過上限 {MAX_INDEX_BYTES}"
+                    "{MRPACK_INDEX_FILE} 實際解壓縮大小超過上限 {MAX_INDEX_BYTES}"
                 )));
             }
             let index_text = std::str::from_utf8(&index_bytes).map_err(|e| {
@@ -316,7 +316,7 @@ impl MrpackPackageReader {
                     .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
                 if copied > file_limit {
                     return Err(CoreError::archive(
-                        "覆寫檔實際解壓大小超過安全上限（疑似壓縮炸彈）",
+                        "覆寫檔實際解壓縮大小超過安全上限（疑似壓縮炸彈）",
                     ));
                 }
                 out.flush()

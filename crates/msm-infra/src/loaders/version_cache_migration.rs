@@ -134,7 +134,7 @@ pub(super) fn load_and_migrate_unified_builds(cache_dir: &Path) -> UnifiedLoader
         }
     }
 
-    // 進程級一次性遷移檢查：已掃描過的快取目錄直接跳過 read_dir（O(1)）
+    // 行程級一次性遷移檢查：已掃描過的快取目錄直接跳過 read_dir（O(1)）
     let already_migrated = MIGRATED_CACHE_DIRS
         .read()
         .is_ok_and(|g| g.contains(cache_dir));

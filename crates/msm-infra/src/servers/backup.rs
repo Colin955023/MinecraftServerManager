@@ -168,13 +168,17 @@ impl ServerBackupService {
         })
     }
 
-    /// 列出屬於指定伺服器的所有備份壓縮檔（由新到舊排序）。
-    pub fn list_backups(&self, server_name: &str, backup_dir: &Path) -> CoreResult<Vec<PathBuf>> {
+    /// 列出屬於指定伺服器的所有備份壓縮檔與中繼資料（路徑、位元組大小、建立時間），由新到舊排序。
+    pub fn list_backups_with_meta(
+        &self,
+        server_name: &str,
+        backup_dir: &Path,
+    ) -> CoreResult<Vec<(PathBuf, u64, Option<SystemTime>)>> {
         if !backup_dir.is_dir() {
             return Ok(Vec::new());
         }
         let prefix = format!("{server_name}_backup_").to_ascii_lowercase();
-        let mut files: Vec<(PathBuf, Option<SystemTime>)> = Vec::new();
+        let mut files: Vec<(PathBuf, u64, Option<SystemTime>)> = Vec::new();
         for entry in fs::read_dir(backup_dir)
             .map_err(|e| CoreError::backup(format!("讀取備份目錄失敗：{e}")))?
         {
@@ -189,14 +193,26 @@ impl ServerBackupService {
             };
             let lower = name.to_ascii_lowercase();
             if lower.starts_with(&prefix) && lower.ends_with(".zip") {
-                let modified = meta.and_then(|m| m.modified().ok());
-                files.push((path, modified));
+                let bytes = meta.as_ref().map_or(0, fs::Metadata::len);
+                let created = meta
+                    .as_ref()
+                    .and_then(|m| m.created().or_else(|_| m.modified()).ok());
+                files.push((path, bytes, created));
             }
         }
-        files.sort_by(|(pa, ma), (pb, mb)| {
-            mb.cmp(ma).then_with(|| pb.file_name().cmp(&pa.file_name()))
+        files.sort_by(|(pa, _, ta), (pb, _, tb)| {
+            tb.cmp(ta).then_with(|| pb.file_name().cmp(&pa.file_name()))
         });
-        Ok(files.into_iter().map(|(p, _)| p).collect())
+        Ok(files)
+    }
+
+    /// 列出屬於指定伺服器的所有備份壓縮檔（由新到舊排序）。
+    pub fn list_backups(&self, server_name: &str, backup_dir: &Path) -> CoreResult<Vec<PathBuf>> {
+        Ok(self
+            .list_backups_with_meta(server_name, backup_dir)?
+            .into_iter()
+            .map(|(p, _, _)| p)
+            .collect())
     }
 
     /// 安全刪除指定伺服器的單一備份壓縮檔。
@@ -222,7 +238,7 @@ impl ServerBackupService {
         Ok(())
     }
 
-    /// 安全還原備份（5 階段：暫存現場診斷日誌 → 解壓至 staging → 現況快照至 rollback → 移入 staging → 合併移回 logs/ 與 crash-reports/）。
+    /// 安全還原備份（5 階段：暫存現場診斷日誌 → 解壓縮至 staging → 現況快照至 rollback → 移入 staging → 合併移回 logs/ 與 crash-reports/）。
     pub fn restore_backup(
         &self,
         server_name: &str,
@@ -371,7 +387,7 @@ impl ServerBackupService {
             crate::AppLogger::error(
                 "backup",
                 format!(
-                    "回滾快照目錄仍有檔案，保留供人工確認：{}",
+                    "還原快照目錄仍有檔案，保留供人工確認：{}",
                     rollback_dir.display()
                 ),
             );
@@ -600,8 +616,13 @@ fn move_children(src: &Path, dst: &Path, skip_name: Option<&str>) -> CoreResult<
                 let _ = fs::remove_file(&to);
             }
         }
-        fs::rename(&from, &to)
-            .map_err(|e| CoreError::backup(format!("搬移 {} 失敗：{e}", from.display())))?;
+        fs::rename(&from, &to).map_err(|e| {
+            CoreError::backup(format!(
+                "搬移 {} 至 {} 失敗（若目標原本存在，請確認磁碟狀態後人工復原）：{e}",
+                from.display(),
+                to.display()
+            ))
+        })?;
     }
     Ok(())
 }

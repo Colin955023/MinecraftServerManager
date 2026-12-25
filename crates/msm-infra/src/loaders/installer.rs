@@ -62,7 +62,7 @@ impl Drop for ActiveInstallerGuard {
     }
 }
 
-/// 依 Forge / NeoForge / Quilt 安裝器輸出文字推算進度百分比（對齊 C# `InstallerProgressEstimator`）。
+/// 依 Forge / NeoForge / Quilt 安裝器輸出文字推算進度百分比。
 #[derive(Debug, Clone)]
 pub struct InstallerProgressEstimator {
     current: i32,

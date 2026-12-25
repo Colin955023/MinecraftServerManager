@@ -6,7 +6,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
     let pending_confirm = ctx.pending_confirm;
-    // 建立伺服器：單獨重新比對並刷新目前載入器與 MC 版本的建置清單
+    // 建立伺服器：單獨重新比對並更新目前載入器與 MC 版本的建置清單
     {
         let state_rl = state.clone();
         let weak_rl = window.as_weak();
@@ -46,7 +46,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 loader_list.len()
                             )
                         };
-                        show_toast(&w, "已刷新載入器版本", &msg, ToastSeverity::Success);
+                        show_toast(&w, "已更新載入器版本", &msg, ToastSeverity::Success);
                     }
                     Err(err) => {
                         show_toast(
@@ -83,7 +83,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         }
     });
 
-    // 建立伺服器：載入／強制重整遠端 Minecraft 與載入器版本清單（並寫入 Cache\versions\）
+    // 建立伺服器：僅強制重整 Minecraft 版本清單（不覆蓋載入器版本快取與筆數通知）
     {
         let state_cat = state.clone();
         let weak_cat = window.as_weak();
@@ -98,7 +98,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
             spawn_ui_task(
                 &w,
-                "正在重新載入官方版本快取...",
+                "正在重新載入 Minecraft 版本清單...",
                 move || {
                     let mc_list = fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, true)?;
                     let picked_mc = if mc_list.iter().any(|v| v == &current_mc) {
@@ -106,48 +106,42 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     } else {
                         mc_list.first().cloned().unwrap_or(current_mc)
                     };
-                    let loader_list = fetch_loader_versions_for_mc_cached(
-                        &user_dir, loader_idx, &picked_mc, true,
-                    )
-                    .unwrap_or_default();
-                    Ok::<_, msm_core::CoreError>((mc_list, picked_mc, loader_list))
+                    Ok::<_, msm_core::CoreError>((mc_list, picked_mc))
                 },
                 move |w, res| {
                     if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
                     match res {
-                        Ok((mc_list, picked_mc, loader_list)) => {
+                        Ok((mc_list, picked_mc)) => {
                             let mc_count = mc_list.len();
-                            let loader_count = loader_list.len();
-                            let picked_idx = mc_list
-                                .iter()
-                                .position(|v| v == &picked_mc)
-                                .unwrap_or(0) as i32;
+                            let picked_idx =
+                                mc_list.iter().position(|v| v == &picked_mc).unwrap_or(0) as i32;
                             let mc_model: Vec<SharedString> =
                                 mc_list.into_iter().map(Into::into).collect();
-                            let lv_model: Vec<SharedString> =
-                                loader_list.iter().cloned().map(Into::into).collect();
                             w.set_create_mc_versions(to_model(mc_model));
                             w.set_create_mc_version_index(picked_idx);
                             w.set_create_mc_version(picked_mc.clone().into());
                             maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
                             refresh_create_jvm_preview(&w, &user_dir_done);
-                            w.set_create_loader_versions(to_model(lv_model));
-                            w.set_create_loader_version(
-                                loader_list.first().cloned().unwrap_or_default().into(),
-                            );
                             let msg = if mc_count == 0 {
-                                "已是最新狀態，目前沒有新的版本資料。".to_owned()
+                                "已是最新狀態，目前沒有可用的 Minecraft 版本資料。".to_owned()
                             } else {
-                                format!(
-                                    "已更新 Minecraft 版本清單（共 {mc_count} 筆）與載入器版本（共 {loader_count} 筆）。"
-                                )
+                                format!("已更新 Minecraft 版本清單，共 {mc_count} 筆可用版本。")
                             };
-                            show_toast(&w, "已刷新官方版本清單", &msg, ToastSeverity::Success);
+                            show_toast(
+                                &w,
+                                "已更新 Minecraft 版本清單",
+                                &msg,
+                                ToastSeverity::Success,
+                            );
                         }
                         Err(err) => {
-                            AppLogger::warn("catalog", format!("載入版本清單失敗：{err}"));
+                            AppLogger::warn_with_detail(
+                                "catalog",
+                                "載入 Minecraft 版本清單失敗",
+                                &err,
+                            );
                             show_toast(
                                 &w,
                                 "載入版本清單失敗",
@@ -380,7 +374,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 show_confirm(
                     &w,
                     "重設 JVM 參數確認",
-                    "確定要清除自訂 JVM 參數並恢復內建推薦 JVM 設定嗎？",
+                    "確定要清除自訂 JVM 參數並還原內建推薦 JVM 設定嗎？",
                     "確認重設",
                     true,
                 );
@@ -410,10 +404,115 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             };
             let loader_idx = w.get_create_loader_index();
             let loader_kind = loader_kind_from_index(loader_idx);
+            let name_raw = w.get_create_name().to_string();
+            let name_trimmed = name_raw.trim();
+            if name_trimmed.is_empty() {
+                show_toast(
+                    &w,
+                    "表單驗證失敗",
+                    "請輸入伺服器名稱。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            if let Err(err) = msm_domain::ServerName::parse(name_trimmed) {
+                show_toast(
+                    &w,
+                    "表單驗證失敗",
+                    &format!("伺服器名稱無效：{err}"),
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            if ServerRegistryStore::new(&root)
+                .find_by_str(name_trimmed)
+                .ok()
+                .flatten()
+                .is_some()
+                || root.join(name_trimmed).exists()
+            {
+                show_toast(
+                    &w,
+                    "表單驗證失敗",
+                    &format!("伺服器名稱或目錄「{name_trimmed}」已存在，請更換名稱。"),
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let mc_ver_str = w.get_create_mc_version().to_string();
+            if mc_ver_str.trim().is_empty() {
+                show_toast(
+                    &w,
+                    "表單驗證失敗",
+                    "請先選擇 Minecraft 版本。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            if let Err(err) = msm_domain::MinecraftVersion::parse(mc_ver_str.trim()) {
+                show_toast(
+                    &w,
+                    "表單驗證失敗",
+                    &format!("Minecraft 版本無效：{err}"),
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let java_path_str = w.get_create_java_path().to_string();
+            if !java_path_str.trim().is_empty() && !Path::new(java_path_str.trim()).is_file() {
+                show_toast(
+                    &w,
+                    "表單驗證失敗",
+                    &format!("指定的 Java 路徑不存在：{}", java_path_str.trim()),
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let mem_max = w.get_create_memory_max().to_string();
-            let mem_max_mb = mem_max.trim().parse::<u32>().unwrap_or(4096);
+            let mem_max_mb = match mem_max.trim().parse::<u32>() {
+                Ok(v) if v > 0 => v,
+                _ => {
+                    show_toast(
+                        &w,
+                        "表單驗證失敗",
+                        "最大記憶體必須為大於 0 的正整數（單位 MB）。",
+                        ToastSeverity::Warning,
+                    );
+                    return;
+                }
+            };
+            let mem_min_raw = w.get_create_memory_min().to_string();
+            let mem_min_opt = if mem_min_raw.trim().is_empty() {
+                None
+            } else {
+                match mem_min_raw.trim().parse::<u32>() {
+                    Ok(v) if v > 0 => Some(v),
+                    _ => {
+                        show_toast(
+                            &w,
+                            "表單驗證失敗",
+                            "最小記憶體必須為大於 0 的正整數（單位 MB）。",
+                            ToastSeverity::Warning,
+                        );
+                        return;
+                    }
+                }
+            };
+            if let Err(err) =
+                msm_app::server_pages::validate_memory_against_system(mem_max_mb, mem_min_opt)
+            {
+                show_toast(&w, "記憶體設定無效", &err.to_string(), ToastSeverity::Error);
+                return;
+            }
+            if !w.get_create_accept_eula() {
+                show_toast(
+                    &w,
+                    "表單驗證失敗",
+                    "請先閱讀並同意 Minecraft EULA，未同意前無法建立伺服器。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let combined_jvm = match combine_recommended_and_custom_jvm_args(
                 &user_dir,
                 &mc_ver_str,
@@ -548,6 +647,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     // 匯入伺服器提交
     {
         let state_import = state.clone();
+        let confirm_import = pending_confirm.clone();
         let weak_import = window.as_weak();
         window.on_import_server_submitted(move || {
             let Some(w) = weak_import.upgrade() else {
@@ -603,6 +703,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 transfer_mode,
             };
             let state_done = state_import.clone();
+            let confirm_done = confirm_import.clone();
             let weak_imp_prog = w.as_weak();
             w.set_busy_progress(5);
             spawn_ui_task(
@@ -654,6 +755,175 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         }
                         AppLogger::info("import", &detail);
                         show_toast(&w, "匯入完成", &detail, ToastSeverity::Success);
+
+                        // 匯入後檢查 eula.txt：若不存在或未同意，詢問使用者是否同意並寫入 eula=true，同意後補跑初始化
+                        let mut ran_eula_init = false;
+                        if !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
+                            let hwnd = window_hwnd(&w).unwrap_or(0);
+                            let eula_prompt = format!(
+                                "匯入的伺服器「{}」尚未建立或同意 Minecraft EULA（eula.txt）。\n\n是否同意 Minecraft EULA 並寫入 eula=true，並立即執行初始化與結構檢查？",
+                                outcome.server_name
+                            );
+                            if confirm_yes_no(hwnd, "確認 Minecraft EULA", &eula_prompt) {
+                                let eula_path =
+                                    outcome.server_dir.join(msm_domain::ServerDefaults::EULA_FILE);
+                                if let Err(err) = msm_infra::SafeFileSystem::write_atomic(
+                                    &eula_path,
+                                    b"eula=true\r\n",
+                                ) {
+                                    AppLogger::warn_with_detail(
+                                        "import",
+                                        "寫入 eula.txt 失敗",
+                                        &err,
+                                    );
+                                    show_toast(
+                                        &w,
+                                        "寫入 EULA 失敗",
+                                        &err.to_string(),
+                                        ToastSeverity::Warning,
+                                    );
+                                } else {
+                                    ran_eula_init = true;
+                                    let (init_root, init_user_dir) = {
+                                        let b = state_done.borrow();
+                                        (b.servers_root_path(), b.user_data_dir().clone())
+                                    };
+                                    let init_name = outcome.server_name.clone();
+                                    let init_dir = outcome.server_dir.clone();
+                                    let state_init = state_done.clone();
+                                    let weak_prog = w.as_weak();
+                                    w.set_busy_progress(10);
+                                    spawn_ui_task(
+                                        &w,
+                                        "正在補跑伺服器初始化與啟動驗證...",
+                                        move || {
+                                            msm_app::server_pages::finalize_imported_server_init(
+                                                &init_root,
+                                                &init_user_dir,
+                                                &init_name,
+                                                &init_dir,
+                                                |pct, msg| {
+                                                    let msg_owned = msg.to_owned();
+                                                    let weak_cb = weak_prog.clone();
+                                                    let _ = slint::invoke_from_event_loop(
+                                                        move || {
+                                                            if let Some(win) = weak_cb.upgrade() {
+                                                                win.set_busy_progress(pct);
+                                                                win.set_busy_message(
+                                                                    msg_owned.into(),
+                                                                );
+                                                            }
+                                                        },
+                                                    );
+                                                },
+                                            )
+                                        },
+                                        move |win, init_res| {
+                                            win.set_busy_progress(-1);
+                                            refresh_server_list(&win, &state_init, None);
+                                            match init_res {
+                                                Ok(report) if report.verified_ready => {
+                                                    AppLogger::info("import", &report.summary);
+                                                    show_toast(
+                                                        &win,
+                                                        "初始化驗證完成",
+                                                        &report.summary,
+                                                        ToastSeverity::Success,
+                                                    );
+                                                }
+                                                Ok(report) => {
+                                                    AppLogger::warn("import", &report.summary);
+                                                    show_toast(
+                                                        &win,
+                                                        "初始化驗證提醒",
+                                                        &report.summary,
+                                                        ToastSeverity::Warning,
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    AppLogger::warn_with_detail(
+                                                        "import",
+                                                        "補跑初始化失敗",
+                                                        &err,
+                                                    );
+                                                    show_toast(
+                                                        &win,
+                                                        "初始化驗證失敗",
+                                                        &err.to_string(),
+                                                        ToastSeverity::Warning,
+                                                    );
+                                                }
+                                            }
+                                        },
+                                    );
+                                }
+                            }
+                        }
+
+                        // 匯入後同時檢查所需 Java 是否存在（精確比對主版本）及記憶體是否超過系統總記憶體
+                        let (srv_root, u_dir) = {
+                            let b = state_done.borrow();
+                            (b.servers_root_path(), b.user_data_dir().clone())
+                        };
+                        let imported_cfg = ServerRegistryStore::new(&srv_root)
+                            .find_by_str(&outcome.server_name)
+                            .ok()
+                            .flatten();
+                        let required_java =
+                            msm_app::server_pages::resolve_required_java_major_cached_only(
+                                &u_dir,
+                                &outcome.minecraft_version,
+                            );
+                        let missing_java = required_java
+                            .filter(|&req| !msm_app::server_pages::has_exact_java_runtime(&u_dir, req));
+                        let sys_total_mb =
+                            msm_win32::process_safety::query_system_total_memory_mb();
+                        let mem_exceeded = imported_cfg
+                            .as_ref()
+                            .is_some_and(|c| sys_total_mb > 0 && u64::from(c.memory_max_mb()) > sys_total_mb);
+
+                        if mem_exceeded && let Some(cfg) = imported_cfg {
+                            let hwnd = window_hwnd(&w).unwrap_or(0);
+                            let suggested = ((sys_total_mb / 2).max(1024) / 256) * 256;
+                            let prompt = format!(
+                                "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即開啟管理頁面調整（建議 {} MB）？",
+                                outcome.server_name,
+                                cfg.memory_max_mb(),
+                                sys_total_mb,
+                                suggested
+                            );
+                            if confirm_yes_no(hwnd, "記憶體設定超過系統總量", &prompt) {
+                                w.set_active_page(NavPage::Manage.as_index());
+                                state_done.borrow_mut().set_active_page(NavPage::Manage);
+                                refresh_server_list(&w, &state_done, Some(&outcome.server_name));
+                                w.set_edit_memory_max(suggested.to_string().into());
+                            }
+                        }
+                        if let Some(required_major) = missing_java && !ran_eula_init {
+                            *confirm_done.borrow_mut() = Some(
+                                PendingConfirmAction::OpenJavaPageForInstall { required_major },
+                            );
+                            show_confirm(
+                                &w,
+                                &format!("缺少 Java {required_major}"),
+                                &format!(
+                                    "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，目前本機未安裝。是否前往「Java 管理」頁面安裝？",
+                                    outcome.server_name, outcome.minecraft_version
+                                ),
+                                "前往 Java 管理",
+                                false,
+                            );
+                        } else if let Some(required_major) = missing_java {
+                            show_toast(
+                                &w,
+                                &format!("缺少 Java {required_major}"),
+                                &format!(
+                                    "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，請至「Java 管理」安裝。",
+                                    outcome.server_name, outcome.minecraft_version
+                                ),
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                     Err(err) => {
                         AppLogger::warn("import", format!("匯入伺服器失敗：{err}"));

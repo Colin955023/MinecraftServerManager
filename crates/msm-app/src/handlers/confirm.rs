@@ -212,7 +212,18 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             refresh_mods_ui(&w, &state_ok, &q_ok, &kw_ok, None);
                         }
                         Err(err) => {
-                            show_toast(&w, "刪除模組失敗", &err.to_string(), ToastSeverity::Error);
+                            let term = dir
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .filter(|s| s.eq_ignore_ascii_case("plugins"))
+                                .map(|_| "外掛")
+                                .unwrap_or("模組");
+                            show_toast(
+                                &w,
+                                &format!("刪除{term}失敗"),
+                                &err.to_string(),
+                                ToastSeverity::Error,
+                            );
                         }
                     }
                 }
@@ -411,10 +422,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         );
                         return;
                     };
-                    // 釋放單一執行個體鎖並移除繼承之舊 SLINT_SCALE_FACTOR，確保新行程讀到新縮放倍率
+                    // 關閉日誌檔控制代碼、釋放單一執行個體鎖並移除繼承之舊 SLINT_SCALE_FACTOR，避免新行程遭遇 os error 32
+                    AppLogger::close_global_for_cleanup();
                     INSTANCE_GUARD.with(|cell| {
                         let _ = cell.borrow_mut().take();
                     });
+                    std::thread::sleep(Duration::from_millis(120));
                     match Command::new(exe).env_remove("SLINT_SCALE_FACTOR").spawn() {
                         Ok(_) => {
                             if let Some(hwnd) = window_hwnd(&w) {
@@ -445,10 +458,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         Ok(_) => {
                             w.set_accent_input("#0078D4".into());
                             apply_theme_to_ui(&w, &resolved, &caps);
-                            AppLogger::info("theme", "已恢復預設強調色：#0078D4");
+                            AppLogger::info("theme", "已還原預設強調色：#0078D4");
                         }
                         Err(err) => {
-                            AppLogger::warn("theme", format!("恢復預設強調色失敗：{err}"));
+                            AppLogger::warn("theme", format!("還原預設強調色失敗：{err}"));
                             show_toast(
                                 &w,
                                 "套用強調色失敗",
@@ -459,10 +472,18 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                 }
                 PendingConfirmAction::OpenJavaPageForInstall { required_major } => {
+                    let u_dir = state_ok.borrow().user_data_dir().clone();
+                    if let Some(install_idx) = super::java_settings::refresh_java_install_versions(
+                        &w,
+                        &u_dir,
+                        Some(required_major),
+                    ) {
+                        w.set_java_selected_install_index(install_idx);
+                    }
                     w.set_active_page(NavPage::Java.as_index());
                     state_ok.borrow_mut().set_active_page(NavPage::Java);
                     w.set_java_status_text(
-                        format!("正在掃描本機 Java，請安裝 Java {required_major} 以啟動伺服器。")
+                        format!("正在掃描本機 Java，已自動為您選取 Java {required_major}，請點選「安裝選定版本」。")
                             .into(),
                     );
                     spawn_java_scan(&w, &state_ok, false);

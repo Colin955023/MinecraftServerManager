@@ -2,6 +2,16 @@
 
 use crate::*;
 
+fn target_content_term(w: &MainWindow, root: &Path) -> &'static str {
+    let srv = w.get_mods_target_server().to_string();
+    ServerRegistryStore::new(root)
+        .find_by_str(&srv)
+        .ok()
+        .flatten()
+        .map(|c| c.loader_type().content_term())
+        .unwrap_or("模組")
+}
+
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
@@ -93,8 +103,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             }
         });
     }
-    // 刪除模組（先顯示確認對話框）
+    // 刪除模組／外掛（先顯示確認對話框）
     {
+        let state_mdel = state.clone();
         let confirm_mdel = pending_confirm.clone();
         let weak_mdel = window.as_weak();
         window.on_mods_delete_requested(move |file_name| {
@@ -105,12 +116,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             if dir.is_empty() {
                 return;
             }
-            let msg = format!("確定要永久刪除模組／外掛「{file_name}」嗎？");
+            let srv = w.get_mods_target_server().to_string();
+            let root = state_mdel.borrow().servers_root_path();
+            let term = ServerRegistryStore::new(&root)
+                .find_by_str(&srv)
+                .ok()
+                .flatten()
+                .map(|c| c.loader_type().content_term())
+                .unwrap_or("模組");
+            let msg = format!("確定要永久刪除{term}「{file_name}」嗎？");
             *confirm_mdel.borrow_mut() = Some(PendingConfirmAction::DeleteMod {
                 dir: PathBuf::from(dir),
                 file_name: file_name.to_string(),
             });
-            show_confirm(&w, "刪除模組確認", &msg, "確認刪除", true);
+            show_confirm(&w, &format!("刪除{term}確認"), &msg, "確認刪除", true);
         });
     }
     {
@@ -135,11 +154,17 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     return;
                 }
             };
+            let term = ServerRegistryStore::new(&root)
+                .find_by_str(&srv)
+                .ok()
+                .flatten()
+                .map(|c| c.loader_type().content_term())
+                .unwrap_or("模組");
             let hwnd = window_hwnd(&w).unwrap_or(0);
             let default_name = format!("{srv}_mods.{}", format.extension());
             let Some(out_file) = pick_save_file(
                 hwnd,
-                "匯出模組／外掛清單",
+                &format!("匯出{term}清單"),
                 &default_name,
                 &[format.dialog_filter()],
             ) else {
@@ -194,11 +219,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let trimmed = raw_path.trim();
-            match q_enq.borrow_mut().enqueue_local_jar(Path::new(trimmed)) {
+            let enq_res = q_enq.borrow_mut().enqueue_local_jar(Path::new(trimmed));
+            match enq_res {
                 Ok(_) => {
                     w.set_mods_local_jar_input("".into());
                     refresh_mods_ui(&w, &state_mq, &q_enq, &kw_enq, None);
-                    trigger_queue_compat_check(&w, &state_mq, &q_enq);
+                    trigger_queue_compat_check(&w, &state_mq, &q_enq, &kw_enq);
                 }
                 Err(err) => {
                     show_toast(&w, "加入佇列失敗", &err.to_string(), ToastSeverity::Warning);
@@ -221,21 +247,53 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let state_done = state_run.clone();
             let q_done = q_run.clone();
             let kw_done = kw_run.clone();
+            let queue_term = target_content_term(&w, &root);
             spawn_ui_task(
                 &w,
-                "正在執行模組安裝佇列...",
+                &format!("正在執行{queue_term}安裝佇列..."),
                 move || msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending),
                 move |w, res| match res {
                     Ok((count, outcomes)) => {
                         q_done.borrow_mut().apply_item_outcomes(&outcomes);
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                        AppLogger::info("mods", format!("佇列安裝完成，共 {count} 個項目"));
-                        show_toast(
-                            &w,
-                            "佇列執行完成",
-                            &format!("成功安裝 {count} 個模組／外掛"),
-                            ToastSeverity::Success,
-                        );
+                        let failed = outcomes
+                            .iter()
+                            .filter(|(_, st, _)| *st == msm_app::mods_page::QueueItemStatus::Failed)
+                            .count();
+                        if failed > 0 {
+                            let msg = format!(
+                                "成功安裝 {count} 個，失敗 {failed} 個；請檢視下方失敗項目的錯誤訊息。"
+                            );
+                            AppLogger::warn("mods", &msg);
+                            show_toast(
+                                &w,
+                                if count == 0 {
+                                    "佇列安裝失敗"
+                                } else {
+                                    "佇列部分安裝失敗"
+                                },
+                                &msg,
+                                if count == 0 {
+                                    ToastSeverity::Error
+                                } else {
+                                    ToastSeverity::Warning
+                                },
+                            );
+                        } else {
+                            let term = ServerRegistryStore::new(&state_done.borrow().servers_root_path())
+                                .find_by_str(w.get_mods_target_server().as_str())
+                                .ok()
+                                .flatten()
+                                .map(|c| c.loader_type().content_term())
+                                .unwrap_or("模組");
+                            AppLogger::info("mods", format!("佇列安裝完成，共 {count} 個項目"));
+                            show_toast(
+                                &w,
+                                "佇列執行完成",
+                                &format!("成功安裝 {count} 個{term}"),
+                                ToastSeverity::Success,
+                            );
+                        }
                     }
                     Err(err) => {
                         AppLogger::warn("mods", format!("佇列執行失敗：{err}"));
@@ -447,7 +505,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
-    // 模組管理：從版本選擇器安裝指定版本（遞迴下載必要前置依賴）
+    // 模組管理：從版本選擇器安裝指定版本（遞迴下載必要前置相依性）
     {
         let state_miv = state.clone();
         let q_miv = mods_queue.clone();
@@ -470,7 +528,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let kw_done = kw_miv.clone();
             spawn_ui_task(
                 &w,
-                &format!("正在安裝 {lbl} 與必要前置依賴..."),
+                &format!("正在安裝 {lbl} 與必要前置相依性..."),
                 move || install_modrinth_version(&root, &srv, &pid, &vid),
                 move |w, res| match res {
                     Ok((_main_path, dep_count)) => {
@@ -482,7 +540,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             &w,
                             "已安裝完成",
                             &format!(
-                                "共安裝 {} 個檔案（含 {dep_count} 個必要依賴）",
+                                "共安裝 {} 個檔案（含 {dep_count} 個必要相依性）",
                                 1 + dep_count
                             ),
                             ToastSeverity::Success,
@@ -590,24 +648,25 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             };
             let srv = w.get_mods_target_server().to_string();
             let root = state_mcu.borrow().servers_root_path();
+            let term = target_content_term(&w, &root);
             let selected_files: Vec<String> = SELECTED_MOD_FILES
                 .with(|slot| slot.borrow().1.iter().cloned().collect());
             if selected_files.is_empty() {
                 show_toast(
                     &w,
-                    "未勾選模組",
-                    "請先勾選至少一個要檢查更新的模組。",
+                    &format!("未勾選{term}"),
+                    &format!("請先勾選至少一個要檢查更新的{term}。"),
                     ToastSeverity::Warning,
                 );
                 return;
             }
             AppLogger::info(
                 "mods",
-                format!("開始檢查模組更新：server={srv}, selected={}", selected_files.len()),
+                format!("開始檢查{term}更新：server={srv}, selected={}", selected_files.len()),
             );
             spawn_ui_task(
                 &w,
-                &format!("正在透過 Modrinth 檢查已勾選的 {} 個模組更新...", selected_files.len()),
+                &format!("正在透過 Modrinth 檢查已勾選的 {} 個{term}更新...", selected_files.len()),
                 move || check_modrinth_updates_for_selection(&root, &srv, &selected_files),
                 move |w, res| match res {
                     Ok(outcome) => {
@@ -629,6 +688,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 selected: true,
                                 dep_summary: u.dep_summary.into(),
                                 has_conflict: !u.conflicts.is_empty(),
+                                is_major_upgrade: u.is_major_upgrade,
                             })
                             .collect();
                         let ui_warns: Vec<SharedString> = outcome
@@ -646,7 +706,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 &w,
                                 "檢查完成",
                                 &format!(
-                                    "已檢查 {} 個勾選模組（Modrinth 辨識 {} 個），皆為最新版本。",
+                                    "已檢查 {} 個勾選{term}（Modrinth 辨識 {} 個），皆為最新版本。",
                                     outcome.checked_count, outcome.matched_modrinth_count
                                 ),
                                 ToastSeverity::Info,
@@ -654,18 +714,18 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         } else if warn_count > 0 {
                             show_toast(
                                 &w,
-                                "發現模組更新與相依提醒",
+                                &format!("發現{term}更新與相依提醒"),
                                 &format!(
-                                    "共有 {count} 個模組可更新，並偵測到 {warn_count} 項相容性／相依性提醒（已比對全部本地模組）。"
+                                    "共有 {count} 個{term}可更新，並偵測到 {warn_count} 項相容性／相依性提醒（已比對全部本地{term}）。"
                                 ),
                                 ToastSeverity::Warning,
                             );
                         } else {
                             show_toast(
                                 &w,
-                                "發現模組更新",
+                                &format!("發現{term}更新"),
                                 &format!(
-                                    "已檢查 {} 個勾選模組，共有 {count} 個可更新。",
+                                    "已檢查 {} 個勾選{term}，共有 {count} 個可更新。",
                                     outcome.checked_count
                                 ),
                                 ToastSeverity::Info,
@@ -747,10 +807,24 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             .collect();
                         w.set_mods_update_items(to_model(remaining));
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                        show_toast(&w, "模組已更新", &updated_file, ToastSeverity::Success);
+                        let term =
+                            target_content_term(&w, &state_done.borrow().servers_root_path());
+                        show_toast(
+                            &w,
+                            &format!("{term}已更新"),
+                            &updated_file,
+                            ToastSeverity::Success,
+                        );
                     }
                     Err(err) => {
-                        show_toast(&w, "更新模組失敗", &err.to_string(), ToastSeverity::Error);
+                        let term =
+                            target_content_term(&w, &state_done.borrow().servers_root_path());
+                        show_toast(
+                            &w,
+                            &format!("更新{term}失敗"),
+                            &err.to_string(),
+                            ToastSeverity::Error,
+                        );
                     }
                 },
             );
@@ -791,14 +865,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_mq.upgrade() else {
                 return;
             };
-            match q_mq.borrow_mut().enqueue_modrinth_project(
+            let enq_res = q_mq.borrow_mut().enqueue_modrinth_project(
                 project_id.as_str(),
                 version_id.as_str(),
                 title.as_str(),
-            ) {
+            );
+            match enq_res {
                 Ok((_, replaced)) => {
                     refresh_mods_ui(&w, &state_mq, &q_mq, &kw_mq, None);
-                    trigger_queue_compat_check(&w, &state_mq, &q_mq);
+                    trigger_queue_compat_check(&w, &state_mq, &q_mq, &kw_mq);
                     let msg = if replaced {
                         format!("已將佇列中的「{title}」替換為所選版本")
                     } else {
@@ -821,20 +896,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_tu.upgrade() else {
                 return;
             };
-            let rows: Vec<UiModUpdateItem> = w
-                .get_mods_update_items()
-                .iter()
-                .map(|mut u| {
-                    if u.local_file_name
+            let model = w.get_mods_update_items();
+            for i in 0..model.row_count() {
+                if let Some(mut u) = model.row_data(i)
+                    && u.local_file_name
                         .as_str()
                         .eq_ignore_ascii_case(file_name.as_str())
-                    {
+                {
+                    if u.selected != checked {
                         u.selected = checked;
+                        model.set_row_data(i, u);
                     }
-                    u
-                })
-                .collect();
-            w.set_mods_update_items(to_model(rows));
+                    break;
+                }
+            }
         });
     }
     {
@@ -843,15 +918,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_sa.upgrade() else {
                 return;
             };
-            let rows: Vec<UiModUpdateItem> = w
-                .get_mods_update_items()
-                .iter()
-                .map(|mut u| {
+            let model = w.get_mods_update_items();
+            for i in 0..model.row_count() {
+                if let Some(mut u) = model.row_data(i)
+                    && u.selected != checked
+                {
                     u.selected = checked;
-                    u
-                })
-                .collect();
-            w.set_mods_update_items(to_model(rows));
+                    model.set_row_data(i, u);
+                }
+            }
         });
     }
     {
@@ -883,11 +958,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 .filter(|u| u.selected)
                 .map(|u| u.local_file_name.to_string().to_ascii_lowercase())
                 .collect();
+            let term = target_content_term(&w, &root);
             if selected_keys.is_empty() {
                 show_toast(
                     &w,
                     "尚未勾選",
-                    "請先勾選至少一個要更新的模組。",
+                    &format!("請先勾選至少一個要更新的{term}。"),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -920,10 +996,31 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let state_done = state_au.clone();
             let q_done = q_au.clone();
             let kw_done = kw_au.clone();
+            let weak_prog = w.as_weak();
+            w.set_busy_progress(0);
             spawn_ui_task(
                 &w,
-                &format!("正在批次更新 {} 個模組並補齊必裝依賴...", batch.len()),
-                move || msm_app::mods_page::apply_modrinth_updates_batch(&root, &srv, &batch),
+                &format!("正在批次更新 {} 個{term} (0/{})...", batch.len(), batch.len()),
+                move || {
+                    msm_app::mods_page::apply_modrinth_updates_batch_with_progress(
+                        &root,
+                        &srv,
+                        &batch,
+                        |done, total, label| {
+                            let pct = (done.min(total) * 100)
+                                .checked_div(total)
+                                .unwrap_or(100) as i32;
+                            let msg = label.to_owned();
+                            let w_cb = weak_prog.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(win) = w_cb.upgrade() {
+                                    win.set_busy_progress(pct);
+                                    win.set_busy_message(msg.into());
+                                }
+                            });
+                        },
+                    )
+                },
                 move |w, res| match res {
                     Ok(outcome) => {
                         let done_keys: std::collections::HashSet<String> =
@@ -947,15 +1044,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
                         if failed_count > 0 {
                             let msg = format!(
-                                "已更新 {updated} 個模組（補裝 {deps} 個依賴），但有 {failed_count} 個更新失敗，請保留清單重試。"
+                                "已更新 {updated} 個{term}（補裝 {deps} 個依賴），但有 {failed_count} 個更新失敗，請保留清單重試。"
                             );
                             AppLogger::warn("mods", &msg);
                             show_toast(&w, "批次更新部分失敗", &msg, ToastSeverity::Warning);
                         } else {
+                            // 若全部勾選更新均成功且無殘留失敗，清除已解決的相容性／相依性警告
+                            if !still_has {
+                                w.set_mods_compatibility_warnings(to_empty_model::<SharedString>());
+                            }
                             let msg = if deps > 0 {
-                                format!("已更新 {updated} 個模組，並自動補裝 {deps} 個必裝依賴。")
+                                format!("已更新 {updated} 個{term}，並自動補裝 {deps} 個必裝依賴。")
                             } else {
-                                format!("已成功更新 {updated} 個模組。")
+                                format!("已成功更新 {updated} 個{term}。")
                             };
                             AppLogger::info("mods", &msg);
                             show_toast(&w, "批次更新完成", &msg, ToastSeverity::Success);
@@ -989,17 +1090,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
             };
             let path = PathBuf::from(dir).join(safe_name);
-            #[cfg(windows)]
             let spawn_res = {
                 use std::os::windows::process::CommandExt;
                 Command::new("explorer.exe")
                     .raw_arg(format!("/select,\"{}\"", path.display()))
                     .spawn()
             };
-            #[cfg(not(windows))]
-            let spawn_res = Command::new("explorer.exe")
-                .arg(format!("/select,{}", path.display()))
-                .spawn();
             if let Err(err) = spawn_res {
                 AppLogger::warn_with_detail("mods", "在檔案總管中顯示模組失敗", &err);
                 show_toast(&w, "開啟失敗", &err.to_string(), ToastSeverity::Warning);
@@ -1038,10 +1134,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 row.description
             );
             if msm_win32::clipboard::copy_text_to_clipboard(&info) {
+                let term = if w
+                    .get_mods_content_dir()
+                    .as_str()
+                    .to_ascii_lowercase()
+                    .ends_with("plugins")
+                {
+                    "外掛"
+                } else {
+                    "模組"
+                };
                 show_toast(
                     &w,
                     "已複製",
-                    &format!("已複製「{}」模組資訊", row.name),
+                    &format!("已複製「{}」{term}資訊", row.name),
                     ToastSeverity::Info,
                 );
             } else {
@@ -1089,11 +1195,100 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
 
 static QUEUE_COMPAT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// 在背景針對目前安裝佇列執行低消耗 O(I+Q+D) 相容性／相依性／衝突檢查（含 150ms 防抖與 generation token 防覆蓋）。
+struct QueueCompatUiContext {
+    weak: slint::Weak<MainWindow>,
+    state: Rc<RefCell<AppShellState>>,
+    mods_queue: Rc<RefCell<ModInstallQueue>>,
+    mods_keyword: Rc<RefCell<String>>,
+}
+
+thread_local! {
+    static QUEUE_COMPAT_UI_CTX: RefCell<Option<QueueCompatUiContext>> = const { RefCell::new(None) };
+}
+
+fn apply_queue_compat_result(
+    my_gen: u64,
+    res: msm_core::CoreResult<msm_app::mods_page::QueueCompatibilityReport>,
+) {
+    if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+        return;
+    }
+    let ctx = QUEUE_COMPAT_UI_CTX.with(|slot| {
+        slot.borrow().as_ref().map(|c| {
+            (
+                c.weak.clone(),
+                c.state.clone(),
+                c.mods_queue.clone(),
+                c.mods_keyword.clone(),
+            )
+        })
+    });
+    let Some((weak_ui, state_ui, queue_ui, kw_ui)) = ctx else {
+        return;
+    };
+    match res {
+        Ok(report) => {
+            let Some(win) = weak_ui.upgrade() else {
+                return;
+            };
+            let has_conflict = !report.conflicts.is_empty();
+            let missing_deps = report.missing_required;
+            let conflicts = report.conflicts;
+            let checked_count = report.checked_count;
+            let mut auto_added: Vec<String> = Vec::new();
+            if !missing_deps.is_empty() {
+                let mut q = queue_ui.borrow_mut();
+                for (orig_id, title) in &missing_deps {
+                    match q.enqueue_modrinth_project(orig_id, "", title) {
+                        Ok((_, false)) => auto_added.push(title.clone()),
+                        Ok((_, true)) => {}
+                        Err(err) => {
+                            AppLogger::warn_with_detail(
+                                "mods",
+                                format!("自動補齊依賴至佇列失敗：{title}"),
+                                &err,
+                            );
+                        }
+                    }
+                }
+                drop(q);
+                if !auto_added.is_empty() {
+                    refresh_mods_ui(&win, &state_ui, &queue_ui, &kw_ui, None);
+                }
+            }
+            let mut parts = Vec::new();
+            if !auto_added.is_empty() {
+                parts.push(format!(
+                    "已自動將必裝依賴加入佇列：{}",
+                    auto_added.join("、")
+                ));
+            } else if !missing_deps.is_empty() {
+                let names: Vec<String> = missing_deps.iter().map(|(_, t)| t.clone()).collect();
+                parts.push(format!("必裝依賴已在佇列中：{}", names.join("、")));
+            }
+            if has_conflict {
+                parts.push(format!("⚠ 偵測到衝突：{}", conflicts.join("；")));
+            }
+            let summary = if parts.is_empty() {
+                format!("佇列相容性檢查通過（已比對 {checked_count} 項）")
+            } else {
+                parts.join(" ｜ ")
+            };
+            win.set_mods_queue_compat_summary(summary.into());
+            win.set_mods_queue_has_conflict(has_conflict);
+        }
+        Err(err) => {
+            AppLogger::warn_with_detail("mods", "安裝佇列相容性檢查失敗", &err);
+        }
+    }
+}
+
+/// 在背景針對目前安裝佇列執行低消耗 O(I+Q+D) 相容性／相依性／衝突檢查（含 150ms 防抖、generation token 與 `invoke_from_event_loop`）。
 fn trigger_queue_compat_check(
     w: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
     mods_queue: &Rc<RefCell<ModInstallQueue>>,
+    mods_keyword: &Rc<RefCell<String>>,
 ) {
     let srv = w.get_mods_target_server().to_string();
     if srv.is_empty() {
@@ -1109,56 +1304,34 @@ fn trigger_queue_compat_check(
         w.set_mods_queue_has_conflict(false);
         return;
     }
-    let weak = w.as_weak();
+    QUEUE_COMPAT_UI_CTX.with(|slot| {
+        *slot.borrow_mut() = Some(QueueCompatUiContext {
+            weak: w.as_weak(),
+            state: state.clone(),
+            mods_queue: mods_queue.clone(),
+            mods_keyword: mods_keyword.clone(),
+        });
+    });
     Timer::single_shot(Duration::from_millis(150), move || {
         if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
             return;
         }
-        let weak_bg = weak.clone();
+        let root_bg = root.clone();
+        let srv_bg = srv.clone();
+        let pending_bg = pending.clone();
         std::thread::spawn(move || {
             if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
                 return;
             }
-            match msm_app::mods_page::analyze_queue_compatibility(&root, &srv, &pending) {
-                Ok(report) => {
-                    if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
-                        return;
-                    }
-                    let has_conflict = !report.conflicts.is_empty();
-                    let mut parts = Vec::new();
-                    if !report.missing_required.is_empty() {
-                        let names: Vec<String> = report
-                            .missing_required
-                            .iter()
-                            .map(|(_, title)| title.clone())
-                            .collect();
-                        parts.push(format!(
-                            "缺少必裝依賴（安裝時自動補齊）：{}",
-                            names.join("、")
-                        ));
-                    }
-                    if has_conflict {
-                        parts.push(format!("⚠ 偵測到衝突：{}", report.conflicts.join("；")));
-                    }
-                    let summary = if parts.is_empty() {
-                        format!("佇列相容性檢查通過（已比對 {} 項）", report.checked_count)
-                    } else {
-                        parts.join(" ｜ ")
-                    };
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
-                            return;
-                        }
-                        if let Some(win) = weak_bg.upgrade() {
-                            win.set_mods_queue_compat_summary(summary.into());
-                            win.set_mods_queue_has_conflict(has_conflict);
-                        }
-                    });
-                }
-                Err(err) => {
-                    AppLogger::warn_with_detail("mods", "安裝佇列相容性檢查失敗", &err);
-                }
-            }
+            let res = msm_app::mods_page::analyze_queue_compatibility_cancellable(
+                &root_bg,
+                &srv_bg,
+                &pending_bg,
+                &|| QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen,
+            );
+            let _ = slint::invoke_from_event_loop(move || {
+                apply_queue_compat_result(my_gen, res);
+            });
         });
     });
 }

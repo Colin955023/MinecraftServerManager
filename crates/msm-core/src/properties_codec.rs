@@ -44,7 +44,7 @@ impl PropertiesDocumentCodec {
         result
     }
 
-    /// 序列化鍵值對為 .properties 文字，多行表頭每行自動補 #  前綴。
+    /// 序列化鍵值對為 .properties 文字，多行表頭每行自動補 #  字首。
     pub fn serialize(
         properties: &BTreeMap<String, String>,
         header_comment: Option<&str>,
@@ -219,13 +219,13 @@ impl ServerPropertiesValidator {
                 val,
                 1,
                 65_534,
-                &format!("連接埠 {key} 必須在 1 到 65534 之間"),
+                &format!("通訊埠 {key} 必須在 1 到 65534 之間"),
             ),
             "management-server-port" => in_range(
                 val,
                 0,
                 65_535,
-                "管理端連接埠必須介於 0 到 65535 之間（0 為隨機指派）",
+                "管理端通訊埠必須介於 0 到 65535 之間（0 為隨機指派）",
             ),
             "max-players" => in_range(
                 val,

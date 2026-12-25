@@ -13,9 +13,11 @@ pub mod servers;
 pub mod updater;
 
 pub use config::{
-    MainWindowSettings, RunningServerRegistry, SafeScriptValidator, ServerConfigPayload,
-    ServerPropertiesStore, ServerRegistryStore, SettingsManager, StartScriptWriter, UserSettings,
-    WindowPreferences, normalize_exact_servers_root_path, normalize_servers_root_path,
+    ExtractedLaunchSettings, MainWindowSettings, RunningServerRegistry, SafeScriptValidator,
+    ServerConfigPayload, ServerPropertiesStore, ServerRegistryStore, SettingsManager,
+    StartScriptWriter, UserSettings, WindowPreferences, analyze_server_startup_scripts,
+    normalize_exact_servers_root_path, normalize_servers_root_path,
+    verify_and_cleanup_startup_scripts,
 };
 pub use java::{
     JAVA_CACHE_FILE_NAME, JavaCacheEntry, JavaCachePayload, JavaRuntimeDetector,

@@ -64,6 +64,10 @@ impl ServersRootRelocator {
         let stable_old = SafeFileSystem::resolve_stable_directory(&exact_old, false)?;
         let stable_new = SafeFileSystem::resolve_stable_directory(&normalized_new, true)?;
 
+        // 先讀取並驗證 user_settings.json，避免搬移目錄後載入失敗導致狀態分裂。
+        let settings_mgr = SettingsManager::new(user_data_dir);
+        let mut settings = settings_mgr.load()?;
+
         let old_store = ServerRegistryStore::new(&stable_old);
         let servers = old_store.get_all()?;
         let new_store = ServerRegistryStore::new(&stable_new);
@@ -96,15 +100,65 @@ impl ServersRootRelocator {
             moved += 1;
         }
 
-        let settings_mgr = SettingsManager::new(user_data_dir);
-        let mut settings = settings_mgr.load()?;
         settings.servers_root = stable_new.to_string_lossy().into_owned();
         if let Err(err) = settings_mgr.save(&settings) {
             rollback_moved_dirs(&moved_pairs, Some(&new_registry_path));
             return Err(err);
         }
 
+        // 遷移完成後：若原目錄僅剩 servers.json（或已空），刪除 servers.json 與原 servers 資料夾；
+        // 若仍有其他未登記的伺服器或檔案則保留原資料夾。
+        cleanup_old_servers_root_if_empty(&stable_old);
+
         Ok(moved)
+    }
+}
+
+fn cleanup_old_servers_root_if_empty(old_root: &Path) {
+    let Ok(entries) = fs::read_dir(old_root) else {
+        return;
+    };
+    let registry_name = msm_domain::ServerDefaults::REGISTRY_FILE;
+    let legacy_registry_name = msm_domain::ServerDefaults::LEGACY_REGISTRY_FILE;
+    let mut has_other_entries = false;
+    let mut registry_paths = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if path.is_file()
+            && (name.eq_ignore_ascii_case(registry_name)
+                || name.eq_ignore_ascii_case(legacy_registry_name)
+                || name.eq_ignore_ascii_case("server_config.json"))
+        {
+            registry_paths.push(path);
+        } else {
+            has_other_entries = true;
+            break;
+        }
+    }
+    if has_other_entries {
+        crate::logging::AppLogger::info(
+            "relocator",
+            format!(
+                "原伺服器根目錄仍有未登記檔案或資料夾，已保留：{}",
+                old_root.display()
+            ),
+        );
+        return;
+    }
+    for reg in registry_paths {
+        SafeFileSystem::try_delete_file(&reg);
+    }
+    match fs::remove_dir(old_root) {
+        Ok(()) => crate::logging::AppLogger::info(
+            "relocator",
+            format!("已刪除空的原伺服器根目錄：{}", old_root.display()),
+        ),
+        Err(err) => crate::logging::AppLogger::warn_with_detail(
+            "relocator",
+            format!("移除原伺服器根目錄失敗：{}", old_root.display()),
+            &err,
+        ),
     }
 }
 

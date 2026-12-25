@@ -111,14 +111,17 @@ fn modcache_and_dependency_planner_work() {
         &[
             ModDependencyRef {
                 project_id: "fabric-api".to_owned(),
+                version_id: None,
                 dependency_type: DependencyKind::Required,
             },
             ModDependencyRef {
                 project_id: "modmenu".to_owned(),
+                version_id: None,
                 dependency_type: DependencyKind::Optional,
             },
             ModDependencyRef {
                 project_id: "bad-mod".to_owned(),
+                version_id: None,
                 dependency_type: DependencyKind::Incompatible,
             },
         ],
@@ -222,4 +225,243 @@ fn modrinth_effective_loaders_unifies_quilt_with_fabric() {
         msm_infra::mods::modrinth::effective_loaders_for_query("forge"),
         vec!["forge"]
     );
+}
+
+#[test]
+fn scanner_parses_inline_commented_mods_header_and_top_level_authors() {
+    let root = make_temp_dir("inline_comment");
+    let jar = root.join("fastfurnace.jar");
+    write_jar(
+        &jar,
+        "META-INF/mods.toml",
+        r#"
+modLoader="javafml" #mandatory
+authors="Shadows_of_Fire" #optional
+[[mods]] #mandatory
+modId="fastfurnace" #mandatory
+version="8.0.2" #mandatory
+displayName="FastFurnace" #mandatory
+description='''Furnacing things faster, performance-wise'''
+"#,
+    );
+    let items = LocalModScanner::scan_directory(&root).unwrap();
+    let ff = items
+        .iter()
+        .find(|m| m.file_name == "fastfurnace.jar")
+        .unwrap();
+    assert_eq!(ff.id, "fastfurnace");
+    assert_eq!(ff.authors, "Shadows_of_Fire");
+    assert_eq!(ff.description, "Furnacing things faster, performance-wise");
+
+    {
+        use std::os::windows::fs::MetadataExt;
+        let attrs = fs::metadata(root.join(".modcache"))
+            .unwrap()
+            .file_attributes();
+        assert_ne!(attrs & 0x2, 0, ".modcache 必須具有 Windows 隱藏屬性");
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn parse_modrinth_versions_preserves_pinned_dependency_version_id() {
+    let json = r#"[
+      {
+        "id": "v1",
+        "project_id": "proj-a",
+        "version_number": "1.0.0",
+        "name": "A 1.0.0",
+        "game_versions": ["1.21"],
+        "loaders": ["fabric"],
+        "files": [{"url": "https://cdn.modrinth.com/a.jar", "filename": "a.jar", "primary": true, "size": 10}],
+        "dependencies": [
+          {"project_id": "dep-b", "version_id": "ver-pin-42", "dependency_type": "required"}
+        ]
+      }
+    ]"#;
+    let parsed = msm_infra::mods::parse_modrinth_versions(json).expect("parse versions");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].dependencies.len(), 1);
+    assert_eq!(
+        parsed[0].dependencies[0].version_id.as_deref(),
+        Some("ver-pin-42")
+    );
+}
+
+#[test]
+fn scanner_extracts_forge_minecraft_version_range_from_dependencies() {
+    let root = make_temp_dir("forge_mc_ver");
+    let jar_path = root.join("sample-forge.jar");
+    let toml = r#"
+[[mods]]
+modId="samplemod"
+version="1.2.3"
+displayName="Sample Mod"
+authors="Tester"
+description="Test mod"
+
+[[dependencies.samplemod]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+
+[[dependencies.samplemod]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+"#;
+    write_jar(&jar_path, "META-INF/mods.toml", toml);
+
+    let items = LocalModScanner::scan_directory(&root).expect("scan forge jar");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].minecraft_version, "[1.20.1,1.21)");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn scanner_handles_fabric_array_mc_version_and_toml_multiline_brackets() {
+    let root = make_temp_dir("fabric_arr_toml_ml");
+    let fabric_jar = root.join("fabric-arr.jar");
+    let fabric_json = r#"{
+        "schemaVersion": 1,
+        "id": "arrmod",
+        "name": "Arr Mod",
+        "version": "1.0.0",
+        "depends": { "minecraft": ["1.20.1", "1.20.2"] }
+    }"#;
+    write_jar(&fabric_jar, "fabric.mod.json", fabric_json);
+
+    let forge_jar = root.join("forge-ml.jar");
+    let forge_toml = r#"
+[[mods]]
+modId="mlmod"
+version="2.0.0"
+displayName="ML Mod"
+description='''
+Example header
+[[dependencies.mlmod]]
+modId="minecraft"
+versionRange="[0.0.0,)"
+'''
+
+[[dependencies.mlmod]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+"#;
+    write_jar(&forge_jar, "META-INF/mods.toml", forge_toml);
+
+    let items = LocalModScanner::scan_directory(&root).expect("scan jars");
+    let fabric = items
+        .iter()
+        .find(|m| m.id == "arrmod")
+        .expect("fabric item");
+    assert_eq!(fabric.minecraft_version, "1.20.1 || 1.20.2");
+    let forge = items.iter().find(|m| m.id == "mlmod").expect("forge item");
+    assert_eq!(forge.minecraft_version, "[1.20.1,1.21)");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recursive_dep_resolution_respects_max_nodes_and_cancel() {
+    let client = msm_infra::mods::ModrinthClient::new().expect("create modrinth client");
+    let root_ver = msm_infra::mods::ModrinthVersionInfo {
+        id: "ver-root".to_owned(),
+        project_id: "root-proj".to_owned(),
+        name: "Root".to_owned(),
+        version_number: "1.0.0".to_owned(),
+        game_versions: vec!["1.21.4".to_owned()],
+        loaders: vec!["fabric".to_owned()],
+        files: Vec::new(),
+        dependencies: vec![msm_infra::mods::ModDependencyRef {
+            project_id: "dep-a".to_owned(),
+            version_id: None,
+            dependency_type: msm_infra::mods::DependencyKind::Required,
+        }],
+    };
+    let mut visited = std::collections::HashSet::new();
+    let bounded = client.resolve_required_dependencies_recursive_bounded(
+        "root-proj",
+        &root_ver,
+        "fabric",
+        "1.21.4",
+        3,
+        0,
+        &mut visited,
+        &|| false,
+    );
+    assert!(bounded.is_empty());
+    assert!(visited.contains("root-proj"));
+
+    let mut visited_cancel = std::collections::HashSet::new();
+    let cancelled = client.resolve_required_dependencies_recursive_bounded(
+        "root-proj",
+        &root_ver,
+        "fabric",
+        "1.21.4",
+        3,
+        64,
+        &mut visited_cancel,
+        &|| true,
+    );
+    assert!(cancelled.is_empty());
+}
+
+#[test]
+fn scanner_extracts_jarjar_embedded_ids_and_modrinth_facets_and_major_jump() {
+    use msm_infra::mods::{
+        build_modrinth_search_facets, detect_major_version_jump, parse_modrinth_search_hits,
+    };
+    use std::io::Write as _;
+
+    let root = make_temp_dir("jarjar_embed");
+    let jar_path = root.join("create-mock.jar");
+    let file = fs::File::create(&jar_path).expect("create jar");
+    let mut zip = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default();
+    zip.start_file("META-INF/mods.toml", opts)
+        .expect("start mods.toml");
+    zip.write_all(
+        b"[[mods]]\nmodId=\"create\"\nversion=\"6.0.8\"\ndisplayName=\"Create\"\ndescription=\"Test\"\n",
+    )
+    .expect("write mods.toml");
+    zip.start_file("META-INF/jarjar/metadata.json", opts)
+        .expect("start jarjar metadata");
+    zip.write_all(
+        br#"{
+            "jars": [
+                { "identifier": { "group": "com.simibubi", "artifact": "flywheel" } },
+                { "identifier": { "group": "io.github", "artifact": "MixinExtras" } }
+            ]
+        }"#,
+    )
+    .expect("write jarjar metadata");
+    zip.finish().expect("finish jar");
+
+    let items = LocalModScanner::scan_directory(&root).expect("scan jar");
+    assert_eq!(items.len(), 1);
+    assert!(items[0].embedded_ids.contains(&"flywheel".to_owned()));
+    assert!(items[0].embedded_ids.contains(&"mixinextras".to_owned()));
+
+    let facets = build_modrinth_search_facets("quilt", "1.20.1", "mod");
+    assert!(facets.contains("\"categories:quilt\""));
+    assert!(facets.contains("\"categories:fabric\""));
+    assert!(facets.contains("\"environment!=client_only\""));
+    assert!(facets.contains("\"environment!=singleplayer_only\""));
+
+    assert!(detect_major_version_jump("0.5.1.j", "6.0.8"));
+    assert!(detect_major_version_jump("1.9.6", "2.2.0"));
+    assert!(!detect_major_version_jump("1.20.1-1.2.5", "1.20.1-1.3.3"));
+    assert!(!detect_major_version_jump("2.1.2.7", "2.1.6"));
+
+    let hits = parse_modrinth_search_hits(
+        r#"{"hits":[{"project_id":"abc","slug":"test","title":"Test","description":"Desc","server_side":"unsupported"}]}"#,
+    )
+    .expect("parse hits");
+    assert_eq!(hits[0].server_side, "unsupported");
+
+    let _ = fs::remove_dir_all(&root);
 }

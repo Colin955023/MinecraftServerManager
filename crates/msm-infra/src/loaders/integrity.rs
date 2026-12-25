@@ -54,21 +54,81 @@ impl ServerIntegrityService {
             }
         }
 
-        if desc.uses_user_jvm_args_file
-            && !server_dir
+        // Forge / NeoForge 嚴格結構檢查：驗證 win_args.txt 非空有效、-cp 參照 JAR 存在、
+        // 以及 libraries/net/minecraft/server 是否存在。
+        if desc.uses_win_args_library {
+            let mc_server_lib = server_dir
+                .join(ServerDefaults::LIBRARIES_DIR)
+                .join("net")
+                .join("minecraft")
+                .join("server");
+            if !mc_server_lib.is_dir() {
+                missing_items.push("缺少 libraries/net/minecraft/server".to_owned());
+            }
+
+            if let Some(argfile_rel) = find_win_args_file(server_dir, loader) {
+                let argfile_path = server_dir.join(&argfile_rel);
+                match fs::read_to_string(&argfile_path) {
+                    Ok(content) if !content.trim().is_empty() => {
+                        let missing_jars = verify_win_args_classpath_jars(server_dir, &content);
+                        if !missing_jars.is_empty() {
+                            let sample = missing_jars
+                                .iter()
+                                .take(3)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join("、");
+                            missing_items.push(format!(
+                                "缺少 {} 個必要函式庫 JAR（{}）",
+                                missing_jars.len(),
+                                sample
+                            ));
+                        }
+                    }
+                    _ => {
+                        missing_items.push(format!("引數檔為空或無法讀取：{argfile_rel}"));
+                    }
+                }
+            } else {
+                missing_items.push(format!("缺少 {}", ServerDefaults::WIN_ARGS_FILE));
+            }
+
+            if !server_dir
                 .join(ServerDefaults::USER_JVM_ARGS_FILE)
                 .is_file()
-        {
-            warnings.push(format!("缺少 {}", ServerDefaults::USER_JVM_ARGS_FILE));
-        }
-        if !server_dir
-            .join(ServerDefaults::START_SERVER_BAT_FILE)
-            .is_file()
-        {
-            warnings.push(format!("缺少 {}", ServerDefaults::START_SERVER_BAT_FILE));
-        }
-        if !server_dir.join(ServerDefaults::EULA_FILE).is_file() {
-            warnings.push(format!("缺少 {}", ServerDefaults::EULA_FILE));
+            {
+                missing_items.push(format!("缺少 {}", ServerDefaults::USER_JVM_ARGS_FILE));
+            }
+            if !server_dir
+                .join(ServerDefaults::START_SERVER_BAT_FILE)
+                .is_file()
+            {
+                missing_items.push(format!("缺少 {}", ServerDefaults::START_SERVER_BAT_FILE));
+            }
+            if !server_dir.join(ServerDefaults::EULA_FILE).is_file() {
+                missing_items.push(format!("缺少 {}", ServerDefaults::EULA_FILE));
+            } else if !is_eula_accepted(server_dir) {
+                missing_items.push("尚未同意 EULA（eula.txt 並非 eula=true）".to_owned());
+            }
+        } else {
+            if desc.uses_user_jvm_args_file
+                && !server_dir
+                    .join(ServerDefaults::USER_JVM_ARGS_FILE)
+                    .is_file()
+            {
+                warnings.push(format!("缺少 {}", ServerDefaults::USER_JVM_ARGS_FILE));
+            }
+            if !server_dir
+                .join(ServerDefaults::START_SERVER_BAT_FILE)
+                .is_file()
+            {
+                warnings.push(format!("缺少 {}", ServerDefaults::START_SERVER_BAT_FILE));
+            }
+            if !server_dir.join(ServerDefaults::EULA_FILE).is_file() {
+                warnings.push(format!("缺少 {}", ServerDefaults::EULA_FILE));
+            } else if !is_eula_accepted(server_dir) {
+                warnings.push("尚未同意 EULA（eula.txt 並非 eula=true）".to_owned());
+            }
         }
 
         ServerIntegrityReport {
@@ -78,6 +138,61 @@ impl ServerIntegrityService {
             warnings,
         }
     }
+}
+
+/// 檢查 win_args.txt 內的 `-cp` / `-classpath` / `-p` / `--module-path` 參照 JAR 是否真實存在。
+fn verify_win_args_classpath_jars(server_dir: &Path, content: &str) -> Vec<String> {
+    let mut missing = Vec::new();
+    let tokens: Vec<&str> = content.split_whitespace().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        let is_cp_flag = matches!(
+            tok,
+            "-cp" | "-classpath" | "--class-path" | "-p" | "--module-path"
+        );
+        if is_cp_flag && i + 1 < tokens.len() {
+            let value = tokens[i + 1].trim_matches(['"', '\'']);
+            for entry in value.split([';', ':']) {
+                let cleaned = entry.trim().trim_matches(['"', '\'']);
+                if cleaned.is_empty() || !cleaned.to_ascii_lowercase().ends_with(".jar") {
+                    continue;
+                }
+                let p = Path::new(cleaned);
+                let resolved = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    server_dir.join(cleaned)
+                };
+                if !resolved.is_file() {
+                    missing.push(cleaned.to_owned());
+                }
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    missing
+}
+
+/// 檢查指定伺服器目錄內的 `eula.txt` 是否已明確同意（包含非註解之 `eula=true`）。
+pub fn is_eula_accepted(server_dir: &Path) -> bool {
+    let eula_path = server_dir.join(ServerDefaults::EULA_FILE);
+    let Ok(content) = fs::read_to_string(&eula_path) else {
+        return false;
+    };
+    content.lines().any(|raw| {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return false;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            k.trim().eq_ignore_ascii_case("eula") && v.trim().eq_ignore_ascii_case("true")
+        } else {
+            false
+        }
+    })
 }
 
 /// 偵測伺服器目錄內的啟動目標（JAR 檔名或 @libraries/.../win_args.txt）。

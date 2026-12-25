@@ -25,7 +25,7 @@ const PUBLIC_IP_ENDPOINTS: &[&str] = &[
 /// 監控頁 IP 顯示來源篩選模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkFilterMode {
-    /// 自動：優先選取指定端口已開啟的候選 IP（順序：VPN → 公網 IP → 區網 IP）。
+    /// 自動：優先選取指定通訊埠已開啟的候選 IP（順序：VPN → 公網 IP → 區網 IP）。
     #[default]
     Auto,
     /// 僅顯示 VPN 介面（如 Radmin VPN / Tailscale / ZeroTier）。
@@ -67,7 +67,7 @@ pub struct ServerNetworkStatus {
     pub ip_address: String,
     /// 遮罩後的位址字串（預設保護實況／截圖隱私）。
     pub masked_ip: String,
-    /// 目標連接埠。
+    /// 目標通訊埠。
     pub port: u16,
     /// 是否透過 VPN 介面（或伺服器指定 IP）。
     pub is_vpn: bool,
@@ -215,7 +215,7 @@ impl NetworkProbeService {
                         });
                     }
                 }
-                // 若無任何 VPN 介面或需要比對開啟端口，補充公網 IP 與區網 IP 候選
+                // 若無任何 VPN 介面或需要比對開啟通訊埠，補充公網 IP 與區網 IP 候選
                 if let Some(pub_ip) = fetch_public_ipv4().await {
                     candidates.push(CandidateEndpoint {
                         label: "公網 IP".to_owned(),
@@ -352,7 +352,7 @@ impl NetworkProbeService {
             }
         } else if local_port_open {
             if selected.is_public {
-                format!("本機 {port} 已監聽（公網埠口未開放或路由器無回環）")
+                format!("本機 {port} 已監聽（公網通訊埠未開放或路由器無回環）")
             } else {
                 format!(
                     "本機 {port} 已監聽（{} 介面未通，請檢查防火牆）",
@@ -395,7 +395,7 @@ static PUBLIC_IP_CLIENT: std::sync::LazyLock<Option<Client>> = std::sync::LazyLo
         .ok()
 });
 
-/// 以純 HTTPS 併發競速查詢公網 IPv4（複用 TLS 連線池），首個有效 IPv4 即立即返回。
+/// 以純 HTTPS 並行競速查詢公網 IPv4（複用 TLS 連線池），首個有效 IPv4 即立即返回。
 async fn fetch_public_ipv4() -> Option<Ipv4Addr> {
     let client = PUBLIC_IP_CLIENT.as_ref()?.clone();
     let mut join_set = tokio::task::JoinSet::new();

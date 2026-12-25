@@ -27,6 +27,7 @@ pub struct InstalledModInfo {
     pub description: String,
     pub minecraft_version: String,
     pub modified_time: String,
+    pub embedded_ids: Vec<String>,
 }
 
 const MAX_META_BYTES: u64 = 512 * 1024;
@@ -64,6 +65,7 @@ impl LocalModScanner {
                     authors: String::new(),
                     description: String::new(),
                     minecraft_version: String::new(),
+                    embedded_ids: Vec::new(),
                 }
             })
         };
@@ -108,7 +110,7 @@ impl LocalModScanner {
                 .and_then(|m| m.modified().ok())
                 .map(crate::java::detector::system_time_to_dotnet_ticks)
                 .unwrap_or(0);
-            let modified_time = format_unix_secs(modified_secs);
+            let modified_time = msm_win32::format_unix_secs_local(modified_secs);
 
             if let Some(cached) = cache
                 .as_ref()
@@ -120,7 +122,18 @@ impl LocalModScanner {
                     cached.get("loader"),
                 )
                 && cached.contains_key("authors")
+                && cached.get("_meta_ver").map(String::as_str) == Some("5")
             {
+                let embedded_ids: Vec<String> = cached
+                    .get("embedded_ids")
+                    .map(|raw| {
+                        raw.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 results.push(InstalledModInfo {
                     file_name: file_name.to_owned(),
                     path,
@@ -134,6 +147,7 @@ impl LocalModScanner {
                     description: cached.get("description").cloned().unwrap_or_default(),
                     minecraft_version: cached.get("mc_version").cloned().unwrap_or_default(),
                     modified_time,
+                    embedded_ids,
                 });
             } else {
                 uncached.push(UncachedModTask {
@@ -206,6 +220,8 @@ impl LocalModScanner {
                 map.insert("authors".to_owned(), parsed.authors.clone());
                 map.insert("description".to_owned(), parsed.description.clone());
                 map.insert("mc_version".to_owned(), parsed.minecraft_version.clone());
+                map.insert("embedded_ids".to_owned(), parsed.embedded_ids.join(","));
+                map.insert("_meta_ver".to_owned(), "5".to_owned());
                 c.put_metadata(&task.file_name, map, task.file_size, task.mtime_ticks);
                 cache_dirty = true;
             }
@@ -222,6 +238,7 @@ impl LocalModScanner {
                 description: parsed.description,
                 minecraft_version: parsed.minecraft_version,
                 modified_time: task.modified_time,
+                embedded_ids: parsed.embedded_ids,
             });
         }
 
@@ -278,6 +295,91 @@ struct ParsedJarMeta {
     authors: String,
     description: String,
     minecraft_version: String,
+    embedded_ids: Vec<String>,
+}
+
+/// 擷取 Jar-in-Jar 內嵌模組 ID（支援 Forge/NeoForge `META-INF/jarjar/metadata.json` 與 Fabric/Quilt `jars[]`）。
+fn read_embedded_jar_ids<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    fabric_json: Option<&Value>,
+    quilt_json: Option<&Value>,
+) -> Vec<String> {
+    const MAX_EMBEDDED: usize = 64;
+    let mut ids: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut push_id = |raw: &str| {
+        if ids.len() >= MAX_EMBEDDED {
+            return;
+        }
+        let cleaned = raw.trim().to_ascii_lowercase();
+        if !cleaned.is_empty() && seen.insert(cleaned.clone()) {
+            ids.push(cleaned);
+        }
+    };
+
+    if let Some(jarjar_text) = read_zip_text(archive, "META-INF/jarjar/metadata.json")
+        && let Ok(v) = serde_json::from_str::<Value>(&jarjar_text)
+        && let Some(jars) = v.get("jars").and_then(Value::as_array)
+    {
+        for entry in jars.iter().take(MAX_EMBEDDED) {
+            if let Some(artifact) = entry
+                .get("identifier")
+                .and_then(|id| id.get("artifact"))
+                .and_then(Value::as_str)
+            {
+                push_id(artifact);
+            }
+        }
+    }
+
+    if let Some(v) = fabric_json
+        && let Some(jars) = v.get("jars").and_then(Value::as_array)
+    {
+        for entry in jars.iter().take(MAX_EMBEDDED) {
+            if let Some(file) = entry.get("file").and_then(Value::as_str)
+                && let Some(stem) = embedded_jar_file_to_id(file)
+            {
+                push_id(&stem);
+            }
+        }
+    }
+
+    if let Some(v) = quilt_json
+        && let Some(jars) = v
+            .get("quilt_loader")
+            .and_then(|l| l.get("jars"))
+            .and_then(Value::as_array)
+    {
+        for entry in jars.iter().take(MAX_EMBEDDED) {
+            let file_opt = entry
+                .as_str()
+                .or_else(|| entry.get("file").and_then(Value::as_str));
+            if let Some(file) = file_opt
+                && let Some(stem) = embedded_jar_file_to_id(file)
+            {
+                push_id(&stem);
+            }
+        }
+    }
+
+    ids
+}
+
+fn embedded_jar_file_to_id(file_path: &str) -> Option<String> {
+    let base = file_path.rsplit(['/', '\\']).next()?;
+    let stem = base.strip_suffix(".jar").unwrap_or(base);
+    // 截取版本數字段之前的模組名稱（如 flywheel-forge-1.20.1-1.0.5 -> flywheel）
+    let mut end = stem.len();
+    for (idx, part) in stem.match_indices('-') {
+        if let Some(next_ch) = stem[idx + part.len()..].chars().next()
+            && next_ch.is_ascii_digit()
+        {
+            end = idx;
+            break;
+        }
+    }
+    let candidate = stem[..end].trim_matches(['-', '_']);
+    (!candidate.is_empty()).then(|| candidate.to_ascii_lowercase())
 }
 
 fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
@@ -311,9 +413,20 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
         let minecraft_version = v
             .get("depends")
             .and_then(|d| d.get("minecraft"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+            .and_then(|val| match val {
+                Value::String(s) => Some(s.clone()),
+                Value::Array(arr) => {
+                    let joined: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
+                    if joined.is_empty() {
+                        None
+                    } else {
+                        Some(joined.join(" || "))
+                    }
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        let embedded_ids = read_embedded_jar_ids(&mut archive, Some(&v), None);
         return Some(ParsedJarMeta {
             id: id.to_owned(),
             name: name.to_owned(),
@@ -322,6 +435,7 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
             authors,
             description,
             minecraft_version,
+            embedded_ids,
         });
     }
 
@@ -352,6 +466,29 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
             .and_then(Value::as_object)
             .map(|obj| obj.keys().cloned().collect::<Vec<_>>().join(", "))
             .unwrap_or_default();
+        let minecraft_version = loader
+            .and_then(|l| l.get("depends"))
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find_map(|d| {
+                    let dep_id = d.get("id").and_then(Value::as_str)?;
+                    if dep_id.eq_ignore_ascii_case("minecraft") {
+                        d.get("versions").and_then(|v| match v {
+                            Value::String(s) => Some(s.clone()),
+                            Value::Array(list) => list
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .next()
+                                .map(str::to_owned),
+                            _ => None,
+                        })
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or_default();
+        let embedded_ids = read_embedded_jar_ids(&mut archive, None, Some(&v));
         return Some(ParsedJarMeta {
             id: id.to_owned(),
             name: name.to_owned(),
@@ -359,7 +496,8 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
             loader_hint: "Quilt".to_owned(),
             authors,
             description,
-            minecraft_version: String::new(),
+            minecraft_version,
+            embedded_ids,
         });
     }
 
@@ -377,6 +515,9 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
             let authors = parse_toml_field_in_mods_section(&text, "authors").unwrap_or_default();
             let description =
                 parse_toml_field_in_mods_section(&text, "description").unwrap_or_default();
+            let minecraft_version =
+                parse_forge_minecraft_dependency_range(&text).unwrap_or_default();
+            let embedded_ids = read_embedded_jar_ids(&mut archive, None, None);
             return Some(ParsedJarMeta {
                 id,
                 name,
@@ -384,7 +525,8 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
                 loader_hint: hint.to_owned(),
                 authors,
                 description,
-                minecraft_version: String::new(),
+                minecraft_version,
+                embedded_ids,
             });
         }
     }
@@ -406,6 +548,27 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
                 authors,
                 description,
                 minecraft_version: mc_version,
+                embedded_ids: Vec::new(),
+            });
+        }
+    }
+
+    if let Some(manifest) = read_zip_text(&mut archive, "META-INF/MANIFEST.MF") {
+        let title = parse_manifest_header(&manifest, "Implementation-Title")
+            .or_else(|| parse_manifest_header(&manifest, "Specification-Title"));
+        let version = parse_manifest_header(&manifest, "Implementation-Version")
+            .or_else(|| parse_manifest_header(&manifest, "Specification-Version"));
+        if let Some(name) = title {
+            let clean_ver = version.unwrap_or_else(|| "unknown".to_owned());
+            return Some(ParsedJarMeta {
+                id: name.clone(),
+                name,
+                version: clean_ver,
+                loader_hint: "Forge".to_owned(),
+                authors: String::new(),
+                description: String::new(),
+                minecraft_version: String::new(),
+                embedded_ids: Vec::new(),
             });
         }
     }
@@ -413,9 +576,26 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
     None
 }
 
+fn parse_manifest_header(text: &str, header: &str) -> Option<String> {
+    for raw in text.lines() {
+        let line = raw.trim();
+        if let Some((lhs, rhs)) = line.split_once(':')
+            && lhs.trim().eq_ignore_ascii_case(header)
+        {
+            let val = rhs.trim();
+            if !val.is_empty() {
+                return Some(val.to_owned());
+            }
+        }
+    }
+    None
+}
+
 fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<String> {
     let bytes = content.as_bytes();
     let mut in_mods_section = false;
+    let mut seen_any_section = false;
+    let mut top_level_fallback: Option<String> = None;
     let mut pos = 0usize;
     while pos < bytes.len() {
         let line_start = pos;
@@ -430,11 +610,13 @@ fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<S
             continue;
         }
         if line.starts_with('[') {
-            in_mods_section = line == "[[mods]]";
+            seen_any_section = true;
+            let header = strip_unquoted_comment(line).trim();
+            in_mods_section = header.eq_ignore_ascii_case("[[mods]]");
             pos = next_line;
             continue;
         }
-        if !in_mods_section {
+        if !in_mods_section && seen_any_section {
             pos = next_line;
             continue;
         }
@@ -442,22 +624,26 @@ fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<S
             let key = content[line_start..line_start + eq_rel].trim();
             let val_start = line_start + eq_rel + 1;
             let (value, consumed_to) = extract_toml_value_at(content, val_start);
-            if key == key_target {
+            if key.eq_ignore_ascii_case(key_target) {
                 let cleaned = value.trim();
                 if !cleaned.is_empty() && cleaned != "\"\"" && cleaned != "''" {
-                    return Some(cleaned.to_owned());
+                    if in_mods_section {
+                        return Some(cleaned.to_owned());
+                    }
+                    top_level_fallback = Some(cleaned.to_owned());
+                } else if in_mods_section {
+                    return top_level_fallback;
                 }
-                return None;
             }
             pos = consumed_to.max(next_line);
             continue;
         }
         pos = next_line;
     }
-    None
+    top_level_fallback
 }
 
-/// 支援 TOML 多行常值字串（`'''...'''`）、多行基本字串（`"""..."""`）、單雙引號與行內註解剝離（對齊 C# `ForgeTomlReader`）。
+/// 支援 TOML 多行常值字串（`'''...'''`）、多行基本字串（`"""..."""`）、單雙引號與行內註解剝離。
 fn extract_toml_value_at(content: &str, mut pos: usize) -> (String, usize) {
     let bytes = content.as_bytes();
     while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r' | b'\n') {
@@ -555,28 +741,6 @@ fn unescape_toml_string(value: &str) -> String {
     out
 }
 
-fn format_unix_secs(secs: u64) -> String {
-    if secs == 0 {
-        return String::new();
-    }
-    let days = (secs / 86_400) as i64;
-    let rem = (secs % 86_400) as u32;
-    let hour = rem / 3_600;
-    let minute = (rem % 3_600) / 60;
-    let second = rem % 60;
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(m <= 2);
-    format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}:{second:02}")
-}
-
 /// 計算指定檔案的小寫十六進位 SHA-512 雜湊（供 Modrinth 批次更新檢查使用）。
 pub fn compute_file_sha512(path: &Path) -> CoreResult<String> {
     use sha2::{Digest, Sha512};
@@ -640,10 +804,27 @@ fn parse_forge_mods_toml(content: &str) -> (String, String, String) {
     let mut mod_id: Option<String> = None;
     let mut display_name: Option<String> = None;
     let mut version: Option<String> = None;
+    let mut in_multiline: Option<&str> = None;
 
     for raw in content.lines() {
+        if let Some(delim) = in_multiline {
+            if raw.contains(delim) {
+                in_multiline = None;
+            }
+            continue;
+        }
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        for delim in ["\"\"\"", "'''"] {
+            if let Some((_, rest)) = line.split_once(delim)
+                && !rest.contains(delim)
+            {
+                in_multiline = Some(delim);
+            }
+        }
+        if in_multiline.is_some() {
             continue;
         }
         if line.starts_with('[') {
@@ -683,6 +864,77 @@ fn parse_forge_mods_toml(content: &str) -> (String, String, String) {
     let name = display_name.unwrap_or_else(|| id.clone());
     let ver = version.unwrap_or_else(|| "unknown".to_owned());
     (id, name, ver)
+}
+
+/// 從 Forge / NeoForge `mods.toml` 的 `[[dependencies.*]]` 區塊解析 `modId = "minecraft"` 的 `versionRange`。
+fn parse_forge_minecraft_dependency_range(content: &str) -> Option<String> {
+    let mut in_dep_section = false;
+    let mut current_mod_id: Option<String> = None;
+    let mut current_range: Option<String> = None;
+    let mut in_multiline: Option<&str> = None;
+
+    for raw in content.lines() {
+        if let Some(delim) = in_multiline {
+            if raw.contains(delim) {
+                in_multiline = None;
+            }
+            continue;
+        }
+        let stripped = strip_unquoted_comment(raw).trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        for delim in ["\"\"\"", "'''"] {
+            if let Some((_, rest)) = stripped.split_once(delim)
+                && !rest.contains(delim)
+            {
+                in_multiline = Some(delim);
+            }
+        }
+        if in_multiline.is_some() {
+            continue;
+        }
+        if stripped.starts_with('[') {
+            if in_dep_section
+                && current_mod_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case("minecraft"))
+                && let Some(range) = current_range.take()
+            {
+                return Some(range);
+            }
+            let lower = stripped.to_ascii_lowercase();
+            in_dep_section = lower.starts_with("[[dependencies");
+            current_mod_id = None;
+            current_range = None;
+            continue;
+        }
+        if !in_dep_section {
+            continue;
+        }
+        let Some((lhs, rhs)) = stripped.split_once('=') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = clean_scalar_value(rhs);
+        if val.is_empty() {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("modId") {
+            current_mod_id = Some(val);
+        } else if key.eq_ignore_ascii_case("versionRange") {
+            current_range = Some(val);
+        }
+    }
+
+    if in_dep_section
+        && current_mod_id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case("minecraft"))
+    {
+        return current_range;
+    }
+    None
 }
 
 /// 僅解析頂層 YAML 鍵值（無前導空白），忽略巢狀區塊如 commands: / dependencies: 與行尾 # 註解。

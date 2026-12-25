@@ -5,8 +5,7 @@
 ## 需要安裝
 
 - **系統**：Windows 10（2004+）或 Windows 11（64 位元）
-- **工具**：Rust（`rustup`）、PowerShell 7（`pwsh`）
-- **選裝**：`betterleaks`（機密掃描）
+- **工具**：Rust（`rustup`）、PowerShell 7（`pwsh`）、`betterleaks`（本機與 CI 品質門禁必裝，例如 `winget install Betterleaks.Betterleaks`）
 
 ## 常用指令
 

@@ -17,7 +17,7 @@ export component NavItem inherits Rectangle {
         ? AppTheme.bg-card
         : (touch.has-hover ? AppTheme.bg-hover : transparent);
 
-    // 左側 Fluent 選中強調條
+    // 左側 Fluent 選取強調條
     Rectangle {
         visible: selected;
         x: 3px;
@@ -687,7 +687,7 @@ export component ConfirmDialog inherits Rectangle {
 
     background: #00000070;
 
-    // 攔截背景點擊避免穿透
+    // 攔截背景點選避免穿透
     TouchArea {
         clicked => {
             root.cancelled();

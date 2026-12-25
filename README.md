@@ -9,14 +9,14 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Colin955023/MinecraftServerManager/badge)](https://scorecard.dev/viewer/?uri=github.com/Colin955023/MinecraftServerManager)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/11917/badge)](https://www.bestpractices.dev/projects/11917)
 
-免費開源的 Windows Minecraft 伺服器管理工具，以 **Rust + Slint** 開發，提供**免解壓的單一 `.exe`**，支援 Windows 10（2004+）與 Windows 11。系統需求見[使用手冊](docs/USER_GUIDE.md#系統需求)。
+免費開源的 Windows Minecraft 伺服器管理工具，以 **Rust + Slint** 開發，提供**免解壓縮的單一 `.exe`**，支援 Windows 10（2004+）與 Windows 11。系統需求見[使用手冊](docs/USER_GUIDE.md#系統需求)。
 
 **[下載最新版 MinecraftServerManager.exe](https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe)**（[所有版本與更新紀錄](https://github.com/Colin955023/MinecraftServerManager/releases) · [互動展示網站](https://colin955023.github.io/MinecraftServerManager/)）
 
 ## 主要特色
 
 - **建立與匯入**：支援 Paper、Fabric、Quilt、Forge、NeoForge；可匯入既有伺服器資料夾、ZIP 或 Modrinth 模組包（`.mrpack`，支援複製／遷移模式），依 Mojang 官方 JSON 資訊自動配對 Java 並在管理頁顯示就緒狀態與啟動防呆。
-- **多伺服器與監控**：檢視已登記伺服器狀態與背景容量計算、即時主控台（等級與關鍵字篩選、指令歷史、增量同步）、IP／VPN／通訊埠探測、點擊複製位址／玩家名稱、線上玩家與崩潰報告檢視。
+- **多伺服器與監控**：檢視已登記伺服器狀態與背景容量計算、即時主控台（等級與關鍵字篩選、指令歷史、增量同步）、IP／VPN／通訊埠探測、點選複製位址／玩家名稱、線上玩家與崩潰報告檢視。
 - **備份與名單**：支援離線／即時／排程備份、自動輪替與安全還原（保留現場 `logs/` 與 `crash-reports/`）、根目錄遷移、OP／白名單／封鎖名單與圖形化 `server.properties`（常用／進階／自訂屬性）驗證編輯。
 - **核心升級與 Java**：一鍵升級 Minecraft 或載入器版本（升級前自動備份、失敗自動回復，並阻擋降級）；偵測本機 Java 並經 `winget` 安裝與更新。
 - **模組與外掛**：掃描 `mods/` 與 Paper `plugins/`、啟用／停用切換、Modrinth 勾選更新與相依預覽、本機 JAR 安裝佇列與 TXT／JSON／HTML／XLSX 匯出。
@@ -25,6 +25,9 @@
 ## 使用方法
 
 下載 `MinecraftServerManager.exe`，直接按兩下即可使用（無須安裝執行階段或解壓縮）。
+
+> [!NOTE]
+> **Windows 10 21H1 及以下版本使用者注意（`winget`）**：`winget` 自 Windows 10 21H2 才預設內建，21H1 及以下版本需先至 **Microsoft Store** 更新或安裝「**應用程式安裝程式（App Installer）**」，或手動從 [`microsoft/winget-cli`](https://github.com/microsoft/winget-cli/releases) 下載安裝；也可以自行從官網安裝 Java 後讓本程式自動偵測。
 
 ### 從原始碼建置
 

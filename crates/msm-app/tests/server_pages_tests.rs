@@ -168,3 +168,26 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
 
     let _ = fs::remove_dir_all(&root_base);
 }
+
+#[test]
+fn format_system_time_ymd_hm_matches_expected_pattern() {
+    let epoch_text = msm_app::server_pages::format_system_time_ymd_hm(std::time::UNIX_EPOCH);
+    let bytes = epoch_text.as_bytes();
+    assert_eq!(bytes.len(), 16, "unexpected format: {epoch_text}");
+    assert_eq!(bytes[4], b'/', "unexpected format: {epoch_text}");
+    assert_eq!(bytes[7], b'/', "unexpected format: {epoch_text}");
+    assert_eq!(bytes[10], b' ', "unexpected format: {epoch_text}");
+    assert_eq!(bytes[13], b':', "unexpected format: {epoch_text}");
+    assert!(
+        epoch_text.starts_with("1970/01/01") || epoch_text.starts_with("1969/12/31"),
+        "epoch date out of range: {epoch_text}"
+    );
+
+    // 2026-12-25 13:46:40 UTC（對齊共用資料夾截圖時間戳，絕不可變成 5347 年）
+    let sample = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_206_400);
+    let sample_text = msm_app::server_pages::format_system_time_ymd_hm(sample);
+    assert!(
+        sample_text.starts_with("2026/12/25") || sample_text.starts_with("2026/12/26"),
+        "sample date out of range (UNIX_TO_FILETIME_SECS regression?): {sample_text}"
+    );
+}

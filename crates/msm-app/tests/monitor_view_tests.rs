@@ -106,3 +106,20 @@ fn crash_reports_and_player_lists_are_safe() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn export_console_text_outputs_visible_lines_and_clears() {
+    let mut session = msm_app::monitor_view::ServerMonitorSession::new(
+        "test-copy".to_owned(),
+        std::path::PathBuf::from("."),
+    );
+    session.ingest_lines(&[
+        "[INFO] Hello world".to_owned(),
+        "[WARN] Heads up".to_owned(),
+    ]);
+    let exported = session.export_console_text();
+    assert!(exported.contains("Hello world"), "got: {exported}");
+    assert!(exported.contains("Heads up"), "got: {exported}");
+    session.clear_logs();
+    assert!(session.export_console_text().is_empty());
+}

@@ -139,11 +139,38 @@ impl SettingsManager {
     }
 
     /// 讀取設定；檔案不存在回傳預設值，JSON 損毀時另存 .bad 備份後回傳預設值。
+    /// 若遇短暫共用違規（例如重新啟動瞬間 os error 32）則有界退避重試。
     pub fn load(&self) -> CoreResult<UserSettings> {
         if !self.file_path.exists() {
             return Ok(UserSettings::default());
         }
-        let raw = SafeFileSystem::read_bytes_bounded(&self.file_path, 1024 * 1024)?;
+        let mut last_err = None;
+        let mut raw = None;
+        for attempt in 0..8u64 {
+            match SafeFileSystem::read_bytes_bounded(&self.file_path, 1024 * 1024) {
+                Ok(bytes) => {
+                    raw = Some(bytes);
+                    break;
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let is_sharing = msg.contains("os error 32") || msg.contains("另一個程序使用");
+                    if !is_sharing || attempt == 7 {
+                        last_err = Some(err);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50 + attempt * 20));
+                }
+            }
+        }
+        let raw = match raw {
+            Some(bytes) => bytes,
+            None => {
+                return Err(
+                    last_err.unwrap_or_else(|| CoreError::io("讀取 user_settings.json 失敗"))
+                );
+            }
+        };
         let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
         match serde_json::from_slice::<UserSettings>(content) {
             Ok(mut settings) => {

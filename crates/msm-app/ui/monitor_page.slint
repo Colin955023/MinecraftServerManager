@@ -91,6 +91,7 @@ export component MonitorPage inherits VerticalLayout {
     callback back-to-manage();
     callback filter-changed(int, string);
     callback clear-logs-requested();
+    callback copy-logs-requested();
     callback console-tab-activated();
     callback send-command-requested(string);
     callback history-prev-requested();
@@ -276,18 +277,21 @@ export component MonitorPage inherits VerticalLayout {
                 }
 
                 Button {
+                    height: 30px;
                     text: network-ip-revealed ? "隱藏 IP" : "顯示 IP";
                     enabled: network-ip-raw != "";
                     clicked => { network-ip-revealed = !network-ip-revealed; }
                 }
 
                 Button {
+                    height: 30px;
                     text: "複製連線位址";
                     enabled: network-ip-raw != "";
                     clicked => { root.copy-network-address-requested(); }
                 }
 
                 Button {
+                    height: 30px;
                     text: "重新探測";
                     clicked => { root.refresh-network-requested(); }
                 }
@@ -365,6 +369,7 @@ export component MonitorPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "A-";
                 clicked => {
                     console-font-size = max(10px, console-font-size - 1px);
@@ -372,6 +377,7 @@ export component MonitorPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
                 text: "A+";
                 clicked => {
                     console-font-size = min(20px, console-font-size + 1px);
@@ -379,6 +385,15 @@ export component MonitorPage inherits VerticalLayout {
             }
 
             Button {
+                height: 30px;
+                text: "複製輸出";
+                clicked => {
+                    root.copy-logs-requested();
+                }
+            }
+
+            Button {
+                height: 30px;
                 text: "清除畫面";
                 clicked => {
                     root.clear-logs-requested();
@@ -499,7 +514,7 @@ export component MonitorPage inherits VerticalLayout {
             heading: "玩家列表（線上 \{online-count} ／ 共 \{player-roster.length}）";
             subtitle: player-roster.length == 0
                 ? "目前尚無玩家紀錄。"
-                : "點擊玩家名稱即可複製；右側按鈕可直接執行管理指令（OP、踢出、封鎖、封鎖 IP）。";
+                : "點選玩家名稱即可複製；右側按鈕可直接執行管理指令（OP、踢出、封鎖、封鎖 IP）。";
 
             ScrollView {
                 height: min(250px, player-roster.length * 50px);
@@ -572,6 +587,7 @@ export component MonitorPage inherits VerticalLayout {
                                 spacing: 6px;
 
                                 Button {
+                                    height: 30px;
                                     text: player.is-op ? "取消 OP" : "OP";
                                     enabled: is-running;
                                     clicked => {
@@ -580,18 +596,21 @@ export component MonitorPage inherits VerticalLayout {
                                 }
 
                                 Button {
+                                    height: 30px;
                                     text: "踢出";
                                     enabled: is-running && player.is-online;
                                     clicked => { root.send-command-requested("kick " + player.name); }
                                 }
 
                                 Button {
+                                    height: 30px;
                                     text: "封鎖";
                                     enabled: is-running;
                                     clicked => { root.send-command-requested("ban " + player.name); }
                                 }
 
                                 Button {
+                                    height: 30px;
                                     text: "封鎖 IP";
                                     enabled: is-running;
                                     clicked => { root.send-command-requested("ban-ip " + player.name); }
@@ -611,7 +630,7 @@ export component MonitorPage inherits VerticalLayout {
                 heading: "管理員 (\{op-names.length})";
 
                 HorizontalLayout {
-                    height: 32px;
+                    height: 30px;
                     spacing: 6px;
 
                     LineEdit {
@@ -677,7 +696,7 @@ export component MonitorPage inherits VerticalLayout {
                 heading: "白名單 (\{whitelist-names.length})";
 
                 HorizontalLayout {
-                    height: 32px;
+                    height: 30px;
                     spacing: 6px;
 
                     LineEdit {
@@ -743,7 +762,7 @@ export component MonitorPage inherits VerticalLayout {
                 heading: "封鎖玩家 (\{banned-names.length})";
 
                 HorizontalLayout {
-                    height: 32px;
+                    height: 30px;
                     spacing: 6px;
 
                     LineEdit {
@@ -809,7 +828,7 @@ export component MonitorPage inherits VerticalLayout {
                 heading: "封鎖 IP (\{banned-ips.length})";
 
                 HorizontalLayout {
-                    height: 32px;
+                    height: 30px;
                     spacing: 6px;
 
                     LineEdit {
@@ -875,12 +894,12 @@ export component MonitorPage inherits VerticalLayout {
     // 子分頁 2：崩潰報告
     if active-tab == 2: SectionCard {
         heading: "崩潰報告 (crash-reports/)";
-        subtitle: crash-reports.length == 0 ? "目前尚無崩潰報告。" : "點擊任一報告檔名檢視內容（上限 2 MB）。";
+        subtitle: crash-reports.length == 0 ? "目前尚無崩潰報告。" : "點選任一報告檔名檢視內容（上限 2 MB）。";
 
         VerticalLayout {
             spacing: 6px;
             for report in crash-reports: Rectangle {
-                height: 36px;
+                height: 30px;
                 border-radius: AppTheme.radius-control;
                 border-width: 1px;
                 border-color: report.file-name == selected-crash-file ? AppTheme.accent : AppTheme.border-subtle;

@@ -1,10 +1,11 @@
 //! 伺服器目錄自動偵測（載入器類型、啟動目標與記憶體設定）。
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use msm_core::parse_memory_setting;
 use msm_domain::{LoaderKind, LoaderLayout, ServerDefaults};
+
+use crate::config::analyze_server_startup_scripts;
 
 /// 伺服器目錄偵測快照。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub struct DetectedServerInfo {
     pub launch_target: Option<String>,
     pub memory_max_mb: Option<u32>,
     pub memory_min_mb: Option<u32>,
+    pub jvm_args: Vec<String>,
+    pub startup_scripts: Vec<PathBuf>,
 }
 
 /// 掃描既有伺服器資料夾推測核心與設定。
@@ -23,32 +26,16 @@ impl ServerInspector {
     pub fn inspect_directory(server_dir: &Path) -> DetectedServerInfo {
         let loader_type = detect_loader_kind(server_dir);
         let launch_target = crate::loaders::detect_launch_target(server_dir, loader_type);
-
-        let mut memory_max_mb = None;
-        let mut memory_min_mb = None;
-        for name in [
-            ServerDefaults::START_SERVER_BAT_FILE,
-            ServerDefaults::USER_JVM_ARGS_FILE,
-            ServerDefaults::RUN_BAT_FILE,
-        ] {
-            let p = server_dir.join(name);
-            if let Ok(content) = fs::read_to_string(p) {
-                if memory_max_mb.is_none() {
-                    memory_max_mb = parse_memory_setting(&content, "Xmx");
-                }
-                if memory_min_mb.is_none() {
-                    memory_min_mb = parse_memory_setting(&content, "Xms");
-                }
-            }
-        }
-
+        let extracted = analyze_server_startup_scripts(server_dir, launch_target.as_deref());
         let minecraft_version = detect_minecraft_version(server_dir);
         DetectedServerInfo {
             loader_type,
             minecraft_version,
             launch_target,
-            memory_max_mb,
-            memory_min_mb,
+            memory_max_mb: extracted.memory_max_mb,
+            memory_min_mb: extracted.memory_min_mb,
+            jvm_args: extracted.jvm_args,
+            startup_scripts: extracted.matched_scripts,
         }
     }
 }
@@ -70,39 +57,129 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
     }
 
     if let Ok(entries) = fs::read_dir(server_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if LoaderLayout::is_paper_jar_name(name) {
-                return LoaderKind::Paper;
-            }
-            if LoaderKind::Fabric.layout().is_launch_jar_name(name) {
-                return LoaderKind::Fabric;
-            }
-            if LoaderKind::Quilt.layout().is_launch_jar_name(name) {
-                return LoaderKind::Quilt;
-            }
-            if LoaderKind::NeoForge.layout().is_launch_jar_name(name) {
-                return LoaderKind::NeoForge;
-            }
-            if LoaderKind::Forge.layout().is_launch_jar_name(name) {
-                return LoaderKind::Forge;
-            }
-            if LoaderLayout::is_vanilla_server_jar_name(name) {
-                return LoaderKind::Vanilla;
-            }
+        let mut jar_names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if !path.is_file() {
+                    return None;
+                }
+                let name = path.file_name()?.to_str()?;
+                if name.to_ascii_lowercase().ends_with(".jar") {
+                    Some(name.to_owned())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        jar_names.sort();
+
+        // 依明確優先序判斷，避免目錄走訪順序讓 server.jar 蓋過 paper-*.jar 等核心檔案。
+        if jar_names.iter().any(|n| LoaderLayout::is_paper_jar_name(n)) {
+            return LoaderKind::Paper;
+        }
+        if jar_names
+            .iter()
+            .any(|n| LoaderKind::Fabric.layout().is_launch_jar_name(n))
+        {
+            return LoaderKind::Fabric;
+        }
+        if jar_names
+            .iter()
+            .any(|n| LoaderKind::Quilt.layout().is_launch_jar_name(n))
+        {
+            return LoaderKind::Quilt;
+        }
+        if jar_names
+            .iter()
+            .any(|n| LoaderKind::NeoForge.layout().is_launch_jar_name(n))
+        {
+            return LoaderKind::NeoForge;
+        }
+        if jar_names
+            .iter()
+            .any(|n| LoaderKind::Forge.layout().is_launch_jar_name(n))
+        {
+            return LoaderKind::Forge;
+        }
+        // Paper 核心在安裝時會存成 server.jar，因此在判定 Vanilla 前先檢查 Paper 特徵。
+        if has_paper_markers(server_dir) {
+            return LoaderKind::Paper;
+        }
+        if jar_names
+            .iter()
+            .any(|n| LoaderLayout::is_vanilla_server_jar_name(n))
+        {
+            return LoaderKind::Vanilla;
         }
     }
 
-    if server_dir.join(ServerDefaults::PLUGINS_DIR).is_dir() {
+    if has_paper_markers(server_dir) {
         return LoaderKind::Paper;
     }
     LoaderKind::Unknown
+}
+
+/// 檢查伺服器目錄是否包含 Paper / Paperclip 特徵（支援 server.jar 命名與備份還原後偵測）。
+fn has_paper_markers(server_dir: &Path) -> bool {
+    if server_dir
+        .join(ServerDefaults::LIBRARIES_DIR)
+        .join("io")
+        .join("papermc")
+        .is_dir()
+    {
+        return true;
+    }
+    for marker in [
+        "config/paper-global.yml",
+        "config/paper-world-defaults.yml",
+        "paper.yml",
+        "bukkit.yml",
+        "spigot.yml",
+    ] {
+        if server_dir.join(marker).is_file() {
+            return true;
+        }
+    }
+    let versions_dir = server_dir.join("versions");
+    if let Ok(ver_entries) = fs::read_dir(&versions_dir) {
+        for ver_entry in ver_entries.flatten() {
+            let p = ver_entry.path();
+            if p.is_dir()
+                && let Ok(inner) = fs::read_dir(&p)
+            {
+                for item in inner.flatten() {
+                    if let Some(name) = item.file_name().to_str()
+                        && name.to_ascii_lowercase().starts_with("paper")
+                        && name.to_ascii_lowercase().ends_with(".jar")
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    let server_jar = server_dir.join(ServerDefaults::SERVER_JAR_FILE);
+    if server_jar.is_file()
+        && let Ok(file) = fs::File::open(&server_jar)
+        && let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(file))
+    {
+        for entry_name in ["META-INF/main-class", "META-INF/MANIFEST.MF"] {
+            if let Ok(entry) = zip.by_name(entry_name)
+                && entry.size() <= 64 * 1024
+            {
+                use std::io::Read as _;
+                let mut text = String::new();
+                if entry.take(64 * 1024).read_to_string(&mut text).is_ok() {
+                    let lower = text.to_ascii_lowercase();
+                    if lower.contains("papermc") || lower.contains("paperclip") {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    server_dir.join(ServerDefaults::PLUGINS_DIR).is_dir()
 }
 
 /// 嘗試從伺服器目錄的檔案名稱、versions/、libraries/ 或 logs/latest.log 自動推斷 Minecraft 版本。
@@ -173,7 +250,7 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
     None
 }
 
-/// 從字串中擷取形如 1.21.4 或 1.20 的 Minecraft 正式版本號。
+/// 從字串中擷取形如 1.21.4 或 1.20 的 Minecraft 正式版本號碼。
 fn extract_mc_version_token(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -232,12 +309,9 @@ pub fn calculate_directory_size_bytes(dir: &Path) -> u64 {
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                    continue;
-                }
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                continue;
             }
             if meta.is_dir() {
                 stack.push((entry.path(), depth + 1));

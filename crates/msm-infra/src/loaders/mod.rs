@@ -23,7 +23,9 @@ pub use installer::{
     parse_maven_metadata_release, parse_neoforge_versions, parse_paper_builds,
     parse_paper_fill_v3_builds, parse_paper_versions, select_neoforge_compact_entries,
 };
-pub use integrity::{ServerIntegrityReport, ServerIntegrityService, detect_launch_target};
+pub use integrity::{
+    ServerIntegrityReport, ServerIntegrityService, detect_launch_target, is_eula_accepted,
+};
 pub use java_requirement::{
     JAVA_REQUIREMENTS_CACHE_FILE, MinecraftJavaRequirementService,
     parse_java_major_from_version_json, parse_manifest_release_urls,

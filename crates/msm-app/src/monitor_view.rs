@@ -383,6 +383,13 @@ impl MonitorPollDelta {
     }
 }
 
+/// 背景準備完成、可供 UI 主執行緒快速拉起的伺服器啟動規格。
+pub struct PreparedServerLaunch {
+    pub server_dir: PathBuf,
+    pub java_display: String,
+    pub spec: ProcessLaunchSpec,
+}
+
 /// 單一伺服器的監控工作階段。
 pub struct ServerMonitorSession {
     server_name: String,
@@ -482,6 +489,21 @@ impl ServerMonitorSession {
         self.log_buffer.clear();
     }
 
+    /// 匯出目前顯示中的主控台純文字（單一預估容量緩衝區，減少中間配置）。
+    pub fn export_console_text(&self) -> String {
+        let entries = self.log_buffer.displayed_entries();
+        let mut out = String::with_capacity(entries.len().saturating_mul(64));
+        for (idx, entry) in entries.iter().enumerate() {
+            if idx > 0 {
+                out.push_str("\r\n");
+            }
+            out.push_str(entry.level.tag());
+            out.push(' ');
+            out.push_str(&entry.text);
+        }
+        out
+    }
+
     /// 回傳符合目前篩選條件的主控台列 (tag, text, severity)。
     pub fn displayed_rows(&self) -> Vec<(String, String, i32)> {
         self.log_buffer
@@ -538,15 +560,15 @@ impl ServerMonitorSession {
         }
     }
 
-    /// 啟動伺服器子行程（無黑窗、淨化環境變數、寫入 running_servers.json）。
-    pub fn start_server(&mut self, servers_root: &Path, user_data_dir: &Path) -> CoreResult<u32> {
-        if self.process.is_some() {
-            return Err(CoreError::process("伺服器已在執行中"));
-        }
-
+    /// 於背景執行緒完成 Java 解析、參數驗證與啟動規格組裝（避免 UI 執行緒卡在 HTTP 或磁碟掃描）。
+    pub fn prepare_start_server(
+        servers_root: &Path,
+        user_data_dir: &Path,
+        server_name: &str,
+    ) -> CoreResult<PreparedServerLaunch> {
         let cfg = ServerRegistryStore::new(servers_root)
-            .find_by_str(&self.server_name)?
-            .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{}", self.server_name)))?;
+            .find_by_str(server_name)?
+            .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{server_name}")))?;
         let server_dir = PathBuf::from(cfg.path());
         if !server_dir.is_dir() {
             return Err(CoreError::validation(format!(
@@ -562,13 +584,19 @@ impl ServerMonitorSession {
         SafeScriptValidator::validate_jvm_args(cfg.jvm_args())?;
         SafeScriptValidator::validate_launch_target(&server_dir, &launch_target)?;
 
-        let java_cmd = if cfg.has_custom_java() {
-            cfg.java_path()
+        let java_exe = if cfg.has_custom_java() {
+            let java_cmd = cfg.java_path();
+            SafeScriptValidator::validate_java_command(java_cmd)?;
+            PathBuf::from(java_cmd)
         } else {
-            ServerDefaults::DEFAULT_JAVA_COMMAND
+            let (resolved, _) = crate::server_pages::resolve_java_exe_for_mc(
+                user_data_dir,
+                cfg.minecraft_version().as_str(),
+                "",
+            )?;
+            resolved
         };
-        SafeScriptValidator::validate_java_command(java_cmd)?;
-        let java_exe = PathBuf::from(java_cmd);
+        let java_display = java_exe.display().to_string();
 
         let mut args = Vec::new();
         if !JvmOptionPolicy::has_gc_option(cfg.jvm_args()) {
@@ -607,10 +635,25 @@ impl ServerMonitorSession {
             env_overrides,
             no_window: true,
         };
+        Ok(PreparedServerLaunch {
+            server_dir,
+            java_display,
+            spec,
+        })
+    }
 
-        let managed = ProcessRunner::new().spawn_managed(&spec)?;
+    /// 以背景準備完成的啟動規格快速拉起子行程。
+    pub fn spawn_prepared_server(
+        &mut self,
+        prepared: PreparedServerLaunch,
+        user_data_dir: &Path,
+    ) -> CoreResult<u32> {
+        if self.process.is_some() {
+            return Err(CoreError::process("伺服器已在執行中"));
+        }
+        let managed = ProcessRunner::new().spawn_managed(&prepared.spec)?;
         let pid = managed.pid();
-        self.server_dir = server_dir;
+        self.server_dir = prepared.server_dir;
         self.process = Some(managed);
         self.is_ready = false;
         self.players.clear();
@@ -626,9 +669,19 @@ impl ServerMonitorSession {
         }
 
         self.ingest_lines(&[format!(
-            "[System] 已啟動伺服器（PID {pid}），等待就緒訊號..."
+            "[System] 已啟動伺服器（PID {pid}，Java：{}），等待就緒訊號...",
+            prepared.java_display
         )]);
         Ok(pid)
+    }
+
+    /// 啟動伺服器子行程（無黑窗、淨化環境變數、寫入 running_servers.json）。
+    pub fn start_server(&mut self, servers_root: &Path, user_data_dir: &Path) -> CoreResult<u32> {
+        if self.process.is_some() {
+            return Err(CoreError::process("伺服器已在執行中"));
+        }
+        let prepared = Self::prepare_start_server(servers_root, user_data_dir, &self.server_name)?;
+        self.spawn_prepared_server(prepared, user_data_dir)
     }
 
     /// 傳送指令至執行中伺服器的標準輸入並記入歷史。
@@ -701,7 +754,7 @@ impl ServerMonitorSession {
         {
             AppLogger::warn(
                 "monitor",
-                format!("清理執行中伺服器註冊表失敗 ({})：{err}", self.server_name),
+                format!("清理執行中伺服器登記表失敗 ({})：{err}", self.server_name),
             );
         }
         self.ingest_lines(&[format!("[System] 已強制終止伺服器行程（PID={pid}）")]);
@@ -727,7 +780,7 @@ impl ServerMonitorSession {
             .unwrap_or(25565);
         std::net::TcpListener::bind(("0.0.0.0", port)).map_err(|_| {
             CoreError::process(format!(
-                "連接埠 {port} 已被其他程式佔用，請先關閉該程式或修改 server.properties 的 server-port"
+                "通訊埠 {port} 已被其他程式佔用，請先關閉該程式或修改 server.properties 的 server-port"
             ))
         })?;
         Ok(port)
@@ -835,7 +888,14 @@ impl ServerMonitorSession {
             self.last_stats_tick = Some(now);
             let inspector = Win32ProcessInspector::new();
             if let Ok(snapshot) = inspector.query_resources(pid) {
-                self.memory_mb = snapshot.working_set_bytes / (1024 * 1024);
+                let mem_bytes = if snapshot.private_working_set_bytes > 0 {
+                    snapshot.private_working_set_bytes
+                } else if snapshot.private_bytes > 0 {
+                    snapshot.private_bytes
+                } else {
+                    snapshot.working_set_bytes
+                };
+                self.memory_mb = mem_bytes / (1024 * 1024);
                 let total_100ns = snapshot
                     .kernel_time_100ns
                     .saturating_add(snapshot.user_time_100ns);

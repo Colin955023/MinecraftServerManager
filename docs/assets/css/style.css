@@ -765,7 +765,7 @@
   }
 
   /* Tabpanel 本身不設 padding/border/background，避免 hidden="until-found" 留下空白條；
-     hidden="until-found" 使用 content-visibility: hidden，必須搭配 pointer-events 與 z-index 避免攔截點擊 */
+     hidden="until-found" 使用 content-visibility: hidden，必須搭配 pointer-events 與 z-index 避免攔截點選 */
   .stage-panels {
     display: grid;
   }

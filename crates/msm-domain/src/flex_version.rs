@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /*
  *  Minecraft Server Manager - FlexVersion
- *  Copyright (C) 2025-2026 Colin955023
+ *  Copyright (C) 2025-2027 Colin955023
  *
  *  This file is a Rust translation and modification of launcher/Version.h and
  *  launcher/Version.cpp from Prism Launcher (https://github.com/PrismLauncher/PrismLauncher).
@@ -47,7 +47,7 @@ struct Section<'a> {
     value: &'a str,
 }
 
-/// 彈性版本值物件（支援前綴正規化、無溢位數字比較、PreRelease 排序與忽略建置中繼資料）。
+/// 彈性版本值物件（支援字首正規化、無溢位數字比較、PreRelease 排序與忽略建置中繼資料）。
 #[derive(Debug, Clone)]
 pub struct FlexVersion {
     raw: String,
@@ -149,7 +149,7 @@ pub fn compare_mod_versions(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// 正規化模組版本字串（去除 v/V、mc1.x- 與 1.21- 等常見前綴）。
+/// 正規化模組版本字串（去除 v/V、mc1.x- 與 1.21- 等常見字首）。
 pub fn normalize_mod_version(raw: &str) -> &str {
     let mut span = raw.trim();
     if span.is_empty() {
