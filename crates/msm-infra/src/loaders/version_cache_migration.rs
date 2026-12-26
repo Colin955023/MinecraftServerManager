@@ -155,25 +155,44 @@ pub(super) fn load_and_migrate_unified_builds(cache_dir: &Path) -> UnifiedLoader
             if lower.ends_with("_builds_cache.json") && lower != "loader_builds_cache.json" {
                 let slug = lower.trim_end_matches("_builds_cache.json");
                 if let Some(loader) = loader_from_slug(slug) {
-                    if let Ok(raw) = SafeFileSystem::read_bytes_bounded(&path, MAX_CACHE_BYTES) {
-                        let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
-                        if let Ok(legacy) =
-                            serde_json::from_slice::<LegacySingleLoaderBuildsFile>(content)
-                        {
-                            for (mc_key, bucket) in legacy.by_mc_version {
-                                merge_bucket_into_unified(
-                                    &mut unified,
-                                    loader,
-                                    Some(&mc_key),
-                                    bucket.versions,
-                                    bucket.updated_at_epoch_secs,
-                                );
+                    match SafeFileSystem::read_bytes_bounded(&path, MAX_CACHE_BYTES) {
+                        Ok(raw) => {
+                            let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+                            match serde_json::from_slice::<LegacySingleLoaderBuildsFile>(content) {
+                                Ok(legacy) => {
+                                    for (mc_key, bucket) in legacy.by_mc_version {
+                                        merge_bucket_into_unified(
+                                            &mut unified,
+                                            loader,
+                                            Some(&mc_key),
+                                            bucket.versions,
+                                            bucket.updated_at_epoch_secs,
+                                        );
+                                    }
+                                    migrated_files += 1;
+                                    dirty = true;
+                                    legacy_paths.push(path);
+                                }
+                                Err(err) => {
+                                    AppLogger::warn_with_detail(
+                                        "version_cache",
+                                        format!(
+                                            "舊版快取檔解析失敗，已保留未刪除 ({})",
+                                            path.display()
+                                        ),
+                                        &err,
+                                    );
+                                }
                             }
-                            migrated_files += 1;
-                            dirty = true;
+                        }
+                        Err(err) => {
+                            AppLogger::warn_with_detail(
+                                "version_cache",
+                                format!("讀取舊版快取檔失敗，已保留未刪除 ({})", path.display()),
+                                &err,
+                            );
                         }
                     }
-                    legacy_paths.push(path);
                 }
                 continue;
             }
@@ -200,8 +219,16 @@ pub(super) fn load_and_migrate_unified_builds(cache_dir: &Path) -> UnifiedLoader
                         );
                         migrated_files += 1;
                         dirty = true;
+                        legacy_paths.push(path);
+                    } else {
+                        AppLogger::warn(
+                            "version_cache",
+                            format!(
+                                "舊版分散快取檔內容為空或無法解析，已保留未刪除 ({})",
+                                path.display()
+                            ),
+                        );
                     }
-                    legacy_paths.push(path);
                 }
             }
         }

@@ -72,7 +72,7 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
                 }
             })
             .collect();
-        jar_names.sort();
+        jar_names.sort_unstable();
 
         // 依明確優先序判斷，避免目錄走訪順序讓 server.jar 蓋過 paper-*.jar 等核心檔案。
         if jar_names.iter().any(|n| LoaderLayout::is_paper_jar_name(n)) {
@@ -250,33 +250,52 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
     None
 }
 
-/// 從字串中擷取形如 1.21.4 或 1.20 的 Minecraft 正式版本號碼。
+/// 從字串中擷取形如 1.21.4、1.20 或年份版號 26.1／26.4.1 的 Minecraft 正式版本號碼。
 fn extract_mc_version_token(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i + 3 < bytes.len() {
-        if bytes[i] == b'1' && bytes[i + 1] == b'.' && bytes[i + 2].is_ascii_digit() {
-            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
-            if prev_ok {
-                let mut end = i + 2;
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
+        if prev_ok && bytes[i] == b'1' && bytes[i + 1] == b'.' && bytes[i + 2].is_ascii_digit() {
+            let mut end = i + 2;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            let minor: u32 = text[i + 2..end].parse().unwrap_or(0);
+            if (7..=99).contains(&minor) {
+                if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
+                    end += 1;
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                }
+                let next_ok = end == bytes.len() || !bytes[end].is_ascii_digit();
+                if next_ok {
+                    return Some(text[i..end].to_owned());
+                }
+            }
+        } else if prev_ok
+            && i + 4 <= bytes.len()
+            && bytes[i].is_ascii_digit()
+            && bytes[i + 1].is_ascii_digit()
+            && bytes[i + 2] == b'.'
+            && bytes[i + 3].is_ascii_digit()
+        {
+            let year: u32 = text[i..i + 2].parse().unwrap_or(0);
+            if (26..=99).contains(&year) {
+                let mut end = i + 3;
                 while end < bytes.len() && bytes[end].is_ascii_digit() {
                     end += 1;
                 }
-                let minor: u32 = text[i + 2..end].parse().unwrap_or(0);
-                if (7..=99).contains(&minor) {
-                    if end + 1 < bytes.len()
-                        && bytes[end] == b'.'
-                        && bytes[end + 1].is_ascii_digit()
-                    {
+                if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
+                    end += 1;
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
                         end += 1;
-                        while end < bytes.len() && bytes[end].is_ascii_digit() {
-                            end += 1;
-                        }
                     }
-                    let next_ok = end == bytes.len() || !bytes[end].is_ascii_digit();
-                    if next_ok {
-                        return Some(text[i..end].to_owned());
-                    }
+                }
+                let next_ok = end == bytes.len() || !bytes[end].is_ascii_digit();
+                if next_ok {
+                    return Some(text[i..end].to_owned());
                 }
             }
         }

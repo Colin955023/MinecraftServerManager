@@ -70,7 +70,7 @@ pub fn install_modrinth_project(
     server_name: &str,
     project_id: &str,
 ) -> CoreResult<PathBuf> {
-    install_modrinth_version(servers_root, server_name, project_id, "").map(|(p, _)| p)
+    install_modrinth_version(servers_root, server_name, project_id, "").map(|(p, _, _)| p)
 }
 
 /// 掃描目標伺服器已安裝的模組／外掛，並依關鍵字（不分大小寫）篩選。
@@ -535,7 +535,7 @@ pub fn install_modrinth_version(
     server_name: &str,
     project_id: &str,
     version_id: &str,
-) -> CoreResult<(PathBuf, usize)> {
+) -> CoreResult<(PathBuf, usize, Vec<String>)> {
     let target = resolve_mod_target(servers_root, server_name)?;
     let client = ModrinthClient::new()?;
     let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
@@ -556,7 +556,7 @@ fn install_modrinth_version_with_context(
     installed_ids: &mut std::collections::HashSet<String>,
     project_id: &str,
     version_id: &str,
-) -> CoreResult<(PathBuf, usize)> {
+) -> CoreResult<(PathBuf, usize, Vec<String>)> {
     let loader_slug = target.loader_display.to_ascii_lowercase();
     let versions =
         client.get_project_versions_shared(project_id, &loader_slug, &target.mc_version)?;
@@ -608,32 +608,36 @@ fn install_modrinth_version_with_context(
         .collect();
     let dep_installed = std::sync::atomic::AtomicUsize::new(0);
     let installed_dep_ids: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let failed_deps: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     if !pending_dep_files.is_empty() {
         let next_idx = std::sync::atomic::AtomicUsize::new(0);
         let workers = pending_dep_files.len().min(4);
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| {
-                    let Ok(dep_client) = ModrinthClient::new() else {
-                        return;
-                    };
                     loop {
                         let i = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if i >= pending_dep_files.len() {
                             break;
                         }
                         let (dep_id, dep_file) = &pending_dep_files[i];
-                        match dep_client.download_version_file(dep_file, &target.content_dir) {
+                        match client.download_version_file(dep_file, &target.content_dir) {
                             Ok(_) => {
                                 dep_installed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 if let Ok(mut guard) = installed_dep_ids.lock() {
                                     guard.push(dep_id.to_ascii_lowercase());
                                 }
                             }
-                            Err(err) => msm_infra::AppLogger::warn(
-                                "modrinth_deps",
-                                format!("安裝必裝相依模組 {dep_id} 失敗：{err}"),
-                            ),
+                            Err(err) => {
+                                msm_infra::AppLogger::warn_with_detail(
+                                    "modrinth_deps",
+                                    format!("安裝必裝相依模組 {dep_id} 失敗"),
+                                    &err,
+                                );
+                                if let Ok(mut guard) = failed_deps.lock() {
+                                    guard.push(format!("{dep_id}（{err}）"));
+                                }
+                            }
                         }
                     }
                 });
@@ -643,7 +647,11 @@ fn install_modrinth_version_with_context(
     for dep_lower in installed_dep_ids.into_inner().unwrap_or_default() {
         installed_ids.insert(dep_lower);
     }
-    Ok((installed_path, dep_installed.into_inner()))
+    Ok((
+        installed_path,
+        dep_installed.into_inner(),
+        failed_deps.into_inner().unwrap_or_default(),
+    ))
 }
 
 /// Modrinth 更新檢查完整結果（含可更新清單與以「全部本地模組」為基準的相容性／相依性報告）。
@@ -747,11 +755,17 @@ pub fn check_modrinth_updates_for_selection(
                         }
                         let (i, size, mtime_ticks) = uncached_indices[pos];
                         let item = &all_items[i];
-                        if let Ok((hash, _)) =
-                            compute_file_sha512_cached(&item.path, &item.file_name, None)
-                            && let Ok(mut out) = computed_buf.lock()
-                        {
-                            out.push((i, size, mtime_ticks, hash));
+                        match compute_file_sha512_cached(&item.path, &item.file_name, None) {
+                            Ok((hash, _)) => {
+                                if let Ok(mut out) = computed_buf.lock() {
+                                    out.push((i, size, mtime_ticks, hash));
+                                }
+                            }
+                            Err(err) => AppLogger::warn_with_detail(
+                                "mods",
+                                format!("計算模組雜湊失敗：{}", item.file_name),
+                                &err,
+                            ),
                         }
                     }
                 });
@@ -811,12 +825,17 @@ pub fn check_modrinth_updates_for_selection(
         })
         .cloned()
         .collect();
-    if !missing_enabled_hashes.is_empty()
-        && let Ok(extra_resolved) = client.lookup_versions_by_sha512(&missing_enabled_hashes)
-    {
-        for ver in extra_resolved.into_values() {
-            if !ver.project_id.trim().is_empty() {
-                all_installed_tokens.insert(ver.project_id.to_ascii_lowercase());
+    if !missing_enabled_hashes.is_empty() {
+        match client.lookup_versions_by_sha512(&missing_enabled_hashes) {
+            Ok(extra_resolved) => {
+                for ver in extra_resolved.into_values() {
+                    if !ver.project_id.trim().is_empty() {
+                        all_installed_tokens.insert(ver.project_id.to_ascii_lowercase());
+                    }
+                }
+            }
+            Err(err) => {
+                AppLogger::warn_with_detail("mods", "補查已啟用本機模組 SHA-512 失敗", &err);
             }
         }
     }
@@ -977,7 +996,7 @@ pub fn check_modrinth_updates_for_selection(
         candidates.push(cand);
     }
 
-    candidates.sort_by(|a, b| {
+    candidates.sort_unstable_by(|a, b| {
         a.mod_name
             .to_ascii_lowercase()
             .cmp(&b.mod_name.to_ascii_lowercase())
@@ -1007,8 +1026,24 @@ pub fn list_modrinth_project_versions_with_deps(
 ) -> CoreResult<Vec<ModrinthVersionWithDeps>> {
     let target = resolve_mod_target(servers_root, server_name)?;
     let versions = list_modrinth_project_versions(servers_root, server_name, project_id)?;
-    let client = ModrinthClient::new().ok();
-    let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
+    let client = match ModrinthClient::new() {
+        Ok(c) => Some(c),
+        Err(err) => {
+            AppLogger::warn_with_detail(
+                "mods",
+                "建立 Modrinth 用戶端失敗，無法解析相依名稱與本機 SHA-512",
+                &err,
+            );
+            None
+        }
+    };
+    let local_items = match LocalModScanner::scan_directory(&target.content_dir) {
+        Ok(items) => items,
+        Err(err) => {
+            AppLogger::warn_with_detail("mods", "掃描本機模組目錄以比對相依性失敗", &err);
+            Vec::new()
+        }
+    };
     let installed_ids: Vec<String> =
         resolve_enabled_local_project_tokens(client.as_ref(), &local_items, &|| false)
             .into_iter()
@@ -1119,10 +1154,20 @@ fn apply_modrinth_update_with_context(
                     disabled_path.display()
                 ),
             );
-            downloaded_path
-        } else {
-            disabled_path
+            if let Err(rm_err) = fs::remove_file(&downloaded_path) {
+                AppLogger::warn(
+                    "mods",
+                    format!(
+                        "回滾移除已下載更新檔失敗 ({})：{rm_err}",
+                        downloaded_path.display()
+                    ),
+                );
+            }
+            return Err(CoreError::io(format!(
+                "更新保留停用狀態改名失敗，已中止以避免靜默重新啟用：{err}"
+            )));
         }
+        disabled_path
     } else {
         downloaded_path
     };
@@ -1138,21 +1183,39 @@ fn apply_modrinth_update_with_context(
                 "mods",
                 format!("更新後移除舊模組檔失敗 ({})：{err}", old_path.display()),
             );
+            return Err(CoreError::io(format!(
+                "新版本已寫入但舊檔案 {} 無法移除，請關閉伺服器後手動刪除避免雙版本衝突：{err}",
+                candidate.local_file_name
+            )));
         }
     }
     Ok(new_path)
 }
 
-/// 批次全部啟用或全部停用指定目錄內的模組／外掛。
-pub fn batch_set_mods_enabled(content_dir: &Path, enable: bool) -> CoreResult<usize> {
+/// 批次全部啟用或全部停用指定目錄內的模組／外掛（回傳成功數與失敗清單）。
+pub fn batch_set_mods_enabled(
+    content_dir: &Path,
+    enable: bool,
+) -> CoreResult<(usize, Vec<(String, String)>)> {
     let items = LocalModScanner::scan_directory(content_dir)?;
     let mut changed = 0usize;
+    let mut failed = Vec::new();
     for item in items {
-        if item.enabled != enable && LocalModScanner::toggle_enabled(&item.path).is_ok() {
-            changed += 1;
+        if item.enabled != enable {
+            match LocalModScanner::toggle_enabled(&item.path) {
+                Ok(_) => changed += 1,
+                Err(err) => {
+                    AppLogger::warn_with_detail(
+                        "mods",
+                        format!("批次切換模組狀態失敗：{}", item.file_name),
+                        &err,
+                    );
+                    failed.push((item.file_name, err.to_string()));
+                }
+            }
         }
     }
-    Ok(changed)
+    Ok((changed, failed))
 }
 
 type LocalJarHashCacheKey = (String, u64, u128);
@@ -1184,20 +1247,23 @@ fn cached_local_jar_sha512(path: &Path) -> CoreResult<String> {
     }
     let hash = msm_infra::mods::compute_file_sha512(path)?;
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 512 {
-            guard.clear();
+        if guard.len() >= 512
+            && let Some(evict_key) = guard.keys().next().cloned()
+        {
+            guard.remove(&evict_key);
         }
         guard.insert(key, hash.clone());
     }
     Ok(hash)
 }
 
-/// 批次更新結果（含成功項目、失敗項目與補裝依賴數，避免部分失敗被 UI 當成全數成功）。
+/// 批次更新結果（含成功項目、失敗項目、補裝依賴數與失敗依賴清單，避免部分失敗被 UI 當成全數成功）。
 #[derive(Debug, Clone, Default)]
 pub struct BatchModUpdateOutcome {
     pub updated_files: Vec<String>,
     pub failed_items: Vec<(String, String)>,
     pub installed_deps: usize,
+    pub failed_deps: Vec<(String, String)>,
 }
 
 /// 批次套用已勾選的 Modrinth 更新並透過 `on_progress(done, total, label)` 即時回報下載數量進度。
@@ -1294,6 +1360,7 @@ where
         .collect();
 
     let installed_deps = std::sync::atomic::AtomicUsize::new(0);
+    let failed_deps: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
     if !pending_deps.is_empty() {
         let total_deps = pending_deps.len();
         let dep_done = std::sync::atomic::AtomicUsize::new(0);
@@ -1302,24 +1369,13 @@ where
         std::thread::scope(|scope| {
             for _ in 0..dep_workers {
                 scope.spawn(|| {
-                    let dep_client = match ModrinthClient::new() {
-                        Ok(c) => c,
-                        Err(err) => {
-                            AppLogger::warn_with_detail(
-                                "modrinth_deps",
-                                "建立依賴下載用戶端失敗",
-                                &err,
-                            );
-                            return;
-                        }
-                    };
                     loop {
                         let i = dep_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if i >= total_deps {
                             break;
                         }
                         let dep_id = &pending_deps[i];
-                        match dep_client.get_project_versions(
+                        match shared_client.get_project_versions(
                             dep_id,
                             &loader_slug,
                             &target.mc_version,
@@ -1332,26 +1388,44 @@ where
                                         .find(|f| f.primary)
                                         .or_else(|| ver.files.first())
                                 {
-                                    match dep_client
+                                    match shared_client
                                         .download_version_file(file, &target.content_dir)
                                     {
                                         Ok(_) => {
                                             installed_deps
                                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                         }
-                                        Err(err) => AppLogger::warn_with_detail(
-                                            "modrinth_deps",
-                                            format!("更新時補裝必裝依賴 {dep_id} 失敗"),
-                                            &err,
-                                        ),
+                                        Err(err) => {
+                                            AppLogger::warn_with_detail(
+                                                "modrinth_deps",
+                                                format!("更新時補裝必裝依賴 {dep_id} 失敗"),
+                                                &err,
+                                            );
+                                            if let Ok(mut g) = failed_deps.lock() {
+                                                g.push((dep_id.clone(), err.to_string()));
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    AppLogger::warn(
+                                        "modrinth_deps",
+                                        format!("找不到必裝依賴 {dep_id} 適用於 MC {} / {loader_slug} 的下載檔", target.mc_version),
+                                    );
+                                    if let Ok(mut g) = failed_deps.lock() {
+                                        g.push((dep_id.clone(), "找不到相容版本或下載檔".to_owned()));
                                     }
                                 }
                             }
-                            Err(err) => AppLogger::warn_with_detail(
-                                "modrinth_deps",
-                                format!("查詢必裝相依性 {dep_id} 相容版本失敗"),
-                                &err,
-                            ),
+                            Err(err) => {
+                                AppLogger::warn_with_detail(
+                                    "modrinth_deps",
+                                    format!("查詢必裝相依性 {dep_id} 相容版本失敗"),
+                                    &err,
+                                );
+                                if let Ok(mut g) = failed_deps.lock() {
+                                    g.push((dep_id.clone(), err.to_string()));
+                                }
+                            }
                         }
                         let d = dep_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                         on_progress(
@@ -1369,6 +1443,7 @@ where
         updated_files,
         failed_items,
         installed_deps: installed_deps.into_inner(),
+        failed_deps: failed_deps.into_inner().unwrap_or_default(),
     })
 }
 
@@ -1380,6 +1455,10 @@ pub fn resolve_enabled_local_project_tokens(
 ) -> std::collections::HashSet<String> {
     let mut tokens: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut installed_enabled_hashes: Vec<String> = Vec::new();
+    let mut index_caches: std::collections::HashMap<
+        PathBuf,
+        Option<(msm_infra::mods::ModIndexPersistence, bool)>,
+    > = std::collections::HashMap::new();
     for m in local_items {
         if !m.enabled {
             continue;
@@ -1395,18 +1474,85 @@ pub fn resolve_enabled_local_project_tokens(
                 tokens.insert(emb.to_ascii_lowercase());
             }
         }
-        if let Ok(h) = cached_local_jar_sha512(&m.path) {
-            installed_enabled_hashes.push(h);
+        let hash_res = if let (Some(parent), Some(fname)) =
+            (m.path.parent(), m.path.file_name().and_then(|s| s.to_str()))
+            && let Ok(meta) = fs::metadata(&m.path)
+        {
+            let mtime_ticks = meta
+                .modified()
+                .ok()
+                .map(msm_infra::java::detector::system_time_to_dotnet_ticks)
+                .unwrap_or(0);
+            let file_size = meta.len();
+            let slot = index_caches.entry(parent.to_path_buf()).or_insert_with(|| {
+                match msm_infra::mods::ModIndexPersistence::open(parent) {
+                    Ok(c) => Some((c, false)),
+                    Err(err) => {
+                        AppLogger::warn_with_detail(
+                            "mods",
+                            format!(
+                                "開啟模組索引快取失敗 ({})，改用記憶體雜湊快取",
+                                parent.display()
+                            ),
+                            &err,
+                        );
+                        None
+                    }
+                }
+            });
+            if let Some((cache, dirty)) = slot.as_mut() {
+                if let Some(hit) = cache.get_hash(fname, "sha512", file_size, mtime_ticks) {
+                    Ok(hit.to_owned())
+                } else {
+                    match msm_infra::mods::compute_file_sha512(&m.path) {
+                        Ok(h) => {
+                            cache.put_hash(fname, "sha512", &h, file_size, mtime_ticks);
+                            *dirty = true;
+                            Ok(h)
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
+            } else {
+                cached_local_jar_sha512(&m.path)
+            }
+        } else {
+            cached_local_jar_sha512(&m.path)
+        };
+        match hash_res {
+            Ok(h) => installed_enabled_hashes.push(h),
+            Err(err) => AppLogger::warn_with_detail(
+                "mods",
+                format!("計算已啟用模組雜湊失敗：{}", m.file_name),
+                &err,
+            ),
+        }
+    }
+    for (dir, slot) in index_caches {
+        if let Some((cache, true)) = slot
+            && let Err(err) = cache.save()
+        {
+            AppLogger::warn_with_detail(
+                "mods",
+                format!("儲存模組雜湊索引快取失敗 ({})", dir.display()),
+                &err,
+            );
         }
     }
     if let Some(c) = client
         && !installed_enabled_hashes.is_empty()
         && !should_cancel()
-        && let Ok(resolved_installed) = c.lookup_versions_by_sha512(&installed_enabled_hashes)
     {
-        for ver in resolved_installed.into_values() {
-            if !ver.project_id.trim().is_empty() {
-                tokens.insert(ver.project_id.to_ascii_lowercase());
+        match c.lookup_versions_by_sha512(&installed_enabled_hashes) {
+            Ok(resolved_installed) => {
+                for ver in resolved_installed.into_values() {
+                    if !ver.project_id.trim().is_empty() {
+                        tokens.insert(ver.project_id.to_ascii_lowercase());
+                    }
+                }
+            }
+            Err(err) => {
+                AppLogger::warn_with_detail("mods", "批次反查已啟用本機模組 SHA-512 失敗", &err);
             }
         }
     }
@@ -1446,14 +1592,19 @@ pub fn analyze_queue_compatibility_cancellable(
 
     let mut deps_to_plan: Vec<(String, Vec<ModDependencyRef>)> = Vec::new();
     // 批次反查本機 JAR（每批最多 50 筆）
-    if !local_hashes.is_empty()
-        && let Ok(resolved) = client.lookup_versions_by_sha512(&local_hashes)
-    {
-        for ver in resolved.into_values() {
-            if !ver.project_id.trim().is_empty() {
-                known_tokens.insert(ver.project_id.to_ascii_lowercase());
+    if !local_hashes.is_empty() {
+        match client.lookup_versions_by_sha512(&local_hashes) {
+            Ok(resolved) => {
+                for ver in resolved.into_values() {
+                    if !ver.project_id.trim().is_empty() {
+                        known_tokens.insert(ver.project_id.to_ascii_lowercase());
+                    }
+                    deps_to_plan.push((ver.project_id, ver.dependencies));
+                }
             }
-            deps_to_plan.push((ver.project_id, ver.dependencies));
+            Err(err) => {
+                AppLogger::warn_with_detail("mods", "批次反查佇列本機 JAR SHA-512 失敗", &err);
+            }
         }
     }
 
@@ -1469,33 +1620,41 @@ pub fn analyze_queue_compatibility_cancellable(
         if should_cancel() {
             return Ok(QueueCompatibilityReport::default());
         }
-        if let Ok(versions) =
-            client.get_project_versions_shared(&item.project_id, &loader_slug, &target.mc_version)
+        match client.get_project_versions_shared(&item.project_id, &loader_slug, &target.mc_version)
         {
-            let picked = if item.version_id.trim().is_empty() {
-                versions.first()
-            } else {
-                versions
-                    .iter()
-                    .find(|v| v.id == item.version_id.trim())
-                    .or_else(|| versions.first())
-            };
-            if let Some(ver) = picked {
-                deps_to_plan.push((item.display_name.clone(), ver.dependencies.clone()));
-                // 遞迴展開最多 3 層間接必裝相依與其衝突宣告
-                let transitive = client.resolve_required_dependencies_recursive_bounded(
-                    &item.project_id,
-                    ver,
-                    &loader_slug,
-                    &target.mc_version,
-                    3,
-                    64,
-                    &mut shared_visited,
-                    should_cancel,
-                );
-                for (dep_pid, dep_ver) in transitive {
-                    deps_to_plan.push((dep_pid, dep_ver.dependencies));
+            Ok(versions) => {
+                let picked = if item.version_id.trim().is_empty() {
+                    versions.first()
+                } else {
+                    versions
+                        .iter()
+                        .find(|v| v.id == item.version_id.trim())
+                        .or_else(|| versions.first())
+                };
+                if let Some(ver) = picked {
+                    deps_to_plan.push((item.display_name.clone(), ver.dependencies.clone()));
+                    // 遞迴展開最多 3 層間接必裝相依與其衝突宣告
+                    let transitive = client.resolve_required_dependencies_recursive_bounded(
+                        &item.project_id,
+                        ver,
+                        &loader_slug,
+                        &target.mc_version,
+                        3,
+                        64,
+                        &mut shared_visited,
+                        should_cancel,
+                    );
+                    for (dep_pid, dep_ver) in transitive {
+                        deps_to_plan.push((dep_pid, dep_ver.dependencies));
+                    }
                 }
+            }
+            Err(err) => {
+                AppLogger::warn_with_detail(
+                    "mods",
+                    format!("相容性檢查查詢專案「{}」版本清單失敗", item.project_id),
+                    &err,
+                );
             }
         }
     }
@@ -1610,9 +1769,15 @@ pub fn process_mixed_queue_snapshot(
                 &item.project_id,
                 &item.version_id,
             ) {
-                Ok((_, dep_count)) => {
+                Ok((_, dep_count, failed_deps)) => {
                     succeeded += 1;
-                    let detail = if dep_count > 0 {
+                    let detail = if !failed_deps.is_empty() {
+                        format!(
+                            "已安裝主檔，但 {} 個必裝相依失敗：{}",
+                            failed_deps.len(),
+                            failed_deps.join("；")
+                        )
+                    } else if dep_count > 0 {
                         format!("已從 Modrinth 安裝（含 {dep_count} 個必裝相依性）")
                     } else {
                         "已從 Modrinth 安裝完成".to_owned()
@@ -1625,10 +1790,15 @@ pub fn process_mixed_queue_snapshot(
             }
         } else {
             let local_pair = [(item.id, item.source_path.clone())];
-            let (ok_count, sub) =
-                ModInstallQueue::process_pending_snapshot(&local_pair, &target.content_dir)?;
-            succeeded += ok_count;
-            outcomes.extend(sub);
+            match ModInstallQueue::process_pending_snapshot(&local_pair, &target.content_dir) {
+                Ok((ok_count, sub)) => {
+                    succeeded += ok_count;
+                    outcomes.extend(sub);
+                }
+                Err(err) => {
+                    outcomes.push((item.id, QueueItemStatus::Failed, err.to_string()));
+                }
+            }
         }
     }
     Ok((succeeded, outcomes))

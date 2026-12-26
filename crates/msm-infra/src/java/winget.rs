@@ -172,7 +172,10 @@ impl JavaWingetInstaller {
         let proc = self.runner.spawn_managed(&spec)?;
         let (code, output) = proc.wait_with_collected_output()?;
         if code != 0 {
-            return Ok(false);
+            return Err(CoreError::process(format!(
+                "winget list 檢查 {package_id} 失敗（代碼 {code}）：{}",
+                output.trim()
+            )));
         }
         Ok(parse_winget_list_has_update(&output, package_id))
     }
@@ -206,7 +209,8 @@ impl JavaWingetInstaller {
             no_window: true,
         };
         let proc = self.runner.spawn_managed(&spec)?;
-        let (code, output) = proc.wait_with_collected_output()?;
+        let (code, output) =
+            proc.wait_with_collected_output_timeout(std::time::Duration::from_secs(300))?;
         if code != 0 {
             return Err(CoreError::java(format!(
                 "winget uninstall 失敗（exit={code}）：{output}"
@@ -239,7 +243,8 @@ impl JavaWingetInstaller {
             no_window: true,
         };
         let proc = self.runner.spawn_managed(&spec)?;
-        let (code, output) = proc.wait_with_collected_output()?;
+        let (code, output) =
+            proc.wait_with_collected_output_timeout(std::time::Duration::from_secs(600))?;
         if code != 0 {
             if is_no_applicable_upgrade_result(subcommand, code, &output) {
                 return Ok(());

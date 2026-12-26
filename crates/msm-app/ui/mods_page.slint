@@ -1,4 +1,10 @@
-import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
+import {
+    Button,
+    CheckBox,
+    ComboBox,
+    LineEdit,
+    ListView,
+} from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import {
     AccentButton,
@@ -176,20 +182,6 @@ export component ModsPage inherits VerticalLayout {
                 enabled: target-server != "" && selected-mod-count > 0;
                 clicked => { root.check-updates-requested(); }
             }
-
-            Button {
-                height: 30px;
-                text: "全部啟用";
-                enabled: target-server != "" && mod-items.length > 0;
-                clicked => { root.batch-toggle-mods-requested(true); }
-            }
-
-            Button {
-                height: 30px;
-                text: "全部停用";
-                enabled: target-server != "" && mod-items.length > 0;
-                clicked => { root.batch-toggle-mods-requested(false); }
-            }
         }
     }
 
@@ -254,6 +246,20 @@ export component ModsPage inherits VerticalLayout {
                 text: "全不選";
                 enabled: target-server != "" && selected-mod-count > 0;
                 clicked => { root.select-all-mods-requested(false); }
+            }
+
+            Button {
+                height: 30px;
+                text: "全部啟用";
+                enabled: target-server != "" && mod-items.length > 0;
+                clicked => { root.batch-toggle-mods-requested(true); }
+            }
+
+            Button {
+                height: 30px;
+                text: "全部停用";
+                enabled: target-server != "" && mod-items.length > 0;
+                clicked => { root.batch-toggle-mods-requested(false); }
             }
 
             Button {
@@ -335,113 +341,124 @@ export component ModsPage inherits VerticalLayout {
             color: AppTheme.text-muted;
         }
 
-        VerticalLayout {
-            spacing: 8px;
-            for item in mod-items: Rectangle {
-                border-radius: AppTheme.radius-control;
-                border-width: 1px;
-                border-color: AppTheme.border-subtle;
-                background: AppTheme.bg-root;
+        if mod-items.length > 0: ListView {
+            height: min(460px, mod-items.length * 98px);
 
-                HorizontalLayout {
-                    padding: 12px;
-                    spacing: 12px;
+            for item in mod-items: VerticalLayout {
+                padding-bottom: 8px;
+                padding-right: 8px;
 
-                    VerticalLayout {
-                        width: 24px;
-                        horizontal-stretch: 0;
-                        alignment: center;
-
-                        CheckBox {
-                            width: 24px;
-                            checked: item.selected;
-                            toggled => {
-                                root.toggle-mod-selected-requested(item.file-name, self.checked);
-                            }
-                        }
-                    }
-
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 3px;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-
-                            Text {
-                                text: item.name;
-                                font-size: 14px;
-                                font-weight: 600;
-                                color: item.enabled ? AppTheme.text-primary : AppTheme.text-muted;
-                            }
-
-                            Text {
-                                text: item.enabled ? "已啟用" : "已停用";
-                                font-size: 11px;
-                                font-weight: 600;
-                                color: item.enabled ? AppTheme.success : AppTheme.danger;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Text {
-                            text: item.authors != "" ? "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}  ｜  by \{item.authors}" : "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}";
-                            font-size: 12px;
-                            color: AppTheme.text-muted;
-                        }
-
-                        if item.description != "": Text {
-                            text: item.description;
-                            font-size: 11px;
-                            color: AppTheme.text-muted;
-                            overflow: elide;
-                        }
-
-                        Text {
-                            text: item.file-name;
-                            font-size: 11px;
-                            font-family: "Consolas";
-                            color: AppTheme.text-muted;
-                            overflow: elide;
-                        }
-                    }
+                Rectangle {
+                    min-height: 84px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: AppTheme.bg-root;
 
                     HorizontalLayout {
-                        horizontal-stretch: 0;
-                        spacing: 6px;
-                        alignment: end;
+                        padding: 12px;
+                        spacing: 12px;
 
-                        Button {
-                            height: 30px;
-                            text: "顯示";
-                            clicked => { root.reveal-mod-requested(item.file-name); }
-                        }
+                        VerticalLayout {
+                            width: 24px;
+                            horizontal-stretch: 0;
+                            alignment: center;
 
-                        Button {
-                            height: 30px;
-                            text: "複製";
-                            clicked => { root.copy-mod-info-requested(item.file-name); }
-                        }
-
-                        Button {
-                            height: 30px;
-                            text: "網頁";
-                            clicked => { root.open-mod-page-requested(item.file-name); }
-                        }
-
-                        Button {
-                            height: 30px;
-                            text: item.enabled ? "停用" : "啟用";
-                            clicked => {
-                                root.toggle-mod-requested(item.file-name);
+                            CheckBox {
+                                width: 24px;
+                                checked: item.selected;
+                                toggled => {
+                                    root.toggle-mod-selected-requested(item.file-name, self.checked);
+                                }
                             }
                         }
 
-                        DangerButton {
-                            text: "刪除";
-                            clicked => {
-                                root.delete-mod-requested(item.file-name);
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: item.name;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: item.enabled ? AppTheme.text-primary : AppTheme.text-muted;
+                                }
+
+                                Text {
+                                    text: item.enabled ? "已啟用" : "已停用";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: item.enabled ? AppTheme.success : AppTheme.danger;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: item.authors != "" ? "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}  ｜  by \{item.authors}" : "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}";
+                                font-size: 12px;
+                                color: AppTheme.text-muted;
+                            }
+
+                            if item.description != "": Text {
+                                text: item.description;
+                                font-size: 11px;
+                                color: AppTheme.text-muted;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: item.file-name;
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                color: AppTheme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 6px;
+                                alignment: end;
+
+                                Button {
+                                    height: 30px;
+                                    text: "顯示";
+                                    clicked => { root.reveal-mod-requested(item.file-name); }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: "複製";
+                                    clicked => { root.copy-mod-info-requested(item.file-name); }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: "網頁";
+                                    clicked => { root.open-mod-page-requested(item.file-name); }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: item.enabled ? "停用" : "啟用";
+                                    clicked => {
+                                        root.toggle-mod-requested(item.file-name);
+                                    }
+                                }
+
+                                DangerButton {
+                                    text: "刪除";
+                                    clicked => {
+                                        root.delete-mod-requested(item.file-name);
+                                    }
+                                }
                             }
                         }
                     }
@@ -524,66 +541,77 @@ export component ModsPage inherits VerticalLayout {
             color: AppTheme.text-muted;
         }
 
-        VerticalLayout {
-            spacing: 8px;
-            for q in queue-items: Rectangle {
-                border-radius: AppTheme.radius-control;
-                border-width: 1px;
-                border-color: q.status-code == 2 ? AppTheme.danger
-                    : (q.status-code == 1 ? AppTheme.success : AppTheme.border-subtle);
-                background: AppTheme.bg-root;
+        if queue-items.length > 0: ListView {
+            height: min(420px, queue-items.length * 92px);
 
-                HorizontalLayout {
-                    padding: 12px;
-                    spacing: 12px;
-                    alignment: space-between;
+            for q in queue-items: VerticalLayout {
+                padding-bottom: 8px;
+                padding-right: 8px;
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 3px;
+                Rectangle {
+                    min-height: 76px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: q.status-code == 2 ? AppTheme.danger
+                        : (q.status-code == 1 ? AppTheme.success : AppTheme.border-subtle);
+                    background: AppTheme.bg-root;
 
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        alignment: space-between;
 
-                            Text {
-                                text: q.display-name;
-                                font-size: 13px;
-                                font-weight: 600;
-                                color: AppTheme.text-primary;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: q.display-name;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-primary;
+                                }
+
+                                Text {
+                                    text: q.status-label;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: q.status-code == 2 ? AppTheme.danger
+                                        : (q.status-code == 1 ? AppTheme.success : AppTheme.accent);
+                                    vertical-alignment: center;
+                                }
                             }
 
                             Text {
-                                text: q.status-label;
+                                text: q.detail;
+                                font-size: 12px;
+                                color: AppTheme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            if q.source != "": Text {
+                                text: q.source;
                                 font-size: 11px;
-                                font-weight: 600;
-                                color: q.status-code == 2 ? AppTheme.danger
-                                    : (q.status-code == 1 ? AppTheme.success : AppTheme.accent);
-                                vertical-alignment: center;
+                                font-family: "Consolas";
+                                color: AppTheme.text-muted;
+                                overflow: elide;
                             }
                         }
 
-                        Text {
-                            text: q.detail;
-                            font-size: 12px;
-                            color: AppTheme.text-muted;
-                            wrap: word-wrap;
-                        }
+                        VerticalLayout {
+                            alignment: center;
 
-                        if q.source != "": Text {
-                            text: q.source;
-                            font-size: 11px;
-                            font-family: "Consolas";
-                            color: AppTheme.text-muted;
-                            overflow: elide;
-                        }
-                    }
-
-                    Button {
-                        height: 30px;
-                        text: "移除";
-                        clicked => {
-                            root.remove-queue-item-requested(q.id);
+                            Button {
+                                height: 30px;
+                                text: "移除";
+                                clicked => {
+                                    root.remove-queue-item-requested(q.id);
+                                }
+                            }
                         }
                     }
                 }
@@ -683,50 +711,64 @@ export component ModsPage inherits VerticalLayout {
                     }
                 }
 
-                for ver in picker-versions: Rectangle {
-                    border-radius: AppTheme.radius-control;
-                    border-width: 1px;
-                    border-color: AppTheme.border-subtle;
-                    background: AppTheme.bg-root;
+                if picker-versions.length > 0: ListView {
+                    height: min(280px, picker-versions.length * 68px);
 
-                    HorizontalLayout {
-                        padding: 8px;
-                        spacing: 10px;
-                        alignment: space-between;
+                    for ver in picker-versions: VerticalLayout {
+                        padding-bottom: 6px;
+                        padding-right: 8px;
 
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 2px;
+                        Rectangle {
+                            min-height: 54px;
+                            border-radius: AppTheme.radius-control;
+                            border-width: 1px;
+                            border-color: AppTheme.border-subtle;
+                            background: AppTheme.bg-root;
 
-                            Text {
-                                text: "\{ver.version-number} — \{ver.name}";
-                                font-size: 12px;
-                                font-weight: 600;
-                                color: AppTheme.text-primary;
-                                overflow: elide;
-                            }
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 10px;
+                                alignment: space-between;
 
-                            Text {
-                                text: "載入器：\{ver.loaders-label}  ｜  \{ver.dep-summary}";
-                                font-size: 11px;
-                                color: ver.has-conflict ? AppTheme.danger : AppTheme.text-muted;
-                                wrap: word-wrap;
-                            }
-                        }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
 
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: end;
+                                    Text {
+                                        text: "\{ver.version-number} — \{ver.name}";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: AppTheme.text-primary;
+                                        overflow: elide;
+                                    }
 
-                            Button {
-                                height: 30px;
-                                text: "加入佇列";
-                                clicked => { root.enqueue-modrinth-requested(picker-project-id, ver.version-id, picker-project-title); }
-                            }
+                                    Text {
+                                        text: "載入器：\{ver.loaders-label}  ｜  \{ver.dep-summary}";
+                                        font-size: 11px;
+                                        color: ver.has-conflict ? AppTheme.danger : AppTheme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
 
-                            AccentButton {
-                                text: "安裝此版本";
-                                clicked => { root.modrinth-install-version-requested(picker-project-id, ver.version-id, picker-project-title); }
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: end;
+
+                                        Button {
+                                            height: 30px;
+                                            text: "加入佇列";
+                                            clicked => { root.enqueue-modrinth-requested(picker-project-id, ver.version-id, picker-project-title); }
+                                        }
+
+                                        AccentButton {
+                                            text: "安裝此版本";
+                                            clicked => { root.modrinth-install-version-requested(picker-project-id, ver.version-id, picker-project-title); }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -740,84 +782,95 @@ export component ModsPage inherits VerticalLayout {
             color: AppTheme.text-muted;
         }
 
-        VerticalLayout {
-            spacing: 8px;
-            for hit in modrinth-hits: Rectangle {
-                border-radius: AppTheme.radius-control;
-                border-width: 1px;
-                border-color: AppTheme.border-subtle;
-                background: AppTheme.bg-root;
+        if modrinth-hits.length > 0: ListView {
+            height: min(460px, modrinth-hits.length * 96px);
 
-                HorizontalLayout {
-                    padding: 12px;
-                    spacing: 12px;
-                    alignment: space-between;
+            for hit in modrinth-hits: VerticalLayout {
+                padding-bottom: 8px;
+                padding-right: 8px;
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 3px;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-
-                            Text {
-                                text: hit.title;
-                                font-size: 13px;
-                                font-weight: 600;
-                                color: AppTheme.text-primary;
-                            }
-
-                            if hit.author != "": Text {
-                                text: "by \{hit.author}";
-                                font-size: 11px;
-                                color: AppTheme.text-muted;
-                                vertical-alignment: center;
-                            }
-
-                            Text {
-                                text: "下載：\{hit.downloads-label}";
-                                font-size: 11px;
-                                color: AppTheme.accent;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Text {
-                            text: hit.description;
-                            font-size: 12px;
-                            color: AppTheme.text-muted;
-                            wrap: word-wrap;
-                        }
-                    }
+                Rectangle {
+                    min-height: 76px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: AppTheme.bg-root;
 
                     HorizontalLayout {
-                        spacing: 6px;
-                        alignment: end;
+                        padding: 12px;
+                        spacing: 12px;
+                        alignment: space-between;
 
-                        Button {
-                            height: 30px;
-                            text: "版本與相依";
-                            enabled: target-server != "";
-                            clicked => {
-                                root.modrinth-pick-versions-requested(hit.project-id, hit.title);
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: hit.title;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-primary;
+                                }
+
+                                if hit.author != "": Text {
+                                    text: "by \{hit.author}";
+                                    font-size: 11px;
+                                    color: AppTheme.text-muted;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: "下載：\{hit.downloads-label}";
+                                    font-size: 11px;
+                                    color: AppTheme.accent;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: hit.description;
+                                font-size: 12px;
+                                color: AppTheme.text-muted;
+                                wrap: word-wrap;
                             }
                         }
 
-                        Button {
-                            height: 30px;
-                            text: "加入佇列";
-                            enabled: target-server != "";
-                            clicked => {
-                                root.enqueue-modrinth-requested(hit.project-id, "", hit.title);
-                            }
-                        }
+                        VerticalLayout {
+                            alignment: center;
 
-                        AccentButton {
-                            text: "安裝最新版";
-                            enabled: target-server != "";
-                            clicked => {
-                                root.modrinth-install-requested(hit.project-id, hit.title);
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
+
+                                Button {
+                                    height: 30px;
+                                    text: "版本與相依";
+                                    enabled: target-server != "";
+                                    clicked => {
+                                        root.modrinth-pick-versions-requested(hit.project-id, hit.title);
+                                    }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: "加入佇列";
+                                    enabled: target-server != "";
+                                    clicked => {
+                                        root.enqueue-modrinth-requested(hit.project-id, "", hit.title);
+                                    }
+                                }
+
+                                AccentButton {
+                                    text: "安裝最新版";
+                                    enabled: target-server != "";
+                                    clicked => {
+                                        root.modrinth-install-requested(hit.project-id, hit.title);
+                                    }
+                                }
                             }
                         }
                     }

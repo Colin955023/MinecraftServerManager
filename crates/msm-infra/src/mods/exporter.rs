@@ -1,6 +1,5 @@
 //! 模組／外掛清單 4 格式匯出器（TXT / JSON / HTML 防 XSS / 最小合法 OpenXML XLSX）。
 
-use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
@@ -245,8 +244,11 @@ fn write_xlsx(rows: &[CleanExportRow], term: &str, output_path: &Path) -> CoreRe
     let temp = SafeFileSystem::create_temp_sibling_path(&stable);
 
     let write_res = (|| -> CoreResult<()> {
-        let file =
-            File::create(&temp).map_err(|e| CoreError::io(format!("建立 XLSX 暫存檔失敗：{e}")))?;
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|e| CoreError::io(format!("建立 XLSX 暫存檔失敗：{e}")))?;
         let mut zip = ZipWriter::new(file);
         let opt = SimpleFileOptions::default();
 
@@ -315,8 +317,11 @@ fn write_xlsx(rows: &[CleanExportRow], term: &str, output_path: &Path) -> CoreRe
             zip.write_all(body.as_bytes())
                 .map_err(|e| CoreError::io(format!("寫入 XLSX 內容失敗：{e}")))?;
         }
-        zip.finish()
+        let file = zip
+            .finish()
             .map_err(|e| CoreError::io(format!("封存 XLSX 失敗：{e}")))?;
+        file.sync_all()
+            .map_err(|e| CoreError::io(format!("同步 XLSX 暫存檔失敗：{e}")))?;
         Ok(())
     })();
 

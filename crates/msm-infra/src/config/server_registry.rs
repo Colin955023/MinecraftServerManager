@@ -1,6 +1,7 @@
 //! 伺服器清單檔（servers.json）相容讀寫、mtime+size 快取與損毀保護。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -11,9 +12,120 @@ use msm_domain::{
     ALLOWED_BACKUP_INTERVALS, LoaderKind, MinecraftVersion, ServerConfig, ServerConfigParams,
     ServerDefaults, ServerName,
 };
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::fs::SafeFileSystem;
+use crate::logging::AppLogger;
+
+/// 保留登記順序（JSON 物件鍵順序）的伺服器設定表，零額外套件依賴。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrderedRegistryMap {
+    entries: Vec<(String, ServerConfigPayload)>,
+}
+
+impl OrderedRegistryMap {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &ServerConfigPayload)> {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &ServerConfigPayload> {
+        self.entries.iter().map(|(_, v)| v)
+    }
+
+    pub fn into_values(self) -> impl Iterator<Item = ServerConfigPayload> {
+        self.entries.into_iter().map(|(_, v)| v)
+    }
+
+    /// 依名稱（不分大小寫）原地更新既有位置；不存在時附加至尾端。
+    pub fn upsert_in_place(&mut self, key: String, value: ServerConfigPayload) {
+        if let Some(slot) = self
+            .entries
+            .iter_mut()
+            .find(|(k, v)| k.eq_ignore_ascii_case(&key) || v.name.eq_ignore_ascii_case(&key))
+        {
+            let target_key = key.clone();
+            slot.0 = key;
+            slot.1 = value;
+            // 若檔案內曾有重複的大小寫變體鍵，清掉後方多餘副本
+            let mut seen_first = false;
+            self.entries.retain(|(k, v)| {
+                let matches =
+                    k.eq_ignore_ascii_case(&target_key) || v.name.eq_ignore_ascii_case(&target_key);
+                if matches {
+                    if !seen_first {
+                        seen_first = true;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            });
+            return;
+        }
+        self.entries.push((key, value));
+    }
+
+    pub fn remove_case_insensitive(&mut self, name: &str) {
+        self.entries
+            .retain(|(k, v)| !k.eq_ignore_ascii_case(name) && !v.name.eq_ignore_ascii_case(name));
+    }
+}
+
+impl Serialize for OrderedRegistryMap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.entries.len()))?;
+        for (k, v) in &self.entries {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for OrderedRegistryMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OrderedVisitor;
+
+        impl<'de> Visitor<'de> for OrderedVisitor {
+            type Value = OrderedRegistryMap;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("servers.json object map")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+                let mut entries = Vec::with_capacity(access.size_hint().unwrap_or(0));
+                while let Some((k, v)) = access.next_entry::<String, ServerConfigPayload>()? {
+                    entries.push((k, v));
+                }
+                Ok(OrderedRegistryMap { entries })
+            }
+        }
+
+        deserializer.deserialize_map(OrderedVisitor)
+    }
+}
 
 /// servers.json 單筆 JSON 資料（完全相容 camelCase 欄位名）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,9 +190,39 @@ impl ServerConfigPayload {
     }
 
     pub fn to_domain(&self, servers_root: &Path) -> Option<ServerConfig> {
-        let name = ServerName::parse(&self.name).ok()?;
-        let mc_ver = MinecraftVersion::parse(&self.minecraft_version).ok()?;
-        let loader = LoaderKind::parse(&self.loader_type)?;
+        let name = match ServerName::parse(&self.name) {
+            Ok(v) => v,
+            Err(err) => {
+                AppLogger::warn(
+                    "registry",
+                    format!("略過無效伺服器名稱條目 ({})：{err}", self.name),
+                );
+                return None;
+            }
+        };
+        let mc_ver = match MinecraftVersion::parse(&self.minecraft_version) {
+            Ok(v) => v,
+            Err(err) => {
+                AppLogger::warn(
+                    "registry",
+                    format!(
+                        "略過伺服器「{}」：Minecraft 版本無效 ({})：{err}",
+                        self.name, self.minecraft_version
+                    ),
+                );
+                return None;
+            }
+        };
+        let Some(loader) = LoaderKind::parse(&self.loader_type) else {
+            AppLogger::warn(
+                "registry",
+                format!(
+                    "略過伺服器「{}」：無法識別的載入器類型 ({})",
+                    self.name, self.loader_type
+                ),
+            );
+            return None;
+        };
         let memory_max = if self.memory_max_mb > 0 {
             self.memory_max_mb
         } else {
@@ -97,7 +239,7 @@ impl ServerConfigPayload {
             .filter(|h| ALLOWED_BACKUP_INTERVALS.contains(h))
             .unwrap_or(0);
 
-        ServerConfig::new(ServerConfigParams {
+        match ServerConfig::new(ServerConfigParams {
             name,
             minecraft_version: mc_ver,
             loader_type: loader,
@@ -109,16 +251,25 @@ impl ServerConfigPayload {
             backup_path: self.backup_path.clone().unwrap_or_default(),
             java_path: self.java_path.clone().unwrap_or_default(),
             backup_interval_hours,
-        })
-        .ok()
+        }) {
+            Ok(cfg) => Some(cfg),
+            Err(err) => {
+                AppLogger::warn(
+                    "registry",
+                    format!("略過伺服器「{}」：設定驗證失敗：{err}", self.name),
+                );
+                None
+            }
+        }
     }
 }
 
 struct RegistryCache {
-    map: BTreeMap<String, ServerConfigPayload>,
+    map: OrderedRegistryMap,
     last_modified: Option<SystemTime>,
     last_len: u64,
     corrupt_preserved: bool,
+    last_warning: Option<String>,
 }
 
 static SHARED_REGISTRY_CACHES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<RegistryCache>>>>> =
@@ -126,16 +277,18 @@ static SHARED_REGISTRY_CACHES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Registr
 
 fn shared_cache_for(file_path: &Path) -> Arc<Mutex<RegistryCache>> {
     let key = PathBuf::from(file_path.to_string_lossy().to_ascii_lowercase());
-    let mut map = SHARED_REGISTRY_CACHES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut map = SHARED_REGISTRY_CACHES.lock().unwrap_or_else(|e| {
+        AppLogger::warn("registry", "伺服器清單快取表鎖狀態異常，已嘗試復原");
+        e.into_inner()
+    });
     map.entry(key)
         .or_insert_with(|| {
             Arc::new(Mutex::new(RegistryCache {
-                map: BTreeMap::new(),
+                map: OrderedRegistryMap::new(),
                 last_modified: None,
                 last_len: u64::MAX,
                 corrupt_preserved: false,
+                last_warning: None,
             }))
         })
         .clone()
@@ -181,8 +334,14 @@ impl ServerRegistryStore {
         &self.file_path
     }
 
-    /// 取得目前清單內所有原始 JSON 條目複本。
-    pub fn snapshot(&self) -> CoreResult<BTreeMap<String, ServerConfigPayload>> {
+    /// 取出最近一次讀取 `servers.json` 時產生的損毀復原警告訊息（供 UI 顯示通知）。
+    pub fn take_last_warning(&self) -> Option<String> {
+        let mut guard = self.cache.lock().ok()?;
+        guard.last_warning.take()
+    }
+
+    /// 取得目前清單內所有原始 JSON 條目複本（保留登記順序）。
+    pub fn snapshot(&self) -> CoreResult<OrderedRegistryMap> {
         let mut guard = self
             .cache
             .lock()
@@ -191,17 +350,15 @@ impl ServerRegistryStore {
         Ok(guard.map.clone())
     }
 
-    /// 新增或更新指定伺服器設定（讀取失敗或損毀無法備份 .bad 時拒絕覆寫）。
+    /// 新增或更新指定伺服器設定（原地更新保留登記順序；讀取失敗或損毀無法備份 .bad 時拒絕覆寫）。
     pub fn set(&self, config: &ServerConfig) -> CoreResult<()> {
         let mut guard = self
             .cache
             .lock()
             .map_err(|_| CoreError::config("伺服器清單鎖狀態異常"))?;
         self.load_or_refresh_locked(&mut guard, true)?;
-        let key_name = config.name().as_str();
-        remove_case_insensitive(&mut guard.map, key_name);
-        guard.map.insert(
-            key_name.to_owned(),
+        guard.map.upsert_in_place(
+            config.name().as_str().to_owned(),
             ServerConfigPayload::from_domain(config),
         );
         self.save_locked(&mut guard)
@@ -214,7 +371,7 @@ impl ServerRegistryStore {
             .lock()
             .map_err(|_| CoreError::config("伺服器清單鎖狀態異常"))?;
         self.load_or_refresh_locked(&mut guard, true)?;
-        remove_case_insensitive(&mut guard.map, name);
+        guard.map.remove_case_insensitive(name);
         self.save_locked(&mut guard)
     }
 
@@ -247,7 +404,7 @@ impl ServerRegistryStore {
 
         let raw = SafeFileSystem::read_bytes_bounded(&self.file_path, 16 * 1024 * 1024)?;
         let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
-        match serde_json::from_slice::<BTreeMap<String, ServerConfigPayload>>(content) {
+        match serde_json::from_slice::<OrderedRegistryMap>(content) {
             Ok(parsed) => {
                 cache.map = parsed;
                 cache.last_modified = modified;
@@ -256,6 +413,15 @@ impl ServerRegistryStore {
                 Ok(())
             }
             Err(err) => {
+                AppLogger::error_with_detail(
+                    "registry",
+                    format!("servers.json 損毀無法解析 ({})", self.file_path.display()),
+                    &err,
+                );
+                let mut warn_msg = format!(
+                    "servers.json 格式損毀無法解析（{}），請檢查 .bad 備份檔。",
+                    self.file_path.display()
+                );
                 if !cache.corrupt_preserved {
                     match SafeFileSystem::preserve_corrupt_file(&self.file_path) {
                         Ok(_) => cache.corrupt_preserved = true,
@@ -264,9 +430,20 @@ impl ServerRegistryStore {
                                 "伺服器清單檔損毀且無法備份為 .bad，已拒絕覆寫：{preserve_err}"
                             )));
                         }
-                        Err(_) => {}
+                        Err(preserve_err) => {
+                            AppLogger::error_with_detail(
+                                "registry",
+                                format!(
+                                    "備份損毀的 servers.json 為 .bad 失敗 ({})",
+                                    self.file_path.display()
+                                ),
+                                &preserve_err,
+                            );
+                            warn_msg = format!("servers.json 損毀且備份 .bad 失敗：{preserve_err}");
+                        }
                     }
                 }
+                cache.last_warning = Some(warn_msg);
                 if for_write && !cache.corrupt_preserved {
                     return Err(CoreError::config(format!(
                         "伺服器清單檔無法解析，已停止寫入：{err}"
@@ -312,17 +489,6 @@ impl ServerRegistryPort for ServerRegistryStore {
 
     fn remove(&self, name: &ServerName) -> CoreResult<()> {
         self.remove_by_name(name.as_str())
-    }
-}
-
-fn remove_case_insensitive(map: &mut BTreeMap<String, ServerConfigPayload>, name: &str) {
-    let matching_keys: Vec<String> = map
-        .iter()
-        .filter(|(k, v)| k.eq_ignore_ascii_case(name) || v.name.eq_ignore_ascii_case(name))
-        .map(|(k, _)| k.clone())
-        .collect();
-    for key in matching_keys {
-        map.remove(&key);
     }
 }
 

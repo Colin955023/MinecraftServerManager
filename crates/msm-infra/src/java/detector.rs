@@ -170,7 +170,7 @@ impl JavaRuntimeDetector {
             .iter()
             .map(|p| p.to_string_lossy().to_ascii_lowercase())
             .collect();
-        normalized.sort();
+        normalized.sort_unstable();
         normalized.dedup();
 
         let joined = format!("{}\n", normalized.join("\n"));
@@ -427,7 +427,7 @@ fn normalize_runtimes(runtimes: Vec<JavaRuntimeInfo>) -> Vec<JavaRuntimeInfo> {
         .into_iter()
         .filter(|r| seen.insert(r.path.to_ascii_lowercase()))
         .collect();
-    unique.sort_by(|a, b| {
+    unique.sort_unstable_by(|a, b| {
         a.major_version
             .cmp(&b.major_version)
             .then_with(|| b.is_64_bit.cmp(&a.is_64_bit))

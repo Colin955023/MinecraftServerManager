@@ -118,9 +118,6 @@ export component MainWindow inherits Window {
     in-out property <string> prop-simulation-distance: "10";
     in-out property <string> prop-level-name: "world";
     in-out property <string> prop-level-seed: "";
-    in property <[string]> manage-op-names: [];
-    in property <[string]> manage-whitelist-names: [];
-    in property <[string]> manage-banned-names: [];
     in-out property <string> selected-backup-file: "";
     in-out property <string> new-root-input: "";
     in-out property <int> manage-backup-interval-index: 0;
@@ -270,7 +267,6 @@ export component MainWindow inherits Window {
     callback create-auto-detect-java-requested();
     callback create-refresh-jvm-preview-requested();
     callback create-reset-form-requested();
-    callback create-reset-jvm-requested();
     callback open-data-dir-requested();
     callback open-url-requested(string);
     callback import-server-submitted();
@@ -291,9 +287,6 @@ export component MainWindow inherits Window {
     callback reload-properties-requested();
     callback save-visual-properties-requested();
     callback manage-auto-detect-java-requested();
-    callback reload-manage-players-requested();
-    callback add-manage-player-requested(int, string);
-    callback remove-manage-player-requested(int, string);
     callback create-backup-requested();
     callback restore-backup-requested(string);
     callback delete-backup-requested(string);
@@ -688,7 +681,6 @@ export component MainWindow inherits Window {
                                 auto-detect-java-requested => { root.create-auto-detect-java-requested(); }
                                 refresh-jvm-preview-requested => { root.create-refresh-jvm-preview-requested(); }
                                 reset-form-requested => { root.create-reset-form-requested(); }
-                                reset-jvm-requested => { root.create-reset-jvm-requested(); }
                                 open-eula-requested => { root.open-url-requested("https://www.minecraft.net/eula"); }
                             }
 
@@ -727,16 +719,11 @@ export component MainWindow inherits Window {
                                 prop-simulation-distance <=> prop-simulation-distance;
                                 prop-level-name <=> prop-level-name;
                                 prop-level-seed <=> prop-level-seed;
-                                manage-op-names: manage-op-names;
-                                manage-whitelist-names: manage-whitelist-names;
-                                manage-banned-names: manage-banned-names;
                                 selected-backup-file <=> selected-backup-file;
                                 new-root-input <=> new-root-input;
-                                open-root-requested => { root.open-folder-requested(); }
                                 advanced-properties: manage-advanced-properties;
                                 advanced-prop-category-index <=> manage-advanced-prop-category-index;
                                 advanced-prop-search <=> manage-advanced-prop-search;
-                                refresh-servers-requested => { root.refresh-servers-requested(); }
                                 scan-servers-requested => { root.scan-servers-requested(); }
                                 redetect-server-requested(n) => { root.redetect-server-requested(n); }
                                 advanced-prop-changed(k, v) => { root.advanced-prop-changed(k, v); }
@@ -756,9 +743,6 @@ export component MainWindow inherits Window {
                                 delete-server-requested(name, delete-files) => { root.delete-server-requested(name, delete-files); }
                                 reload-properties-requested => { root.reload-properties-requested(); }
                                 save-visual-properties-requested => { root.save-visual-properties-requested(); }
-                                reload-manage-players-requested => { root.reload-manage-players-requested(); }
-                                add-manage-player-requested(kind, name) => { root.add-manage-player-requested(kind, name); }
-                                remove-manage-player-requested(kind, name) => { root.remove-manage-player-requested(kind, name); }
                                 create-backup-requested => { root.create-backup-requested(); }
                                 restore-backup-requested(file) => { root.restore-backup-requested(file); }
                                 delete-backup-requested(file) => { root.delete-backup-requested(file); }
@@ -1039,22 +1023,12 @@ export component MainWindow inherits Window {
                     padding: 18px;
                     spacing: 12px;
 
-                    HorizontalLayout {
-                        alignment: space-between;
-
-                        Text {
-                            text: "模組更新檢查結果（共 \{mods-update-items.length} 個可更新）";
-                            font-size: 16px;
-                            font-weight: 700;
-                            color: AppTheme.text-primary;
-                            vertical-alignment: center;
-                        }
-
-                        Button {
-                            height: 30px;
-                            text: "關閉";
-                            clicked => { root.mods-close-update-modal-requested(); }
-                        }
+                    Text {
+                        text: "模組更新檢查結果（共 \{mods-update-items.length} 個可更新）";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: AppTheme.text-primary;
+                        vertical-alignment: center;
                     }
 
                     HorizontalLayout {

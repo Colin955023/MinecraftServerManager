@@ -779,3 +779,37 @@ fn running_server_registry_tracks_orphans_and_termination() {
     reg.remove("Alpha").unwrap();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn running_registry_preserves_corrupt_file_and_refuses_overwrite() {
+    let dir = make_temp_dir("corrupt_running");
+    let inspector = Arc::new(FakeProcessInspector::new(vec![(
+        999,
+        ProcessStartTimeStatus::Found(100),
+    )]));
+    let reg = RunningServerRegistry::new(&dir, inspector);
+    fs::write(reg.file_path(), b"{not valid json").unwrap();
+
+    let res = reg.find_orphans();
+    assert!(res.is_err());
+    let has_bad = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().contains(".bad"));
+    assert!(has_bad, "損毀的 running_servers.json 應備份為 .bad");
+    assert!(
+        reg.record("NewSrv", 999).is_err(),
+        "讀取損毀時不可覆寫既有 running_servers.json"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mask_address_handles_ipv4_short_and_long_values() {
+    use msm_infra::network::mask_address;
+    assert_eq!(mask_address("ab"), "••••");
+    assert_eq!(mask_address("1234"), "••••");
+    assert_eq!(mask_address("2001:db8::abcd"), "••••abcd");
+    assert!(mask_address("203.0.113.42").ends_with(".42"));
+}

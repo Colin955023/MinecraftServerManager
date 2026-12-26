@@ -29,6 +29,16 @@ const COMMAND_EXECUTION_OPTION_PREFIXES: &[&str] = &[
     "-XX:ReplayDataFile=",
     "-XX:DumpLoadedClassList=",
     "-XX:FlightRecorderOptions=",
+    "-XX:SharedClassListFile=",
+];
+
+const CUSTOM_CLASSPATH_OPTION_NAMES: &[&str] = &[
+    "-cp",
+    "-classpath",
+    "--class-path",
+    "-jar",
+    "-p",
+    "--module-path",
 ];
 
 const KNOWN_GC_OPTIONS: &[&str] = &[
@@ -123,6 +133,30 @@ impl JvmOptionPolicy {
 
     /// 判斷單一參數是否為可執行外部命令、載入原生程式庫或展開引數檔的危險 JVM 選項。
     pub fn is_command_execution_option(argument: &str) -> bool {
+        let trimmed = argument.trim();
+        if !trimmed.contains(['"', '\'']) {
+            return trimmed.starts_with('@')
+                || matches_blocked_prefix(trimmed, false)
+                || matches_custom_classpath_option(trimmed)
+                || is_unsafe_xlog_option(trimmed);
+        }
+        if has_unbalanced_quotes(trimmed) {
+            return true;
+        }
+        let unquoted = strip_quotes(trimmed);
+        unquoted.starts_with('@')
+            || matches_blocked_prefix(&unquoted, false)
+            || matches_custom_classpath_option(&unquoted)
+            || is_unsafe_xlog_option(&unquoted)
+    }
+
+    /// 判斷官方載入器 argfile（如 `win_args.txt`）內的單一參數是否危險。
+    /// 與自訂參數不同，此處允許 `-jar`／`-cp`／`-classpath`／`-p`／`--module-path`，
+    /// 並由呼叫端立即對其路徑值執行目錄邊界驗證。
+    pub fn is_rejected_argfile_argument(argument: &str) -> bool {
+        if Self::contains_script_unsafe_chars(argument) {
+            return true;
+        }
         let trimmed = argument.trim();
         if !trimmed.contains(['"', '\'']) {
             return trimmed.starts_with('@')
@@ -370,6 +404,16 @@ fn matches_blocked_prefix(text: &str, match_substring: bool) -> bool {
     })
 }
 
+fn matches_custom_classpath_option(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    CUSTOM_CLASSPATH_OPTION_NAMES.iter().any(|flag| {
+        lower == *flag
+            || lower
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('=') || rest.starts_with(' '))
+    })
+}
+
 fn is_unsafe_xlog_option(option: &str) -> bool {
     let Some(rest) = option
         .get(..6)
@@ -395,17 +439,19 @@ fn is_unsafe_xlog_option(option: &str) -> bool {
 
 fn has_unbalanced_quotes(text: &str) -> bool {
     let mut quote: Option<char> = None;
-    let chars: Vec<char> = text.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
+    let mut prev: Option<char> = None;
+    for c in text.chars() {
         if let Some(q) = quote {
             if c == q {
                 quote = None;
             }
+            prev = Some(c);
             continue;
         }
-        if c == '"' || (c == '\'' && (i == 0 || matches!(chars[i - 1], '=' | ':'))) {
+        if c == '"' || (c == '\'' && matches!(prev, None | Some('=' | ':'))) {
             quote = Some(c);
         }
+        prev = Some(c);
     }
     quote.is_some()
 }

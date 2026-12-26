@@ -103,55 +103,66 @@ impl ServerImportWorkflow {
                     "遷移模式拒絕刪除包含目標伺服器根目錄的上層資料夾",
                 ));
             }
-            if let Ok(all) = ServerRegistryStore::new(&stable_root).get_all() {
-                for srv in all {
-                    let srv_path = Path::new(srv.path());
-                    if !srv.path().trim().is_empty()
-                        && (SafeFileSystem::is_same_or_descendant(srv_path, &stable_source)
-                            || SafeFileSystem::is_same_or_descendant(&stable_source, srv_path))
-                    {
-                        return Err(CoreError::validation(format!(
-                            "遷移模式的來源不可與已註冊的伺服器「{}」目錄重疊",
-                            srv.name().as_str()
-                        )));
-                    }
+            for srv in ServerRegistryStore::new(&stable_root).get_all()? {
+                let srv_path = Path::new(srv.path());
+                if !srv.path().trim().is_empty()
+                    && (SafeFileSystem::is_same_or_descendant(srv_path, &stable_source)
+                        || SafeFileSystem::is_same_or_descendant(&stable_source, srv_path))
+                {
+                    return Err(CoreError::validation(format!(
+                        "遷移模式的來源不可與已註冊的伺服器「{}」目錄重疊",
+                        srv.name().as_str()
+                    )));
                 }
             }
         }
         SafeFileSystem::resolve_stable_directory(&dest_dir, true)?;
-        on_progress(10, "正在複製伺服器檔案...");
-        SafeFileSystem::copy_tree_bounded_with_progress(
-            &stable_source,
-            &dest_dir,
-            100_000,
-            64,
-            |done, total| {
-                let pct = map_progress(done, total, 10, 68, 40);
-                on_progress(pct, &format!("正在複製伺服器檔案 ({done}/{total})..."));
-            },
-        )?;
+        let import_res = (|| -> CoreResult<ImportServerResult> {
+            on_progress(10, "正在複製伺服器檔案...");
+            SafeFileSystem::copy_tree_bounded_with_progress(
+                &stable_source,
+                &dest_dir,
+                100_000,
+                64,
+                |done, total| {
+                    let pct = map_progress(done, total, 10, 68, 40);
+                    on_progress(pct, &format!("正在複製伺服器檔案 ({done}/{total})..."));
+                },
+            )?;
 
-        on_progress(75, "正在偵測核心與設定啟動腳本...");
-        let mut result = Self::finalize_imported_dir(
-            &stable_root,
-            &dest_dir,
-            name,
-            minecraft_version,
-            loader_override,
-            String::new(),
-        )?;
-        if transfer_mode == ImportTransferMode::Move {
-            on_progress(92, "正在移除原來源資料夾...");
-            let (removed, note) =
-                Self::remove_source_after_move(&stable_source, &dest_dir, &stable_root);
-            result.source_removed = removed;
-            result.transfer_note = match (result.transfer_note.take(), note) {
-                (Some(a), Some(b)) => Some(format!("{a}；{b}")),
-                (a, b) => a.or(b),
-            };
+            on_progress(75, "正在偵測核心與設定啟動腳本...");
+            let mut result = Self::finalize_imported_dir(
+                &stable_root,
+                &dest_dir,
+                name,
+                minecraft_version,
+                loader_override,
+                String::new(),
+            )?;
+            if transfer_mode == ImportTransferMode::Move {
+                on_progress(92, "正在移除原來源資料夾...");
+                let (removed, note) =
+                    Self::remove_source_after_move(&stable_source, &dest_dir, &stable_root);
+                result.source_removed = removed;
+                result.transfer_note = match (result.transfer_note.take(), note) {
+                    (Some(a), Some(b)) => Some(format!("{a}；{b}")),
+                    (a, b) => a.or(b),
+                };
+            }
+            on_progress(100, "伺服器匯入完成！");
+            Ok(result)
+        })();
+        if import_res.is_err()
+            && dest_dir.exists()
+            && let Err(err) = fs::remove_dir_all(&dest_dir)
+        {
+            crate::AppLogger::warn_with_detail(
+                "import",
+                format!("匯入失敗後清理半套目標目錄失敗 ({})", dest_dir.display()),
+                &err,
+            );
         }
-        on_progress(100, "伺服器匯入完成！");
-        Ok(result)
+        import_res
     }
 
     /// 從 ZIP 匯入伺服器（預設複製模式；若壓縮檔最外層僅有單一資料夾則自動剝離該層）。
@@ -271,6 +282,19 @@ impl ServerImportWorkflow {
             Ok(imported)
         })();
         let _ = fs::remove_dir_all(&staging);
+        if res.is_err()
+            && dest_dir.exists()
+            && let Err(err) = fs::remove_dir_all(&dest_dir)
+        {
+            crate::AppLogger::warn_with_detail(
+                "import",
+                format!(
+                    "ZIP 匯入失敗後清理半套目標目錄失敗 ({})",
+                    dest_dir.display()
+                ),
+                &err,
+            );
+        }
         res
     }
 
@@ -452,6 +476,18 @@ impl ServerImportWorkflow {
                     "同步寫入 user_jvm_args.txt 失敗",
                     &err,
                 );
+            }
+            let existing_bat = server_dir.join(ServerDefaults::START_SERVER_BAT_FILE);
+            if existing_bat.is_file() {
+                let backup_bat =
+                    server_dir.join(format!("{}.bak", ServerDefaults::START_SERVER_BAT_FILE));
+                if let Err(err) = fs::copy(&existing_bat, &backup_bat) {
+                    crate::AppLogger::warn_with_detail(
+                        "import",
+                        "備份既有 start_server.bat 至 .bak 失敗",
+                        &err,
+                    );
+                }
             }
             match StartScriptWriter::write_start_bat(
                 server_dir,

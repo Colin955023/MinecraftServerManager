@@ -32,7 +32,6 @@ export component CreatePage inherits VerticalLayout {
     callback refresh-jvm-preview-requested();
     callback open-eula-requested();
     callback reset-form-requested();
-    callback reset-jvm-requested();
 
     spacing: 18px;
 
@@ -243,23 +242,11 @@ export component CreatePage inherits VerticalLayout {
             VerticalLayout {
                 spacing: 6px;
 
-                HorizontalLayout {
-                    spacing: 10px;
-                    alignment: space-between;
-
-                    Switch {
-                        text: use-recommended-jvm
-                            ? "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動判定 ZGC / G1GC）"
-                            : "已停用內建推薦 JVM 參數（僅使用下方自訂參數）";
-                        checked <=> use-recommended-jvm;
-                    }
-
-                    DangerButton {
-                        text: "重設JVM推薦參數";
-                        clicked => {
-                            root.reset-jvm-requested();
-                        }
-                    }
+                Switch {
+                    text: use-recommended-jvm
+                        ? "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動判定 ZGC / G1GC）"
+                        : "已停用內建推薦 JVM 參數（僅使用下方自訂參數）";
+                    checked <=> use-recommended-jvm;
                 }
 
                 if use-recommended-jvm && recommended-jvm-preview != "": Text {

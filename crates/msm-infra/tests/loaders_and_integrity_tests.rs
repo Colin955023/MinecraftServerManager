@@ -163,3 +163,44 @@ fn forge_strict_integrity_and_paper_priority_detection() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn forge_win_args_windows_drive_colon_classpath_is_not_split() {
+    let root = make_temp_dir("win_args_colon");
+    let forge_dir = root.join("ForgeAbsCp");
+    let ver_dir = forge_dir.join("libraries/net/minecraftforge/forge/1.20.1-47.3.0");
+    let mc_lib_dir = forge_dir.join("libraries/net/minecraft/server/1.20.1");
+    fs::create_dir_all(&ver_dir).unwrap();
+    fs::create_dir_all(&mc_lib_dir).unwrap();
+    let jar_a = forge_dir.join("libraries/a.jar");
+    let jar_b = forge_dir.join("libraries/b.jar");
+    fs::create_dir_all(jar_a.parent().unwrap()).unwrap();
+    fs::write(&jar_a, b"a").unwrap();
+    fs::write(&jar_b, b"b").unwrap();
+    let cp = format!("\"{}\";\"{}\"", jar_a.display(), jar_b.display());
+    fs::write(ver_dir.join("win_args.txt"), format!("-cp {cp}\n")).unwrap();
+    fs::write(forge_dir.join("user_jvm_args.txt"), "-Xmx4G\n").unwrap();
+    fs::write(forge_dir.join("start_server.bat"), "@echo off\n").unwrap();
+    fs::write(forge_dir.join("eula.txt"), "eula=true\n").unwrap();
+
+    let report = ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge);
+    assert!(report.is_valid, "missing: {:?}", report.missing_items);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn inspector_detects_year_based_mc_version_and_properties_falls_back_latin1() {
+    let root = make_temp_dir("mc26_and_latin1");
+    let paper_dir = root.join("Paper26");
+    fs::create_dir_all(&paper_dir).unwrap();
+    fs::write(paper_dir.join("paper-26.2-12.jar"), b"jar").unwrap();
+    let info = msm_infra::servers::ServerInspector::inspect_directory(&paper_dir);
+    assert_eq!(info.minecraft_version.as_deref(), Some("26.2"));
+
+    fs::write(paper_dir.join("server.properties"), b"motd=caf\xe9\n").unwrap();
+    let props = msm_infra::ServerPropertiesStore::load(&paper_dir).unwrap();
+    assert_eq!(props.get("motd").map(String::as_str), Some("café"));
+
+    let _ = fs::remove_dir_all(&root);
+}

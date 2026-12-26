@@ -20,13 +20,28 @@ pub(crate) fn refresh_server_list(
         Vec::new()
     } else {
         SERVER_SIZE_CACHE.with(|cache| {
-            match list_servers_with_size_cache(&user_dir, &root, &cache.borrow()) {
+            let store = ServerRegistryStore::new(&root);
+            let list = match list_servers_with_size_cache(&user_dir, &root, &cache.borrow()) {
                 Ok(list) => list,
                 Err(err) => {
-                    AppLogger::warn("servers", format!("讀取伺服器清單失敗：{err}"));
+                    show_toast(
+                        window,
+                        "讀取伺服器清單失敗",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
                     Vec::new()
                 }
+            };
+            if let Some(warn_msg) = store.take_last_warning() {
+                show_toast(
+                    window,
+                    "伺服器清單損毀警告",
+                    &warn_msg,
+                    ToastSeverity::Error,
+                );
             }
+            list
         })
     };
     let running_count = rows.iter().filter(|r| r.is_running).count();
@@ -40,7 +55,7 @@ pub(crate) fn refresh_server_list(
     let existing_model = window.get_server_items();
     if existing_model.row_count() == ui_items.len() {
         for (i, item) in ui_items.into_iter().enumerate() {
-            if existing_model.row_data(i) != Some(item.clone()) {
+            if existing_model.row_data(i).as_ref() != Some(&item) {
                 existing_model.set_row_data(i, item);
             }
         }
@@ -78,6 +93,12 @@ pub(crate) fn refresh_server_list(
                 SERVER_SIZE_CACHE.with(|cache| {
                     let mut map = cache.borrow_mut();
                     for (k, v) in &computed {
+                        if map.len() >= 256
+                            && !map.contains_key(k)
+                            && let Some(evict) = map.keys().next().cloned()
+                        {
+                            map.remove(&evict);
+                        }
                         map.insert(k.clone(), v.clone());
                     }
                 });
@@ -133,15 +154,30 @@ pub(crate) fn refresh_server_list(
         window.set_edit_backup_path(row.backup_path.clone().into());
         window.set_edit_jvm_args(row.jvm_args_joined.clone().into());
 
-        let props = load_properties_text(Path::new(&row.path)).unwrap_or_default();
+        let props = match load_properties_text(Path::new(&row.path)) {
+            Ok(text) => text,
+            Err(err) => {
+                show_toast(
+                    window,
+                    "讀取 server.properties 失敗",
+                    &format!("{}：{err}", row.name),
+                    ToastSeverity::Warning,
+                );
+                String::new()
+            }
+        };
         apply_visual_properties_to_ui(window, &props);
         window.set_properties_text(props.into());
-        sync_manage_players_ui(window, Path::new(&row.path));
         let edit_user_dir = user_dir.clone();
         let edit_mc_ver = row.minecraft_version.clone();
         let edit_java_path = row.java_path.clone();
         let edit_mem_max = row.memory_max_mb;
         let edit_server_name = row.name.clone();
+        let edit_gen = EDIT_JVM_PREVIEW_GEN.with(|g| {
+            let next = g.get().wrapping_add(1);
+            g.set(next);
+            next
+        });
         let weak_edit_preview = window.as_weak();
         std::thread::spawn(move || {
             let (_, edit_preview) = preview_java_and_recommended_jvm(
@@ -152,6 +188,9 @@ pub(crate) fn refresh_server_list(
                 0,
             );
             let _ = slint::invoke_from_event_loop(move || {
+                if EDIT_JVM_PREVIEW_GEN.with(|g| g.get()) != edit_gen {
+                    return;
+                }
                 if let Some(w) = weak_edit_preview.upgrade()
                     && w.get_selected_server_name().as_str() == edit_server_name
                 {
@@ -200,17 +239,36 @@ pub(crate) fn refresh_backups_for(
     let root_bg = root.to_path_buf();
     let user_bg = user_dir.to_path_buf();
     let server_bg = server_name.to_owned();
+    let backup_gen = BACKUP_LIST_GEN.with(|g| {
+        let next = g.get().wrapping_add(1);
+        g.set(next);
+        next
+    });
     std::thread::spawn(move || {
-        let entries =
-            msm_app::server_pages::list_server_backup_entries(&root_bg, &user_bg, &server_bg)
-                .unwrap_or_default();
+        let entries_res =
+            msm_app::server_pages::list_server_backup_entries(&root_bg, &user_bg, &server_bg);
         let _ = slint::invoke_from_event_loop(move || {
+            if BACKUP_LIST_GEN.with(|g| g.get()) != backup_gen {
+                return;
+            }
             let Some(w) = weak.upgrade() else {
                 return;
             };
             if w.get_selected_server_name().as_str() != server_bg {
                 return;
             }
+            let entries = match entries_res {
+                Ok(list) => list,
+                Err(err) => {
+                    show_toast(
+                        &w,
+                        "讀取備份清單失敗",
+                        &format!("{server_bg}：{err}"),
+                        ToastSeverity::Warning,
+                    );
+                    Vec::new()
+                }
+            };
             let files: Vec<String> = entries.iter().map(|e| e.file_name.clone()).collect();
             let sizes: Vec<String> = entries.iter().map(|e| e.size_text.clone()).collect();
             let created_times: Vec<String> =
@@ -253,13 +311,6 @@ pub(crate) fn apply_visual_properties_to_ui(window: &MainWindow, raw_text: &str)
     ADVANCED_PROPS_CACHE.with(|cell| {
         *cell.borrow_mut() = adv;
     });
-}
-
-pub(crate) fn sync_manage_players_ui(window: &MainWindow, server_dir: &Path) {
-    let summary = load_player_lists_summary(server_dir);
-    window.set_manage_op_names(to_string_model(&summary.op_names));
-    window.set_manage_whitelist_names(to_string_model(&summary.whitelist_names));
-    window.set_manage_banned_names(to_string_model(&summary.banned_names));
 }
 
 thread_local! {

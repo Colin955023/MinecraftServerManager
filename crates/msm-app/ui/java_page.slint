@@ -176,22 +176,26 @@ export component JavaPage inherits VerticalLayout {
                         }
                     }
 
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: end;
+                    VerticalLayout {
+                        alignment: center;
 
-                        if item.upgrade-package-id != "" && item.has-update: AccentButton {
-                            text: "有新版・winget 更新";
-                            clicked => {
-                                root.upgrade-package-requested(item.upgrade-package-id);
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+
+                            if item.upgrade-package-id != "" && item.has-update: AccentButton {
+                                text: "有新版・winget 更新";
+                                clicked => {
+                                    root.upgrade-package-requested(item.upgrade-package-id);
+                                }
                             }
-                        }
 
-                        if item.upgrade-package-id != "": Button {
-                            height: 30px;
-                            text: "解除安裝";
-                            clicked => {
-                                root.uninstall-package-requested(item.upgrade-package-id);
+                            if item.upgrade-package-id != "": Button {
+                                height: 30px;
+                                text: "解除安裝";
+                                clicked => {
+                                    root.uninstall-package-requested(item.upgrade-package-id);
+                                }
                             }
                         }
                     }

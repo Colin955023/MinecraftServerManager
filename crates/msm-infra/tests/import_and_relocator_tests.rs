@@ -129,6 +129,82 @@ fn mrpack_reader_validates_manifest_and_blocks_protected_overrides() {
     }
     assert!(MrpackPackageReader::inspect(&bad_pack).is_err());
 
+    // 多位元組 UTF-8 成員名稱不可在 overrides 前綴切片時 panic
+    let utf8_pack = root.join("utf8.mrpack");
+    {
+        let mut w = ZipWriter::new(File::create(&utf8_pack).unwrap());
+        w.start_file("modrinth.index.json", SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(valid_json.as_bytes()).unwrap();
+        w.start_file("模組測試文件/設定.txt", SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(b"ok").unwrap();
+        w.finish().unwrap();
+    }
+    assert!(MrpackPackageReader::inspect(&utf8_pack).is_ok());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mrpack_extract_overrides_rejects_case_collision_and_relocator_keeps_corrupt_json() {
+    let sha512 = "a".repeat(128);
+    let valid_json = format!(
+        r#"{{
+  "formatVersion": 1,
+  "game": "minecraft",
+  "name": "CollisionPack",
+  "dependencies": {{ "minecraft": "1.21.4", "fabric-loader": "0.16.10" }},
+  "files": [{{
+    "path": "mods/foo.jar",
+    "hashes": {{ "sha512": "{sha512}" }},
+    "downloads": ["https://cdn.modrinth.com/data/foo.jar"],
+    "fileSize": 123
+  }}]
+}}"#
+    );
+    let root = make_temp_dir("mrpack_collision");
+    let collision_pack = root.join("col.mrpack");
+    {
+        let mut w = ZipWriter::new(File::create(&collision_pack).unwrap());
+        w.start_file("modrinth.index.json", SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(valid_json.as_bytes()).unwrap();
+        w.start_file("overrides/config/Foo.cfg", SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(b"1").unwrap();
+        w.start_file("overrides/config/foo.cfg", SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(b"2").unwrap();
+        w.finish().unwrap();
+    }
+    let out_dir = root.join("out");
+    fs::create_dir_all(&out_dir).unwrap();
+    assert!(MrpackPackageReader::extract_overrides(&collision_pack, &out_dir).is_err());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn relocate_retains_old_servers_json_when_invalid_entry_exists() {
+    let root = make_temp_dir("reloc_invalid_json");
+    let user_dir = root.join("user");
+    let old_root = root.join("old/servers");
+    let new_root = root.join("new/servers");
+    fs::create_dir_all(&user_dir).unwrap();
+    fs::create_dir_all(&old_root).unwrap();
+    fs::write(
+        old_root.join("servers.json"),
+        r#"{ "BadEntry": { "broken": true } }"#,
+    )
+    .unwrap();
+
+    let count = ServersRootRelocator::relocate(&user_dir, &old_root, &new_root).unwrap();
+    assert_eq!(count, 0);
+    assert!(
+        old_root.join("servers.json").is_file(),
+        "舊 servers.json 含未遷移或無法解析條目時必須保留"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

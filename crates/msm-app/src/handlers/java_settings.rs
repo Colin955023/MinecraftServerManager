@@ -111,19 +111,30 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 "正在透過 winget list 檢查 Java 更新...",
                 move || {
                     let mut rows = detect_java_runtimes(&cache_dir)?;
-                    let updates = check_java_updates_winget(&mut rows);
-                    Ok::<_, msm_core::CoreError>((rows, updates))
+                    let (updates, failed_pkgs) = check_java_updates_winget(&mut rows);
+                    Ok::<_, msm_core::CoreError>((rows, updates, failed_pkgs))
                 },
                 move |w, res| match res {
-                    Ok((rows, updates)) => {
+                    Ok((rows, updates, failed_pkgs)) => {
                         apply_java_rows_to_ui(&w, rows);
-                        let msg = if updates > 0 {
-                            format!("檢查完成：有 {updates} 個 Java 可透過 winget 更新。")
+                        let (msg, is_ok) = if !failed_pkgs.is_empty() {
+                            let failed_text = failed_pkgs.join("、");
+                            let text = if updates > 0 {
+                                format!(
+                                    "檢查完成：有 {updates} 個 Java 可更新，但部分套件查詢失敗（{failed_text}）。"
+                                )
+                            } else {
+                                format!("部分 Java 套件更新查詢失敗（{failed_text}），請確認 winget 狀態或網路。")
+                            };
+                            show_toast(&w, "部分 Java 更新檢查失敗", &text, ToastSeverity::Warning);
+                            (text, false)
+                        } else if updates > 0 {
+                            (format!("檢查完成：有 {updates} 個 Java 可透過 winget 更新。"), false)
                         } else {
-                            "檢查完成：所有已偵測 Java 皆已是最新版本。".to_owned()
+                            ("檢查完成：所有已偵測 Java 皆已是最新版本。".to_owned(), true)
                         };
                         w.set_java_status_text(msg.into());
-                        w.set_java_status_is_ok(updates == 0);
+                        w.set_java_status_is_ok(is_ok);
                     }
                     Err(err) => {
                         w.set_java_status_is_ok(false);
@@ -196,6 +207,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     Ok(pkg) => {
                         spawn_java_scan(&w, &state_done, true);
                         AppLogger::info("java", format!("已完成 {pkg} 更新檢查"));
+                        show_toast(
+                            &w,
+                            "Java 更新完成",
+                            &format!("已完成 {pkg} 的更新作業。"),
+                            ToastSeverity::Success,
+                        );
                     }
                     Err(err) => {
                         AppLogger::warn("java", format!("Java 更新失敗：{err}"));

@@ -108,14 +108,25 @@ impl ServerBackupService {
         // 單次列舉備份項目並以未壓縮總量預檢目標磁碟可用空間，避免重複掃描目錄
         let (backup_entries, estimated_bytes) =
             SafeZipArchive::enumerate_backup_entries(&stable_server)?;
-        if let Ok(free_bytes) = get_disk_free_space_bytes(&stable_backup)
-            && free_bytes < estimated_bytes
-        {
-            let need_mb = estimated_bytes.div_ceil(1024 * 1024);
-            let free_mb = free_bytes / (1024 * 1024);
-            return Err(CoreError::backup(format!(
-                "目標磁碟可用空間不足（需要約 {need_mb} MB，目前僅剩 {free_mb} MB），已中止備份"
-            )));
+        match get_disk_free_space_bytes(&stable_backup) {
+            Ok(free_bytes) if free_bytes < estimated_bytes => {
+                let need_mb = estimated_bytes.div_ceil(1024 * 1024);
+                let free_mb = free_bytes / (1024 * 1024);
+                return Err(CoreError::backup(format!(
+                    "目標磁碟可用空間不足（需要約 {need_mb} MB，目前僅剩 {free_mb} MB），已中止備份"
+                )));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                crate::AppLogger::warn_with_detail(
+                    "backup",
+                    format!(
+                        "無法查詢備份磁碟可用空間 ({})，略過空間預檢",
+                        stable_backup.display()
+                    ),
+                    &err,
+                );
+            }
         }
 
         let file_name = build_backup_file_name(server_name);
@@ -177,8 +188,7 @@ impl ServerBackupService {
         if !backup_dir.is_dir() {
             return Ok(Vec::new());
         }
-        let prefix = format!("{server_name}_backup_").to_ascii_lowercase();
-        let mut files: Vec<(PathBuf, u64, Option<SystemTime>)> = Vec::new();
+        let mut files: Vec<(PathBuf, u64, Option<SystemTime>, Option<u64>)> = Vec::new();
         for entry in fs::read_dir(backup_dir)
             .map_err(|e| CoreError::backup(format!("讀取備份目錄失敗：{e}")))?
         {
@@ -191,19 +201,21 @@ impl ServerBackupService {
             let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let lower = name.to_ascii_lowercase();
-            if lower.starts_with(&prefix) && lower.ends_with(".zip") {
+            if is_backup_file_for_server(server_name, name) {
                 let bytes = meta.as_ref().map_or(0, fs::Metadata::len);
                 let created = meta
                     .as_ref()
                     .and_then(|m| m.created().or_else(|_| m.modified()).ok());
-                files.push((path, bytes, created));
+                let name_ts = parse_backup_timestamp_key(server_name, name);
+                files.push((path, bytes, created, name_ts));
             }
         }
-        files.sort_by(|(pa, _, ta), (pb, _, tb)| {
-            tb.cmp(ta).then_with(|| pb.file_name().cmp(&pa.file_name()))
+        files.sort_unstable_by(|(pa, _, ta, na), (pb, _, tb, nb)| {
+            nb.cmp(na)
+                .then_with(|| tb.cmp(ta))
+                .then_with(|| pb.file_name().cmp(&pa.file_name()))
         });
-        Ok(files)
+        Ok(files.into_iter().map(|(p, b, c, _)| (p, b, c)).collect())
     }
 
     /// 列出屬於指定伺服器的所有備份壓縮檔（由新到舊排序）。
@@ -224,9 +236,7 @@ impl ServerBackupService {
     ) -> CoreResult<()> {
         let safe_name = SafeFileSystem::sanitize_single_file_name(backup_file_name)
             .map_err(|_| CoreError::backup("備份檔名無效或包含非法路徑字元"))?;
-        let expected_prefix = format!("{server_name}_backup_").to_ascii_lowercase();
-        let lower = safe_name.to_ascii_lowercase();
-        if !lower.starts_with(&expected_prefix) || !lower.ends_with(".zip") {
+        if !is_backup_file_for_server(server_name, &safe_name) {
             return Err(CoreError::backup("備份檔名不屬於此伺服器或副檔名錯誤"));
         }
         let target = backup_dir.join(&safe_name);
@@ -259,12 +269,7 @@ impl ServerBackupService {
         {
             return Err(CoreError::backup("備份檔名不可包含路徑分隔字元"));
         }
-        let expected_prefix = format!("{server_name}_backup_").to_ascii_lowercase();
-        if !backup_file_name
-            .to_ascii_lowercase()
-            .starts_with(&expected_prefix)
-            || !backup_file_name.to_ascii_lowercase().ends_with(".zip")
-        {
+        if !is_backup_file_for_server(server_name, backup_file_name) {
             return Err(CoreError::backup(format!(
                 "拒絕還原非該伺服器之備份檔：{backup_file_name}"
             )));
@@ -373,15 +378,28 @@ impl ServerBackupService {
                 .map(|mut d| d.next().is_none())
                 .unwrap_or(false);
         if rollback_succeeded && (!snapshot_started || rollback_empty || result.is_ok()) {
-            let _ = fs::remove_dir_all(&rollback_dir);
+            if rollback_dir.exists()
+                && let Err(err) = fs::remove_dir_all(&rollback_dir)
+            {
+                crate::AppLogger::warn_with_detail(
+                    "backup",
+                    format!("清理還原回滾暫存目錄失敗 ({})", rollback_dir.display()),
+                    &err,
+                );
+            }
             if result.is_err()
                 && !server_existed
                 && stable_server.is_dir()
                 && fs::read_dir(&stable_server)
                     .map(|mut d| d.next().is_none())
                     .unwrap_or(false)
+                && let Err(err) = fs::remove_dir(&stable_server)
             {
-                let _ = fs::remove_dir(&stable_server);
+                crate::AppLogger::warn_with_detail(
+                    "backup",
+                    format!("清理空伺服器目錄失敗 ({})", stable_server.display()),
+                    &err,
+                );
             }
         } else if rollback_dir.is_dir() && result.is_err() {
             crate::AppLogger::error(
@@ -392,9 +410,24 @@ impl ServerBackupService {
                 ),
             );
         }
-        let _ = fs::remove_dir_all(&staging_dir);
-        if !diag_preserve_failed {
-            let _ = fs::remove_dir_all(&preserved_dir);
+        if staging_dir.exists()
+            && let Err(err) = fs::remove_dir_all(&staging_dir)
+        {
+            crate::AppLogger::warn_with_detail(
+                "backup",
+                format!("清理還原解壓暫存目錄失敗 ({})", staging_dir.display()),
+                &err,
+            );
+        }
+        if !diag_preserve_failed
+            && preserved_dir.exists()
+            && let Err(err) = fs::remove_dir_all(&preserved_dir)
+        {
+            crate::AppLogger::warn_with_detail(
+                "backup",
+                format!("清理診斷日誌暫存目錄失敗 ({})", preserved_dir.display()),
+                &err,
+            );
         }
 
         result
@@ -421,6 +454,47 @@ impl ServerBackupService {
             }
         }
         Ok(pruned)
+    }
+}
+
+/// 判斷檔名是否嚴格屬於指定伺服器的備份檔（防 `mc` 前綴誤匹配 `mc_backup_1`）。
+fn is_backup_file_for_server(server_name: &str, file_name: &str) -> bool {
+    parse_backup_timestamp_key(server_name, file_name).is_some() || {
+        // 相容舊版非標準時間戳但以 `{server}_backup_{YYYY}` 開頭的 .zip 備份，排除 `{server}_backup_1_backup_...`
+        let prefix = format!("{server_name}_backup_");
+        let lower = file_name.to_ascii_lowercase();
+        let prefix_lower = prefix.to_ascii_lowercase();
+        lower
+            .strip_prefix(&prefix_lower)
+            .and_then(|rest| rest.strip_suffix(".zip"))
+            .is_some_and(|stem| {
+                let bytes = stem.as_bytes();
+                bytes.len() >= 8
+                    && bytes[..8].iter().all(u8::is_ascii_digit)
+                    && !stem.contains("_backup_")
+            })
+    }
+}
+
+/// 從標準 `{server}_backup_{YYYYMMDD}_{HHMMSS}_{6hex}.zip` 檔名抽出可排序 UTC 時間鍵。
+fn parse_backup_timestamp_key(server_name: &str, file_name: &str) -> Option<u64> {
+    let prefix = format!("{server_name}_backup_").to_ascii_lowercase();
+    let lower = file_name.to_ascii_lowercase();
+    let stem = lower.strip_prefix(&prefix)?.strip_suffix(".zip")?;
+    let parts: Vec<&str> = stem.split('_').collect();
+    if parts.len() == 3
+        && parts[0].len() == 8
+        && parts[0].bytes().all(|b| b.is_ascii_digit())
+        && parts[1].len() == 6
+        && parts[1].bytes().all(|b| b.is_ascii_digit())
+        && parts[2].len() == 6
+        && parts[2].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        let date = parts[0].parse::<u64>().ok()?;
+        let time = parts[1].parse::<u64>().ok()?;
+        Some(date.saturating_mul(1_000_000).saturating_add(time))
+    } else {
+        None
     }
 }
 
@@ -463,10 +537,13 @@ fn is_critical_backup_relative_path(relative_path: &str) -> bool {
     let normalized = relative_path.replace('\\', "/");
     let trimmed = normalized.trim_start_matches('/');
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with(&format!("{}/", ServerDefaults::LIBRARIES_DIR)) {
+    let file_name = lower.rsplit('/').next().unwrap_or("");
+    let is_world_critical = file_name == "level.dat"
+        || file_name == "level.dat_old"
+        || (file_name.ends_with(".mca") && lower.contains("/region/"));
+    if lower.starts_with(&format!("{}/", ServerDefaults::LIBRARIES_DIR)) || is_world_critical {
         return true;
     }
-    let file_name = lower.rsplit('/').next().unwrap_or("");
     file_name.ends_with(".jar")
         || file_name == ServerDefaults::EULA_FILE
         || file_name == ServerDefaults::SERVER_PROPERTIES_FILE
@@ -559,19 +636,35 @@ fn merge_missing_files(
         {
             let parent = dst.parent().unwrap_or(target_dir);
             let mut pre_restore = parent.join("latest.log.pre-restore");
-            if pre_restore.exists() {
-                let secs = SystemTime::now()
+            let src_has_pre_restore = entry
+                .full_path
+                .parent()
+                .is_some_and(|p| p.join("latest.log.pre-restore").exists());
+            if pre_restore.exists() || src_has_pre_restore {
+                let dur = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                let (y, m, d, h, min, s) = unix_secs_to_utc_ymdhms(secs);
+                    .unwrap_or_default();
+                let (y, m, d, h, min, s) = unix_secs_to_utc_ymdhms(dur.as_secs());
                 pre_restore = parent.join(format!(
                     "latest.log.pre-restore-{y:04}{m:02}{d:02}_{h:02}{min:02}{s:02}"
                 ));
+                if pre_restore.exists() {
+                    pre_restore = parent.join(format!(
+                        "latest.log.pre-restore-{y:04}{m:02}{d:02}_{h:02}{min:02}{s:02}_{:09}",
+                        dur.subsec_nanos()
+                    ));
+                }
             }
-            if !pre_restore.exists()
-                && let Err(err) = fs::copy(&entry.full_path, &pre_restore)
-            {
+            if pre_restore.exists() {
+                copy_failures += 1;
+                crate::AppLogger::warn(
+                    "backup",
+                    format!(
+                        "保留還原前 latest.log 備份時目標檔已存在 ({})",
+                        pre_restore.display()
+                    ),
+                );
+            } else if let Err(err) = fs::copy(&entry.full_path, &pre_restore) {
                 copy_failures += 1;
                 crate::AppLogger::warn(
                     "backup",

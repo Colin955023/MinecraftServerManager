@@ -138,14 +138,16 @@ pub struct PlayerListsSummary {
 
 /// 讀取指定伺服器的管理員、白名單與封鎖玩家名單。
 pub fn load_player_lists_summary(server_dir: &Path) -> PlayerListsSummary {
-    let Ok(bundle) = ServerPlayerConfigStore::load_bundle(server_dir) else {
-        return PlayerListsSummary::default();
-    };
+    let bundle = load_player_bundle_cached(server_dir);
     PlayerListsSummary {
-        op_names: bundle.operators.into_iter().map(|e| e.name).collect(),
-        whitelist_names: bundle.whitelist.into_iter().map(|e| e.name).collect(),
-        banned_names: bundle.banned_players.into_iter().map(|e| e.name).collect(),
-        banned_ips: bundle.banned_ips.into_iter().map(|e| e.ip).collect(),
+        op_names: bundle.operators.iter().map(|e| e.name.clone()).collect(),
+        whitelist_names: bundle.whitelist.iter().map(|e| e.name.clone()).collect(),
+        banned_names: bundle
+            .banned_players
+            .iter()
+            .map(|e| e.name.clone())
+            .collect(),
+        banned_ips: bundle.banned_ips.iter().map(|e| e.ip.clone()).collect(),
     }
 }
 
@@ -313,11 +315,28 @@ pub fn list_crash_reports(server_dir: &Path) -> Vec<CrashReportItem> {
         ));
     }
 
-    items.sort_by(|a, b| {
+    items.sort_unstable_by(|a, b| {
         b.0.cmp(&a.0)
             .then_with(|| b.1.file_name.cmp(&a.1.file_name))
     });
     items.into_iter().map(|(_, item)| item).collect()
+}
+
+/// 若崩潰報告預覽超過 128 KB，於安全 UTF-8 邊界截斷並附加提示（避免大型報告卡死文字編輯器）。
+pub fn truncate_crash_report_preview(content: String) -> String {
+    const MAX_PREVIEW_BYTES: usize = 128 * 1024;
+    if content.len() <= MAX_PREVIEW_BYTES {
+        return content;
+    }
+    let mut end = MAX_PREVIEW_BYTES;
+    while end > 0 && !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}\n\n--- [已截斷：崩潰報告超過 128 KB，完整內容共 {} 位元組，請點選「開啟檔案」或至 crash-reports 目錄檢視] ---",
+        &content[..end],
+        content.len()
+    )
 }
 
 /// 安全讀取單份崩潰報告（拒絕路徑分隔字元與 ..，上限 2 MB）。
@@ -399,7 +418,9 @@ pub struct ServerMonitorSession {
     cpu_percent_tenths: u32,
     last_cpu_sample: Option<(u64, Instant)>,
     last_stats_tick: Option<Instant>,
+    last_stats_error_logged: bool,
     started_at: Option<Instant>,
+    pending_warnings: Vec<String>,
 }
 
 impl ServerMonitorSession {
@@ -416,8 +437,15 @@ impl ServerMonitorSession {
             cpu_percent_tenths: 0,
             last_cpu_sample: None,
             last_stats_tick: None,
+            last_stats_error_logged: false,
             started_at: None,
+            pending_warnings: Vec::new(),
         }
+    }
+
+    /// 取出並清空工作階段累積的警告訊息（供 UI 轉發通知）。
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_warnings)
     }
 
     pub fn server_name(&self) -> &str {
@@ -521,39 +549,41 @@ impl ServerMonitorSession {
             .collect()
     }
 
-    /// 讀取 logs/latest.log 載入最近紀錄（上限 2 MB）。
-    pub fn load_latest_log(&mut self) -> CoreResult<usize> {
-        let log_path = self
-            .server_dir
+    /// 讀取 logs/latest.log 內容（上限 2 MB；可於背景執行緒呼叫避免阻塞 UI）。
+    pub fn read_latest_log_lines(server_dir: &Path) -> CoreResult<Vec<String>> {
+        let log_path = server_dir
             .join(ServerDefaults::LOGS_DIR)
             .join(ServerDefaults::LATEST_LOG_FILE);
         if !log_path.is_file() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let bytes = SafeFileSystem::read_bytes_bounded(&log_path, MAX_LOG_READ_BYTES)?;
         let content = String::from_utf8_lossy(&bytes);
-        let lines: Vec<String> = content.lines().map(str::to_owned).collect();
+        Ok(content.lines().map(str::to_owned).collect())
+    }
+
+    /// 僅將歷史日誌行加入顯示緩衝（不改變 `is_ready` 與線上玩家狀態）。
+    pub fn push_display_lines(&mut self, lines: &[String]) {
+        self.log_buffer.push_batch(lines);
+    }
+
+    /// 讀取 logs/latest.log 載入最近紀錄（上限 2 MB）。
+    pub fn load_latest_log(&mut self) -> CoreResult<usize> {
+        let lines = Self::read_latest_log_lines(&self.server_dir)?;
         let count = lines.len();
-        self.ingest_lines(&lines);
+        self.log_buffer.push_batch(&lines);
         Ok(count)
     }
 
-    /// 灌入一批原始輸出行，同步更新主控台、就緒狀態與線上玩家。
+    /// 灌入一批原始輸出行，同步更新主控台、就緒狀態與線上玩家（直接掃描原始輸出，避免截斷後漏判訊號）。
     pub fn ingest_lines(&mut self, raw_lines: &[String]) {
-        let prev_len = self.log_buffer.all_entries().len();
-        self.log_buffer.push_batch(raw_lines);
-        let all = self.log_buffer.all_entries();
-        let start = if all.len() >= raw_lines.len() {
-            all.len() - raw_lines.len()
-        } else {
-            prev_len.min(all.len())
-        };
-        for entry in all.iter().skip(start) {
-            if is_server_ready_line(&entry.text) {
+        for raw in raw_lines {
+            if is_server_ready_line(raw) {
                 self.is_ready = true;
             }
-            self.players.observe_clean_line(&entry.text);
+            self.players.observe_clean_line(raw);
         }
+        self.log_buffer.push_batch(raw_lines);
     }
 
     /// 於背景執行緒完成 Java 解析、參數驗證與啟動規格組裝（避免 UI 執行緒卡在 HTTP 或磁碟掃描）。
@@ -580,25 +610,72 @@ impl ServerMonitorSession {
         SafeScriptValidator::validate_jvm_args(cfg.jvm_args())?;
         SafeScriptValidator::validate_launch_target(&server_dir, &launch_target)?;
 
-        let java_exe = if cfg.has_custom_java() {
+        let (java_exe, java_major) = if cfg.has_custom_java() {
             let java_cmd = cfg.java_path();
             SafeScriptValidator::validate_java_command(java_cmd)?;
-            PathBuf::from(java_cmd)
+            let major = crate::server_pages::resolve_required_java_major_cached_only(
+                user_data_dir,
+                cfg.minecraft_version().as_str(),
+            );
+            (PathBuf::from(java_cmd), major)
         } else {
-            let (resolved, _) = crate::server_pages::resolve_java_exe_for_mc(
+            let (resolved, major) = crate::server_pages::resolve_java_exe_for_mc(
                 user_data_dir,
                 cfg.minecraft_version().as_str(),
                 "",
             )?;
-            resolved
+            (resolved, Some(major))
         };
         let java_display = java_exe.display().to_string();
+
+        // 啟動前若受管 start_server.bat 已存在，以實際參數刷新（失敗不阻擋啟動）
+        let managed_script = server_dir.join(ServerDefaults::START_SERVER_BAT_FILE);
+        if managed_script.is_file()
+            && let Ok(bytes) = SafeFileSystem::read_bytes_bounded(&managed_script, 256 * 1024)
+            && let Ok(raw) = String::from_utf8(bytes)
+            && SafeScriptValidator::is_managed_start_script(&raw)
+        {
+            if cfg.loader_type().descriptor().uses_user_jvm_args_file
+                && let Err(err) = msm_infra::config::StartScriptWriter::write_user_jvm_args(
+                    &server_dir,
+                    cfg.memory_max_mb(),
+                    cfg.memory_min_mb(),
+                    cfg.jvm_args(),
+                    cfg.loader_type(),
+                    java_major,
+                )
+            {
+                msm_infra::AppLogger::error_with_detail(
+                    "monitor",
+                    "啟動前刷新 user_jvm_args.txt 失敗，略過並繼續啟動",
+                    &err,
+                );
+            }
+            if let Err(err) = msm_infra::config::StartScriptWriter::write_start_bat(
+                &server_dir,
+                &msm_infra::config::StartScriptParams {
+                    launch_target: &launch_target,
+                    memory_max_mb: cfg.memory_max_mb(),
+                    memory_min_mb: cfg.effective_min_memory_mb(),
+                    java_path: &java_display,
+                    jvm_args: cfg.jvm_args(),
+                    loader: cfg.loader_type(),
+                    java_major,
+                },
+            ) {
+                msm_infra::AppLogger::error_with_detail(
+                    "monitor",
+                    "啟動前刷新受管 start_server.bat 失敗，略過並繼續啟動",
+                    &err,
+                );
+            }
+        }
 
         let mut args = Vec::new();
         if !JvmOptionPolicy::has_gc_option(cfg.jvm_args()) {
             args.extend(JvmOptionPolicy::recommend_gc_args(
                 cfg.memory_max_mb(),
-                None,
+                java_major,
                 cfg.loader_type(),
                 Some(cfg.jvm_args()),
             ));
@@ -661,7 +738,9 @@ impl ServerMonitorSession {
 
         let running = RunningServerRegistry::with_win32(user_data_dir);
         if let Err(err) = running.record(&self.server_name, pid) {
-            msm_infra::AppLogger::warn("monitor", format!("寫入執行中登記失敗：{err}"));
+            let msg = format!("寫入執行中登記表失敗：{err}");
+            msm_infra::AppLogger::warn("monitor", &msg);
+            self.pending_warnings.push(msg);
         }
 
         self.ingest_lines(&[format!(
@@ -685,6 +764,9 @@ impl ServerMonitorSession {
         let trimmed = raw_cmd.trim();
         if trimmed.is_empty() {
             return Ok(());
+        }
+        if trimmed.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0')) {
+            return Err(CoreError::validation("指令不可包含換行或空字元"));
         }
         let Some(proc) = self.process.as_ref() else {
             return Err(CoreError::process("伺服器目前未在執行中，無法送出指令"));
@@ -748,10 +830,9 @@ impl ServerMonitorSession {
         }
         if let Err(err) = RunningServerRegistry::with_win32(user_data_dir).remove(&self.server_name)
         {
-            AppLogger::warn(
-                "monitor",
-                format!("清理執行中伺服器登記表失敗 ({})：{err}", self.server_name),
-            );
+            let msg = format!("清理執行中伺服器登記表失敗 ({})：{err}", self.server_name);
+            AppLogger::warn("monitor", &msg);
+            self.pending_warnings.push(msg);
         }
         self.ingest_lines(&[format!("[System] 已強制終止伺服器行程（PID={pid}）")]);
         self.is_ready = false;
@@ -764,19 +845,38 @@ impl ServerMonitorSession {
         Ok(())
     }
 
-    /// 檢查 server.properties 設定的 server-port（預設 25565）目前是否可綁定。
+    /// 檢查 server.properties 設定的 server-port（預設 25565）與 server-ip 目前是否可綁定。
     pub fn check_port_available(server_dir: &Path) -> CoreResult<u16> {
-        let port = msm_infra::ServerPropertiesStore::load(server_dir)
-            .ok()
-            .and_then(|props| {
-                props
+        let (bind_ip, port) = match msm_infra::ServerPropertiesStore::load(server_dir) {
+            Ok(props) => {
+                let port = props
                     .get("server-port")
                     .and_then(|v| v.trim().parse::<u16>().ok())
-            })
-            .unwrap_or(25565);
-        std::net::TcpListener::bind(("0.0.0.0", port)).map_err(|_| {
+                    .unwrap_or(25565);
+                let ip = props
+                    .get("server-ip")
+                    .map(|v| v.trim().to_owned())
+                    .filter(|s| !s.is_empty());
+                (ip, port)
+            }
+            Err(err) => {
+                if server_dir
+                    .join(ServerDefaults::SERVER_PROPERTIES_FILE)
+                    .exists()
+                {
+                    msm_infra::AppLogger::warn_with_detail(
+                        "monitor",
+                        "檢查通訊埠時讀取 server.properties 失敗，改以預設 0.0.0.0:25565 檢查",
+                        &err,
+                    );
+                }
+                (None, 25565)
+            }
+        };
+        let host = bind_ip.as_deref().unwrap_or("0.0.0.0");
+        std::net::TcpListener::bind((host, port)).map_err(|_| {
             CoreError::process(format!(
-                "通訊埠 {port} 已被其他程式佔用，請先關閉該程式或修改 server.properties 的 server-port"
+                "通訊埠 {host}:{port} 已被其他程式佔用，請先關閉該程式或修改 server.properties 的 server-port / server-ip"
             ))
         })?;
         Ok(port)
@@ -794,11 +894,18 @@ impl ServerMonitorSession {
             let Some(proc) = self.process.as_ref() else {
                 return delta;
             };
-            (
-                proc.drain_output_lines(),
-                proc.pid(),
-                proc.try_wait().ok().flatten(),
-            )
+            let exit_status = match proc.try_wait() {
+                Ok(status) => status,
+                Err(err) => {
+                    AppLogger::warn_with_detail(
+                        "monitor",
+                        format!("查詢伺服器「{}」行程狀態失敗", self.server_name),
+                        &err,
+                    );
+                    None
+                }
+            };
+            (proc.drain_output_lines(), proc.pid(), exit_status)
         };
 
         let prev_ready = self.is_ready;
@@ -883,30 +990,43 @@ impl ServerMonitorSession {
         if should_sample_stats {
             self.last_stats_tick = Some(now);
             let inspector = Win32ProcessInspector::new();
-            if let Ok(snapshot) = inspector.query_resources(pid) {
-                let mem_bytes = if snapshot.private_working_set_bytes > 0 {
-                    snapshot.private_working_set_bytes
-                } else if snapshot.private_bytes > 0 {
-                    snapshot.private_bytes
-                } else {
-                    snapshot.working_set_bytes
-                };
-                self.memory_mb = mem_bytes / (1024 * 1024);
-                let total_100ns = snapshot
-                    .kernel_time_100ns
-                    .saturating_add(snapshot.user_time_100ns);
-                if let Some((prev_100ns, prev_at)) = self.last_cpu_sample {
-                    let elapsed_100ns = now.duration_since(prev_at).as_nanos() as f64 / 100.0;
-                    if elapsed_100ns >= 100_000.0 {
-                        let logical_cores = cached_logical_cpu_cores();
-                        let diff = total_100ns.saturating_sub(prev_100ns) as f64;
-                        let pct =
-                            ((diff / (elapsed_100ns * logical_cores)) * 100.0).clamp(0.0, 100.0);
-                        self.cpu_percent_tenths = (pct * 10.0).round() as u32;
+            match inspector.query_resources(pid) {
+                Ok(snapshot) => {
+                    self.last_stats_error_logged = false;
+                    let mem_bytes = if snapshot.private_working_set_bytes > 0 {
+                        snapshot.private_working_set_bytes
+                    } else if snapshot.private_bytes > 0 {
+                        snapshot.private_bytes
+                    } else {
+                        snapshot.working_set_bytes
+                    };
+                    self.memory_mb = mem_bytes / (1024 * 1024);
+                    let total_100ns = snapshot
+                        .kernel_time_100ns
+                        .saturating_add(snapshot.user_time_100ns);
+                    if let Some((prev_100ns, prev_at)) = self.last_cpu_sample {
+                        let elapsed_100ns = now.duration_since(prev_at).as_nanos() as f64 / 100.0;
+                        if elapsed_100ns >= 100_000.0 {
+                            let logical_cores = cached_logical_cpu_cores();
+                            let diff = total_100ns.saturating_sub(prev_100ns) as f64;
+                            let pct = ((diff / (elapsed_100ns * logical_cores)) * 100.0)
+                                .clamp(0.0, 100.0);
+                            self.cpu_percent_tenths = (pct * 10.0).round() as u32;
+                            self.last_cpu_sample = Some((total_100ns, now));
+                        }
+                    } else {
                         self.last_cpu_sample = Some((total_100ns, now));
                     }
-                } else {
-                    self.last_cpu_sample = Some((total_100ns, now));
+                }
+                Err(err) => {
+                    if !self.last_stats_error_logged {
+                        self.last_stats_error_logged = true;
+                        msm_infra::AppLogger::warn_with_detail(
+                            "monitor",
+                            format!("讀取伺服器「{}」(PID {pid}) 資源快照失敗", self.server_name),
+                            &err,
+                        );
+                    }
                 }
             }
             delta.stats_changed = true;
@@ -914,7 +1034,15 @@ impl ServerMonitorSession {
 
         if let Some(exit_code) = exit_status {
             if let Some(finished) = self.process.take() {
-                finished.join_output_readers();
+                if !finished.join_output_readers_timeout(std::time::Duration::from_secs(3)) {
+                    msm_infra::AppLogger::warn(
+                        "monitor",
+                        format!(
+                            "等待伺服器「{}」輸出讀取執行緒結束逾時，略過阻塞等待",
+                            self.server_name
+                        ),
+                    );
+                }
                 let tail = finished.drain_output_lines();
                 if !tail.is_empty() {
                     let texts: Vec<String> = tail.into_iter().map(|l| l.text).collect();
@@ -932,7 +1060,9 @@ impl ServerMonitorSession {
 
             let running = RunningServerRegistry::with_win32(user_data_dir);
             if let Err(err) = running.remove(&self.server_name) {
-                msm_infra::AppLogger::warn("monitor", format!("移除執行中登記失敗：{err}"));
+                let msg = format!("移除執行中登記表失敗 ({})：{err}", self.server_name);
+                msm_infra::AppLogger::warn("monitor", &msg);
+                self.pending_warnings.push(msg);
             }
             self.ingest_lines(&[format!("[System] 伺服器已停止（結束代碼 {exit_code}）")]);
             delta.state_changed = true;
@@ -956,8 +1086,14 @@ pub fn stop_all_sessions(
     force_kill_on_timeout: bool,
 ) -> Vec<ServerMonitorSession> {
     for s in sessions.iter_mut() {
-        if s.is_running() {
-            let _ = s.stop_server();
+        if s.is_running()
+            && let Err(err) = s.stop_server()
+        {
+            AppLogger::warn_with_detail(
+                "monitor",
+                format!("送出 stop 指令至「{}」失敗", s.server_name()),
+                &err,
+            );
         }
     }
     let deadline = Instant::now() + graceful_timeout;
@@ -1020,17 +1156,15 @@ pub struct PlayerRosterEntry {
     pub is_banned: bool,
 }
 
-type PlayerBundleStamp = [Option<std::time::SystemTime>; 5];
+type PlayerBundleStamp = [(Option<std::time::SystemTime>, u64); 5];
+type PlayerBundleCacheEntry = (
+    PlayerBundleStamp,
+    std::sync::Arc<msm_infra::servers::ServerPlayerConfigBundle>,
+);
+type PlayerBundleCacheMap = std::collections::HashMap<PathBuf, PlayerBundleCacheEntry>;
 
-static PLAYER_BUNDLE_CACHE: std::sync::LazyLock<
-    std::sync::Mutex<
-        Option<(
-            PathBuf,
-            PlayerBundleStamp,
-            msm_infra::servers::ServerPlayerConfigBundle,
-        )>,
-    >,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+static PLAYER_BUNDLE_CACHE: std::sync::LazyLock<std::sync::Mutex<PlayerBundleCacheMap>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 fn player_bundle_mtime_stamp(server_dir: &Path) -> PlayerBundleStamp {
     const FILES: [&str; 5] = [
@@ -1040,27 +1174,36 @@ fn player_bundle_mtime_stamp(server_dir: &Path) -> PlayerBundleStamp {
         "banned-ips.json",
         "usercache.json",
     ];
-    let mut stamp = [None; 5];
+    let mut stamp = [(None, 0u64); 5];
     for (slot, name) in stamp.iter_mut().zip(FILES) {
-        *slot = fs::metadata(server_dir.join(name))
-            .ok()
-            .and_then(|m| m.modified().ok());
+        if let Ok(meta) = fs::metadata(server_dir.join(name)) {
+            *slot = (meta.modified().ok(), meta.len());
+        }
     }
     stamp
 }
 
-fn load_player_bundle_cached(server_dir: &Path) -> msm_infra::servers::ServerPlayerConfigBundle {
+fn load_player_bundle_cached(
+    server_dir: &Path,
+) -> std::sync::Arc<msm_infra::servers::ServerPlayerConfigBundle> {
+    let key = PathBuf::from(server_dir.to_string_lossy().to_ascii_lowercase());
     let stamp = player_bundle_mtime_stamp(server_dir);
     if let Ok(guard) = PLAYER_BUNDLE_CACHE.lock()
-        && let Some((ref dir, cached_stamp, ref bundle)) = *guard
-        && dir == server_dir
-        && cached_stamp == stamp
+        && let Some((cached_stamp, bundle)) = guard.get(&key)
+        && *cached_stamp == stamp
     {
-        return bundle.clone();
+        return std::sync::Arc::clone(bundle);
     }
-    let loaded = ServerPlayerConfigStore::load_bundle(server_dir).unwrap_or_default();
+    let loaded =
+        std::sync::Arc::new(ServerPlayerConfigStore::load_bundle(server_dir).unwrap_or_default());
     if let Ok(mut guard) = PLAYER_BUNDLE_CACHE.lock() {
-        *guard = Some((server_dir.to_path_buf(), stamp, loaded.clone()));
+        if !guard.contains_key(&key)
+            && guard.len() >= 16
+            && let Some(evict) = guard.keys().next().cloned()
+        {
+            guard.remove(&evict);
+        }
+        guard.insert(key, (stamp, std::sync::Arc::clone(&loaded)));
     }
     loaded
 }
@@ -1122,7 +1265,7 @@ pub fn build_player_roster(server_dir: &Path, online_players: &[String]) -> Vec<
         })
         .collect();
 
-    rows.sort_by(|a, b| {
+    rows.sort_unstable_by(|a, b| {
         b.is_online.cmp(&a.is_online).then_with(|| {
             a.name
                 .to_ascii_lowercase()

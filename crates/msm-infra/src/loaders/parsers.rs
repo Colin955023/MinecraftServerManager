@@ -44,7 +44,7 @@ pub fn parse_paper_versions(json: &str) -> CoreResult<Vec<String>> {
                 }
             }
         }
-        versions.sort_by(|a, b| compare_mc_desc(a, b));
+        versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
     } else if let Some(arr) = versions_val.as_array() {
         versions = arr
             .iter()
@@ -53,7 +53,7 @@ pub fn parse_paper_versions(json: &str) -> CoreResult<Vec<String>> {
             .filter(|v| is_official_release_version(v))
             .map(str::to_owned)
             .collect();
-        versions.sort_by(|a, b| compare_mc_desc(a, b));
+        versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
         versions.dedup();
     } else {
         return Err(CoreError::http("Paper versions 欄位格式錯誤"));
@@ -214,7 +214,7 @@ pub fn parse_forge_mc_versions(json: &str) -> CoreResult<Vec<String>> {
         })
         .map(str::to_owned)
         .collect();
-    versions.sort_by(|a, b| compare_mc_desc(a, b));
+    versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
     versions.dedup();
     Ok(versions)
 }
@@ -390,7 +390,7 @@ pub fn neoforge_mc_versions(all_versions: &[String]) -> Vec<String> {
             out.push(mc);
         }
     }
-    out.sort_by(|a, b| compare_mc_desc(a, b));
+    out.sort_unstable_by(|a, b| compare_mc_desc(a, b));
     out
 }
 
@@ -432,7 +432,7 @@ pub fn parse_forge_maven_mc_versions(xml: &str) -> Vec<String> {
             mc_versions.push(mc.to_owned());
         }
     }
-    mc_versions.sort_by(|a, b| compare_mc_desc(a, b));
+    mc_versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
     mc_versions.dedup();
     mc_versions
 }
@@ -451,7 +451,7 @@ pub fn parse_forge_maven_loader_versions(xml: &str, mc_version: &str) -> Vec<Str
             out.push(loader_ver.to_owned());
         }
     }
-    out.sort_by(|a, b| compare_mc_desc(a, b));
+    out.sort_unstable_by(|a, b| compare_mc_desc(a, b));
     out.truncate(4);
     out
 }
@@ -481,7 +481,7 @@ pub fn filter_neoforge_for_mc(all_versions: &[String], mc_version: &str) -> Vec<
         })
         .cloned()
         .collect();
-    matched.sort_by(|a, b| compare_mc_desc(a, b));
+    matched.sort_unstable_by(|a, b| compare_mc_desc(a, b));
     matched
 }
 

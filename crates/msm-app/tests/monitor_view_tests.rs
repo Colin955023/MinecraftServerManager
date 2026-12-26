@@ -60,8 +60,11 @@ fn monitor_session_loads_log_detects_ready_and_filters() {
     let mut session = ServerMonitorSession::new("Demo".to_owned(), dir.clone());
     let loaded = session.load_latest_log().expect("load latest.log");
     assert_eq!(loaded, 5);
-    assert!(session.is_ready());
-    assert_eq!(session.online_players(), vec!["Hero"]);
+    assert!(!session.is_ready(), "停止中載入舊日誌不可誤判為已就緒");
+    assert!(
+        session.online_players().is_empty(),
+        "停止中載入舊日誌不可殘留舊線上玩家"
+    );
 
     session.set_filter(3, "oops");
     let rows = session.displayed_rows();
@@ -72,6 +75,15 @@ fn monitor_session_loads_log_detects_ready_and_filters() {
     assert!(session.displayed_rows().is_empty());
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn truncate_crash_report_preview_preserves_utf8_boundaries() {
+    let text = "崩潰".repeat(30_000);
+    assert!(text.len() > 128 * 1024);
+    let truncated = msm_app::monitor_view::truncate_crash_report_preview(text);
+    assert!(truncated.contains("已截斷"));
+    assert!(truncated.len() < 135 * 1024);
 }
 
 #[test]
@@ -115,6 +127,8 @@ fn export_console_text_outputs_visible_lines_and_clears() {
     let exported = session.export_console_text();
     assert!(exported.contains("Hello world"), "got: {exported}");
     assert!(exported.contains("Heads up"), "got: {exported}");
+    assert!(session.send_command("say hi\nop evil").is_err());
+    assert!(session.send_command("say hi\r\nstop").is_err());
     session.clear_logs();
     assert!(session.export_console_text().is_empty());
 }

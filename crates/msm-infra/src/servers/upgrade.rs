@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use msm_core::{CoreError, CoreResult, ManagedProcessPort};
+use msm_core::{CoreError, CoreResult, ManagedProcessPort, ServerRegistryPort};
 use msm_domain::{MinecraftVersion, ServerConfig, ServerUpgradePolicy};
 
 use crate::config::ServerRegistryStore;
@@ -179,6 +179,7 @@ pub struct RealUpgradeHooks {
     pub servers_root: PathBuf,
     pub backup_root: PathBuf,
     pub java_exe: PathBuf,
+    pub java_major: Option<u32>,
     pub retention_count: u32,
 }
 
@@ -215,6 +216,22 @@ impl UpgradeHooks for RealUpgradeHooks {
             config.memory_max_mb(),
         );
         let java_exe_text = self.java_exe.to_string_lossy();
+        if config.loader_type().descriptor().uses_user_jvm_args_file
+            && let Err(err) = crate::config::StartScriptWriter::write_user_jvm_args(
+                &server_dir,
+                config.memory_max_mb(),
+                config.memory_min_mb(),
+                config.jvm_args(),
+                config.loader_type(),
+                self.java_major,
+            )
+        {
+            crate::logging::AppLogger::warn_with_detail(
+                "upgrade",
+                "升級後同步寫入 user_jvm_args.txt 失敗",
+                &err,
+            );
+        }
         crate::config::StartScriptWriter::write_start_bat(
             &server_dir,
             &crate::config::StartScriptParams {
@@ -224,9 +241,27 @@ impl UpgradeHooks for RealUpgradeHooks {
                 java_path: &java_exe_text,
                 jvm_args: config.jvm_args(),
                 loader: config.loader_type(),
-                java_major: None,
+                java_major: self.java_major,
             },
         )?;
+        let extracted =
+            crate::config::analyze_server_startup_scripts(&server_dir, Some(&launch_target));
+        if !extracted.matched_scripts.is_empty()
+            && let Err(err) = crate::config::verify_and_cleanup_startup_scripts(
+                &server_dir,
+                &extracted.matched_scripts,
+                &launch_target,
+                eff_min,
+                config.memory_max_mb(),
+                config.jvm_args(),
+            )
+        {
+            crate::logging::AppLogger::warn_with_detail(
+                "upgrade",
+                "升級後驗證統一啟動腳本失敗，已保留舊啟動腳本",
+                &err,
+            );
+        }
         Ok(())
     }
 
@@ -242,7 +277,28 @@ impl UpgradeHooks for RealUpgradeHooks {
             return Ok(false);
         };
 
-        let mut args = vec!["-Xms512M".to_owned(), "-Xmx2048M".to_owned()];
+        let mut args = Vec::new();
+        if let Ok(Some(cfg)) = ServerRegistryStore::new(&self.servers_root)
+            .get_all()
+            .map(|list| {
+                list.into_iter().find(|c| {
+                    crate::fs::SafeFileSystem::is_same_or_descendant(
+                        Path::new(c.path()),
+                        server_dir,
+                    ) && crate::fs::SafeFileSystem::is_same_or_descendant(
+                        server_dir,
+                        Path::new(c.path()),
+                    )
+                })
+            })
+        {
+            args.extend(cfg.jvm_args().iter().cloned());
+            args.push(format!("-Xms{}M", cfg.effective_min_memory_mb()));
+            args.push(format!("-Xmx{}M", cfg.memory_max_mb()));
+        } else {
+            args.push("-Xms512M".to_owned());
+            args.push("-Xmx2048M".to_owned());
+        }
         if launch_target.starts_with('@') {
             args.push(launch_target);
             args.push("nogui".to_owned());

@@ -195,7 +195,13 @@ impl MinecraftJavaRequirementService {
         if key.is_empty() {
             return None;
         }
-        let _ = self.load_cache();
+        if let Err(err) = self.load_cache() {
+            crate::logging::AppLogger::warn_with_detail(
+                "java_req",
+                "讀取本機 Java 需求快取失敗",
+                &err,
+            );
+        }
         self.get_cached(key)
     }
 
@@ -206,21 +212,16 @@ impl MinecraftJavaRequirementService {
         version_json: &str,
     ) -> CoreResult<u32> {
         let major = parse_java_major_from_version_json(version_json)?;
-        let snapshot = {
-            let mut guard = self
-                .memory
-                .lock()
-                .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
-            guard.map.insert(minecraft_version.trim().to_owned(), major);
-            guard.loaded = true;
-            guard.map.clone()
-        };
-        let bytes = serde_json::to_vec(&snapshot)
+        let mut guard = self
+            .memory
+            .lock()
+            .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
+        guard.map.insert(minecraft_version.trim().to_owned(), major);
+        guard.loaded = true;
+        let bytes = serde_json::to_vec(&guard.map)
             .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
         SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
-        if let Ok(meta) = fs::metadata(&self.cache_path)
-            && let Ok(mut guard) = self.memory.lock()
-        {
+        if let Ok(meta) = fs::metadata(&self.cache_path) {
             guard.last_modified = meta.modified().ok();
             guard.last_len = meta.len();
         }
@@ -233,7 +234,13 @@ impl MinecraftJavaRequirementService {
         if key.is_empty() {
             return Err(CoreError::java("Minecraft 版本不可為空"));
         }
-        let _ = self.load_cache();
+        if let Err(err) = self.load_cache() {
+            crate::logging::AppLogger::warn_with_detail(
+                "java_req",
+                "解析 Java 需求前讀取本機快取失敗，將改由官方 API 查詢",
+                &err,
+            );
+        }
         if let Some(cached) = self.get_cached(key) {
             return Ok(cached);
         }
@@ -263,7 +270,13 @@ impl MinecraftJavaRequirementService {
     /// 回傳本次新增寫入的筆數；已存在的快取項目會自動跳過。
     pub fn preload_all_stable_requirements(&self) -> CoreResult<usize> {
         use msm_core::HttpPort;
-        let _ = self.load_cache();
+        if let Err(err) = self.load_cache() {
+            crate::logging::AppLogger::warn_with_detail(
+                "java_req",
+                "背景預載 Java 需求前讀取本機快取失敗",
+                &err,
+            );
+        }
         let existing_keys: std::collections::BTreeSet<String> = self
             .memory
             .lock()
@@ -332,26 +345,22 @@ impl MinecraftJavaRequirementService {
                 continue;
             }
             let batch_count = batch.len();
-            let snapshot = {
-                let mut guard = self
-                    .memory
-                    .lock()
-                    .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
-                for (ver, major) in batch {
-                    guard.map.insert(ver, major);
-                }
-                guard.loaded = true;
-                guard.map.clone()
-            };
-            let bytes = serde_json::to_vec(&snapshot)
+            let mut guard = self
+                .memory
+                .lock()
+                .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
+            for (ver, major) in batch {
+                guard.map.insert(ver, major);
+            }
+            guard.loaded = true;
+            let bytes = serde_json::to_vec(&guard.map)
                 .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
             SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
-            if let Ok(meta) = fs::metadata(&self.cache_path)
-                && let Ok(mut guard) = self.memory.lock()
-            {
+            if let Ok(meta) = fs::metadata(&self.cache_path) {
                 guard.last_modified = meta.modified().ok();
                 guard.last_len = meta.len();
             }
+            drop(guard);
             added += batch_count;
         }
         Ok(added)

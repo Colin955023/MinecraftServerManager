@@ -14,6 +14,16 @@ use crate::config::SafeScriptValidator;
 use crate::fs::SafeFileSystem;
 
 const SCRIPT_EXTS: &[&str] = &["bat", "cmd", "ps1", "sh"];
+const KNOWN_STARTUP_STEMS: &[&str] = &[
+    "start",
+    "run",
+    "server",
+    "launch",
+    "startserver",
+    "serverstart",
+    "minecraft_server",
+    "play",
+];
 const MAX_SCRIPT_BYTES: u64 = 256 * 1024;
 const VALUE_TAKING_NON_JVM_FLAGS: &[&str] = &["-cp", "-classpath", "-p", "--module-path"];
 
@@ -84,7 +94,7 @@ pub fn analyze_server_startup_scripts(
         })
         .collect();
     // 優先排序：start_server.bat -> run.bat -> 其他（穩定排序）
-    candidates.sort_by(|(pa, _), (pb, _)| {
+    candidates.sort_unstable_by(|(pa, _), (pb, _)| {
         script_priority(pa)
             .cmp(&script_priority(pb))
             .then_with(|| pa.file_name().cmp(&pb.file_name()))
@@ -106,6 +116,8 @@ pub fn analyze_server_startup_scripts(
     let mut extracted_min: Option<u32> = None;
     let mut script_jvm_args: Vec<String> = Vec::new();
     let mut script_jvm_seen: HashSet<String> = HashSet::new();
+    let mut parsed_files: Vec<(PathBuf, String, Vec<String>, bool, bool)> = Vec::new();
+    let mut matched_names: HashSet<String> = HashSet::new();
 
     for (path, kind) in candidates {
         let Ok(bytes) = SafeFileSystem::read_bytes_bounded(&path, MAX_SCRIPT_BYTES) else {
@@ -117,14 +129,26 @@ pub fn analyze_server_startup_scripts(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+        if file_name
+            == format!(
+                "{}.bak",
+                ServerDefaults::START_SERVER_BAT_FILE.to_ascii_lowercase()
+            )
+        {
+            continue;
+        }
         let is_managed_start = file_name
             == ServerDefaults::START_SERVER_BAT_FILE.to_ascii_lowercase()
             && SafeScriptValidator::is_managed_start_script(&text);
 
         let logical_lines = preprocess_script(&text, kind);
         let mut matched_this_file = false;
-        for line in logical_lines {
-            let tokens = split_command_tokens(&line);
+        for line in &logical_lines {
+            let line_for_tokens = line
+                .trim_start()
+                .strip_prefix("exec ")
+                .unwrap_or(line.trim_start());
+            let tokens = split_command_tokens(line_for_tokens);
             let Some(java_idx) = tokens.iter().position(|t| is_java_command_token(t)) else {
                 continue;
             };
@@ -150,7 +174,36 @@ pub fn analyze_server_startup_scripts(
         }
 
         if matched_this_file && !is_managed_start {
-            out.matched_scripts.push(path);
+            matched_names.insert(file_name.clone());
+            out.matched_scripts.push(path.clone());
+        }
+        parsed_files.push((
+            path,
+            file_name,
+            logical_lines,
+            is_managed_start,
+            matched_this_file,
+        ));
+    }
+
+    // 多輪收斂：已知啟動檔名若透過 call / bash / sh / powershell 轉呼叫已辨識的啟動腳本，也納入清理清單
+    if !matched_names.is_empty() {
+        for (path, file_name, logical_lines, is_managed_start, matched_already) in parsed_files {
+            if is_managed_start || matched_already {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !KNOWN_STARTUP_STEMS.contains(&stem.as_str()) {
+                continue;
+            }
+            if is_wrapper_calling_any(&logical_lines, &matched_names, &file_name) {
+                matched_names.insert(file_name);
+                out.matched_scripts.push(path);
+            }
         }
     }
 
@@ -227,11 +280,14 @@ pub fn verify_and_cleanup_startup_scripts(
 
     let mut removed = 0usize;
     let managed_lower = ServerDefaults::START_SERVER_BAT_FILE.to_ascii_lowercase();
+    let managed_bak_lower = format!("{managed_lower}.bak");
     for path in matched_scripts {
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        if name.eq_ignore_ascii_case(&managed_lower) {
+        if name.eq_ignore_ascii_case(&managed_lower)
+            || name.eq_ignore_ascii_case(&managed_bak_lower)
+        {
             continue;
         }
         let ext_ok = path
@@ -558,7 +614,15 @@ fn is_comment_line(trimmed: &str, kind: ScriptKind) -> bool {
 fn parse_simple_var_assignment(line: &str, kind: ScriptKind) -> Option<(String, String)> {
     match kind {
         ScriptKind::Batch => {
-            let stripped = line.strip_prefix('@').unwrap_or(line).trim_start();
+            let mut stripped = line.strip_prefix('@').unwrap_or(line).trim_start();
+            // 支援單行條件賦值（例如：if exist "..." set JAVA="C:\...\java.exe"）
+            if stripped
+                .get(..3)
+                .is_some_and(|p| p.eq_ignore_ascii_case("if "))
+                && let Some(idx) = stripped.to_ascii_lowercase().find(" set ")
+            {
+                stripped = stripped[idx + 1..].trim_start();
+            }
             let rest = stripped
                 .get(..4)
                 .filter(|p| p.eq_ignore_ascii_case("set "))
@@ -591,17 +655,58 @@ fn parse_simple_var_assignment(line: &str, kind: ScriptKind) -> Option<(String, 
         }
         ScriptKind::Shell => {
             let stripped = line.strip_prefix("export ").unwrap_or(line).trim_start();
-            let (name, val) = stripped.split_once('=')?;
+            let (name, raw_val) = stripped.split_once('=')?;
             let name = name.trim();
             if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
                 return None;
             }
-            Some((
-                name.to_owned(),
-                val.trim().trim_matches(['"', '\'']).to_owned(),
-            ))
+            let val = raw_val.trim().trim_matches(['"', '\'']);
+            let normalized = if let Some(inner) = val
+                .strip_prefix("${")
+                .and_then(|s| s.strip_suffix('}'))
+                .and_then(|s| s.split_once(":-").map(|(_, d)| d))
+            {
+                inner.trim().trim_matches(['"', '\'']).to_owned()
+            } else if val.contains("command -v java") || val.contains("which java") {
+                "java".to_owned()
+            } else {
+                val.to_owned()
+            };
+            Some((name.to_owned(), normalized))
         }
     }
+}
+
+fn is_wrapper_calling_any(
+    logical_lines: &[String],
+    matched_names: &HashSet<String>,
+    self_name: &str,
+) -> bool {
+    for line in logical_lines {
+        let lower = line.replace('\\', "/").to_ascii_lowercase();
+        let mut tokens = lower.split_whitespace();
+        let first_tok = tokens.next().unwrap_or("");
+        let second_tok = tokens.next().unwrap_or("");
+        let invokes_cmd_subcommand = matches!(first_tok, "cmd" | "cmd.exe") && second_tok == "/c";
+        let invokes_script = lower.starts_with("call ")
+            || lower.contains(" call ")
+            || lower.contains("powershell")
+            || lower.contains("pwsh")
+            || lower.starts_with("bash ")
+            || lower.starts_with("sh ")
+            || lower.starts_with("./")
+            || invokes_cmd_subcommand
+            || lower.starts_with("start ");
+        if !invokes_script {
+            continue;
+        }
+        for target in matched_names {
+            if target != self_name && lower.contains(target.as_str()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn expand_vars(line: &str, vars: &HashMap<String, String>, kind: ScriptKind) -> String {

@@ -68,7 +68,9 @@ impl ServerIntegrityService {
 
             if let Some(argfile_rel) = find_win_args_file(server_dir, loader) {
                 let argfile_path = server_dir.join(&argfile_rel);
-                match fs::read_to_string(&argfile_path) {
+                match crate::fs::SafeFileSystem::read_bytes_bounded(&argfile_path, 4 * 1024 * 1024)
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                {
                     Ok(content) if !content.trim().is_empty() => {
                         let missing_jars = verify_win_args_classpath_jars(server_dir, &content);
                         if !missing_jars.is_empty() {
@@ -140,20 +142,20 @@ impl ServerIntegrityService {
     }
 }
 
-/// 檢查 win_args.txt 內的 `-cp` / `-classpath` / `-p` / `--module-path` 參照 JAR 是否真實存在。
+/// 檢查 win_args.txt 內的 `-cp` / `-classpath` / `-p` / `--module-path` 參照 JAR 是否真實存在（Windows 僅以 `;` 分隔避免切斷 `C:\`）。
 fn verify_win_args_classpath_jars(server_dir: &Path, content: &str) -> Vec<String> {
     let mut missing = Vec::new();
-    let tokens: Vec<&str> = content.split_whitespace().collect();
+    let tokens = split_argfile_tokens(content);
     let mut i = 0usize;
     while i < tokens.len() {
-        let tok = tokens[i];
+        let tok = tokens[i].as_str();
         let is_cp_flag = matches!(
             tok,
             "-cp" | "-classpath" | "--class-path" | "-p" | "--module-path"
         );
         if is_cp_flag && i + 1 < tokens.len() {
             let value = tokens[i + 1].trim_matches(['"', '\'']);
-            for entry in value.split([';', ':']) {
+            for entry in value.split(';') {
                 let cleaned = entry.trim().trim_matches(['"', '\'']);
                 if cleaned.is_empty() || !cleaned.to_ascii_lowercase().ends_with(".jar") {
                     continue;
@@ -176,12 +178,36 @@ fn verify_win_args_classpath_jars(server_dir: &Path, content: &str) -> Vec<Strin
     missing
 }
 
+fn split_argfile_tokens(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for ch in content.chars() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            None => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 /// 檢查指定伺服器目錄內的 `eula.txt` 是否已明確同意（包含非註解之 `eula=true`）。
 pub fn is_eula_accepted(server_dir: &Path) -> bool {
     let eula_path = server_dir.join(ServerDefaults::EULA_FILE);
-    let Ok(content) = fs::read_to_string(&eula_path) else {
+    let Ok(bytes) = crate::fs::SafeFileSystem::read_bytes_bounded(&eula_path, 64 * 1024) else {
         return false;
     };
+    let content = String::from_utf8_lossy(&bytes);
     content.lines().any(|raw| {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -218,7 +244,7 @@ pub fn detect_launch_target(server_dir: &Path, loader: LoaderKind) -> Option<Str
         }
         jar_names.push(name.to_owned());
     }
-    jar_names.sort();
+    jar_names.sort_unstable();
 
     let layout = loader.layout();
     if !layout.launcher_jar_file_name.is_empty()
@@ -241,22 +267,34 @@ pub fn detect_launch_target(server_dir: &Path, loader: LoaderKind) -> Option<Str
 }
 
 fn find_win_args_file(server_dir: &Path, loader: LoaderKind) -> Option<String> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const MAX_DEPTH: usize = 16;
+
     let base = loader.layout().library_segments.iter().fold(
         server_dir.join(ServerDefaults::LIBRARIES_DIR),
         |acc, seg| acc.join(seg),
     );
-    if !base.is_dir() {
+    if !base.is_dir() || msm_win32::is_reparse_point(&base).unwrap_or(true) {
         return None;
     }
-    let mut stack = vec![base];
-    while let Some(dir) = stack.pop() {
+    let mut stack = vec![(base, 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                continue;
+            }
+            if meta.is_dir() {
+                if depth < MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
             } else if path
                 .file_name()
                 .and_then(|s| s.to_str())

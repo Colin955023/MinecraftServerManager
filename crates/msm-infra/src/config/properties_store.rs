@@ -19,7 +19,19 @@ impl ServerPropertiesStore {
             return Ok(BTreeMap::new());
         }
         let bytes = SafeFileSystem::read_bytes_bounded(&path, 2 * 1024 * 1024)?;
-        let content = String::from_utf8_lossy(&bytes);
+        let content: std::borrow::Cow<'_, str> = match std::str::from_utf8(&bytes) {
+            Ok(s) => std::borrow::Cow::Borrowed(s),
+            Err(_) => {
+                crate::AppLogger::warn(
+                    "properties",
+                    format!(
+                        "server.properties 非有效 UTF-8，已改以 ISO-8859-1 解碼 ({})",
+                        path.display()
+                    ),
+                );
+                std::borrow::Cow::Owned(bytes.iter().map(|&b| b as char).collect())
+            }
+        };
         Ok(PropertiesDocumentCodec::parse(&content))
     }
 

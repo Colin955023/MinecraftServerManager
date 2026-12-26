@@ -120,7 +120,7 @@ impl SafeScriptValidator {
                 validate_argfile_path_list(&stable_root, &token)?;
                 continue;
             }
-            if JvmOptionPolicy::is_rejected_custom_argument(&token) {
+            if JvmOptionPolicy::is_rejected_argfile_argument(&token) {
                 return Err(CoreError::validation(format!(
                     "argfile 包含不安全的 JVM 選項：{token}"
                 )));

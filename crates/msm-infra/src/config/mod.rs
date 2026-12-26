@@ -11,12 +11,12 @@ pub use properties_store::ServerPropertiesStore;
 pub use running_registry::{
     RunningServerRegistry, START_TIME_TOLERANCE_TICKS, TrackedServerProcessPayload,
 };
-pub use server_registry::{ServerConfigPayload, ServerRegistryStore};
+pub use server_registry::{OrderedRegistryMap, ServerConfigPayload, ServerRegistryStore};
 pub use start_script::{SafeScriptValidator, StartScriptParams, StartScriptWriter};
 pub use startup_import::{
     ExtractedLaunchSettings, analyze_server_startup_scripts, verify_and_cleanup_startup_scripts,
 };
 pub use user_settings::{
     MainWindowSettings, SettingsManager, UserSettings, WindowPreferences,
-    normalize_exact_servers_root_path, normalize_servers_root_path,
+    normalize_exact_servers_root_path, normalize_servers_root_path, take_settings_load_warning,
 };

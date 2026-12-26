@@ -70,7 +70,8 @@ impl LocalModScanner {
             })
         };
 
-        let mut cache = ModIndexPersistence::open(dir).ok();
+        let mut cache: Option<ModIndexPersistence> = None;
+        let mut cache_open_attempted = false;
         let mut live_names: Vec<String> = Vec::new();
         let mut cache_dirty = false;
         let mut results = Vec::new();
@@ -96,6 +97,20 @@ impl LocalModScanner {
             } else {
                 continue;
             };
+            if !cache_open_attempted {
+                cache_open_attempted = true;
+                cache = match ModIndexPersistence::open(dir) {
+                    Ok(c) => Some(c),
+                    Err(err) => {
+                        crate::logging::AppLogger::warn_with_detail(
+                            "mods_scanner",
+                            format!("開啟模組索引快取失敗 ({})，將改為無快取掃描", dir.display()),
+                            &err,
+                        );
+                        None
+                    }
+                };
+            }
             live_names.push(file_name.to_owned());
 
             let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -194,8 +209,14 @@ impl LocalModScanner {
                     })
                     .collect();
                 for h in handles {
-                    if let Ok(chunk) = h.join() {
-                        merged.extend(chunk);
+                    match h.join() {
+                        Ok(chunk) => merged.extend(chunk),
+                        Err(_) => {
+                            crate::logging::AppLogger::error(
+                                "mods_scanner",
+                                "平行解析模組中繼資料執行緒異常中止（panic），部分模組可能未納入本次掃描",
+                            );
+                        }
                     }
                 }
             });
@@ -249,7 +270,7 @@ impl LocalModScanner {
             }
         }
 
-        results.sort_by(|a, b| {
+        results.sort_unstable_by(|a, b| {
             a.name
                 .bytes()
                 .map(|ch| ch.to_ascii_lowercase())
@@ -260,6 +281,11 @@ impl LocalModScanner {
 
     /// 切換模組／外掛的啟用狀態（.jar ↔ .jar.disabled），回傳新路徑。
     pub fn toggle_enabled(path: &Path) -> CoreResult<PathBuf> {
+        if msm_win32::is_reparse_point(path).unwrap_or(true) {
+            return Err(CoreError::validation(
+                "拒絕操作符號連結或 Junction 模組檔案",
+            ));
+        }
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             return Err(CoreError::validation("模組檔案路徑無效"));
         };

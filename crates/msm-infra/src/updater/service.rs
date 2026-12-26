@@ -6,7 +6,7 @@ use std::path::Path;
 
 use msm_core::{CoreError, CoreResult};
 use msm_domain::compare_mod_versions;
-use msm_win32::fs_handle::replace_file_atomic;
+use msm_win32::fs_handle::{replace_file_atomic, replace_file_atomic_with_backup};
 use serde::Deserialize;
 
 use crate::fs::SafeFileSystem;
@@ -173,6 +173,14 @@ impl AppUpdateService {
         };
 
         let backup_path = Self::stale_backup_path(&stable_target);
+        SafeFileSystem::try_delete_file(&backup_path);
+        // 優先單步呼叫 ReplaceFileW（含 lpBackupFileName）避免 rename 空窗；
+        // 若 Windows 因執行中映像拒絕覆寫則退回 rename(.old) + MoveFileExW。
+        if replace_file_atomic_with_backup(&stable_target, &replacement, &backup_path).is_ok() {
+            SafeFileSystem::try_delete_file(&backup_path);
+            return Ok(());
+        }
+
         let had_existing = stable_target.exists();
         if had_existing {
             SafeFileSystem::try_delete_file(&backup_path);

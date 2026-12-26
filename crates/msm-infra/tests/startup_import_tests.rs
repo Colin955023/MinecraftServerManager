@@ -218,3 +218,49 @@ fn import_consolidates_startup_script_without_bak_and_keeps_unrelated_scripts() 
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn detects_shell_exec_dynamic_java_and_wrapper_scripts_and_backs_up_existing_bat() {
+    let base = make_temp_dir("round8_scripts");
+    let src = base.join("src_srv");
+    let root = base.join("servers");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("server.jar"), b"fake").unwrap();
+    fs::write(
+        src.join("start_server.bat"),
+        "@echo off\r\necho old custom\r\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("run.sh"),
+        "#!/bin/sh\nJAVA=${JAVA:-java}\nexec \"$JAVA\" -Xmx4G @libraries/net/minecraftforge/forge/1.20.1/unix_args.txt \"$@\"\n",
+    )
+    .unwrap();
+    fs::write(src.join("start.bat"), "@echo off\r\ncall run.sh\r\n").unwrap();
+    fs::write(src.join("backup_world.bat"), "@echo off\r\necho backup\r\n").unwrap();
+
+    let extracted = analyze_server_startup_scripts(&src, Some("server.jar"));
+    let names: Vec<_> = extracted
+        .matched_scripts
+        .iter()
+        .filter_map(|p| p.file_name().and_then(|s| s.to_str()))
+        .collect();
+    assert!(names.contains(&"run.sh"));
+    assert!(names.contains(&"start.bat"));
+    assert!(!names.contains(&"backup_world.bat"));
+
+    let res = ServerImportWorkflow::import_from_directory(
+        &root,
+        &src,
+        ServerName::parse("WrappedSrv").unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(res.server_dir.join("start_server.bat").is_file());
+    assert!(res.server_dir.join("start_server.bat.bak").is_file());
+    assert!(!res.server_dir.join("run.sh").exists());
+    assert!(!res.server_dir.join("start.bat").exists());
+    assert!(res.server_dir.join("backup_world.bat").is_file());
+    let _ = fs::remove_dir_all(&base);
+}

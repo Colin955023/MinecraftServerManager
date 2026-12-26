@@ -40,7 +40,11 @@ impl GitHubReleaseTrustPolicy {
         }
         let prefix = format!("/{REPOSITORY_PATH}/releases/download/");
         let path = parsed.path();
-        if path.len() < prefix.len() || !path[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+        if !path
+            .as_bytes()
+            .get(..prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(prefix.as_bytes()))
+        {
             return false;
         }
         let remainder = &path[prefix.len()..];
@@ -64,9 +68,11 @@ impl GitHubReleaseTrustPolicy {
         let releases_path = format!("/{REPOSITORY_PATH}/releases");
         let path = parsed.path();
         path.eq_ignore_ascii_case(&releases_path)
-            || (path.len() > releases_path.len()
-                && path[..releases_path.len()].eq_ignore_ascii_case(&releases_path)
-                && path.as_bytes()[releases_path.len()] == b'/')
+            || (path
+                .as_bytes()
+                .get(..releases_path.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(releases_path.as_bytes()))
+                && path.as_bytes().get(releases_path.len()) == Some(&b'/'))
     }
 }
 

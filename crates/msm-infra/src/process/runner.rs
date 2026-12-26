@@ -114,6 +114,13 @@ impl ManagedProcess {
             }
             if Instant::now() >= deadline {
                 let _ = self.kill();
+                let confirm_end = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < confirm_end {
+                    if matches!(self.try_wait(), Ok(Some(_))) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
                 return Err(CoreError::process(format!(
                     "等待子行程結束逾時（超過 {} 秒），已強制終止",
                     timeout.as_secs()
@@ -121,7 +128,15 @@ impl ManagedProcess {
             }
             thread::sleep(Duration::from_millis(50));
         };
-        self.join_output_readers();
+        if !self.join_output_readers_timeout(Duration::from_secs(3)) {
+            crate::AppLogger::warn(
+                "process",
+                format!(
+                    "等待子行程 PID {} 輸出讀取執行緒結束逾時，略過阻塞等待",
+                    self.pid
+                ),
+            );
+        }
         for line in self.drain_output_lines() {
             on_line(&line.text);
             if collected.len() >= 128 {
@@ -145,6 +160,13 @@ impl ManagedProcess {
             }
             if Instant::now() >= deadline {
                 let _ = self.kill();
+                let confirm_end = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < confirm_end {
+                    if matches!(self.try_wait(), Ok(Some(_))) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
                 return Err(CoreError::process(format!(
                     "等待子行程結束逾時（超過 {} 秒），已強制終止",
                     timeout.as_secs()
@@ -152,7 +174,15 @@ impl ManagedProcess {
             }
             thread::sleep(Duration::from_millis(25));
         };
-        self.join_output_readers();
+        if !self.join_output_readers_timeout(Duration::from_secs(3)) {
+            crate::AppLogger::warn(
+                "process",
+                format!(
+                    "等待子行程 PID {} 輸出讀取執行緒結束逾時，略過阻塞等待",
+                    self.pid
+                ),
+            );
+        }
         let combined = self
             .drain_output_lines()
             .into_iter()
@@ -169,6 +199,9 @@ impl ManagedProcessPort for ManagedProcess {
     }
 
     fn write_stdin_line(&self, line: &str) -> CoreResult<()> {
+        if line.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0')) {
+            return Err(CoreError::validation("子行程指令不可包含換行或空字元"));
+        }
         let mut guard = self
             .stdin
             .lock()

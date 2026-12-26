@@ -83,6 +83,10 @@ static UPDATE_CHECK_IN_FLIGHT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 static NETWORK_PROBE_IN_FLIGHT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+static NETWORK_PROBE_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static MODS_QUEUE_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 static SERVER_SIZE_SCAN_IN_FLIGHT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -138,8 +142,16 @@ thread_local! {
     static MODS_LIST_CACHE: RefCell<Option<ModsListCacheEntry>> = const { RefCell::new(None) };
     static CREATE_CATALOG_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static CREATE_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static EDIT_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static BACKUP_LIST_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MONITOR_META_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MODRINTH_SEARCH_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MONITOR_FILTER_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static PLAYER_REFRESH_TIMER_600: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static PLAYER_REFRESH_TIMER_1500: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static INSTANCE_GUARD: RefCell<Option<SingleInstanceGuard>> = const { RefCell::new(None) };
     static SKIP_SAVE_ON_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SHUTDOWN_IN_FLIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WINDOW_PLACEMENT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
         const { RefCell::new((String::new(), Vec::new())) };
@@ -182,7 +194,6 @@ enum PendingConfirmAction {
     },
     ForceKillMonitorServer,
     ResetCreateForm,
-    ResetCreateJvm,
     ResetAccentColor,
     ApplyUiScaleAndRestart {
         percent: Option<u32>,
@@ -245,7 +256,13 @@ fn main() {
         }
     }
 
-    let _ = apply_process_mitigations();
+    let mitigations = apply_process_mitigations();
+    if !mitigations.no_remote_images || !mitigations.disable_extension_points {
+        eprintln!(
+            "部分行程安全性緩解措施未套用：no_remote_images={}, disable_extension_points={}",
+            mitigations.no_remote_images, mitigations.disable_extension_points
+        );
+    }
     if let Ok(current_exe) = std::env::current_exe() {
         AppUpdateService::cleanup_stale_backup(&current_exe);
     }
@@ -312,7 +329,9 @@ fn main() {
 
     if !smoke_test {
         let log_dir = user_data_dir.join("Logs");
-        let _ = AppLogger::init_global(&log_dir);
+        if let Err(err) = AppLogger::init_global(&log_dir) {
+            eprintln!("初始化全域日誌系統失敗 ({})：{err}", log_dir.display());
+        }
         AppLogger::info(
             "startup",
             format!(
@@ -476,28 +495,46 @@ fn run_gui(
     }
     refresh_server_list(&window, &state, None);
 
+    if let Some(settings_warn) = msm_infra::config::take_settings_load_warning() {
+        show_toast(
+            &window,
+            "設定檔損毀警告",
+            &settings_warn,
+            ToastSeverity::Warning,
+        );
+    }
+
     // 啟動時偵測殘留的孤兒伺服器行程並警示使用者
     {
         let user_dir_orphan = state.borrow().user_data_dir().clone();
-        if let Ok(orphans) =
-            msm_infra::RunningServerRegistry::with_win32(&user_dir_orphan).find_orphans()
-            && !orphans.is_empty()
-        {
-            let names: Vec<String> = orphans
-                .iter()
-                .map(|o| format!("{} (PID {})", o.server_name, o.pid))
-                .collect();
-            let summary = names.join("、");
-            AppLogger::warn(
-                "startup",
-                format!("偵測到先前未關閉的伺服器行程：{summary}"),
-            );
-            show_toast(
-                &window,
-                "偵測到執行中殘留伺服器",
-                &summary,
-                ToastSeverity::Warning,
-            );
+        match msm_infra::RunningServerRegistry::with_win32(&user_dir_orphan).find_orphans() {
+            Ok(orphans) if !orphans.is_empty() => {
+                let names: Vec<String> = orphans
+                    .iter()
+                    .map(|o| format!("{} (PID {})", o.server_name, o.pid))
+                    .collect();
+                let summary = names.join("、");
+                AppLogger::warn(
+                    "startup",
+                    format!("偵測到先前未關閉的伺服器行程：{summary}"),
+                );
+                show_toast(
+                    &window,
+                    "偵測到執行中殘留伺服器",
+                    &summary,
+                    ToastSeverity::Warning,
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                AppLogger::warn_with_detail("startup", "檢查殘留孤兒伺服器行程失敗", &err);
+                show_toast(
+                    &window,
+                    "檢查殘留伺服器失敗",
+                    &err.to_string(),
+                    ToastSeverity::Warning,
+                );
+            }
         }
     }
 
@@ -710,8 +747,9 @@ fn run_gui(
             move |w: &MainWindow, page: NavPage| {
                 state_sync.borrow_mut().set_active_page(page);
                 w.set_active_page(page.as_index());
-                refresh_server_list(w, &state_sync, None);
-                if page == NavPage::Mods {
+                if page == NavPage::Manage {
+                    refresh_server_list(w, &state_sync, None);
+                } else if page == NavPage::Mods {
                     refresh_mods_ui(w, &state_sync, &mods_q_sync, &mods_kw_sync, None);
                 } else if page == NavPage::Java {
                     let user_dir = state_sync.borrow().user_data_dir().clone();
@@ -1136,38 +1174,13 @@ fn run_gui(
         let _bounds_close = restored_bounds.clone();
         window.on_titlebar_close_requested(move || {
             if let Some(w) = weak_close.upgrade() {
-                if state_close.borrow().is_trial_mode() {
-                    *confirm_close.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
-                    w.set_confirm_title("結束試用模式".into());
-                    w.set_confirm_message(
-                        "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
-                            .into(),
-                    );
-                    w.set_confirm_ok_text("清除並關閉".into());
-                    w.set_confirm_secondary_text("保留並關閉".into());
-                    w.set_confirm_cancel_text("取消".into());
-                    w.set_confirm_danger(true);
-                    w.set_confirm_visible(true);
-                    return;
-                }
-                let is_running = monitor_close
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(ServerMonitorSession::is_running)
-                    || bg_mon_close
-                        .borrow()
-                        .values()
-                        .any(ServerMonitorSession::is_running);
-                if is_running {
-                    *confirm_close.borrow_mut() =
-                        Some(PendingConfirmAction::ShutdownWithRunningServers);
-                    w.set_confirm_title("尚有伺服器執行中".into());
-                    w.set_confirm_message(
-                        "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
-                    );
-                    w.set_confirm_ok_text("停服並關閉".into());
-                    w.set_confirm_danger(true);
-                    w.set_confirm_visible(true);
+                if !handle_close_request(
+                    &w,
+                    &state_close,
+                    &monitor_close,
+                    &bg_mon_close,
+                    &confirm_close,
+                ) {
                     return;
                 }
                 if let Some(hwnd) = window_hwnd(&w) {
@@ -1185,24 +1198,13 @@ fn run_gui(
         let bounds_sys_close = restored_bounds.clone();
         window.window().on_close_requested(move || {
             if let Some(w) = weak_sys_close.upgrade() {
-                let is_running = monitor_sys_close
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(ServerMonitorSession::is_running)
-                    || bg_mon_sys_close
-                        .borrow()
-                        .values()
-                        .any(ServerMonitorSession::is_running);
-                if is_running {
-                    *confirm_sys_close.borrow_mut() =
-                        Some(PendingConfirmAction::ShutdownWithRunningServers);
-                    w.set_confirm_title("尚有伺服器執行中".into());
-                    w.set_confirm_message(
-                        "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
-                    );
-                    w.set_confirm_ok_text("停服並關閉".into());
-                    w.set_confirm_danger(true);
-                    w.set_confirm_visible(true);
+                if !handle_close_request(
+                    &w,
+                    &state_sys_close,
+                    &monitor_sys_close,
+                    &bg_mon_sys_close,
+                    &confirm_sys_close,
+                ) {
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 if !SKIP_SAVE_ON_CLOSE.with(std::cell::Cell::get)
@@ -1213,6 +1215,67 @@ fn run_gui(
             }
             slint::CloseRequestResponse::HideWindow
         });
+    }
+
+    fn handle_close_request(
+        w: &MainWindow,
+        state: &Rc<RefCell<AppShellState>>,
+        monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+        bg_mon: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+        confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
+    ) -> bool {
+        if SHUTDOWN_IN_FLIGHT.with(std::cell::Cell::get) {
+            show_toast(
+                w,
+                "正在安全關閉中",
+                "伺服器正在存檔與安全停止中，請稍候完成，避免強制終止導致資料損毀。",
+                ToastSeverity::Warning,
+            );
+            return false;
+        }
+        if msm_app::server_pages::has_active_init_verification() {
+            show_toast(
+                w,
+                "正在初始化伺服器",
+                "伺服器正在進行初次啟動驗證，請等待完成後再關閉程式，避免留下半套檔案。",
+                ToastSeverity::Warning,
+            );
+            return false;
+        }
+        if state.borrow().is_trial_mode() {
+            *confirm_slot.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
+            w.set_confirm_title("結束試用模式".into());
+            w.set_confirm_message(
+            "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
+                .into(),
+        );
+            w.set_confirm_ok_text("清除並關閉".into());
+            w.set_confirm_secondary_text("保留並關閉".into());
+            w.set_confirm_cancel_text("取消".into());
+            w.set_confirm_danger(true);
+            w.set_confirm_visible(true);
+            return false;
+        }
+        let is_running = monitor
+            .borrow()
+            .as_ref()
+            .is_some_and(ServerMonitorSession::is_running)
+            || bg_mon
+                .borrow()
+                .values()
+                .any(ServerMonitorSession::is_running);
+        if is_running {
+            *confirm_slot.borrow_mut() = Some(PendingConfirmAction::ShutdownWithRunningServers);
+            w.set_confirm_title("尚有伺服器執行中".into());
+            w.set_confirm_message(
+            "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
+        );
+            w.set_confirm_ok_text("停服並關閉".into());
+            w.set_confirm_danger(true);
+            w.set_confirm_visible(true);
+            return false;
+        }
+        true
     }
 
     window.on_dismiss_toast(|| {
@@ -1477,8 +1540,40 @@ type UiTaskCallback = Box<dyn FnOnce(MainWindow, Box<dyn std::any::Any>)>;
 
 thread_local! {
     static NEXT_UI_TASK_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+    static ACTIVE_UI_TASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PENDING_UI_CALLBACKS: RefCell<std::collections::HashMap<u64, UiTaskCallback>> =
         RefCell::new(std::collections::HashMap::new());
+}
+
+struct UiTaskDispatchGuard {
+    task_id: u64,
+    weak: slint::Weak<MainWindow>,
+    dispatched: bool,
+}
+
+impl Drop for UiTaskDispatchGuard {
+    fn drop(&mut self) {
+        if !self.dispatched {
+            let task_id = self.task_id;
+            let weak = self.weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                PENDING_UI_CALLBACKS.with(|map| {
+                    map.borrow_mut().remove(&task_id);
+                });
+                let remaining = ACTIVE_UI_TASKS.with(|c| {
+                    let next = c.get().saturating_sub(1);
+                    c.set(next);
+                    next
+                });
+                if remaining == 0
+                    && let Some(w) = weak.upgrade()
+                {
+                    w.set_busy_message("".into());
+                    w.set_busy_progress(-1);
+                }
+            });
+        }
+    }
 }
 
 fn spawn_ui_task<T, W, F>(window: &MainWindow, busy_message: &str, work: W, on_done: F)
@@ -1488,6 +1583,7 @@ where
     F: FnOnce(MainWindow, T) + 'static,
 {
     window.set_busy_message(busy_message.into());
+    ACTIVE_UI_TASKS.with(|c| c.set(c.get().saturating_add(1)));
     let task_id = NEXT_UI_TASK_ID.with(|cell| {
         let id = cell.get();
         cell.set(id.wrapping_add(1).max(1));
@@ -1505,14 +1601,27 @@ where
     });
     let weak = window.as_weak();
     std::thread::spawn(move || {
+        let mut guard = UiTaskDispatchGuard {
+            task_id,
+            weak: weak.clone(),
+            dispatched: false,
+        };
         let result = work();
+        guard.dispatched = true;
         let _ = slint::invoke_from_event_loop(move || {
             let callback = PENDING_UI_CALLBACKS.with(|map| map.borrow_mut().remove(&task_id));
+            let remaining = ACTIVE_UI_TASKS.with(|c| {
+                let next = c.get().saturating_sub(1);
+                c.set(next);
+                next
+            });
             let Some(w) = weak.upgrade() else {
                 return;
             };
-            w.set_busy_message("".into());
-            w.set_busy_progress(-1);
+            if remaining == 0 {
+                w.set_busy_message("".into());
+                w.set_busy_progress(-1);
+            }
             if let Some(cb) = callback {
                 cb(w, Box::new(result));
             }
@@ -1695,11 +1804,24 @@ fn show_toast(window: &MainWindow, title: &str, message: &str, severity: ToastSe
     });
 }
 
+static DATA_DIR_SIZES_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn spawn_data_dir_sizes_refresh(window: &MainWindow, user_data_dir: &Path) {
+    if DATA_DIR_SIZES_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
     let weak = window.as_weak();
     let cache_dir = user_data_dir.join("Cache");
     let log_dir = user_data_dir.join("Logs");
     std::thread::spawn(move || {
+        struct ResetFlag;
+        impl Drop for ResetFlag {
+            fn drop(&mut self) {
+                DATA_DIR_SIZES_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let _reset = ResetFlag;
         let cache_bytes = msm_infra::servers::calculate_directory_size_bytes(&cache_dir);
         let log_bytes = msm_infra::servers::calculate_directory_size_bytes(&log_dir);
         let cache_label = msm_infra::servers::format_size_bytes(cache_bytes);

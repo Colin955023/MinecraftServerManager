@@ -183,9 +183,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     if confirm_yes_no(hwnd, "匯出完成", &prompt)
                         && let Err(err) = Command::new("explorer.exe").arg(&path).spawn()
                     {
-                        AppLogger::warn(
-                            "ui",
-                            format!("開啟檔案總管失敗 ({})：{err}", path.display()),
+                        show_toast(
+                            &w,
+                            "開啟檔案總管失敗",
+                            &format!("無法自動開啟匯出檔案（{}）：{err}", path.display()),
+                            ToastSeverity::Warning,
                         );
                     }
                 }
@@ -242,16 +244,45 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let srv = w.get_mods_target_server().to_string();
+            if srv.trim().is_empty() {
+                show_toast(
+                    &w,
+                    "無法執行安裝佇列",
+                    "請先選擇目標伺服器。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            if MODS_QUEUE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                show_toast(
+                    &w,
+                    "佇列執行中",
+                    "已有安裝佇列正在執行，請稍候完成後再試。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let root = state_run.borrow().servers_root_path();
             let pending = q_run.borrow().snapshot_full_pending_items();
             let state_done = state_run.clone();
             let q_done = q_run.clone();
             let kw_done = kw_run.clone();
             let queue_term = target_content_term(&w, &root);
+            let srv_label = srv.clone();
             spawn_ui_task(
                 &w,
-                &format!("正在執行{queue_term}安裝佇列..."),
-                move || msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending),
+                &format!("正在為「{srv_label}」執行{queue_term}安裝佇列..."),
+                move || {
+                    struct ResetQueueFlag;
+                    impl Drop for ResetQueueFlag {
+                        fn drop(&mut self) {
+                            MODS_QUEUE_IN_FLIGHT
+                                .store(false, std::sync::atomic::Ordering::Release);
+                        }
+                    }
+                    let _reset = ResetQueueFlag;
+                    msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending)
+                },
                 move |w, res| match res {
                     Ok((count, outcomes)) => {
                         q_done.borrow_mut().apply_item_outcomes(&outcomes);
@@ -338,27 +369,37 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let srv = w.get_mods_target_server().to_string();
             let root = state_msearch.borrow().servers_root_path();
             let q_owned = query.to_string();
+            let req_gen = MODRINTH_SEARCH_GEN.with(|g| {
+                let next = g.get().wrapping_add(1);
+                g.set(next);
+                next
+            });
             spawn_ui_task(
                 &w,
                 "正在搜尋 Modrinth 專案...",
                 move || search_modrinth_for_server(&root, &srv, &q_owned),
-                |w, res| match res {
-                    Ok(hits) => {
-                        let rows: Vec<UiModrinthHit> = hits
-                            .into_iter()
-                            .map(|h| UiModrinthHit {
-                                project_id: h.project_id.into(),
-                                title: h.title.into(),
-                                author: h.author.into(),
-                                downloads_label: h.downloads.to_string().into(),
-                                description: h.description.into(),
-                            })
-                            .collect();
-                        w.set_mods_modrinth_hits(to_model(rows));
+                move |w, res| {
+                    if MODRINTH_SEARCH_GEN.with(|g| g.get()) != req_gen {
+                        return;
                     }
-                    Err(err) => {
-                        AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
-                        show_toast(&w, "搜尋失敗", &err.to_string(), ToastSeverity::Warning);
+                    match res {
+                        Ok(hits) => {
+                            let rows: Vec<UiModrinthHit> = hits
+                                .into_iter()
+                                .map(|h| UiModrinthHit {
+                                    project_id: h.project_id.into(),
+                                    title: h.title.into(),
+                                    author: h.author.into(),
+                                    downloads_label: h.downloads.to_string().into(),
+                                    description: h.description.into(),
+                                })
+                                .collect();
+                            w.set_mods_modrinth_hits(to_model(rows));
+                        }
+                        Err(err) => {
+                            AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
+                            show_toast(&w, "搜尋失敗", &err.to_string(), ToastSeverity::Warning);
+                        }
                     }
                 },
             );
@@ -422,27 +463,37 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let offset = safe_page.saturating_mul(20);
             w.set_mods_modrinth_sort_index(sort_idx);
             w.set_mods_modrinth_page(safe_page as i32);
+            let req_gen = MODRINTH_SEARCH_GEN.with(|g| {
+                let next = g.get().wrapping_add(1);
+                g.set(next);
+                next
+            });
             spawn_ui_task(
                 &w,
                 "正在搜尋 Modrinth 專案...",
                 move || search_modrinth_paged(&root, &srv, &q_owned, sort_idx, offset),
-                |w, res| match res {
-                    Ok(hits) => {
-                        let rows: Vec<UiModrinthHit> = hits
-                            .into_iter()
-                            .map(|h| UiModrinthHit {
-                                project_id: h.project_id.into(),
-                                title: h.title.into(),
-                                author: h.author.into(),
-                                downloads_label: h.downloads.to_string().into(),
-                                description: h.description.into(),
-                            })
-                            .collect();
-                        w.set_mods_modrinth_hits(to_model(rows));
+                move |w, res| {
+                    if MODRINTH_SEARCH_GEN.with(|g| g.get()) != req_gen {
+                        return;
                     }
-                    Err(err) => {
-                        AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
-                        show_toast(&w, "搜尋失敗", &err.to_string(), ToastSeverity::Warning);
+                    match res {
+                        Ok(hits) => {
+                            let rows: Vec<UiModrinthHit> = hits
+                                .into_iter()
+                                .map(|h| UiModrinthHit {
+                                    project_id: h.project_id.into(),
+                                    title: h.title.into(),
+                                    author: h.author.into(),
+                                    downloads_label: h.downloads.to_string().into(),
+                                    description: h.description.into(),
+                                })
+                                .collect();
+                            w.set_mods_modrinth_hits(to_model(rows));
+                        }
+                        Err(err) => {
+                            AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
+                            show_toast(&w, "搜尋失敗", &err.to_string(), ToastSeverity::Warning);
+                        }
                     }
                 },
             );
@@ -520,20 +571,34 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 &format!("正在安裝 {lbl} 與必要前置相依性..."),
                 move || install_modrinth_version(&root, &srv, &pid, &vid),
                 move |w, res| match res {
-                    Ok((_main_path, dep_count)) => {
+                    Ok((_main_path, dep_count, failed_deps)) => {
                         w.set_mods_picker_project_id("".into());
                         w.set_mods_picker_project_title("".into());
                         w.set_mods_picker_versions(to_empty_model::<UiModrinthVersion>());
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                        show_toast(
-                            &w,
-                            "已安裝完成",
-                            &format!(
-                                "共安裝 {} 個檔案（含 {dep_count} 個必要相依性）",
-                                1 + dep_count
-                            ),
-                            ToastSeverity::Success,
-                        );
+                        if failed_deps.is_empty() {
+                            show_toast(
+                                &w,
+                                "已安裝完成",
+                                &format!(
+                                    "共安裝 {} 個檔案（含 {dep_count} 個必要相依性）",
+                                    1 + dep_count
+                                ),
+                                ToastSeverity::Success,
+                            );
+                        } else {
+                            show_toast(
+                                &w,
+                                "主檔已安裝（部分相依失敗）",
+                                &format!(
+                                    "已安裝 {} 個檔案，但 {} 個必要相依失敗：{}",
+                                    1 + dep_count,
+                                    failed_deps.len(),
+                                    failed_deps.join("；")
+                                ),
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                     Err(err) => {
                         show_toast(&w, "安裝失敗", &err.to_string(), ToastSeverity::Error);
@@ -579,9 +644,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     if let Some(mut row) = model.row_data(i) {
                         if row.file_name.eq_ignore_ascii_case(file_name.as_str()) {
                             row.selected = checked;
-                            model.set_row_data(i, row.clone());
-                        }
-                        if row.selected {
+                            let is_sel = row.selected;
+                            model.set_row_data(i, row);
+                            if is_sel {
+                                count += 1;
+                            }
+                        } else if row.selected {
                             count += 1;
                         }
                     }
@@ -653,6 +721,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 "mods",
                 format!("開始檢查{term}更新：server={srv}, selected={}", selected_files.len()),
             );
+            let srv_req = srv.clone();
             spawn_ui_task(
                 &w,
                 &format!("正在透過 Modrinth 檢查已勾選的 {} 個{term}更新...", selected_files.len()),
@@ -661,10 +730,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     Ok(outcome) => {
                         let count = outcome.updates.len();
                         let warn_count = outcome.compatibility_warnings.len();
-                        let srv_key = w.get_mods_target_server().to_string();
+                        let current_srv = w.get_mods_target_server().to_string();
                         MODS_UPDATE_CANDIDATES_CACHE.with(|slot| {
-                            *slot.borrow_mut() = (srv_key, outcome.updates.clone());
+                            *slot.borrow_mut() = (srv_req.clone(), outcome.updates.clone());
                         });
+                        if !current_srv.eq_ignore_ascii_case(&srv_req) {
+                            show_toast(
+                                &w,
+                                "更新檢查已完成",
+                                &format!("「{srv_req}」的{term}更新檢查已完成（目前檢視「{current_srv}」），請切回查看。"),
+                                ToastSeverity::Info,
+                            );
+                            return;
+                        }
                         let ui_updates: Vec<UiModUpdateItem> = outcome
                             .updates
                             .into_iter()
@@ -743,8 +821,23 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             }
             match batch_set_mods_enabled(Path::new(&content_dir), enable) {
-                Ok(_changed) => {
+                Ok((changed, failed)) => {
                     refresh_mods_ui(&w, &state_bt, &q_bt, &kw_bt, None);
+                    if !failed.is_empty() {
+                        let action = if enable { "啟用" } else { "停用" };
+                        let names: Vec<&str> =
+                            failed.iter().take(3).map(|(n, _)| n.as_str()).collect();
+                        show_toast(
+                            &w,
+                            &format!("批次{action}部分失敗"),
+                            &format!(
+                                "已{action} {changed} 項，但有 {} 項失敗（{}）。請確認檔案是否被佔用。",
+                                failed.len(),
+                                names.join("、")
+                            ),
+                            ToastSeverity::Warning,
+                        );
+                    }
                 }
                 Err(err) => {
                     show_toast(&w, "批次切換失敗", &err.to_string(), ToastSeverity::Error);
@@ -926,6 +1019,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         let updated = done_keys.len();
                         let deps = outcome.installed_deps;
                         let failed_count = outcome.failed_items.len();
+                        let failed_deps_count = outcome.failed_deps.len();
                         let remaining: Vec<UiModUpdateItem> = w
                             .get_mods_update_items()
                             .iter()
@@ -940,10 +1034,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             w.set_mods_update_modal_open(false);
                         }
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                        if failed_count > 0 {
-                            let msg = format!(
-                                "已更新 {updated} 個{term}（補裝 {deps} 個依賴），但有 {failed_count} 個更新失敗，請保留清單重試。"
-                            );
+                        if failed_count > 0 || failed_deps_count > 0 {
+                            let msg = if failed_count > 0 && failed_deps_count > 0 {
+                                format!(
+                                    "已更新 {updated} 個{term}（補裝 {deps} 個依賴），但有 {failed_count} 個更新失敗、{failed_deps_count} 個必裝依賴補裝失敗，請檢視日誌後重試。"
+                                )
+                            } else if failed_count > 0 {
+                                format!(
+                                    "已更新 {updated} 個{term}（補裝 {deps} 個依賴），但有 {failed_count} 個更新失敗，請保留清單重試。"
+                                )
+                            } else {
+                                format!(
+                                    "已更新 {updated} 個{term}（補裝 {deps} 個依賴），但有 {failed_deps_count} 個必裝依賴補裝失敗，請檢視日誌後手動安裝。"
+                                )
+                            };
                             AppLogger::warn("mods", &msg);
                             show_toast(&w, "批次更新部分失敗", &msg, ToastSeverity::Warning);
                         } else {
@@ -1177,6 +1281,17 @@ fn apply_queue_compat_result(
         }
         Err(err) => {
             AppLogger::warn_with_detail("mods", "安裝佇列相容性檢查失敗", &err);
+            let Some(win) = weak_ui.upgrade() else {
+                return;
+            };
+            win.set_mods_queue_compat_summary(format!("⚠ 佇列相容性檢查失敗：{err}").into());
+            win.set_mods_queue_has_conflict(true);
+            show_toast(
+                &win,
+                "佇列相容性檢查失敗",
+                &err.to_string(),
+                ToastSeverity::Warning,
+            );
         }
     }
 }

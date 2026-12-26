@@ -25,10 +25,19 @@ pub fn get_server_backup_files_if_any(
     if !backup_dir.is_dir() {
         return None;
     }
-    let count = ServerBackupService::new(servers_root)
+    let count = match ServerBackupService::new(servers_root)
         .list_backups(existing.name().as_str(), &backup_dir)
-        .map(|v| v.len())
-        .unwrap_or(0);
+    {
+        Ok(v) => v.len(),
+        Err(err) => {
+            msm_infra::AppLogger::warn_with_detail(
+                "backup",
+                format!("列出伺服器「{}」備份檔案失敗", existing.name().as_str()),
+                &err,
+            );
+            0
+        }
+    };
     if count > 0 {
         Some((backup_dir, count))
     } else {
@@ -47,9 +56,17 @@ pub fn delete_server_backups_for(
         .map(|c| c.name().as_str().to_owned())
         .unwrap_or_else(|_| server_name.to_owned());
     let safe_dir = msm_infra::SafeFileSystem::resolve_stable_directory(backup_dir, false)?;
-    let backups = ServerBackupService::new(servers_root)
-        .list_backups(&name, &safe_dir)
-        .unwrap_or_default();
+    let backups = match ServerBackupService::new(servers_root).list_backups(&name, &safe_dir) {
+        Ok(list) => list,
+        Err(err) => {
+            msm_infra::AppLogger::warn_with_detail(
+                "backup",
+                format!("刪除備份前列舉伺服器「{name}」備份失敗"),
+                &err,
+            );
+            return Err(err);
+        }
+    };
     let mut removed = 0usize;
     for target in backups {
         if target.is_file() {

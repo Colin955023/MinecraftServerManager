@@ -460,3 +460,12 @@ fn scanner_extracts_jarjar_embedded_ids_and_modrinth_facets_and_major_jump() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn scanning_empty_directory_does_not_create_modcache() {
+    let root = make_temp_dir("empty_no_cache");
+    let items = LocalModScanner::scan_directory(&root).expect("scan empty dir");
+    assert!(items.is_empty());
+    assert!(!root.join(".modcache").exists());
+    let _ = fs::remove_dir_all(&root);
+}

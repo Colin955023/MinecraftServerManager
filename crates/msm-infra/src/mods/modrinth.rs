@@ -274,32 +274,28 @@ pub fn build_modrinth_search_facets(
     mc_version: &str,
     project_type: &str,
 ) -> String {
-    let mut facets = Vec::new();
+    let mut facets: Vec<Vec<String>> = Vec::new();
     if !project_type.trim().is_empty() {
-        facets.push(format!("[\"project_type:{}\"]", project_type.trim()));
+        facets.push(vec![format!("project_type:{}", project_type.trim())]);
     }
     let loaders = effective_loaders_for_query(loader_slug);
     if !loaders.is_empty() {
-        let quoted: Vec<String> = loaders
-            .iter()
-            .map(|l| format!("\"categories:{l}\""))
-            .collect();
-        facets.push(format!("[{}]", quoted.join(",")));
+        facets.push(loaders.iter().map(|l| format!("categories:{l}")).collect());
     } else if !loader_slug.trim().is_empty() {
-        facets.push(format!(
-            "[\"categories:{}\"]",
+        facets.push(vec![format!(
+            "categories:{}",
             loader_slug.trim().to_ascii_lowercase()
-        ));
+        )]);
     }
     if !mc_version.trim().is_empty() {
-        facets.push(format!("[\"versions:{}\"]", mc_version.trim()));
+        facets.push(vec![format!("versions:{}", mc_version.trim())]);
     }
     // 排除官方標記僅限用戶端／單人模式的專案，降低誤裝純用戶端模組至伺服器的風險。
     if matches!(project_type.trim(), "" | "mod" | "modpack") {
-        facets.push("[\"environment!=client_only\"]".to_owned());
-        facets.push("[\"environment!=singleplayer_only\"]".to_owned());
+        facets.push(vec!["environment!=client_only".to_owned()]);
+        facets.push(vec!["environment!=singleplayer_only".to_owned()]);
     }
-    format!("[{}]", facets.join(","))
+    serde_json::to_string(&facets).unwrap_or_else(|_| "[]".to_owned())
 }
 
 /// 判斷模組版本更新是否屬於跨主版本升級（跳過 `mc1.20.1-` / `1.20.1-` 等 MC 版本前綴後比較首段主版號）。
@@ -470,12 +466,13 @@ impl ModrinthClient {
         }
 
         let loaders_json = if !effective.is_empty() {
-            let quoted: Vec<String> = effective.iter().map(|l| format!("\"{l}\"")).collect();
-            format!("[{}]", quoted.join(","))
+            serde_json::to_string(&effective).unwrap_or_else(|_| "[]".to_owned())
         } else {
-            format!("[\"{}\"]", loader_slug.trim().to_ascii_lowercase())
+            serde_json::to_string(&[loader_slug.trim().to_ascii_lowercase()])
+                .unwrap_or_else(|_| "[]".to_owned())
         };
-        let game_versions_json = format!("[\"{}\"]", mc_version.trim());
+        let game_versions_json =
+            serde_json::to_string(&[mc_version.trim()]).unwrap_or_else(|_| "[]".to_owned());
         let url = format!(
             "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}",
             encode_query_component(project_id.trim()),
@@ -568,8 +565,8 @@ impl ModrinthClient {
                 .http
                 .get_text(&url, MODRINTH_ALLOWED_HOSTS, MAX_API_JSON_BYTES)
             {
-                Ok(body) => {
-                    if let Ok(items) = serde_json::from_str::<Vec<Value>>(&body) {
+                Ok(body) => match serde_json::from_str::<Vec<Value>>(&body) {
+                    Ok(items) => {
                         let mut updates = Vec::new();
                         let mut side_updates = Vec::new();
                         for item in items {
@@ -600,10 +597,11 @@ impl ModrinthClient {
                             && let Ok(mut guard) = project_server_side_cache().lock()
                         {
                             for (k, v) in side_updates {
-                                if guard.len() >= PROJECT_TITLE_CACHE_MAX_ENTRIES
-                                    && !guard.contains_key(&k)
+                                if !guard.contains_key(&k)
+                                    && guard.len() >= PROJECT_TITLE_CACHE_MAX_ENTRIES
+                                    && let Some(evict_key) = guard.keys().next().cloned()
                                 {
-                                    guard.clear();
+                                    guard.remove(&evict_key);
                                 }
                                 guard.insert(k, v);
                             }
@@ -622,7 +620,14 @@ impl ModrinthClient {
                             }
                         }
                     }
-                }
+                    Err(err) => {
+                        crate::logging::AppLogger::warn_with_detail(
+                            "modrinth",
+                            "解析 Modrinth /v2/projects 回應 JSON 失敗",
+                            &err,
+                        );
+                    }
+                },
                 Err(err) => {
                     crate::logging::AppLogger::warn_with_detail(
                         "modrinth",
@@ -955,26 +960,53 @@ impl ModrinthClient {
             let best_opt: Option<ModrinthVersionInfo> = if let Some(vid) = trimmed_vid {
                 if let Some(hit) = pinned_cache.get(vid) {
                     Some((**hit).clone())
-                } else if let Ok(fetched) = self.get_versions_by_ids_cached(&[vid.to_owned()])
-                    && let Some(hit) = fetched.get(vid)
-                {
-                    pinned_cache.insert(vid.to_owned(), std::sync::Arc::clone(hit));
-                    Some((**hit).clone())
                 } else {
-                    self.get_project_versions_shared(&dep_id, loader_slug, mc_version)
-                        .ok()
-                        .and_then(|versions| {
-                            versions
+                    let by_id = match self.get_versions_by_ids_cached(&[vid.to_owned()]) {
+                        Ok(fetched) => fetched.get(vid).cloned(),
+                        Err(err) => {
+                            crate::logging::AppLogger::warn_with_detail(
+                                "modrinth_deps",
+                                format!(
+                                    "查詢指定依賴版本 {vid}（專案 {dep_id}）失敗，改查相容清單"
+                                ),
+                                &err,
+                            );
+                            None
+                        }
+                    };
+                    if let Some(hit) = by_id {
+                        pinned_cache.insert(vid.to_owned(), std::sync::Arc::clone(&hit));
+                        Some((*hit).clone())
+                    } else {
+                        match self.get_project_versions_shared(&dep_id, loader_slug, mc_version) {
+                            Ok(versions) => versions
                                 .iter()
                                 .find(|v| v.id == vid)
                                 .cloned()
-                                .or_else(|| versions.first().cloned())
-                        })
+                                .or_else(|| versions.first().cloned()),
+                            Err(err) => {
+                                crate::logging::AppLogger::warn_with_detail(
+                                    "modrinth_deps",
+                                    format!("查詢遞移依賴 {dep_id} 相容版本失敗"),
+                                    &err,
+                                );
+                                None
+                            }
+                        }
+                    }
                 }
             } else {
-                self.get_project_versions_shared(&dep_id, loader_slug, mc_version)
-                    .ok()
-                    .and_then(|versions| versions.first().cloned())
+                match self.get_project_versions_shared(&dep_id, loader_slug, mc_version) {
+                    Ok(versions) => versions.first().cloned(),
+                    Err(err) => {
+                        crate::logging::AppLogger::warn_with_detail(
+                            "modrinth_deps",
+                            format!("查詢遞移依賴 {dep_id} 相容版本失敗"),
+                            &err,
+                        );
+                        None
+                    }
+                }
             };
             if let Some(best) = best_opt {
                 if depth < max_depth && resolved.len() + 1 < max_nodes {

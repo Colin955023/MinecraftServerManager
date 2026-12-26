@@ -56,7 +56,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             let port = w.get_monitor_network_port();
             let addr = format!("{ip}:{port}");
             if copy_text_to_clipboard(&addr) {
-                show_toast(&w, "已複製連線位址", &addr, ToastSeverity::Info);
+                let masked = w.get_monitor_network_ip_masked().to_string();
+                let display = if masked.is_empty() {
+                    format!(":{port}")
+                } else {
+                    format!("{masked}:{port}")
+                };
+                show_toast(&w, "已複製連線位址", &display, ToastSeverity::Info);
             }
         });
     }
@@ -77,6 +83,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
     {
         let state_start = state.clone();
         let monitor_start = monitor.clone();
+        let bg_mon_start = background_monitors.clone();
         let confirm_start = pending_confirm.clone();
         let weak_start = window.as_weak();
         window.on_monitor_start_requested(move || {
@@ -198,6 +205,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 let user_bg = user_dir.clone();
                 let srv_bg = srv_name.clone();
                 let monitor_bg = monitor_start.clone();
+                let bg_mon_bg = bg_mon_start.clone();
                 let state_bg = state_start.clone();
                 spawn_ui_task(
                     &w,
@@ -209,21 +217,37 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         let result = prep_res.and_then(|prepared| {
                             ServerMonitorSession::check_port_available(&prepared.server_dir)?;
                             let mut guard = monitor_bg.borrow_mut();
-                            match guard.as_mut() {
-                                Some(session) => session.spawn_prepared_server(prepared, &user_dir),
-                                None => {
-                                    Err(msm_core::CoreError::validation("尚未選擇監控的伺服器"))
-                                }
+                            if let Some(session) = guard.as_mut()
+                                && session.server_name().eq_ignore_ascii_case(&srv_name)
+                            {
+                                session
+                                    .spawn_prepared_server(prepared, &user_dir)
+                                    .map(|pid| (pid, session.take_warnings()))
+                            } else {
+                                drop(guard);
+                                let mut bg_session = ServerMonitorSession::new(
+                                    srv_name.clone(),
+                                    prepared.server_dir.clone(),
+                                );
+                                let pid = bg_session.spawn_prepared_server(prepared, &user_dir)?;
+                                let warns = bg_session.take_warnings();
+                                bg_mon_bg
+                                    .borrow_mut()
+                                    .insert(srv_name.to_ascii_lowercase(), bg_session);
+                                Ok((pid, warns))
                             }
                         });
                         match result {
-                            Ok(pid) => {
+                            Ok((pid, warnings)) => {
                                 AppLogger::info(
                                     "server",
                                     format!("已送出啟動伺服器指令：{srv_name} (PID={pid})"),
                                 );
                                 sync_monitor_ui(&w, &monitor_bg, true);
                                 refresh_server_list(&w, &state_bg, None);
+                                for warn_msg in warnings {
+                                    show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                                }
                             }
                             Err(err) => {
                                 show_toast(
@@ -247,17 +271,24 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 .unwrap_or_default();
             if existing_pre_backup.is_empty() {
                 let hwnd = window_hwnd(&w).unwrap_or(0);
-                if let Some(picked) = pick_folder(
+                let Some(picked) = pick_folder(
                     hwnd,
                     "啟動前自動備份：請選擇外部備份目錄（不可位於伺服器或程式目錄內）",
-                ) {
-                    let picked_str = picked.to_string_lossy().into_owned();
-                    if let Err(err) =
-                        save_server_backup_path(&root, &user_dir, &srv_name, &picked_str)
-                    {
-                        show_toast(&w, "備份路徑無效", &err.to_string(), ToastSeverity::Error);
-                        return;
-                    }
+                ) else {
+                    show_toast(
+                        &w,
+                        "已取消啟動",
+                        "尚未設定外部備份目錄，已取消本次啟動前自動備份與啟動。",
+                        ToastSeverity::Info,
+                    );
+                    return;
+                };
+                let picked_str = picked.to_string_lossy().into_owned();
+                if let Err(err) =
+                    save_server_backup_path(&root, &user_dir, &srv_name, &picked_str)
+                {
+                    show_toast(&w, "備份路徑無效", &err.to_string(), ToastSeverity::Error);
+                    return;
                 }
             }
             let root_bg = root.clone();
@@ -265,6 +296,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             let srv_bg = srv_name.clone();
             let state_done = state_start.clone();
             let monitor_done = monitor_start.clone();
+            let bg_mon_done = bg_mon_start.clone();
             let busy = format!("正在執行 {srv_name} 啟動前自動備份...");
             spawn_ui_task(
                 &w,
@@ -294,6 +326,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     let user_prep = user_dir.clone();
                     let srv_prep = srv_name.clone();
                     let monitor_spawn = monitor_done.clone();
+                    let bg_mon_spawn = bg_mon_done.clone();
                     let state_spawn = state_done.clone();
                     spawn_ui_task(
                         &w,
@@ -307,17 +340,29 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                             let start_res = prep_res.and_then(|prepared| {
                                 ServerMonitorSession::check_port_available(&prepared.server_dir)?;
                                 let mut guard = monitor_spawn.borrow_mut();
-                                match guard.as_mut() {
-                                    Some(session) => {
-                                        session.spawn_prepared_server(prepared, &user_dir)
-                                    }
-                                    None => {
-                                        Err(msm_core::CoreError::validation("尚未選擇監控的伺服器"))
-                                    }
+                                if let Some(session) = guard.as_mut()
+                                    && session.server_name().eq_ignore_ascii_case(&srv_name)
+                                {
+                                    session
+                                        .spawn_prepared_server(prepared, &user_dir)
+                                        .map(|pid| (pid, session.take_warnings()))
+                                } else {
+                                    drop(guard);
+                                    let mut bg_session = ServerMonitorSession::new(
+                                        srv_name.clone(),
+                                        prepared.server_dir.clone(),
+                                    );
+                                    let pid =
+                                        bg_session.spawn_prepared_server(prepared, &user_dir)?;
+                                    let warns = bg_session.take_warnings();
+                                    bg_mon_spawn
+                                        .borrow_mut()
+                                        .insert(srv_name.to_ascii_lowercase(), bg_session);
+                                    Ok((pid, warns))
                                 }
                             });
                             match start_res {
-                                Ok(pid) => {
+                                Ok((pid, warnings)) => {
                                     AppLogger::info(
                                         "server",
                                         format!(
@@ -326,6 +371,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                     );
                                     sync_monitor_ui(&w, &monitor_spawn, true);
                                     refresh_server_list(&w, &state_spawn, None);
+                                    for warn_msg in warnings {
+                                        show_toast(
+                                            &w,
+                                            "登記表警告",
+                                            &warn_msg,
+                                            ToastSeverity::Warning,
+                                        );
+                                    }
                                 }
                                 Err(err) => {
                                     show_toast(
@@ -430,12 +483,38 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
         let monitor_flt = monitor.clone();
         let weak_flt = window.as_weak();
         window.on_monitor_filter_changed(move |level_idx, keyword| {
-            if let Some(session) = monitor_flt.borrow_mut().as_mut() {
-                session.set_filter(level_idx, keyword.as_str());
+            let kw = keyword.to_string();
+            let level_changed = {
+                let mut guard = monitor_flt.borrow_mut();
+                if let Some(session) = guard.as_mut() {
+                    session.set_filter(level_idx, &kw);
+                }
+                kw.trim().is_empty()
+            };
+            if level_changed {
+                MONITOR_FILTER_TIMER.with(|slot| {
+                    *slot.borrow_mut() = None;
+                });
+                if let Some(w) = weak_flt.upgrade() {
+                    sync_monitor_ui(&w, &monitor_flt, false);
+                }
+                return;
             }
-            if let Some(w) = weak_flt.upgrade() {
-                sync_monitor_ui(&w, &monitor_flt, false);
-            }
+            let mon_cb = monitor_flt.clone();
+            let weak_cb = weak_flt.clone();
+            let timer = Timer::default();
+            timer.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(120),
+                move || {
+                    if let Some(w) = weak_cb.upgrade() {
+                        sync_monitor_ui(&w, &mon_cb, false);
+                    }
+                },
+            );
+            MONITOR_FILTER_TIMER.with(|slot| {
+                *slot.borrow_mut() = Some(timer);
+            });
         });
     }
 
@@ -574,13 +653,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     return;
                 };
                 if session.is_running() {
-                    let cmd = match kind {
-                        PlayerListKind::Ops => format!("op {target}"),
-                        PlayerListKind::Whitelist => format!("whitelist add {target}"),
-                        PlayerListKind::Banned => format!("ban {target}"),
-                        PlayerListKind::BannedIps => format!("ban-ip {target}"),
-                    };
-                    session.send_command(&cmd)
+                    if target.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                        Err(msm_core::CoreError::validation(
+                            "玩家名稱或 IP 不可包含空白或控制字元",
+                        ))
+                    } else {
+                        let cmd = match kind {
+                            PlayerListKind::Ops => format!("op {target}"),
+                            PlayerListKind::Whitelist => format!("whitelist add {target}"),
+                            PlayerListKind::Banned => format!("ban {target}"),
+                            PlayerListKind::BannedIps => format!("ban-ip {target}"),
+                        };
+                        session.send_command(&cmd)
+                    }
                 } else {
                     add_player_to_list(session.server_dir(), kind, &target)
                 }
@@ -590,18 +675,30 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     sync_monitor_ui(&w, &monitor_ap, true);
                     let w_600 = w.as_weak();
                     let m_600 = monitor_ap.clone();
-                    Timer::single_shot(Duration::from_millis(600), move || {
-                        if let Some(win) = w_600.upgrade() {
-                            sync_monitor_ui(&win, &m_600, true);
-                        }
-                    });
+                    let t600 = Timer::default();
+                    t600.start(
+                        TimerMode::SingleShot,
+                        Duration::from_millis(600),
+                        move || {
+                            if let Some(win) = w_600.upgrade() {
+                                sync_monitor_ui(&win, &m_600, true);
+                            }
+                        },
+                    );
+                    PLAYER_REFRESH_TIMER_600.with(|slot| *slot.borrow_mut() = Some(t600));
                     let w_1500 = w.as_weak();
                     let m_1500 = monitor_ap.clone();
-                    Timer::single_shot(Duration::from_millis(1500), move || {
-                        if let Some(win) = w_1500.upgrade() {
-                            sync_monitor_ui(&win, &m_1500, true);
-                        }
-                    });
+                    let t1500 = Timer::default();
+                    t1500.start(
+                        TimerMode::SingleShot,
+                        Duration::from_millis(1500),
+                        move || {
+                            if let Some(win) = w_1500.upgrade() {
+                                sync_monitor_ui(&win, &m_1500, true);
+                            }
+                        },
+                    );
+                    PLAYER_REFRESH_TIMER_1500.with(|slot| *slot.borrow_mut() = Some(t1500));
                 }
                 Err(err) => {
                     show_toast(&w, "新增玩家失敗", &err.to_string(), ToastSeverity::Warning);
@@ -632,20 +729,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     return;
                 };
                 if session.is_running() {
-                    let cmd = match kind {
-                        PlayerListKind::Ops => format!("deop {target}"),
-                        PlayerListKind::Whitelist => format!("whitelist remove {target}"),
-                        PlayerListKind::Banned => format!("pardon {target}"),
-                        PlayerListKind::BannedIps => format!("pardon-ip {target}"),
-                    };
-                    let cmd_res = session.send_command(&cmd);
-                    if let Err(err) = remove_player_from_list(session.server_dir(), kind, &target) {
-                        AppLogger::warn(
-                            "monitor",
-                            format!("同步移除玩家檔案項目失敗 ({target})：{err}"),
-                        );
+                    if target.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                        Err(msm_core::CoreError::validation(
+                            "玩家名稱或 IP 不可包含空白或控制字元",
+                        ))
+                    } else {
+                        let cmd = match kind {
+                            PlayerListKind::Ops => format!("deop {target}"),
+                            PlayerListKind::Whitelist => format!("whitelist remove {target}"),
+                            PlayerListKind::Banned => format!("pardon {target}"),
+                            PlayerListKind::BannedIps => format!("pardon-ip {target}"),
+                        };
+                        session.send_command(&cmd)
                     }
-                    cmd_res
                 } else {
                     remove_player_from_list(session.server_dir(), kind, &target)
                 }
@@ -655,18 +751,30 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     sync_monitor_ui(&w, &monitor_rp, true);
                     let w_600 = w.as_weak();
                     let m_600 = monitor_rp.clone();
-                    Timer::single_shot(Duration::from_millis(600), move || {
-                        if let Some(win) = w_600.upgrade() {
-                            sync_monitor_ui(&win, &m_600, true);
-                        }
-                    });
+                    let t600 = Timer::default();
+                    t600.start(
+                        TimerMode::SingleShot,
+                        Duration::from_millis(600),
+                        move || {
+                            if let Some(win) = w_600.upgrade() {
+                                sync_monitor_ui(&win, &m_600, true);
+                            }
+                        },
+                    );
+                    PLAYER_REFRESH_TIMER_600.with(|slot| *slot.borrow_mut() = Some(t600));
                     let w_1500 = w.as_weak();
                     let m_1500 = monitor_rp.clone();
-                    Timer::single_shot(Duration::from_millis(1500), move || {
-                        if let Some(win) = w_1500.upgrade() {
-                            sync_monitor_ui(&win, &m_1500, true);
-                        }
-                    });
+                    let t1500 = Timer::default();
+                    t1500.start(
+                        TimerMode::SingleShot,
+                        Duration::from_millis(1500),
+                        move || {
+                            if let Some(win) = w_1500.upgrade() {
+                                sync_monitor_ui(&win, &m_1500, true);
+                            }
+                        },
+                    );
+                    PLAYER_REFRESH_TIMER_1500.with(|slot| *slot.borrow_mut() = Some(t1500));
                 }
                 Err(err) => {
                     show_toast(&w, "移除玩家失敗", &err.to_string(), ToastSeverity::Warning);
@@ -722,7 +830,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             match read_crash_report(&dir, file_name.as_str()) {
                 Ok(content) => {
                     w.set_monitor_selected_crash_file(file_name);
-                    w.set_monitor_crash_report_content(content.into());
+                    w.set_monitor_crash_report_content(
+                        msm_app::monitor_view::truncate_crash_report_preview(content).into(),
+                    );
                 }
                 Err(err) => {
                     show_toast(
@@ -751,10 +861,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
         let bounds_poll = restored_bounds.clone();
         let last_min_poll = last_minimized;
         let in_flight_poll = scheduled_in_flight.clone();
-        let user_dir = state_poll.borrow().user_data_dir().clone();
         let idle_tick = Cell::new(0u8);
         let weak_poll = window.as_weak();
         poll_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            let user_dir = state_poll.borrow().user_data_dir().clone();
             let prev_fg_running = monitor_poll
                 .borrow()
                 .as_ref()
@@ -763,10 +873,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 .borrow()
                 .as_ref()
                 .is_some_and(ServerMonitorSession::is_ready);
+            let mut poll_warnings: Vec<String> = Vec::new();
             let poll_delta = monitor_poll
                 .borrow_mut()
                 .as_mut()
-                .map(|session| session.poll_process_detailed(&user_dir))
+                .map(|session| {
+                    let d = session.poll_process_detailed(&user_dir);
+                    poll_warnings.extend(session.take_warnings());
+                    d
+                })
                 .unwrap_or_default();
             let (now_fg_running, now_fg_ready, ready_info) = {
                 let guard = monitor_poll.borrow();
@@ -785,6 +900,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 let before = bg.len();
                 for (key, session) in bg.iter_mut() {
                     let d = session.poll_process_detailed(&user_dir);
+                    poll_warnings.extend(session.take_warnings());
                     if !d.raw_output_lines.is_empty() {
                         bg_raw_lines.insert(key.clone(), d.raw_output_lines);
                     }
@@ -802,6 +918,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 next == 0
             };
             if let Some(w) = weak_poll.upgrade() {
+                for warn_msg in poll_warnings {
+                    show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                }
                 if run_win_check && let Some(hwnd) = window_hwnd(&w) {
                     let max_now = is_window_maximized(hwnd);
                     let min_now = is_window_minimized(hwnd);
@@ -1161,8 +1280,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     b.settings().backup_retention_count,
                 )
             };
-            let Ok(snapshot) = ServerRegistryStore::new(&root).snapshot() else {
-                return;
+            let snapshot = match ServerRegistryStore::new(&root).snapshot() {
+                Ok(s) => s,
+                Err(err) => {
+                    AppLogger::warn_with_detail("backup", "排程備份讀取伺服器清單失敗", &err);
+                    return;
+                }
             };
             let now = SystemTime::now();
             for cfg in snapshot.into_values().filter_map(|p| p.to_domain(&root)) {
@@ -1207,11 +1330,22 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     root.clone(),
                     user_dir.clone(),
                     retention,
-                    Some(key),
+                    Some(key.clone()),
                 );
+                let mut sent_ok = true;
                 for cmd in init_cmds {
-                    let _ =
-                        send_command_to_running_session(&monitor_sched, &bg_mon_sched, &name, cmd);
+                    if !send_command_to_running_session(&monitor_sched, &bg_mon_sched, &name, cmd) {
+                        AppLogger::warn(
+                            "backup",
+                            format!("排程熱備份送出指令失敗：server={name}, cmd={cmd}"),
+                        );
+                        sent_ok = false;
+                        break;
+                    }
+                }
+                if !sent_ok {
+                    in_flight.borrow_mut().remove(&key);
+                    continue;
                 }
                 PENDING_LIVE_BACKUPS.with(|slot| {
                     slot.borrow_mut().push(job);

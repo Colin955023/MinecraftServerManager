@@ -79,6 +79,7 @@ fn user_settings_round_trip_and_corrupt_backup() {
     let fallback = manager.load().unwrap();
     assert_eq!(fallback, UserSettings::default());
     assert!(root.join("user_settings.json.bad").exists());
+    assert!(msm_infra::config::take_settings_load_warning().is_some());
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -123,7 +124,61 @@ fn server_registry_reads_camel_case_json_and_protects_corrupt_file() {
     fs::write(store.file_path(), "not-json").unwrap();
     let _ = store.get_all().unwrap();
     assert!(root.join("servers.json.bad").exists());
+    assert!(store.take_last_warning().is_some());
 
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn server_registry_preserves_registration_order_on_insert_and_inplace_update() {
+    let root = make_temp_dir("order");
+    let store = ServerRegistryStore::new(&root);
+    let make_cfg = |name: &str, mem: u32| {
+        msm_domain::ServerConfig::new(msm_domain::ServerConfigParams {
+            name: ServerName::parse(name).unwrap(),
+            minecraft_version: msm_domain::MinecraftVersion::parse("1.21.4").unwrap(),
+            loader_type: LoaderKind::Paper,
+            loader_version: "100".to_owned(),
+            memory_max_mb: mem,
+            memory_min_mb: Some(1024),
+            path: root.join(name).to_string_lossy().into_owned(),
+            jvm_args: Vec::new(),
+            backup_path: String::new(),
+            java_path: String::new(),
+            backup_interval_hours: 0,
+        })
+        .unwrap()
+    };
+
+    store.set(&make_cfg("Zebra", 4096)).unwrap();
+    store.set(&make_cfg("Alpha", 4096)).unwrap();
+    store.set(&make_cfg("Middle", 4096)).unwrap();
+    store.set(&make_cfg("Zebra", 6144)).unwrap();
+
+    let names: Vec<String> = store
+        .get_all()
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name().as_str().to_owned())
+        .collect();
+    assert_eq!(names, vec!["Zebra", "Alpha", "Middle"]);
+    assert_eq!(
+        store.find_by_str("zebra").unwrap().unwrap().memory_max_mb(),
+        6144
+    );
+
+    let sample = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_735_689_600);
+    let expected = msm_win32::time_format::unix_secs_to_local_datetime(1_735_689_600);
+    let formatted = msm_infra::logging::format_system_time_local(sample, false);
+    assert!(formatted.starts_with(&format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.",
+        expected.year,
+        expected.month,
+        expected.day,
+        expected.hour,
+        expected.minute,
+        expected.second
+    )));
     let _ = fs::remove_dir_all(&root);
 }
 

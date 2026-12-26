@@ -20,6 +20,13 @@ fn blocks_command_execution_and_agent_options() {
         "--patch-module java.base=evil",
         "\"-java\"agent:evil.jar",
         "-Xmx2G \"unclosed",
+        "-cp evil.jar",
+        "-classpath evil.jar",
+        "--class-path=evil.jar",
+        "-jar evil.jar",
+        "-p mods",
+        "--module-path=mods",
+        "-XX:SharedClassListFile=C:\\evil.lst",
     ];
     for arg in blocked {
         assert!(
@@ -118,4 +125,33 @@ fn sanitizes_java_and_sensitive_env_vars() {
     assert_eq!(env.get("AWS_SECRET_ACCESS_KEY"), Some(&None));
     assert_eq!(env.get("PATH"), None);
     assert_eq!(env.get("LANG"), Some(&Some("en_US.UTF-8".to_owned())));
+}
+
+#[test]
+fn argfile_policy_allows_classpath_flags_but_blocks_execution_options() {
+    assert!(!JvmOptionPolicy::is_rejected_argfile_argument("-jar"));
+    assert!(!JvmOptionPolicy::is_rejected_argfile_argument("-cp"));
+    assert!(!JvmOptionPolicy::is_rejected_argfile_argument("-classpath"));
+    assert!(!JvmOptionPolicy::is_rejected_argfile_argument("-p"));
+    assert!(!JvmOptionPolicy::is_rejected_argfile_argument(
+        "--module-path"
+    ));
+    assert!(!JvmOptionPolicy::is_rejected_argfile_argument(
+        "-Djava.net.preferIPv6Addresses=system"
+    ));
+    assert!(!JvmOptionPolicy::is_rejected_argfile_argument("'-jar'"));
+    assert!(JvmOptionPolicy::is_rejected_argfile_argument("\"-jar\""));
+    assert!(JvmOptionPolicy::is_rejected_argfile_argument("@nested.txt"));
+    assert!(JvmOptionPolicy::is_rejected_argfile_argument(
+        "-javaagent:evil.jar"
+    ));
+    assert!(JvmOptionPolicy::is_rejected_argfile_argument(
+        "'-javaagent:evil.jar'"
+    ));
+    assert!(JvmOptionPolicy::is_rejected_argfile_argument("'-unclosed"));
+    assert!(JvmOptionPolicy::is_rejected_argfile_argument("a&b"));
+    assert!(JvmOptionPolicy::is_rejected_argfile_argument(
+        "-Xlog:gc:file=x.log"
+    ));
+    assert!(!JvmOptionPolicy::is_command_execution_option("-pipe"));
 }

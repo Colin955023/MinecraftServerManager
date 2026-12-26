@@ -187,3 +187,24 @@ fn enabled_local_project_tokens_include_embedded_ids_only_for_enabled_mods() {
     assert!(!tokens.contains("hidden_dep"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn batch_set_mods_enabled_returns_counts_and_update_outcome_tracks_failed_deps() {
+    let dir = make_temp_dir("batch_toggle");
+    fs::write(dir.join("a.jar"), b"a").expect("write a");
+    fs::write(dir.join("b.jar.disabled"), b"b").expect("write b");
+
+    let (changed, failed) =
+        msm_app::mods_page::batch_set_mods_enabled(&dir, false).expect("batch disable");
+    assert_eq!(changed, 1);
+    assert!(failed.is_empty());
+    assert!(dir.join("a.jar.disabled").is_file());
+    assert!(dir.join("b.jar.disabled").is_file());
+
+    let outcome = msm_app::mods_page::BatchModUpdateOutcome {
+        failed_deps: vec![("fabric-api".to_owned(), "network error".to_owned())],
+        ..Default::default()
+    };
+    assert_eq!(outcome.failed_deps.len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}

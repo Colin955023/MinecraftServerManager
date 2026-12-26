@@ -80,4 +80,17 @@ fn logger_cleans_up_excess_log_files() {
         mask_sensitive_data("api_key=secret123; ok"),
         "api_key=***; ok"
     );
+    assert_eq!(
+        mask_sensitive_data("rcon.password=myPass123"),
+        "rcon.password=***"
+    );
+    assert_eq!(mask_sensitive_data("secret=topsecret"), "secret=***");
+    assert_eq!(
+        mask_sensitive_data("authorization: Bearer tok123"),
+        "authorization: Bearer ***"
+    );
+    assert_eq!(
+        mask_sensitive_data("authorization:tok123; next=ok"),
+        "authorization:***; next=ok"
+    );
 }

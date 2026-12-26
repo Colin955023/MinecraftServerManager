@@ -39,7 +39,7 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
 
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut buf_len: u32 = 16 * 1024;
-    let mut buffer = vec![0u8; buf_len as usize];
+    let mut buffer: Vec<u64> = vec![0u64; (buf_len as usize).div_ceil(std::mem::size_of::<u64>())];
 
     for _ in 0..3 {
         let rc = unsafe {
@@ -52,7 +52,10 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
             )
         };
         if rc == ERROR_BUFFER_OVERFLOW {
-            buffer.resize(buf_len as usize, 0);
+            buffer.resize(
+                (buf_len as usize).div_ceil(std::mem::size_of::<u64>()),
+                0u64,
+            );
             continue;
         }
         if rc != NO_ERROR {
@@ -118,7 +121,7 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
             cur = adapter.Next;
         }
 
-        results.sort_by(|a, b| {
+        results.sort_unstable_by(|a, b| {
             a.priority
                 .cmp(&b.priority)
                 .then_with(|| a.adapter_name.cmp(&b.adapter_name))
@@ -158,14 +161,20 @@ fn classify_vpn(combined_lower: &str, friendly: &str, ip: Ipv4Addr) -> Option<(u
     if combined_lower.contains("radmin") || (octets[0] == 26 && combined_lower.contains("vpn")) {
         return Some((1, "Radmin VPN".to_owned(), true));
     }
-    if combined_lower.contains("tailscale") || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+    if combined_lower.contains("tailscale")
+        || (octets[0] == 100
+            && (64..=127).contains(&octets[1])
+            && (combined_lower.contains("wintun") || combined_lower.contains("wireguard")))
     {
         return Some((2, "Tailscale".to_owned(), false));
     }
     if combined_lower.contains("zerotier") {
         return Some((2, "ZeroTier".to_owned(), false));
     }
-    if combined_lower.contains("hamachi") || octets[0] == 25 {
+    if combined_lower.contains("hamachi")
+        || (octets[0] == 25
+            && (combined_lower.contains("logmein") || combined_lower.contains("vpn")))
+    {
         return Some((2, "Hamachi".to_owned(), false));
     }
     if combined_lower.contains("wireguard")

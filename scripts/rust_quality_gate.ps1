@@ -1,7 +1,11 @@
 ﻿#Requires -Version 7.1
 <#
 .SYNOPSIS
-    執行 Rust 品質門禁檢查（fmt、clippy、test、版本一致性、網站 JS 語法、機密掃描）。
+    執行 Rust 品質門禁檢查（fmt、clippy、cargo machete、test/coverage、版本一致性、網站 JS 語法、機密掃描）。
+.PARAMETER CheckOnly
+    僅檢查不自動修改程式碼（CI 環境自動啟用）。
+.PARAMETER Coverage
+    改用 cargo-llvm-cov 執行測試並檢查覆蓋率門檻（msm-domain/msm-core >= 80%，msm-infra >= 60%），僅輸出各組件總覆蓋率。
 #>
 
 param(

@@ -80,16 +80,20 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         .filter(|cand| msm_domain::FlexVersion::new(cand) >= cur_ver)
                         .collect();
                     let picked = mc_list.first().cloned().unwrap_or_default();
-                    let lv = if picked.is_empty() {
-                        Vec::new()
+                    let (lv, lv_err) = if picked.is_empty() {
+                        (Vec::new(), None)
                     } else {
-                        fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &picked, false)
-                            .unwrap_or_default()
+                        match fetch_loader_versions_for_mc_cached(
+                            &user_dir, loader_idx, &picked, false,
+                        ) {
+                            Ok(list) => (list, None),
+                            Err(err) => (Vec::new(), Some(err.to_string())),
+                        }
                     };
-                    Ok::<_, msm_core::CoreError>((mc_list, picked, lv))
+                    Ok::<_, msm_core::CoreError>((mc_list, picked, lv, lv_err))
                 },
                 |w, res| match res {
-                    Ok((mc_list, picked, lv)) => {
+                    Ok((mc_list, picked, lv, lv_err)) => {
                         let mc_m: Vec<SharedString> = mc_list.into_iter().map(Into::into).collect();
                         let lv_m: Vec<SharedString> = lv.iter().cloned().map(Into::into).collect();
                         w.set_upgrade_mc_versions(to_model(mc_m));
@@ -98,6 +102,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         w.set_upgrade_target_loader_ver(
                             lv.first().cloned().unwrap_or_default().into(),
                         );
+                        if let Some(err_msg) = lv_err {
+                            show_toast(
+                                &w,
+                                "載入升級載入器版本失敗",
+                                &err_msg,
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                     Err(err) => {
                         AppLogger::warn("upgrade", format!("載入升級版本清單失敗：{err}"));
@@ -132,11 +144,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 &w,
                 "正在取得目標載入器版本...",
                 move || fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &mc, false),
-                |w, res| {
-                    if let Ok(lv) = res {
+                |w, res| match res {
+                    Ok(lv) => {
                         w.set_upgrade_loader_versions(to_string_model(&lv));
                         w.set_upgrade_target_loader_ver(
                             lv.first().cloned().unwrap_or_default().into(),
+                        );
+                    }
+                    Err(err) => {
+                        show_toast(
+                            &w,
+                            "載入目標載入器版本失敗",
+                            &err.to_string(),
+                            ToastSeverity::Warning,
                         );
                     }
                 },
@@ -169,8 +189,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 .flatten()
                 .map(|s| s.minecraft_version().as_str().to_owned());
             if let Some(cur_mc) = current_mc_opt
-                && msm_infra::loaders::compare_version_desc(&mc_s, &cur_mc)
-                    == std::cmp::Ordering::Greater
+                && msm_domain::FlexVersion::new(&mc_s) < msm_domain::FlexVersion::new(&cur_mc)
             {
                 show_toast(
                     &w,
@@ -288,9 +307,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 move || relocate_servers_root(&user_dir, &old_root, &new_root_buf),
                 move |w, res| match res {
                     Ok(moved) => {
-                        if let Err(err) = state_done.borrow_mut().reload_settings() {
-                            AppLogger::warn("relocate", format!("重載設定失敗：{err}"));
-                        }
+                        let reload_err = state_done.borrow_mut().reload_settings().err();
                         let new_root_str = state_done
                             .borrow()
                             .servers_root_path()
@@ -299,16 +316,28 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         w.set_servers_root_label(new_root_str.clone().into());
                         w.set_new_root_input("".into());
                         refresh_server_list(&w, &state_done, None);
-                        AppLogger::info(
-                            "relocate",
-                            format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
-                        );
-                        show_toast(
-                            &w,
-                            "根目錄遷移完成",
-                            &format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
-                            ToastSeverity::Success,
-                        );
+                        if let Some(err) = reload_err {
+                            AppLogger::warn("relocate", format!("遷移後重載設定失敗：{err}"));
+                            show_toast(
+                                &w,
+                                "遷移完成但重載設定失敗",
+                                &format!(
+                                    "已遷移 {moved} 台伺服器，但重新載入設定檔失敗：{err}。請重新啟動程式確認路徑。"
+                                ),
+                                ToastSeverity::Warning,
+                            );
+                        } else {
+                            AppLogger::info(
+                                "relocate",
+                                format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
+                            );
+                            show_toast(
+                                &w,
+                                "根目錄遷移完成",
+                                &format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
+                                ToastSeverity::Success,
+                            );
+                        }
                     }
                     Err(err) => {
                         AppLogger::warn("relocate", format!("根目錄遷移失敗：{err}"));
@@ -434,69 +463,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 Err(err) => {
                     show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
-                }
-            }
-        });
-    }
-
-    // 管理伺服器：視覺化玩家名單管理（免開監控視窗即可編輯 ops/whitelist/banned-players）
-    {
-        let weak_mp = window.as_weak();
-        window.on_reload_manage_players_requested(move || {
-            if let Some(w) = weak_mp.upgrade() {
-                let dir = w.get_selected_server_path().to_string();
-                if !dir.is_empty() {
-                    sync_manage_players_ui(&w, Path::new(&dir));
-                }
-            }
-        });
-    }
-    {
-        let weak_map = window.as_weak();
-        window.on_add_manage_player_requested(move |kind_idx, player_name| {
-            let Some(w) = weak_map.upgrade() else {
-                return;
-            };
-            let dir = w.get_selected_server_path().to_string();
-            if dir.is_empty() {
-                return;
-            }
-            let kind = match kind_idx {
-                0 => PlayerListKind::Ops,
-                1 => PlayerListKind::Whitelist,
-                _ => PlayerListKind::Banned,
-            };
-            match add_player_to_list(Path::new(&dir), kind, player_name.as_str()) {
-                Ok(()) => {
-                    sync_manage_players_ui(&w, Path::new(&dir));
-                }
-                Err(err) => {
-                    show_toast(&w, "新增玩家失敗", &err.to_string(), ToastSeverity::Warning);
-                }
-            }
-        });
-    }
-    {
-        let weak_mrp = window.as_weak();
-        window.on_remove_manage_player_requested(move |kind_idx, player_name| {
-            let Some(w) = weak_mrp.upgrade() else {
-                return;
-            };
-            let dir = w.get_selected_server_path().to_string();
-            if dir.is_empty() {
-                return;
-            }
-            let kind = match kind_idx {
-                0 => PlayerListKind::Ops,
-                1 => PlayerListKind::Whitelist,
-                _ => PlayerListKind::Banned,
-            };
-            match remove_player_from_list(Path::new(&dir), kind, player_name.as_str()) {
-                Ok(()) => {
-                    sync_manage_players_ui(&w, Path::new(&dir));
-                }
-                Err(err) => {
-                    show_toast(&w, "移除玩家失敗", &err.to_string(), ToastSeverity::Warning);
                 }
             }
         });
@@ -744,9 +710,27 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 let (job, init_cmds) =
                     PendingLiveBackup::new(selected.clone(), root, user_dir, retention, None);
+                let mut sent_ok = true;
                 for cmd in init_cmds {
-                    let _ =
-                        send_command_to_running_session(&monitor_bak, &bg_mon_bak, &selected, cmd);
+                    if !send_command_to_running_session(&monitor_bak, &bg_mon_bak, &selected, cmd) {
+                        AppLogger::warn(
+                            "backup",
+                            format!("即時熱備份送出指令失敗：server={selected}, cmd={cmd}"),
+                        );
+                        sent_ok = false;
+                        break;
+                    }
+                }
+                if !sent_ok {
+                    show_toast(
+                        &w,
+                        "即時熱備份失敗",
+                        &format!(
+                            "無法送出存檔指令至執行中的「{selected}」，請確認伺服器仍在執行後重試。"
+                        ),
+                        ToastSeverity::Error,
+                    );
+                    return;
                 }
                 w.set_busy_message(
                     format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...").into(),
@@ -904,19 +888,59 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         .borrow_mut()
                         .insert(prev.server_name().to_ascii_lowercase(), prev);
                 }
-                let next_session =
+                let (next_session, pending_log_dir) =
                     if let Some(restored) = bg_mon_open.borrow_mut().remove(&key_lower) {
-                        restored
+                        (restored, None)
                     } else {
-                        let mut session = ServerMonitorSession::new(name.to_string(), target_dir);
-                        if let Err(err) = session.load_latest_log() {
-                            AppLogger::warn("monitor", format!("讀取最新日誌失敗：{err}"));
-                        }
-                        session
+                        let log_dir = target_dir.clone();
+                        (
+                            ServerMonitorSession::new(name.to_string(), target_dir),
+                            Some(log_dir),
+                        )
                     };
                 *monitor_open.borrow_mut() = Some(next_session);
+                sync_monitor_ui(&w, &monitor_open, true);
+                if let Some(log_dir) = pending_log_dir {
+                    let srv_expected = name.to_string();
+                    let mon_log = monitor_open.clone();
+                    spawn_ui_task(
+                        &w,
+                        "正在讀取最新日誌...",
+                        move || ServerMonitorSession::read_latest_log_lines(&log_dir),
+                        move |win, res| match res {
+                            Ok(lines) if !lines.is_empty() => {
+                                let applied = {
+                                    let mut guard = mon_log.borrow_mut();
+                                    if let Some(session) = guard.as_mut()
+                                        && session.server_name().eq_ignore_ascii_case(&srv_expected)
+                                        && !session.is_running()
+                                        && session.displayed_rows().is_empty()
+                                    {
+                                        session.push_display_lines(&lines);
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                };
+                                if applied {
+                                    sync_monitor_ui(&win, &mon_log, false);
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                show_toast(
+                                    &win,
+                                    "讀取最新日誌失敗",
+                                    &err.to_string(),
+                                    ToastSeverity::Warning,
+                                );
+                            }
+                        },
+                    );
+                }
+            } else {
+                sync_monitor_ui(&w, &monitor_open, true);
             }
-            sync_monitor_ui(&w, &monitor_open, true);
             if let Some(dir) = monitor_open
                 .borrow()
                 .as_ref()

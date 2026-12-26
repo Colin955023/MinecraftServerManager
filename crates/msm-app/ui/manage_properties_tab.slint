@@ -2,6 +2,7 @@ import {
     Button,
     ComboBox,
     LineEdit,
+    ListView,
     Switch,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
@@ -321,22 +322,21 @@ export component ManagePropertiesTab inherits VerticalLayout {
             }
         }
 
-        Flickable {
+        if advanced-properties.length == 0: Text {
+            text: "找不到符合篩選條件的進階設定項目。";
+            font-size: 12px;
+            color: AppTheme.text-muted;
+        }
+
+        if advanced-properties.length > 0: ListView {
             height: 360px;
-            content-width: self.width;
-            content-height: adv-props-col.preferred-height;
 
-            adv-props-col := VerticalLayout {
-                spacing: 8px;
-                padding-right: 6px;
+            for prop in advanced-properties: VerticalLayout {
+                padding-bottom: 8px;
+                padding-right: 8px;
 
-                if advanced-properties.length == 0: Text {
-                    text: "找不到符合篩選條件的進階設定項目。";
-                    font-size: 12px;
-                    color: AppTheme.text-muted;
-                }
-
-                for prop in advanced-properties: Rectangle {
+                Rectangle {
+                    min-height: 60px;
                     border-radius: AppTheme.radius-control;
                     border-width: 1px;
                     border-color: AppTheme.border-subtle;

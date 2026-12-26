@@ -463,7 +463,11 @@ pub fn update_server_settings(input: &UpdateServerSettingsInput<'_>) -> CoreResu
         }
         if let Some(target) = detect_launch_target(server_dir, updated.loader_type()) {
             let detected_java = if trimmed_java.is_empty() {
-                match auto_detect_java_for_mc(user_data_dir, updated.minecraft_version().as_str()) {
+                match auto_detect_java_for_mc_with_network(
+                    user_data_dir,
+                    updated.minecraft_version().as_str(),
+                    false,
+                ) {
                     Ok((path, _)) => Some(path),
                     Err(err) => {
                         log_missing_java_once(
@@ -586,6 +590,11 @@ pub fn loader_from_index(index: i32) -> CoreResult<LoaderKind> {
     Ok(CREATABLE_LOADERS[idx])
 }
 
+/// 依系統實體總記憶體計算建議最大記憶體（總量一半、無條件捨去至 256 MB 倍數、下限 1024 MB）。
+pub fn suggested_max_memory_mb(sys_total_mb: u64) -> u32 {
+    (((sys_total_mb / 2).max(1024) / 256) * 256) as u32
+}
+
 /// 驗證最大／最小記憶體是否超過系統實體總記憶體（超過時強制阻擋）。
 pub fn validate_memory_against_system(max_mb: u32, min_mb: Option<u32>) -> CoreResult<()> {
     if let Some(min) = min_mb
@@ -597,7 +606,7 @@ pub fn validate_memory_against_system(max_mb: u32, min_mb: Option<u32>) -> CoreR
     }
     let sys_total_mb = msm_win32::process_safety::query_system_total_memory_mb();
     if sys_total_mb > 0 && u64::from(max_mb) > sys_total_mb {
-        let suggested = ((sys_total_mb / 2).max(1024) / 256) * 256;
+        let suggested = suggested_max_memory_mb(sys_total_mb);
         return Err(CoreError::validation(format!(
             "最大記憶體 ({max_mb} MB) 超過系統實體總記憶體 ({sys_total_mb} MB)。請至少保留 2–4 GB 給 Windows（建議約 {suggested} MB）"
         )));
@@ -854,7 +863,7 @@ where
         }
     };
 
-    ServerCreationWorkflow::initialize_server(
+    let created = match ServerCreationWorkflow::initialize_server(
         &stable_root,
         CreateServerRequest {
             name,
@@ -867,10 +876,36 @@ where
             backup_path: input.backup_path.trim().to_owned(),
             java_path: java_exe.to_string_lossy().into_owned(),
             java_major: Some(java_major),
-            launch_target,
+            launch_target: launch_target.clone(),
             accept_eula: input.accept_eula,
         },
-    )
+    ) {
+        Ok(created) => created,
+        Err(err) => {
+            if let Err(rm_err) = fs::remove_dir_all(&server_dir) {
+                AppLogger::warn(
+                    "server",
+                    format!(
+                        "初始化失敗後清理殘留資料夾失敗 ({})：{rm_err}",
+                        server_dir.display()
+                    ),
+                );
+            }
+            return Err(err);
+        }
+    };
+    let eff_min = resolve_effective_min_memory_mb(
+        created.config.memory_min_mb(),
+        created.config.memory_max_mb(),
+    );
+    cleanup_legacy_startup_scripts(
+        &created.server_dir,
+        &launch_target,
+        eff_min,
+        created.config.memory_max_mb(),
+        created.config.jvm_args(),
+    );
+    Ok(created)
 }
 
 /// 完整線上匯入伺服器（.mrpack 模式會平行下載所有模組資源並安裝載入器核心）。
@@ -912,7 +947,7 @@ where
 
         if manifest.loader_type.descriptor().supports_creation {
             on_progress(55, "正在驗證 Java 並安裝載入器核心...");
-            let (java_exe, _) =
+            let (java_exe, java_major) =
                 resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
             let launch_target = LoaderInstallerService::install_loader_with_progress(
                 &imported.server_dir,
@@ -930,6 +965,22 @@ where
                 imported.config.memory_max_mb(),
             );
             let java_exe_text = java_exe.to_string_lossy();
+            if manifest.loader_type.descriptor().uses_user_jvm_args_file
+                && let Err(err) = StartScriptWriter::write_user_jvm_args(
+                    &imported.server_dir,
+                    imported.config.memory_max_mb(),
+                    imported.config.memory_min_mb(),
+                    imported.config.jvm_args(),
+                    manifest.loader_type,
+                    Some(java_major),
+                )
+            {
+                AppLogger::warn_with_detail(
+                    "import",
+                    "匯入 .mrpack 後寫入 user_jvm_args.txt 失敗",
+                    &err,
+                );
+            }
             StartScriptWriter::write_start_bat(
                 &imported.server_dir,
                 &msm_infra::config::StartScriptParams {
@@ -939,7 +990,7 @@ where
                     java_path: &java_exe_text,
                     jvm_args: imported.config.jvm_args(),
                     loader: manifest.loader_type,
-                    java_major: None,
+                    java_major: Some(java_major),
                 },
             )?;
             cleanup_legacy_startup_scripts(
@@ -982,10 +1033,7 @@ where
     let mut extra_notes: Vec<String> = Vec::new();
     if manifest.loader_type.descriptor().supports_creation {
         on_progress(96, "正在執行 .mrpack 初始化啟動驗證...");
-        let eula_path = imported.server_dir.join(ServerDefaults::EULA_FILE);
-        let eula_accepted = fs::read_to_string(&eula_path)
-            .map(|t| t.to_ascii_lowercase().contains("eula=true"))
-            .unwrap_or(false);
+        let eula_accepted = msm_infra::loaders::is_eula_accepted(&imported.server_dir);
         if eula_accepted {
             match verify_server_initial_boot(
                 servers_root,
@@ -1061,7 +1109,7 @@ pub fn upgrade_server_core(
     let current = require_server_config(&store, server_name)?;
     let parsed_mc = MinecraftVersion::parse(target_mc.trim())
         .map_err(|e| CoreError::validation(format!("目標 Minecraft 版本無效：{e}")))?;
-    let (java_exe, _) =
+    let (java_exe, java_major) =
         resolve_java_exe_for_mc(user_data_dir, parsed_mc.as_str(), current.java_path())?;
     let backup_root = require_configured_backup_dir(
         servers_root,
@@ -1073,6 +1121,7 @@ pub fn upgrade_server_core(
         servers_root: servers_root.to_path_buf(),
         backup_root,
         java_exe,
+        java_major: Some(java_major),
         retention_count,
     };
     ServerUpgradeWorkflow::execute(
@@ -1089,11 +1138,23 @@ pub fn auto_detect_java_for_mc(
     user_data_dir: &Path,
     mc_version: &str,
 ) -> CoreResult<(String, String)> {
-    let required = resolve_required_java_major(user_data_dir, mc_version);
+    auto_detect_java_for_mc_with_network(user_data_dir, mc_version, true)
+}
+
+fn auto_detect_java_for_mc_with_network(
+    user_data_dir: &Path,
+    mc_version: &str,
+    allow_network: bool,
+) -> CoreResult<(String, String)> {
+    let required = if allow_network {
+        resolve_required_java_major(user_data_dir, mc_version)
+    } else {
+        resolve_required_java_major_cached_only(user_data_dir, mc_version)
+    };
     let cache_dir = user_data_dir.join("Cache").join("versions");
     let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
     let mut runtimes = detector.detect_all().unwrap_or_default();
-    runtimes.retain(|rt| Path::new(&rt.path).is_file());
+    runtimes.retain(|rt| rt.is_64_bit && Path::new(&rt.path).is_file());
     if let Some(req) = required {
         if let Some(matched) = runtimes.iter().find(|rt| rt.major_version == req) {
             let ver = if matched.detailed_version.is_empty() {
@@ -1114,7 +1175,16 @@ pub fn auto_detect_java_for_mc(
         } else {
             first.detailed_version.clone()
         };
-        return Ok((first.path.clone(), format!("已偵測本機 Java ({ver})")));
+        AppLogger::warn(
+            "java",
+            format!(
+                "無法自 Mojang 官方 JSON 確認 MC {mc_version} 所需 Java 主版本，暫時挑選偵測到的第一個 Java ({ver})，請確認相容性"
+            ),
+        );
+        return Ok((
+            first.path.clone(),
+            format!("⚠️ 無法確認官方 Java 需求，暫選 {ver}（請確認是否相容）"),
+        ));
     }
     Err(CoreError::validation(
         "未偵測到本機 Java，請至左側「Java 管理」安裝或手動瀏覽指定",
@@ -1263,7 +1333,17 @@ pub fn resolve_required_java_major(user_data_dir: &Path, mc_version: &str) -> Op
         return None;
     }
     let svc = MinecraftJavaRequirementService::new(&user_data_dir.join("Cache").join("versions"));
-    svc.resolve_required_major(trimmed).ok()
+    match svc.resolve_required_major(trimmed) {
+        Ok(major) => Some(major),
+        Err(err) => {
+            AppLogger::warn_with_detail(
+                "java_req",
+                format!("查詢 Minecraft {trimmed} 官方 Java 需求失敗"),
+                &err,
+            );
+            None
+        }
+    }
 }
 
 /// 建立伺服器後初次啟動初始化驗證結果。
@@ -1306,7 +1386,7 @@ where
         && !msm_infra::loaders::ServerIntegrityService::inspect(server_dir, loader).is_valid
     {
         on_progress(15, "正在驗證 Java 並補裝載入器核心結構...");
-        let (java_exe, _) = resolve_java_exe_for_mc(
+        let (java_exe, java_major) = resolve_java_exe_for_mc(
             user_data_dir,
             cfg.minecraft_version().as_str(),
             cfg.java_path(),
@@ -1324,6 +1404,22 @@ where
         )?;
         let eff_min = resolve_effective_min_memory_mb(cfg.memory_min_mb(), cfg.memory_max_mb());
         let java_exe_text = java_exe.to_string_lossy();
+        if loader.descriptor().uses_user_jvm_args_file
+            && let Err(err) = StartScriptWriter::write_user_jvm_args(
+                server_dir,
+                cfg.memory_max_mb(),
+                cfg.memory_min_mb(),
+                cfg.jvm_args(),
+                loader,
+                Some(java_major),
+            )
+        {
+            AppLogger::warn_with_detail(
+                "import",
+                "匯入補裝核心後寫入 user_jvm_args.txt 失敗",
+                &err,
+            );
+        }
         StartScriptWriter::write_start_bat(
             server_dir,
             &msm_infra::config::StartScriptParams {
@@ -1333,7 +1429,7 @@ where
                 java_path: &java_exe_text,
                 jvm_args: cfg.jvm_args(),
                 loader,
-                java_major: None,
+                java_major: Some(java_major),
             },
         )?;
         cleanup_legacy_startup_scripts(
@@ -1357,6 +1453,29 @@ where
     )
 }
 
+static ACTIVE_INIT_VERIFICATIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// 回報目前是否正在執行伺服器初次啟動初始化驗證（防止關窗強殺留下半套檔案）。
+pub fn has_active_init_verification() -> bool {
+    ACTIVE_INIT_VERIFICATIONS.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
+struct InitVerificationGuard;
+
+impl InitVerificationGuard {
+    fn acquire() -> Self {
+        ACTIVE_INIT_VERIFICATIONS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for InitVerificationGuard {
+    fn drop(&mut self) {
+        ACTIVE_INIT_VERIFICATIONS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 /// 執行伺服器初次啟動初始化驗證（等待 `"Done ("` / `"Done in "` 後平順停止）。
 pub fn verify_server_initial_boot<F>(
     servers_root: &Path,
@@ -1368,7 +1487,9 @@ pub fn verify_server_initial_boot<F>(
 where
     F: FnMut(&str) + Send + Sync,
 {
-    on_stage("正在初次啟動伺服器以初始化檔案並確認可正常啟動...");
+    let _init_guard = InitVerificationGuard::acquire();
+    on_stage("正在檢查通訊埠並初次啟動伺服器以初始化檔案...");
+    crate::monitor_view::ServerMonitorSession::check_port_available(server_dir)?;
     let mut session = crate::monitor_view::ServerMonitorSession::new(
         server_name.to_owned(),
         server_dir.to_path_buf(),
@@ -1392,12 +1513,26 @@ where
     if ready_detected {
         on_stage("伺服器已就緒，正在平順停止以完成初始化...");
         let mut sessions = vec![session];
-        let _ = crate::monitor_view::stop_all_sessions(
+        let still_running = crate::monitor_view::stop_all_sessions(
             &mut sessions,
             user_data_dir,
             std::time::Duration::from_secs(30),
             true,
         );
+        if !still_running.is_empty() {
+            AppLogger::error(
+                "init",
+                format!(
+                    "初始化驗證後仍有 {} 個伺服器行程無法終止（{server_name}），請至監控頁或工作管理員手動確認",
+                    still_running.len()
+                ),
+            );
+            return Ok(InitialBootVerification {
+                verified_ready: false,
+                summary: "伺服器已就緒，但初始化結束後未能確認停止行程，請檢查監控視窗或手動結束 Java 行程"
+                    .to_owned(),
+            });
+        }
         return Ok(InitialBootVerification {
             verified_ready: true,
             summary: "已完成初次啟動初始化並驗證伺服器可正常啟動".to_owned(),
@@ -1405,10 +1540,21 @@ where
     }
 
     if session.is_running() {
-        let _ = session.force_kill(user_data_dir);
+        let summary = match session.force_kill(user_data_dir) {
+            Ok(()) => "初次啟動初始化逾時（超過 180 秒尚未就緒），請於監控視窗檢查日誌".to_owned(),
+            Err(err) => {
+                AppLogger::error_with_detail(
+                    "init",
+                    format!("初次啟動逾時後強制停止伺服器失敗（{server_name}）"),
+                    &err,
+                );
+                "初次啟動初始化逾時（超過 180 秒尚未就緒），且無法確認停止行程，請手動結束 Java 行程"
+                    .to_owned()
+            }
+        };
         return Ok(InitialBootVerification {
             verified_ready: false,
-            summary: "初次啟動初始化逾時（超過 180 秒尚未就緒），請於監控視窗檢查日誌".to_owned(),
+            summary,
         });
     }
 

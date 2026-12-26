@@ -116,9 +116,29 @@ pub fn open_file_no_reparse(path: &Path, write: bool, create: bool) -> io::Resul
     }
 }
 
-/// 原子替換檔案：目標已存在時呼叫 ReplaceFileW，不存在時呼叫 MoveFileExW。
+/// 原子替換檔案：先直接嘗試 ReplaceFileW，僅於目標不存在（ERROR_FILE_NOT_FOUND）時改用 MoveFileExW，消除 exists() TOCTOU。
 pub fn replace_file_atomic(target: &Path, replacement: &Path) -> io::Result<()> {
+    replace_file_atomic_inner(target, replacement, None)
+}
+
+/// 單步原子替換檔案並由系統建立備份檔（ReplaceFileW `lpBackupFileName`），目標不存在時改用 MoveFileExW。
+pub fn replace_file_atomic_with_backup(
+    target: &Path,
+    replacement: &Path,
+    backup: &Path,
+) -> io::Result<()> {
+    replace_file_atomic_inner(target, replacement, Some(backup))
+}
+
+fn replace_file_atomic_inner(
+    target: &Path,
+    replacement: &Path,
+    backup: Option<&Path>,
+) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GetLastError,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
         REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
@@ -134,32 +154,41 @@ pub fn replace_file_atomic(target: &Path, replacement: &Path) -> io::Result<()> 
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
+    let backup_w: Option<Vec<u16>> = backup.map(|p| {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    });
+    let backup_ptr = backup_w.as_ref().map_or(std::ptr::null(), Vec::as_ptr);
 
-    // Safety: 兩路徑皆為有效 UTF-16 null-terminated 字串。
-    let ok = unsafe {
-        if target.exists() {
-            ReplaceFileW(
-                target_w.as_ptr(),
-                replacement_w.as_ptr(),
-                std::ptr::null(),
-                REPLACEFILE_IGNORE_MERGE_ERRORS,
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        } else {
-            MoveFileExW(
-                replacement_w.as_ptr(),
-                target_w.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
+    // Safety: 所有傳入路徑皆為有效 UTF-16 null-terminated 字串。
+    unsafe {
+        if ReplaceFileW(
+            target_w.as_ptr(),
+            replacement_w.as_ptr(),
+            backup_ptr,
+            REPLACEFILE_IGNORE_MERGE_ERRORS,
+            std::ptr::null(),
+            std::ptr::null(),
+        ) != 0
+        {
+            return Ok(());
         }
-    };
-
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
+        let err_code = GetLastError();
+        if err_code != ERROR_FILE_NOT_FOUND && err_code != ERROR_PATH_NOT_FOUND {
+            return Err(io::Error::from_raw_os_error(err_code as i32));
+        }
+        if MoveFileExW(
+            replacement_w.as_ptr(),
+            target_w.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
     }
+    Ok(())
 }
 
 /// 移除 Windows 擴充長度字首（\\?\UNC\ 還原為 \\；\\?\ 直接移除）。

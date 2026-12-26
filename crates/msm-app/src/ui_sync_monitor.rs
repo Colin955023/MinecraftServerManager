@@ -62,6 +62,7 @@ pub(crate) fn sync_monitor_ui_delta(
                 !d.full_console_rebuild
                     && (!d.appended_rows.is_empty() || d.removed_head_count > 0)
                     && d.appended_rows.len() <= 256
+                    && d.removed_head_count <= 8
             }) && delta.is_some_and(|d| {
                 MONITOR_CONSOLE_MODEL.with(|slot| {
                     slot.borrow().as_ref().is_some_and(|existing| {
@@ -163,40 +164,81 @@ pub(crate) fn sync_monitor_ui_delta(
         }
     }
 
-    if reload_disk_metadata && let Some(dir) = server_dir_opt.as_deref() {
-        let summary = load_player_lists_summary(dir);
-        window.set_monitor_op_names(to_string_model(&summary.op_names));
-        window.set_monitor_whitelist_names(to_string_model(&summary.whitelist_names));
-        window.set_monitor_banned_names(to_string_model(&summary.banned_names));
-        window.set_monitor_banned_ips(to_string_model(&summary.banned_ips));
+    if reload_disk_metadata && let Some(dir) = server_dir_opt {
+        let meta_gen = MONITOR_META_GEN.with(|g| {
+            let next = g.get().wrapping_add(1);
+            g.set(next);
+            next
+        });
+        let current_crash = window.get_monitor_selected_crash_file().to_string();
+        let weak_meta = window.as_weak();
+        std::thread::spawn(move || {
+            let summary = load_player_lists_summary(&dir);
+            let reports = list_crash_reports(&dir);
+            let crash_update = if let Some(first) = reports.first() {
+                if current_crash.is_empty() || !reports.iter().any(|r| r.file_name == current_crash)
+                {
+                    let res = read_crash_report(&dir, &first.file_name)
+                        .map(msm_app::monitor_view::truncate_crash_report_preview);
+                    Some(Some((first.file_name.clone(), res)))
+                } else {
+                    None
+                }
+            } else {
+                Some(None)
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                if MONITOR_META_GEN.with(|g| g.get()) != meta_gen {
+                    return;
+                }
+                let Some(w) = weak_meta.upgrade() else {
+                    return;
+                };
+                w.set_monitor_op_names(to_string_model(&summary.op_names));
+                w.set_monitor_whitelist_names(to_string_model(&summary.whitelist_names));
+                w.set_monitor_banned_names(to_string_model(&summary.banned_names));
+                w.set_monitor_banned_ips(to_string_model(&summary.banned_ips));
 
-        let reports = list_crash_reports(dir);
-        let ui_reports: Vec<UiCrashReportRow> = reports
-            .iter()
-            .map(|r| UiCrashReportRow {
-                file_name: r.file_name.clone().into(),
-                size_label: r.size_label.clone().into(),
-            })
-            .collect();
-        window.set_monitor_crash_reports(to_model(ui_reports));
-        if let Some(first) = reports.first() {
-            let current = window.get_monitor_selected_crash_file().to_string();
-            if current.is_empty() || !reports.iter().any(|r| r.file_name == current) {
-                let text = read_crash_report(dir, &first.file_name).unwrap_or_default();
-                window.set_monitor_selected_crash_file(first.file_name.clone().into());
-                window.set_monitor_crash_report_content(text.into());
-            }
-        } else {
-            window.set_monitor_selected_crash_file("".into());
-            window.set_monitor_crash_report_content("".into());
-        }
+                let ui_reports: Vec<UiCrashReportRow> = reports
+                    .iter()
+                    .map(|r| UiCrashReportRow {
+                        file_name: r.file_name.clone().into(),
+                        size_label: r.size_label.clone().into(),
+                    })
+                    .collect();
+                w.set_monitor_crash_reports(to_model(ui_reports));
+                match crash_update {
+                    Some(Some((file_name, Ok(text)))) => {
+                        w.set_monitor_selected_crash_file(file_name.into());
+                        w.set_monitor_crash_report_content(text.into());
+                    }
+                    Some(Some((file_name, Err(err)))) => {
+                        show_toast(
+                            &w,
+                            "讀取崩潰報告失敗",
+                            &format!("{file_name}：{err}"),
+                            ToastSeverity::Warning,
+                        );
+                        w.set_monitor_selected_crash_file(file_name.into());
+                        w.set_monitor_crash_report_content("".into());
+                    }
+                    Some(None) => {
+                        w.set_monitor_selected_crash_file("".into());
+                        w.set_monitor_crash_report_content("".into());
+                    }
+                    None => {}
+                }
+            });
+        });
     }
 }
 
 pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Path) {
     if NETWORK_PROBE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        NETWORK_PROBE_PENDING.store(true, std::sync::atomic::Ordering::Release);
         return;
     }
+    NETWORK_PROBE_PENDING.store(false, std::sync::atomic::Ordering::Release);
     let (configured_ip, port) = read_server_bind_endpoint(server_dir);
     let filter = NetworkFilterMode::from_index(window.get_monitor_network_filter_index());
     window.set_monitor_network_source_label(if configured_ip.is_some() {
@@ -208,6 +250,7 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
     window.set_monitor_network_port(i32::from(port));
     window.set_monitor_network_port_status("正在檢查通訊埠與連線位址...".into());
     let weak = window.as_weak();
+    let dir_retry = server_dir.to_path_buf();
     std::thread::spawn(move || {
         let status = NetworkProbeService::probe_with_options_blocking(
             configured_ip.as_deref(),
@@ -215,6 +258,7 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
             filter,
         );
         NETWORK_PROBE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+        let should_retry = NETWORK_PROBE_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(w) = weak.upgrade() else {
                 return;
@@ -228,6 +272,9 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
             w.set_monitor_network_port_open(status.external_port_open);
             w.set_monitor_network_local_open(status.local_port_open);
             w.set_monitor_network_port_status(status.port_status_label.into());
+            if should_retry {
+                trigger_monitor_network_probe(&w, &dir_retry);
+            }
         });
     });
 }

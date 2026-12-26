@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use msm_core::{JvmOptionPolicy, ProcessInspectorPort, ProcessLaunchSpec, ProcessStartTimeStatus};
+use msm_core::{
+    JvmOptionPolicy, ManagedProcessPort, ProcessInspectorPort, ProcessLaunchSpec,
+    ProcessStartTimeStatus,
+};
 use msm_infra::{
     FILETIME_TO_UTC_TICKS_OFFSET, ProcessRunner, Win32ProcessInspector, filetime_to_utc_ticks,
 };
@@ -66,4 +69,25 @@ fn win32_process_inspector_reads_current_process_and_guards_pid_reuse() {
 
     // 啟動時間明顯不符時必須拒絕誤殺並安全回傳 Ok(true)
     assert!(inspector.kill_process_tree(pid, 1, 10_000_000).unwrap());
+}
+
+#[test]
+fn process_runner_rejects_control_char_injection_in_stdin() {
+    let spec = ProcessLaunchSpec {
+        program: PathBuf::from("powershell.exe"),
+        args: vec![
+            "-NoProfile".to_owned(),
+            "-Command".to_owned(),
+            "Start-Sleep -Seconds 5".to_owned(),
+        ],
+        working_dir: PathBuf::new(),
+        env_overrides: BTreeMap::new(),
+        no_window: true,
+    };
+    let runner = ProcessRunner::new();
+    let proc = runner.spawn_managed(&spec).unwrap();
+    assert!(proc.write_stdin_line("say hi\nop evil").is_err());
+    assert!(proc.write_stdin_line("say hi\rstop").is_err());
+    assert!(proc.write_stdin_line("say hi\0x").is_err());
+    let _ = proc.kill();
 }

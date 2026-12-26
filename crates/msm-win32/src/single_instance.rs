@@ -52,6 +52,23 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
+fn scoped_pipe_name(pipe_name: &str) -> String {
+    let user_tag = std::env::var("USERNAME").unwrap_or_default();
+    if user_tag.is_empty() {
+        pipe_name.to_owned()
+    } else {
+        let safe_user: String = user_tag
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        if safe_user.is_empty() {
+            pipe_name.to_owned()
+        } else {
+            format!("{pipe_name}_{safe_user}")
+        }
+    }
+}
+
 /// 喚醒既有的單一執行個體視窗（透過 Named Pipe 傳送喚醒訊號）。
 pub fn notify_existing_instance(pipe_name: &str) -> bool {
     use std::os::windows::ffi::OsStrExt;
@@ -59,7 +76,8 @@ pub fn notify_existing_instance(pipe_name: &str) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING, WriteFile};
     use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
-    let wide: Vec<u16> = std::ffi::OsStr::new(pipe_name)
+    let scoped = scoped_pipe_name(pipe_name);
+    let wide: Vec<u16> = std::ffi::OsStr::new(&scoped)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -95,7 +113,7 @@ pub fn notify_existing_instance(pipe_name: &str) -> bool {
 /// 在背景啟動 Named Pipe 監聽執行緒，收到重複啟動訊號時呼叫 on_wakeup。
 pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'static) {
     let pipe = pipe_name.to_owned();
-    let _ = std::thread::Builder::new()
+    if let Err(err) = std::thread::Builder::new()
         .name("msm-wakeup-pipe".to_owned())
         .spawn(move || {
             use std::os::windows::ffi::OsStrExt;
@@ -110,16 +128,7 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
                 PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
             };
 
-            let user_tag = std::env::var("USERNAME").unwrap_or_default();
-            let scoped_pipe = if user_tag.is_empty() {
-                pipe
-            } else {
-                let safe_user: String = user_tag
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                    .collect();
-                format!("{pipe}_{safe_user}")
-            };
+            let scoped_pipe = scoped_pipe_name(&pipe);
 
             let wide: Vec<u16> = std::ffi::OsStr::new(&scoped_pipe)
                 .encode_wide()
@@ -180,7 +189,10 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
                     CloseHandle(handle);
                 }
             }
-        });
+        })
+    {
+        eprintln!("啟動單一實例喚醒管道執行緒失敗：{err}");
+    }
 }
 
 /// 還原最小化狀態並將指定視窗帶至前景。

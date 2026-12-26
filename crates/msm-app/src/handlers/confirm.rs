@@ -68,6 +68,7 @@ fn spawn_graceful_shutdown(
     let mon_restore = monitor.clone();
     let bg_restore = bg.clone();
     let confirm_restore = confirm_slot.clone();
+    SHUTDOWN_IN_FLIGHT.with(|f| f.set(true));
     spawn_ui_task(
         w,
         "正在安全停止執行中的伺服器（最多等待 30 秒）...",
@@ -80,6 +81,7 @@ fn spawn_graceful_shutdown(
             )
         },
         move |win, still_running| {
+            SHUTDOWN_IN_FLIGHT.with(|f| f.set(false));
             if still_running.is_empty() {
                 if let Some(hwnd) = window_hwnd(&win) {
                     close_window(hwnd);
@@ -124,14 +126,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     let mods_queue = ctx.mods_queue;
     let mods_keyword = ctx.mods_keyword;
     let pending_confirm = ctx.pending_confirm;
-    let restored_bounds = ctx.restored_bounds;
+    let _restored_bounds = ctx.restored_bounds;
     let caps = ctx.caps;
     // 確認對話框回呼
     {
         let state_ok = state.clone();
         let monitor_ok = monitor.clone();
         let bg_mon_ok = background_monitors.clone();
-        let bounds_ok = restored_bounds.clone();
         let q_ok = mods_queue.clone();
         let kw_ok = mods_keyword.clone();
         let confirm_ok = pending_confirm.clone();
@@ -316,12 +317,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     let result = {
                         let mut guard = monitor_ok.borrow_mut();
                         match guard.as_mut() {
-                            Some(session) => session.force_kill(&user_dir),
+                            Some(session) => session
+                                .force_kill(&user_dir)
+                                .map(|()| session.take_warnings()),
                             None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
                         }
                     };
                     match result {
-                        Ok(()) => {
+                        Ok(warnings) => {
                             sync_monitor_ui(&w, &monitor_ok, true);
                             refresh_server_list(&w, &state_ok, None);
                             AppLogger::warn("monitor", "使用者已強制終止執行中的伺服器行程");
@@ -331,6 +334,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 "伺服器行程已結束。",
                                 ToastSeverity::Warning,
                             );
+                            for warn_msg in warnings {
+                                show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                            }
                         }
                         Err(err) => {
                             AppLogger::warn("monitor", format!("強制終止失敗：{err}"));
@@ -373,13 +379,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     w.set_create_accept_eula(false);
                     refresh_create_jvm_preview(&w, &user_dir);
                     AppLogger::info("create", "已重設建立伺服器表單為預設值");
-                }
-                PendingConfirmAction::ResetCreateJvm => {
-                    let user_dir = state_ok.borrow().user_data_dir().clone();
-                    w.set_create_use_recommended_jvm(true);
-                    w.set_create_jvm_args("".into());
-                    refresh_create_jvm_preview(&w, &user_dir);
-                    AppLogger::info("create", "已重設建立伺服器 JVM 參數為推薦預設值");
                 }
                 PendingConfirmAction::ApplyUiScaleAndRestart {
                     percent,
@@ -427,25 +426,40 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     INSTANCE_GUARD.with(|cell| {
                         let _ = cell.borrow_mut().take();
                     });
-                    std::thread::sleep(Duration::from_millis(120));
-                    match Command::new(exe).env_remove("SLINT_SCALE_FACTOR").spawn() {
-                        Ok(_) => {
-                            if let Some(hwnd) = window_hwnd(&w) {
-                                close_window(hwnd);
-                            } else {
-                                let _ = slint::quit_event_loop();
+                    let weak_restart = w.as_weak();
+                    let state_restart = state_ok.clone();
+                    Timer::single_shot(Duration::from_millis(120), move || {
+                        let Some(win) = weak_restart.upgrade() else {
+                            return;
+                        };
+                        match Command::new(exe).env_remove("SLINT_SCALE_FACTOR").spawn() {
+                            Ok(_) => {
+                                if let Some(hwnd) = window_hwnd(&win) {
+                                    close_window(hwnd);
+                                } else {
+                                    let _ = slint::quit_event_loop();
+                                }
+                            }
+                            Err(err) => {
+                                let user_dir = state_restart.borrow().user_data_dir().clone();
+                                let _ = AppLogger::init_global(&user_dir);
+                                if let Ok(Some(guard)) =
+                                    SingleInstanceGuard::try_acquire(SINGLE_INSTANCE_MUTEX_NAME)
+                                {
+                                    INSTANCE_GUARD.with(|cell| {
+                                        *cell.borrow_mut() = Some(guard);
+                                    });
+                                }
+                                AppLogger::warn("ui", format!("自動重新啟動失敗：{err}"));
+                                show_toast(
+                                    &win,
+                                    "無法自動重新啟動",
+                                    &format!("設定已儲存，請手動重新啟動程式：{err}"),
+                                    ToastSeverity::Warning,
+                                );
                             }
                         }
-                        Err(err) => {
-                            AppLogger::warn("ui", format!("自動重新啟動失敗：{err}"));
-                            show_toast(
-                                &w,
-                                "無法自動重新啟動",
-                                &format!("設定已儲存，請手動重新啟動程式：{err}"),
-                                ToastSeverity::Warning,
-                            );
-                        }
-                    }
+                    });
                 }
                 PendingConfirmAction::ResetAccentColor => {
                     let (save_res, resolved) = {
@@ -535,6 +549,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     };
                     let mon_restore = monitor_ok.clone();
                     let bg_restore = bg_mon_ok.clone();
+                    SHUTDOWN_IN_FLIGHT.with(|f| f.set(true));
                     spawn_ui_task(
                         &w,
                         "正在停止試用伺服器並清除資料...",
@@ -554,6 +569,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             still_running
                         },
                         move |win, still_running| {
+                            SHUTDOWN_IN_FLIGHT.with(|f| f.set(false));
                             if !still_running.is_empty() {
                                 restore_and_toast_stop_failure(
                                     &win,
@@ -574,9 +590,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 PendingConfirmAction::ShutdownWithRunningServers => {
                     let user_dir = state_ok.borrow().user_data_dir().clone();
-                    if let Some(hwnd) = window_hwnd(&w) {
-                        save_main_window_placement(hwnd, &state_ok, &bounds_ok);
-                    }
                     spawn_graceful_shutdown(&w, &monitor_ok, &bg_mon_ok, &confirm_ok, user_dir);
                 }
                 PendingConfirmAction::ConfirmForceKillShutdown => {
@@ -584,6 +597,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     let mut to_stop = collect_running_sessions(&monitor_ok, &bg_mon_ok);
                     let monitor_restore = monitor_ok.clone();
                     let bg_restore = bg_mon_ok.clone();
+                    SHUTDOWN_IN_FLIGHT.with(|f| f.set(true));
                     spawn_ui_task(
                         &w,
                         "正在強制結束尚未退出的伺服器...",
@@ -606,6 +620,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         failed
                         },
                         move |win, failed| {
+                            SHUTDOWN_IN_FLIGHT.with(|f| f.set(false));
                             if !failed.is_empty() {
                                 restore_and_toast_stop_failure(
                                     &win,

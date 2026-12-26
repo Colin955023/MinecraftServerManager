@@ -224,6 +224,7 @@ pub fn query_process_times(pid: u32) -> io::Result<ProcessCpuTimes> {
 /// 防系統自動睡眠 RAII Guard（備份或大型壓縮期間使用，離開作用域自動復原）。
 pub struct SleepInhibitor {
     active: bool,
+    _not_send: std::marker::PhantomData<*const ()>,
 }
 
 impl SleepInhibitor {
@@ -233,7 +234,10 @@ impl SleepInhibitor {
         };
         // Safety: 僅調整目前執行緒之系統電源要求狀態。
         let prev = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
-        Self { active: prev != 0 }
+        Self {
+            active: prev != 0,
+            _not_send: std::marker::PhantomData,
+        }
     }
 
     pub fn is_active(&self) -> bool {

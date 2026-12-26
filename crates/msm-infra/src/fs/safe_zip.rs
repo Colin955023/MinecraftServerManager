@@ -230,14 +230,18 @@ impl SafeZipArchive {
             }
 
             let compressed_size = entry.compressed_size();
+            let copy_params = CopyEntryParams {
+                compressed_size,
+                archive_len,
+                raw_name: &raw_name,
+                limits,
+            };
             if target.exists() {
                 let temp_path = SafeFileSystem::create_temp_sibling_path(&target);
                 let written_res = copy_entry_bounded(
                     &mut entry,
                     &temp_path,
-                    compressed_size,
-                    &raw_name,
-                    limits,
+                    &copy_params,
                     &mut total_extracted,
                     &mut buf,
                 );
@@ -257,9 +261,7 @@ impl SafeZipArchive {
                 let written_res = copy_entry_bounded(
                     &mut entry,
                     &target,
-                    compressed_size,
-                    &raw_name,
-                    limits,
+                    &copy_params,
                     &mut total_extracted,
                     &mut buf,
                 );
@@ -707,20 +709,36 @@ fn is_link_or_special_node<R: Read>(entry: &ZipFile<'_, R>) -> bool {
     (ext_attrs & WINDOWS_REPARSE_POINT_ATTR) != 0
 }
 
+struct CopyEntryParams<'a> {
+    compressed_size: u64,
+    archive_len: u64,
+    raw_name: &'a str,
+    limits: ZipLimits,
+}
+
 fn copy_entry_bounded<R: Read>(
     entry: &mut ZipFile<'_, R>,
     temp_path: &Path,
-    compressed_size: u64,
-    raw_name: &str,
-    limits: ZipLimits,
+    params: &CopyEntryParams<'_>,
     total_extracted: &mut u64,
     buf: &mut [u8],
 ) -> CoreResult<u64> {
-    let mut out = OpenOptions::new()
+    let CopyEntryParams {
+        compressed_size,
+        archive_len,
+        raw_name,
+        limits,
+    } = *params;
+    let file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(temp_path)
         .map_err(|e| CoreError::archive(format!("建立解壓縮暫存檔失敗：{e}")))?;
+    // 依壓縮尺寸動態決定緩衝（8 KB～256 KB），兼顧大檔合併寫入與大量小檔低配置。
+    let writer_cap = compressed_size
+        .saturating_mul(2)
+        .clamp(8 * 1024, 256 * 1024) as usize;
+    let mut out = BufWriter::with_capacity(writer_cap, file);
 
     let mut member_bytes = 0u64;
     loop {
@@ -749,10 +767,21 @@ fn copy_entry_bounded<R: Read>(
                 "壓縮檔成員實際壓縮比超過上限：{raw_name}"
             )));
         }
+        // 整包壓縮比防護：避免將高壓縮炸彈拆成大量低於單檔門檻的成員繞過檢查。
+        if *total_extracted > limits.ratio_check_min_member_bytes
+            && archive_len > 0
+            && (*total_extracted as f64) / (archive_len as f64) > limits.max_compression_ratio
+        {
+            return Err(CoreError::archive(
+                "壓縮檔累計實際壓縮比超過安全上限（疑似壓縮炸彈）",
+            ));
+        }
         out.write_all(&buf[..n])
             .map_err(|e| CoreError::archive(format!("寫入解壓縮暫存檔失敗：{e}")))?;
     }
 
+    out.flush()
+        .map_err(|e| CoreError::archive(format!("沖寫解壓縮暫存檔緩衝失敗：{e}")))?;
     Ok(member_bytes)
 }
 

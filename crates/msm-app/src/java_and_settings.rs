@@ -67,24 +67,35 @@ fn map_runtimes_to_rows(runtimes: Vec<msm_core::JavaRuntimeInfo>) -> Vec<JavaCan
         .collect()
 }
 
-/// 透過 winget list 逐筆檢查各 Java 環境是否有可用更新。
-pub fn check_java_updates_winget(rows: &mut [JavaCandidateRow]) -> usize {
+/// 透過 winget list 逐筆檢查各 Java 環境是否有可用更新，回傳 `(可更新數量, 查詢失敗套件清單)`。
+pub fn check_java_updates_winget(rows: &mut [JavaCandidateRow]) -> (usize, Vec<String>) {
     let installer = JavaWingetInstaller::new();
     let mut updated_count = 0usize;
+    let mut failed_packages = Vec::new();
     for row in rows.iter_mut() {
         if row.upgrade_package_id.is_empty() {
             row.has_available_update = false;
             continue;
         }
-        let has_update = installer
-            .check_package_has_update(&row.upgrade_package_id)
-            .unwrap_or(false);
-        row.has_available_update = has_update;
-        if has_update {
-            updated_count += 1;
+        match installer.check_package_has_update(&row.upgrade_package_id) {
+            Ok(has_update) => {
+                row.has_available_update = has_update;
+                if has_update {
+                    updated_count += 1;
+                }
+            }
+            Err(err) => {
+                row.has_available_update = false;
+                msm_infra::AppLogger::warn_with_detail(
+                    "java",
+                    format!("透過 winget 檢查 {} 更新失敗", row.upgrade_package_id),
+                    &err,
+                );
+                failed_packages.push(row.upgrade_package_id.clone());
+            }
         }
     }
-    updated_count
+    (updated_count, failed_packages)
 }
 
 /// 透過 winget 安裝指定廠商（`microsoft` / `temurin`）與主要版本的 Java，回傳使用的套件識別碼。

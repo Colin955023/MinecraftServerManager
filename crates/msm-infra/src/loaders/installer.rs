@@ -1,8 +1,7 @@
 //! 5 大載入器核心 JAR／安裝器下載執行服務（含進度估算與 .sha256 快取重用）。
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -233,18 +232,24 @@ fn is_cached_installer_intact(jar_path: &Path) -> bool {
     }
 }
 
-fn write_sha256_sidecar(jar_path: &Path) -> CoreResult<()> {
-    let hex = compute_sha256_hex(jar_path)?;
+fn write_sha256_sidecar_hex(jar_path: &Path, hex: &str) -> CoreResult<()> {
     let sidecar = sidecar_path_for(jar_path);
-    let mut file = File::create(&sidecar).map_err(|e| {
-        CoreError::io(format!(
-            "建立雜湊 sidecar 失敗 ({})：{e}",
-            sidecar.display()
-        ))
-    })?;
-    file.write_all(hex.as_bytes())
-        .map_err(|e| CoreError::io(format!("寫入雜湊 sidecar 失敗：{e}")))?;
-    Ok(())
+    SafeFileSystem::write_atomic(&sidecar, hex.trim().as_bytes())
+}
+
+fn fetch_optional_upstream_sha256(
+    http: &HttpDownloadClient,
+    hosts: &[&str],
+    download_url: &str,
+) -> Option<String> {
+    let sha_url = format!("{download_url}.sha256");
+    let text = http.get_text(&sha_url, hosts, 256).ok()?;
+    let candidate = text.split_whitespace().next()?.trim();
+    if is_valid_sha256_hex(candidate) {
+        Some(candidate.to_ascii_lowercase())
+    } else {
+        None
+    }
 }
 
 /// 清理指定載入器過舊的快取安裝器與殘留 `.part`（保留 current 與最近 N-1 個，略過使用中檔案）。
@@ -350,8 +355,28 @@ fn obtain_cached_installer(
     }
 
     on_progress(15, &format!("正在下載安裝器：{file_name}..."));
-    http.download_to_file(download_url, &cached_path, hosts, MAX_CORE_JAR_BYTES)?;
-    if let Err(err) = write_sha256_sidecar(&cached_path) {
+    let sidecar_hex =
+        if let Some(upstream_sha256) = fetch_optional_upstream_sha256(http, hosts, download_url) {
+            http.download_verified(
+                download_url,
+                &cached_path,
+                hosts,
+                &DownloadExpectation {
+                    algorithm: HashAlgorithm::Sha256,
+                    expected_hex: upstream_sha256.clone(),
+                    max_bytes: MAX_CORE_JAR_BYTES,
+                },
+            )?;
+            upstream_sha256
+        } else {
+            http.download_to_file_returning_sha256(
+                download_url,
+                &cached_path,
+                hosts,
+                MAX_CORE_JAR_BYTES,
+            )?
+        };
+    if let Err(err) = write_sha256_sidecar_hex(&cached_path, &sidecar_hex) {
         AppLogger::warn_with_detail(
             "installer_cache",
             format!("寫入安裝器快取雜湊失敗：{file_name}"),
@@ -426,16 +451,19 @@ impl LoaderInstallerService {
                 let builds_json = http.get_text(&builds_url, hosts, MAX_API_JSON_BYTES)?;
                 let builds = parse_paper_fill_v3_builds(&builds_json)?;
                 let selected = if effective_loader_ver.is_empty() {
-                    builds.first()
+                    builds.first().ok_or_else(|| {
+                        CoreError::http(format!("Paper {mc} 無可用的 STABLE 伺服器下載建置"))
+                    })?
                 } else {
                     builds
                         .iter()
                         .find(|b| b.build_id == effective_loader_ver)
-                        .or_else(|| builds.first())
-                }
-                .ok_or_else(|| {
-                    CoreError::http(format!("Paper {mc} 無可用的 STABLE 伺服器下載建置"))
-                })?;
+                        .ok_or_else(|| {
+                            CoreError::http(format!(
+                                "找不到 Paper {mc} 指定的建置版本：{effective_loader_ver}"
+                            ))
+                        })?
+                };
                 let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
                 on_progress(40, "正在下載 Paper 核心 server.jar...");
                 if let Some(sha256) = selected.sha256.as_deref() {

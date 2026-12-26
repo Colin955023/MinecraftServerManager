@@ -96,17 +96,47 @@ impl RunningServerRegistry {
         &self.file_path
     }
 
-    fn read_file(&self) -> Vec<TrackedServerProcess> {
-        if !self.file_path.exists() {
-            return Vec::new();
-        }
-        let Ok(raw) = SafeFileSystem::read_bytes_bounded(&self.file_path, 4 * 1024 * 1024) else {
-            return Vec::new();
+    fn read_file_checked(&self) -> CoreResult<Vec<TrackedServerProcess>> {
+        let raw = match SafeFileSystem::read_bytes_bounded(&self.file_path, 4 * 1024 * 1024) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                if !self.file_path.exists() {
+                    return Ok(Vec::new());
+                }
+                crate::logging::AppLogger::warn_with_detail(
+                    "running_registry",
+                    format!(
+                        "讀取 running_servers.json 失敗 ({})",
+                        self.file_path.display()
+                    ),
+                    &err,
+                );
+                return Err(err);
+            }
         };
         let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
-        serde_json::from_slice::<Vec<TrackedServerProcessPayload>>(content)
-            .map(|items| items.into_iter().map(Into::into).collect())
-            .unwrap_or_default()
+        match serde_json::from_slice::<Vec<TrackedServerProcessPayload>>(content) {
+            Ok(items) => Ok(items.into_iter().map(Into::into).collect()),
+            Err(err) => {
+                crate::logging::AppLogger::warn_with_detail(
+                    "running_registry",
+                    format!(
+                        "解析 running_servers.json 失敗 ({})",
+                        self.file_path.display()
+                    ),
+                    &err,
+                );
+                if let Ok(bad) = SafeFileSystem::preserve_corrupt_file(&self.file_path) {
+                    crate::logging::AppLogger::warn(
+                        "running_registry",
+                        format!("已將損毀的 running_servers.json 備份至：{}", bad.display()),
+                    );
+                }
+                Err(CoreError::config(format!(
+                    "running_servers.json 損毀無法解析，已拒絕覆寫以保留紀錄：{err}"
+                )))
+            }
+        }
     }
 
     fn persist_merged(
@@ -119,7 +149,7 @@ impl RunningServerRegistry {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let mut merged: BTreeMap<String, TrackedServerProcess> = BTreeMap::new();
-        for entry in self.read_file() {
+        for entry in self.read_file_checked()? {
             let key = entry.server_name.to_ascii_lowercase();
             if removed.contains(&key) {
                 continue;
@@ -158,9 +188,17 @@ impl RunningServerRegistry {
 
 impl RunningServerRegistryPort for RunningServerRegistry {
     fn record(&self, server_name: &str, pid: u32) -> CoreResult<()> {
-        let ProcessStartTimeStatus::Found(start_ticks) = self.inspector.query_start_time(pid)
-        else {
-            return Ok(());
+        let start_ticks = match self.inspector.query_start_time(pid) {
+            ProcessStartTimeStatus::Found(ticks) => ticks,
+            other => {
+                crate::logging::AppLogger::warn(
+                    "running_registry",
+                    format!(
+                        "無法取得伺服器「{server_name}」(PID {pid}) 的啟動時間（{other:?}），未寫入 running_servers.json"
+                    ),
+                );
+                return Ok(());
+            }
         };
         let mut guard = self
             .state
@@ -208,7 +246,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
     }
 
     fn find_orphans(&self) -> CoreResult<Vec<TrackedServerProcess>> {
-        let tracked = self.read_file();
+        let tracked = self.read_file_checked()?;
         if tracked.is_empty() {
             return Ok(Vec::new());
         }

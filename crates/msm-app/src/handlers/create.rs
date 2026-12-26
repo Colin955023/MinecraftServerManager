@@ -26,35 +26,45 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 );
                 return;
             }
+            let req_gen = CREATE_CATALOG_GEN.with(|g| {
+                let next = g.get().wrapping_add(1);
+                g.set(next);
+                next
+            });
             spawn_ui_task(
                 &w,
                 "正在重新載入載入器版本清單...",
                 move || {
                     fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &current_mc, true)
                 },
-                move |w, res| match res {
-                    Ok(loader_list) => {
-                        w.set_create_loader_versions(to_string_model(&loader_list));
-                        w.set_create_loader_version(
-                            loader_list.first().cloned().unwrap_or_default().into(),
-                        );
-                        let msg = if loader_list.is_empty() {
-                            "已是最新狀態，目前沒有新的版本資料。".to_owned()
-                        } else {
-                            format!(
-                                "已更新載入器版本清單，共 {} 筆可用版本。",
-                                loader_list.len()
-                            )
-                        };
-                        show_toast(&w, "已更新載入器版本", &msg, ToastSeverity::Success);
+                move |w, res| {
+                    if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
+                        return;
                     }
-                    Err(err) => {
-                        show_toast(
-                            &w,
-                            "重新載入載入器版本失敗",
-                            &err.to_string(),
-                            ToastSeverity::Error,
-                        );
+                    match res {
+                        Ok(loader_list) => {
+                            w.set_create_loader_versions(to_string_model(&loader_list));
+                            w.set_create_loader_version(
+                                loader_list.first().cloned().unwrap_or_default().into(),
+                            );
+                            let msg = if loader_list.is_empty() {
+                                "已是最新狀態，目前沒有新的版本資料。".to_owned()
+                            } else {
+                                format!(
+                                    "已更新載入器版本清單，共 {} 筆可用版本。",
+                                    loader_list.len()
+                                )
+                            };
+                            show_toast(&w, "已更新載入器版本", &msg, ToastSeverity::Success);
+                        }
+                        Err(err) => {
+                            show_toast(
+                                &w,
+                                "重新載入載入器版本失敗",
+                                &err.to_string(),
+                                ToastSeverity::Error,
+                            );
+                        }
                     }
                 },
             );
@@ -62,10 +72,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     }
 
     // 外部 HTTPS 超連結開啟（例如 Minecraft EULA 官方頁面）
+    let weak_url = window.as_weak();
     window.on_open_url_requested(move |raw_url| {
         let url = raw_url.trim();
+        let Some(w) = weak_url.upgrade() else {
+            return;
+        };
         if url.chars().any(char::is_control) {
-            AppLogger::warn("ui", "已拒絕開啟含控制字元的外部 URL");
+            show_toast(
+                &w,
+                "無法開啟連結",
+                "已拒絕開啟含控制字元的外部 URL",
+                ToastSeverity::Warning,
+            );
             return;
         }
         match msm_infra::http::TrustedHostPolicy::parse_external_https(url) {
@@ -74,11 +93,21 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     .args(["url.dll,FileProtocolHandler", parsed.as_str()])
                     .spawn()
                 {
-                    AppLogger::warn("ui", format!("開啟外部連結失敗：{err}"));
+                    show_toast(
+                        &w,
+                        "開啟外部連結失敗",
+                        &format!("無法啟動瀏覽器開啟連結：{err}"),
+                        ToastSeverity::Warning,
+                    );
                 }
             }
             Err(err) => {
-                AppLogger::warn("ui", format!("已拒絕開啟無效的外部連結：{err}"));
+                show_toast(
+                    &w,
+                    "已拒絕開啟外部連結",
+                    &err.to_string(),
+                    ToastSeverity::Warning,
+                );
             }
         }
     });
@@ -95,7 +124,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let user_dir_done = user_dir.clone();
             let loader_idx = w.get_create_loader_index();
             let current_mc = w.get_create_mc_version().to_string();
-            let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
+            let req_gen = CREATE_CATALOG_GEN.with(|g| {
+                let next = g.get().wrapping_add(1);
+                g.set(next);
+                next
+            });
             spawn_ui_task(
                 &w,
                 "正在重新載入 Minecraft 版本清單...",
@@ -182,7 +215,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 if !picked_mc.is_empty() {
                     let mc_bg = picked_mc;
-                    let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
+                    let req_gen = CREATE_CATALOG_GEN.with(|g| {
+                        let next = g.get().wrapping_add(1);
+                        g.set(next);
+                        next
+                    });
                     spawn_ui_task(
                         &w,
                         "正在取得載入器版本...",
@@ -195,20 +232,34 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                                 return;
                             }
-                            if let Ok(loader_list) = res {
-                                let lv_model: Vec<SharedString> =
-                                    loader_list.iter().cloned().map(Into::into).collect();
-                                w.set_create_loader_versions(to_model(lv_model));
-                                w.set_create_loader_version(
-                                    loader_list.first().cloned().unwrap_or_default().into(),
-                                );
+                            match res {
+                                Ok(loader_list) => {
+                                    let lv_model: Vec<SharedString> =
+                                        loader_list.iter().cloned().map(Into::into).collect();
+                                    w.set_create_loader_versions(to_model(lv_model));
+                                    w.set_create_loader_version(
+                                        loader_list.first().cloned().unwrap_or_default().into(),
+                                    );
+                                }
+                                Err(err) => {
+                                    show_toast(
+                                        &w,
+                                        "載入載入器版本失敗",
+                                        &err.to_string(),
+                                        ToastSeverity::Warning,
+                                    );
+                                }
                             }
                         },
                     );
                 }
                 return;
             }
-            let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
+            let req_gen = CREATE_CATALOG_GEN.with(|g| {
+                let next = g.get().wrapping_add(1);
+                g.set(next);
+                next
+            });
             let user_dir_done = user_dir.clone();
             spawn_ui_task(
                 &w,
@@ -217,22 +268,24 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     let mc_list =
                         fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, false)?;
                     let picked_mc = mc_list.first().cloned().unwrap_or_default();
-                    let loader_list = if picked_mc.is_empty() {
-                        Vec::new()
+                    let (loader_list, loader_err) = if picked_mc.is_empty() {
+                        (Vec::new(), None)
                     } else {
-                        fetch_loader_versions_for_mc_cached(
+                        match fetch_loader_versions_for_mc_cached(
                             &user_dir, loader_idx, &picked_mc, false,
-                        )
-                        .unwrap_or_default()
+                        ) {
+                            Ok(list) => (list, None),
+                            Err(err) => (Vec::new(), Some(err.to_string())),
+                        }
                     };
-                    Ok::<_, msm_core::CoreError>((mc_list, picked_mc, loader_list))
+                    Ok::<_, msm_core::CoreError>((mc_list, picked_mc, loader_list, loader_err))
                 },
                 move |w, res| {
                     if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
                     match res {
-                        Ok((mc_list, picked_mc, loader_list)) => {
+                        Ok((mc_list, picked_mc, loader_list, loader_err)) => {
                             let mc_model: Vec<SharedString> =
                                 mc_list.into_iter().map(Into::into).collect();
                             let lv_model: Vec<SharedString> =
@@ -248,6 +301,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             w.set_create_loader_version(
                                 loader_list.first().cloned().unwrap_or_default().into(),
                             );
+                            if let Some(err_msg) = loader_err {
+                                show_toast(
+                                    &w,
+                                    "載入載入器版本失敗",
+                                    &err_msg,
+                                    ToastSeverity::Warning,
+                                );
+                            }
                         }
                         Err(err) => {
                             AppLogger::warn("catalog", format!("切換載入器清單失敗：{err}"));
@@ -285,7 +346,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 );
                 return;
             }
-            let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
+            let req_gen = CREATE_CATALOG_GEN.with(|g| {
+                let next = g.get().wrapping_add(1);
+                g.set(next);
+                next
+            });
             spawn_ui_task(
                 &w,
                 "正在取得載入器版本...",
@@ -294,11 +359,21 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
-                    if let Ok(loader_list) = res {
-                        w.set_create_loader_versions(to_string_model(&loader_list));
-                        w.set_create_loader_version(
-                            loader_list.first().cloned().unwrap_or_default().into(),
-                        );
+                    match res {
+                        Ok(loader_list) => {
+                            w.set_create_loader_versions(to_string_model(&loader_list));
+                            w.set_create_loader_version(
+                                loader_list.first().cloned().unwrap_or_default().into(),
+                            );
+                        }
+                        Err(err) => {
+                            show_toast(
+                                &w,
+                                "載入載入器版本失敗",
+                                &err.to_string(),
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                 },
             );
@@ -359,22 +434,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     &w,
                     "重設建立表單確認",
                     "確定要將建立伺服器表單重設為初次啟動預設值嗎？目前的輸入內容將會清除。",
-                    "確認重設",
-                    true,
-                );
-            }
-        });
-    }
-    {
-        let confirm_rj = pending_confirm.clone();
-        let weak_rj = window.as_weak();
-        window.on_create_reset_jvm_requested(move || {
-            if let Some(w) = weak_rj.upgrade() {
-                *confirm_rj.borrow_mut() = Some(PendingConfirmAction::ResetCreateJvm);
-                show_confirm(
-                    &w,
-                    "重設 JVM 參數確認",
-                    "確定要清除自訂 JVM 參數並還原內建推薦 JVM 設定嗎？",
                     "確認重設",
                     true,
                 );
@@ -561,8 +620,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 let target_anim = stage_target.clone();
                 let done_anim = stage_done.clone();
                 let timer_stop = anim_timer.clone();
+                let ticks = std::cell::Cell::new(0u32);
                 anim_timer.start(TimerMode::Repeated, Duration::from_millis(80), move || {
-                    if done_anim.load(std::sync::atomic::Ordering::Acquire) {
+                    let count = ticks.get().saturating_add(1);
+                    ticks.set(count);
+                    if count >= 3750 || done_anim.load(std::sync::atomic::Ordering::Acquire) {
                         timer_stop.stop();
                         return;
                     }
@@ -890,9 +952,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
 
                         if mem_exceeded && let Some(cfg) = imported_cfg {
                             let hwnd = window_hwnd(&w).unwrap_or(0);
-                            let suggested = ((sys_total_mb / 2).max(1024) / 256) * 256;
+                            let suggested = msm_app::server_pages::suggested_max_memory_mb(sys_total_mb);
                             let prompt = format!(
-                                "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即開啟管理頁面調整（建議 {} MB）？",
+                                "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即開啟管理頁面調整（建議 {} MB，過大的最小記憶體將同步縮減，待你確認後儲存）？",
                                 outcome.server_name,
                                 cfg.memory_max_mb(),
                                 sys_total_mb,
@@ -903,6 +965,16 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 state_done.borrow_mut().set_active_page(NavPage::Manage);
                                 refresh_server_list(&w, &state_done, Some(&outcome.server_name));
                                 w.set_edit_memory_max(suggested.to_string().into());
+                                let cur_min_mb = cfg
+                                    .memory_min_mb()
+                                    .or_else(|| {
+                                        w.get_edit_memory_min().trim().parse::<u32>().ok()
+                                    });
+                                if let Some(min_mb) = cur_min_mb
+                                    && min_mb > suggested
+                                {
+                                    w.set_edit_memory_min(suggested.to_string().into());
+                                }
                             }
                         }
                         if let Some(required_major) = missing_java && !ran_eula_init {

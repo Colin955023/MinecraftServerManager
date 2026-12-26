@@ -358,14 +358,16 @@ pub fn cleanup_trial_dirs(
     if let Some(trial) = trial_dir
         && trial.exists()
         && !msm_win32::fs_handle::is_reparse_point(trial).unwrap_or(true)
+        && let Err(err) = std::fs::remove_dir_all(trial)
     {
-        let _ = std::fs::remove_dir_all(trial);
+        eprintln!("清理試用模式暫存目錄失敗 ({})：{err}", trial.display());
     }
     if let Some(official) = official_dir_to_clean
         && is_empty_fresh_official_dir(official)
         && !msm_win32::fs_handle::is_reparse_point(official).unwrap_or(true)
+        && let Err(err) = std::fs::remove_dir_all(official)
     {
-        let _ = std::fs::remove_dir_all(official);
+        eprintln!("清理空的正式初始目錄失敗 ({})：{err}", official.display());
     }
 }
 

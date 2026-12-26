@@ -120,6 +120,16 @@ impl Default for UserSettings {
     }
 }
 
+static LAST_SETTINGS_LOAD_WARNING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// 取出最近一次讀取 `user_settings.json` 損毀復原的警告訊息（供 UI 顯示通知）。
+pub fn take_settings_load_warning() -> Option<String> {
+    LAST_SETTINGS_LOAD_WARNING
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+}
+
 /// user_settings.json 讀寫管理器（原子寫入，損毀時先另存 .bad）。
 pub struct SettingsManager {
     file_path: PathBuf,
@@ -180,8 +190,33 @@ impl SettingsManager {
                 );
                 Ok(settings)
             }
-            Err(_) => {
-                let _ = SafeFileSystem::preserve_corrupt_file(&self.file_path);
+            Err(err) => {
+                crate::logging::AppLogger::error_with_detail(
+                    "settings",
+                    format!(
+                        "user_settings.json 格式損毀，已退回預設設定 ({})",
+                        self.file_path.display()
+                    ),
+                    &err,
+                );
+                let backup_note = match SafeFileSystem::preserve_corrupt_file(&self.file_path) {
+                    Ok(bad_path) => {
+                        format!("原檔已備份至 {}", bad_path.display())
+                    }
+                    Err(preserve_err) => {
+                        crate::logging::AppLogger::error_with_detail(
+                            "settings",
+                            "備份損毀的 user_settings.json 為 .bad 失敗",
+                            &preserve_err,
+                        );
+                        format!("且備份 .bad 失敗：{preserve_err}")
+                    }
+                };
+                if let Ok(mut guard) = LAST_SETTINGS_LOAD_WARNING.lock() {
+                    *guard = Some(format!(
+                        "user_settings.json 損毀無法解析，已重設為預設設定（{backup_note}）。"
+                    ));
+                }
                 Ok(UserSettings::default())
             }
         }

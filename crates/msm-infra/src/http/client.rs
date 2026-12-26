@@ -266,9 +266,18 @@ impl HttpDownloadClient {
                 )));
             }
             let mut out = Vec::new();
-            while let Some(chunk) =
-                next_chunk_with_idle_timeout(&mut resp, self.timeout, "讀取 POST 回應").await?
-            {
+            while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
+                Ok(Ok(chunk)) => chunk,
+                Ok(Err(err)) => {
+                    return Err(CoreError::http(format!("讀取 POST 回應失敗：{err}")));
+                }
+                Err(_) => {
+                    return Err(CoreError::http(format!(
+                        "讀取 POST 回應逾時（閒置超過 {} 秒未收到資料）",
+                        self.timeout.as_secs()
+                    )));
+                }
+            } {
                 if (out.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
                     return Err(CoreError::http(format!(
                         "回應大小超過上限 {max_bytes} 位元組"
@@ -289,7 +298,27 @@ impl HttpDownloadClient {
         allowed_hosts: &[&str],
         max_bytes: u64,
     ) -> CoreResult<()> {
-        self.download_internal(url, destination, allowed_hosts, max_bytes, None)
+        let _ = self.download_internal(url, destination, allowed_hosts, max_bytes, None, None)?;
+        Ok(())
+    }
+
+    /// 下載檔案並於串流寫入時同步計算 SHA-256（避免寫檔後重讀計算 sidecar 雜湊）。
+    pub fn download_to_file_returning_sha256(
+        &self,
+        url: &str,
+        destination: &Path,
+        allowed_hosts: &[&str],
+        max_bytes: u64,
+    ) -> CoreResult<String> {
+        self.download_internal(
+            url,
+            destination,
+            allowed_hosts,
+            max_bytes,
+            None,
+            Some(HashAlgorithm::Sha256),
+        )?
+        .ok_or_else(|| CoreError::http("串流下載未回傳 SHA-256 雜湊結果"))
     }
 
     fn download_internal(
@@ -299,7 +328,8 @@ impl HttpDownloadClient {
         allowed_hosts: &[&str],
         max_bytes: u64,
         verify: Option<(HashAlgorithm, &str)>,
-    ) -> CoreResult<()> {
+        compute_alg: Option<HashAlgorithm>,
+    ) -> CoreResult<Option<String>> {
         let stable_dest = SafeFileSystem::resolve_stable_path(destination, true)?;
         let temp_path = SafeFileSystem::create_temp_sibling_path(&stable_dest);
         let res = self.runtime.block_on(async {
@@ -309,13 +339,27 @@ impl HttpDownloadClient {
                 .create_new(true)
                 .open(&temp_path)
                 .map_err(|e| CoreError::http(format!("建立下載暫存檔失敗：{e}")))?;
-            let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+            let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
 
-            let mut hasher = verify.map(|(alg, _)| StreamingHasher::new(alg));
+            let effective_alg = verify.map(|(alg, _)| alg).or(compute_alg);
+            let mut hasher = effective_alg.map(StreamingHasher::new);
             let mut total = 0u64;
-            while let Some(chunk) =
-                next_chunk_with_idle_timeout(&mut resp, self.timeout, "下載串流").await?
-            {
+            loop {
+                let maybe_chunk = match tokio::time::timeout(self.timeout, resp.chunk()).await {
+                    Ok(Ok(chunk)) => chunk,
+                    Ok(Err(err)) => {
+                        return Err(CoreError::http(format!("下載串流失敗：{err}")));
+                    }
+                    Err(_) => {
+                        return Err(CoreError::http(format!(
+                            "下載串流逾時（閒置超過 {} 秒未收到資料）",
+                            self.timeout.as_secs()
+                        )));
+                    }
+                };
+                let Some(chunk) = maybe_chunk else {
+                    break;
+                };
                 total = total.saturating_add(chunk.len() as u64);
                 if total > max_bytes {
                     return Err(CoreError::http(format!(
@@ -339,19 +383,19 @@ impl HttpDownloadClient {
                 .map_err(|e| CoreError::http(format!("同步下載暫存檔失敗：{e}")))?;
             drop(file);
 
-            if let (Some(h), Some((_, expected))) = (hasher, verify) {
-                let actual_hex = h.finalize_hex();
-                if !actual_hex.eq_ignore_ascii_case(expected.trim()) {
-                    return Err(CoreError::http(format!(
-                        "下載檔案雜湊驗證失敗（預期 {}，實際 {}）",
-                        expected.trim(),
-                        actual_hex
-                    )));
-                }
+            let actual_hex = hasher.map(StreamingHasher::finalize_hex);
+            if let (Some(actual), Some((_, expected))) = (actual_hex.as_deref(), verify)
+                && !actual.eq_ignore_ascii_case(expected.trim())
+            {
+                return Err(CoreError::http(format!(
+                    "下載檔案雜湊驗證失敗（預期 {}，實際 {}）",
+                    expected.trim(),
+                    actual
+                )));
             }
             replace_file_atomic(&stable_dest, &temp_path)
                 .map_err(|e| CoreError::http(format!("替換目標檔案失敗：{e}")))?;
-            Ok(())
+            Ok(actual_hex)
         });
 
         if res.is_err() {
@@ -366,9 +410,18 @@ impl HttpPort for HttpDownloadClient {
         self.runtime.block_on(async {
             let mut resp = self.send_get_with_redirects(url, allowed_hosts).await?;
             let mut buf = Vec::new();
-            while let Some(chunk) =
-                next_chunk_with_idle_timeout(&mut resp, self.timeout, "讀取回應內容").await?
-            {
+            while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
+                Ok(Ok(chunk)) => chunk,
+                Ok(Err(err)) => {
+                    return Err(CoreError::http(format!("讀取回應內容失敗：{err}")));
+                }
+                Err(_) => {
+                    return Err(CoreError::http(format!(
+                        "讀取回應內容逾時（閒置超過 {} 秒未收到資料）",
+                        self.timeout.as_secs()
+                    )));
+                }
+            } {
                 if (buf.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
                     return Err(CoreError::http(format!(
                         "回應內容超過上限 {max_bytes} 位元組"
@@ -387,13 +440,15 @@ impl HttpPort for HttpDownloadClient {
         allowed_hosts: &[&str],
         expectation: &DownloadExpectation,
     ) -> CoreResult<()> {
-        self.download_internal(
+        let _ = self.download_internal(
             url,
             destination,
             allowed_hosts,
             expectation.max_bytes,
             Some((expectation.algorithm, &expectation.expected_hex)),
-        )
+            None,
+        )?;
+        Ok(())
     }
 }
 
@@ -406,11 +461,12 @@ pub fn copy_stream_verified<R: Read>(
     let stable_dest = SafeFileSystem::resolve_stable_path(destination, true)?;
     let temp_path = SafeFileSystem::create_temp_sibling_path(&stable_dest);
     let result = (|| -> CoreResult<String> {
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temp_path)
             .map_err(|e| CoreError::http(format!("建立暫存檔失敗：{e}")))?;
+        let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
         let mut hasher = StreamingHasher::new(expectation.algorithm);
         let mut buf = [0u8; 64 * 1024];
         let mut total = 0u64;
@@ -429,11 +485,15 @@ pub fn copy_stream_verified<R: Read>(
                     expectation.max_bytes
                 )));
             }
-            file.write_all(&buf[..n])
+            writer
+                .write_all(&buf[..n])
                 .map_err(|e| CoreError::http(format!("寫入暫存檔失敗：{e}")))?;
             hasher.update(&buf[..n]);
         }
 
+        let file = writer
+            .into_inner()
+            .map_err(|e| CoreError::http(format!("沖寫暫存檔緩衝失敗：{e}")))?;
         file.sync_all()
             .map_err(|e| CoreError::http(format!("同步暫存檔失敗：{e}")))?;
         drop(file);
@@ -534,21 +594,6 @@ fn is_redirect_status(status: StatusCode) -> bool {
 
 fn is_circuit_failure_status(status: StatusCode) -> bool {
     status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
-}
-
-async fn next_chunk_with_idle_timeout(
-    resp: &mut Response,
-    idle_timeout: Duration,
-    label: &str,
-) -> CoreResult<Option<Vec<u8>>> {
-    match tokio::time::timeout(idle_timeout, resp.chunk()).await {
-        Ok(Ok(chunk)) => Ok(chunk.map(|c| c.to_vec())),
-        Ok(Err(err)) => Err(CoreError::http(format!("{label}失敗：{err}"))),
-        Err(_) => Err(CoreError::http(format!(
-            "{label}逾時（閒置超過 {} 秒未收到資料）",
-            idle_timeout.as_secs()
-        ))),
-    }
 }
 
 fn ensure_ip_literal_public(host: &str) -> CoreResult<()> {

@@ -124,6 +124,34 @@ fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
         b"crash-detail"
     );
 
+    // 同秒連續還原含 logs/latest.log 的備份兩次，必須保留兩份不同 nonce 的 pre-restore 日誌
+    let conflict_zip_name = "Survival_backup_20261226_120000_cccccc.zip";
+    {
+        use std::io::Write;
+        let f = fs::File::create(backup_dir.join(conflict_zip_name)).unwrap();
+        let mut w = zip::ZipWriter::new(f);
+        w.start_file("logs/latest.log", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(b"zip-log").unwrap();
+        w.finish().unwrap();
+    }
+    fs::write(server_dir.join("logs/latest.log"), b"live-a").unwrap();
+    svc.restore_backup("Survival", conflict_zip_name, &backup_dir, &server_dir)
+        .unwrap();
+    fs::write(server_dir.join("logs/latest.log"), b"live-b").unwrap();
+    svc.restore_backup("Survival", conflict_zip_name, &backup_dir, &server_dir)
+        .unwrap();
+    let pre_restore_logs: Vec<_> = fs::read_dir(server_dir.join("logs"))
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("latest.log.pre-restore")
+        })
+        .collect();
+    assert_eq!(pre_restore_logs.len(), 2);
+
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -152,6 +180,42 @@ fn list_backups_sorts_newest_created_first() {
     assert_eq!(
         list[1].file_name().unwrap().to_str().unwrap(),
         "Srv_backup_20261223_010000_aaaaaa.zip"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn backup_prefix_matching_does_not_collide_between_mc_and_mc_backup_1() {
+    let root = make_temp_dir("prefix_collision");
+    let servers_root = root.join("servers");
+    let backup_dir = root.join("Backups");
+    fs::create_dir_all(&servers_root).unwrap();
+    fs::create_dir_all(&backup_dir).unwrap();
+
+    fs::write(
+        backup_dir.join("mc_backup_20261223_010000_aaaaaa.zip"),
+        b"mc",
+    )
+    .unwrap();
+    fs::write(
+        backup_dir.join("mc_backup_1_backup_20261223_020000_bbbbbb.zip"),
+        b"mc1",
+    )
+    .unwrap();
+
+    let svc = ServerBackupService::new(&servers_root);
+    let mc_list = svc.list_backups("mc", &backup_dir).unwrap();
+    let mc1_list = svc.list_backups("mc_backup_1", &backup_dir).unwrap();
+    assert_eq!(mc_list.len(), 1);
+    assert_eq!(
+        mc_list[0].file_name().unwrap().to_str().unwrap(),
+        "mc_backup_20261223_010000_aaaaaa.zip"
+    );
+    assert_eq!(mc1_list.len(), 1);
+    assert_eq!(
+        mc1_list[0].file_name().unwrap().to_str().unwrap(),
+        "mc_backup_1_backup_20261223_020000_bbbbbb.zip"
     );
 
     let _ = fs::remove_dir_all(&root);

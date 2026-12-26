@@ -210,6 +210,10 @@ impl MrpackPackageReader {
         let dest_root = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
         let file = File::open(&stable_archive)
             .map_err(|e| CoreError::archive(format!("開啟 .mrpack 失敗：{e}")))?;
+        let archive_len = file
+            .metadata()
+            .map_err(|e| CoreError::archive(format!("讀取 .mrpack 資訊失敗：{e}")))?
+            .len();
         let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
             .map_err(|e| CoreError::archive(format!(".mrpack 格式無效：{e}")))?;
 
@@ -273,17 +277,29 @@ impl MrpackPackageReader {
 
         let mut verified_parents: HashSet<std::path::PathBuf> = HashSet::new();
         verified_parents.insert(dest_root.clone());
+        let mut seen_override_paths: HashSet<String> = HashSet::new();
         const MAX_OVERRIDE_FILE_BYTES: u64 = 256 * 1024 * 1024;
         const MAX_OVERRIDE_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+        const MAX_OVERRIDE_RATIO: f64 = 200.0;
         let mut total_extracted_bytes: u64 = 0;
         let mut extracted = 0usize;
+        let mut copy_buf = vec![0u8; 64 * 1024];
         for i in override_indices {
             let mut entry = archive
                 .by_index(i)
                 .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
+            if entry
+                .unix_mode()
+                .is_some_and(|m| (m & 0xF000) != 0 && (m & 0xF000) != 0x8000)
+            {
+                return Err(CoreError::validation(
+                    "拒絕解壓縮 .mrpack 內的符號連結或特殊檔案",
+                ));
+            }
             let entry_name = entry
                 .name()
                 .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
+            let compressed_size = entry.compressed_size();
             if entry.size() > MAX_OVERRIDE_FILE_BYTES {
                 return Err(CoreError::archive(format!(
                     "覆寫檔 {entry_name} 大小超過單檔上限（256 MB）"
@@ -294,10 +310,24 @@ impl MrpackPackageReader {
                 continue;
             };
             let rel = SafeFileSystem::sanitize_relative_path(rel_raw, false)?;
+            let collision_key = rel
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            if !seen_override_paths.insert(collision_key) {
+                return Err(CoreError::validation(format!(
+                    ".mrpack 覆寫區包含重複或大小寫碰撞路徑：{raw}"
+                )));
+            }
             let target = dest_root.join(rel);
             if !SafeFileSystem::is_same_or_descendant(&target, &dest_root) {
                 return Err(CoreError::validation(format!(
                     "覆寫檔路徑超出伺服器目錄：{raw}"
+                )));
+            }
+            if target.exists() && msm_win32::is_reparse_point(&target).unwrap_or(true) {
+                return Err(CoreError::validation(format!(
+                    "拒絕透過符號連結或 Junction 覆寫檔案：{raw}"
                 )));
             }
             if let Some(parent) = target.parent()
@@ -308,18 +338,43 @@ impl MrpackPackageReader {
             }
             let remaining = MAX_OVERRIDE_TOTAL_BYTES.saturating_sub(total_extracted_bytes);
             let file_limit = remaining.min(MAX_OVERRIDE_FILE_BYTES);
-            let copy_bounded = |out: &mut File,
-                                entry: &mut zip::read::ZipFile<'_, BufReader<File>>|
+            let mut copy_bounded = |out: &mut File,
+                                    entry: &mut zip::read::ZipFile<'_, BufReader<File>>|
              -> CoreResult<u64> {
                 let mut reader = entry.take(file_limit.saturating_add(1));
-                let copied = std::io::copy(&mut reader, out)
-                    .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
-                if copied > file_limit {
-                    return Err(CoreError::archive(
-                        "覆寫檔實際解壓縮大小超過安全上限（疑似壓縮炸彈）",
-                    ));
+                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, out);
+                let mut copied = 0u64;
+                loop {
+                    let n = reader
+                        .read(&mut copy_buf)
+                        .map_err(|e| CoreError::archive(format!("讀取覆寫檔失敗：{e}")))?;
+                    if n == 0 {
+                        break;
+                    }
+                    copied = copied.saturating_add(n as u64);
+                    if copied > file_limit {
+                        return Err(CoreError::archive(
+                            "覆寫檔實際解壓縮大小超過安全上限（疑似壓縮炸彈）",
+                        ));
+                    }
+                    let next_total = total_extracted_bytes.saturating_add(copied);
+                    if (copied > 64 * 1024 * 1024
+                        && compressed_size > 0
+                        && (copied as f64) / (compressed_size as f64) > MAX_OVERRIDE_RATIO)
+                        || (next_total > 64 * 1024 * 1024
+                            && archive_len > 0
+                            && (next_total as f64) / (archive_len as f64) > MAX_OVERRIDE_RATIO)
+                    {
+                        return Err(CoreError::archive(
+                            "覆寫檔壓縮比超過安全上限（疑似壓縮炸彈）",
+                        ));
+                    }
+                    writer
+                        .write_all(&copy_buf[..n])
+                        .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
                 }
-                out.flush()
+                writer
+                    .flush()
                     .map_err(|e| CoreError::archive(format!("重新整理覆寫檔失敗：{e}")))?;
                 Ok(copied)
             };
@@ -367,10 +422,16 @@ impl MrpackPackageReader {
 }
 
 fn strip_override_prefix(raw: &str) -> Option<&str> {
-    if raw.len() >= "overrides/".len() && raw[..10].eq_ignore_ascii_case("overrides/") {
+    if raw
+        .as_bytes()
+        .get(..10)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"overrides/"))
+    {
         Some(&raw[10..])
-    } else if raw.len() >= "server-overrides/".len()
-        && raw[..17].eq_ignore_ascii_case("server-overrides/")
+    } else if raw
+        .as_bytes()
+        .get(..17)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"server-overrides/"))
     {
         Some(&raw[17..])
     } else {

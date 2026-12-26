@@ -171,7 +171,8 @@ impl NetworkProbeService {
             AppLogger::info(
                 "network",
                 format!(
-                    "已依 server-ip={bound_raw}:{port} 單獨探測通訊埠（open={port_open}），未額外偵測其他 IP"
+                    "已依 server-ip={}:{port} 單獨探測通訊埠（open={port_open}），未額外偵測其他 IP",
+                    mask_address(bound_raw)
                 ),
             );
 
@@ -337,11 +338,24 @@ impl NetworkProbeService {
             .map(|(_, cand, open)| (cand, open))
             .collect();
 
-        let (selected, selected_open) = probed
+        let Some((selected, selected_open)) = probed
             .iter()
             .find(|(_, open)| *open)
             .cloned()
-            .unwrap_or_else(|| probed[0].clone());
+            .or_else(|| probed.first().cloned())
+        else {
+            return ServerNetworkStatus {
+                source_label: "無法取得".to_owned(),
+                ip_address: String::new(),
+                masked_ip: "•••.•••.•••.•••".to_owned(),
+                port,
+                is_vpn: false,
+                local_port_open,
+                external_port_open: false,
+                port_status_label: format!("通訊埠 {port} 無法探測"),
+                is_bound_ip: false,
+            };
+        };
 
         let ip_str = selected.ip.to_string();
         let port_status_label = if selected_open {
@@ -366,8 +380,9 @@ impl NetworkProbeService {
         AppLogger::info(
             "network",
             format!(
-                "網路探測完成：filter={filter:?}, selected={} ({ip_str}:{port}), open={selected_open}, candidates={}",
+                "網路探測完成：filter={filter:?}, selected={} ({}:{port}), open={selected_open}, candidates={}",
                 selected.label,
+                mask_ipv4(&ip_str),
                 probed.len()
             ),
         );
@@ -389,24 +404,33 @@ impl NetworkProbeService {
 static PUBLIC_IP_CLIENT: std::sync::LazyLock<Option<Client>> = std::sync::LazyLock::new(|| {
     Client::builder()
         .https_only(true)
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(4))
         .user_agent("MinecraftServerManager/3.0")
         .build()
         .ok()
 });
 
-/// 以純 HTTPS 並行競速查詢公網 IPv4（複用 TLS 連線池），首個有效 IPv4 即立即返回。
+/// 以純 HTTPS 並行競速查詢公網 IPv4（複用 TLS 連線池，限制回應 128 位元組），首個有效 IPv4 即立即返回。
 async fn fetch_public_ipv4() -> Option<Ipv4Addr> {
     let client = PUBLIC_IP_CLIENT.as_ref()?.clone();
     let mut join_set = tokio::task::JoinSet::new();
     for &url in PUBLIC_IP_ENDPOINTS {
         let cli = client.clone();
         join_set.spawn(async move {
-            let resp = cli.get(url).send().await.ok()?;
+            let mut resp = cli.get(url).send().await.ok()?;
             if !resp.status().is_success() {
                 return None;
             }
-            let text = resp.text().await.ok()?;
+            let mut buf = Vec::with_capacity(64);
+            while let Ok(Some(chunk)) = resp.chunk().await {
+                if buf.len().saturating_add(chunk.len()) > 128 {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            let text = std::str::from_utf8(&buf).ok()?;
             text.trim().parse::<Ipv4Addr>().ok()
         });
     }
@@ -470,11 +494,14 @@ pub fn mask_address(raw: &str) -> String {
     if trimmed.parse::<Ipv4Addr>().is_ok() {
         return mask_ipv4(trimmed);
     }
-    let chars: Vec<char> = trimmed.chars().collect();
-    if chars.len() <= 4 {
+    let char_count = trimmed.chars().count();
+    if char_count <= 4 {
         "••••".to_owned()
     } else {
-        let tail: String = chars[chars.len() - 4..].iter().collect();
-        format!("••••{tail}")
+        let tail_start = trimmed
+            .char_indices()
+            .nth(char_count - 4)
+            .map_or(0, |(idx, _)| idx);
+        format!("••••{}", &trimmed[tail_start..])
     }
 }

@@ -10,34 +10,27 @@ const LOG_RETENTION_DAYS: u64 = 30;
 const LOG_MAX_FILES: usize = 30;
 const SESSION_MARKER_FILE: &str = "session.marker";
 
-fn format_utc_now(for_filename: bool) -> String {
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO);
+/// 依目前系統時區（含歷史夏令時間，無寫死偏移量）格式化現在時間。
+pub fn format_local_now(for_filename: bool) -> String {
+    format_system_time_local(SystemTime::now(), for_filename)
+}
+
+/// 依目前系統時區格式化指定 `SystemTime`（檔名：`YYYY-MM-DD-HH-MM-SS`；行內：`YYYY-MM-DD HH:MM:SS.mmm`）。
+pub fn format_system_time_local(time: SystemTime, for_filename: bool) -> String {
+    let dur = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
     let secs = dur.as_secs() as i64;
     let millis = dur.subsec_millis();
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    let hour = sod / 3_600;
-    let min = (sod % 3_600) / 60;
-    let sec = sod % 60;
-
-    // Howard Hinnant civil_from_days 演算法（零額外依賴）。
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-
+    let dt = msm_win32::time_format::unix_secs_to_local_datetime(secs);
     if for_filename {
-        format!("{year:04}-{m:02}-{d:02}-{hour:02}-{min:02}-{sec:02}")
+        format!(
+            "{:04}-{:02}-{:02}-{:02}-{:02}-{:02}",
+            dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second
+        )
     } else {
-        format!("{year:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02}.{millis:03}")
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{millis:03}",
+            dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second
+        )
     }
 }
 
@@ -64,7 +57,7 @@ impl AppLogger {
         let marker_path = log_dir.join(SESSION_MARKER_FILE);
         let previous_unclean_exit = marker_path.exists();
 
-        let stamp = format_utc_now(true);
+        let stamp = format_local_now(true);
         let pid = std::process::id();
         let log_path = log_dir.join(format!("{stamp}-p{pid}.log"));
         let file = OpenOptions::new()
@@ -188,7 +181,7 @@ impl AppLogger {
 
     /// 寫入單行日誌並立即 flush（確保崩潰前資訊不遺失）。
     pub fn write_line(&self, level: &str, target: &str, message: &str) {
-        let ts = format_utc_now(false);
+        let ts = format_local_now(false);
         let masked = mask_sensitive_data(message);
         let line = format!("[{ts}] [{level}] [{target}] {masked}\n");
         if let Ok(mut guard) = self.inner.lock()
@@ -210,13 +203,54 @@ impl AppLogger {
     }
 }
 
-/// 遮罩常見敏感資訊（Bearer ...、token=...、password=...）。
+/// 遮罩常見敏感資訊（Bearer ...、token=...、password=...、rcon.password=...、secret=...、authorization:...）。
 pub fn mask_sensitive_data(input: &str) -> String {
-    let mut result = mask_key_value_ci(input, "bearer ", ' ');
+    let mut result = mask_authorization_header(input);
+    result = mask_key_value_ci(&result, "bearer ", ' ');
+    result = mask_key_value_ci(&result, "rcon.password=", '&');
     result = mask_key_value_ci(&result, "token=", '&');
     result = mask_key_value_ci(&result, "password=", '&');
+    result = mask_key_value_ci(&result, "secret=", '&');
     result = mask_key_value_ci(&result, "api_key=", '&');
     result
+}
+
+fn mask_authorization_header(input: &str) -> String {
+    let needle = "authorization:";
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while cursor < input.len() {
+        let Some(rel) = lower[cursor..].find(needle) else {
+            out.push_str(&input[cursor..]);
+            break;
+        };
+        let mut val_start = cursor + rel + needle.len();
+        while val_start < input.len() && matches!(input.as_bytes()[val_start], b' ' | b'\t') {
+            val_start += 1;
+        }
+        // 若帶有 Bearer 認證方案，保留方案字樣以便相容既有日誌檢視並遮罩實際憑證。
+        if lower[val_start..].starts_with("bearer ") {
+            val_start += "bearer ".len();
+            while val_start < input.len() && matches!(input.as_bytes()[val_start], b' ' | b'\t') {
+                val_start += 1;
+            }
+        }
+        out.push_str(&input[cursor..val_start]);
+        out.push_str("***");
+
+        let mut val_end = val_start;
+        for (off, ch) in input[val_start..].char_indices() {
+            if matches!(ch, '\r' | '\n' | ';' | '"' | '\'') {
+                val_end = val_start + off;
+                break;
+            }
+            val_end = val_start + off + ch.len_utf8();
+        }
+        cursor = val_end;
+    }
+    out
 }
 
 fn mask_key_value_ci(input: &str, needle_lower: &str, stop_sep: char) -> String {

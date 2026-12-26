@@ -157,6 +157,11 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
         2
     );
 
+    assert_eq!(msm_app::server_pages::suggested_max_memory_mb(8192), 4096);
+    assert_eq!(msm_app::server_pages::suggested_max_memory_mb(16384), 8192);
+    assert_eq!(msm_app::server_pages::suggested_max_memory_mb(32768), 16384);
+    assert_eq!(msm_app::server_pages::suggested_max_memory_mb(1024), 1024);
+
     // 刪除伺服器並連同資料夾刪除
     delete_server(&new_root, "Imported", true).expect("delete imported");
     assert!(!new_root.join("Imported").exists());

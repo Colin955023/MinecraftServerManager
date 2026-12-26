@@ -98,10 +98,22 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
         } else {
             false
         };
-        if !loaded && let Ok(res) = scan_server_mods(&root, &name, "") {
-            MODS_LIST_CACHE.with(|slot| {
-                *slot.borrow_mut() = Some((res.0.name.to_ascii_lowercase(), res.0, res.1));
-            });
+        if !loaded {
+            match scan_server_mods(&root, &name, "") {
+                Ok(res) => {
+                    MODS_LIST_CACHE.with(|slot| {
+                        *slot.borrow_mut() = Some((res.0.name.to_ascii_lowercase(), res.0, res.1));
+                    });
+                }
+                Err(err) => {
+                    show_toast(
+                        window,
+                        "掃描模組目錄失敗",
+                        &format!("{name}：{err}"),
+                        ToastSeverity::Warning,
+                    );
+                }
+            }
         }
         let ui_result = MODS_LIST_CACHE.with(|slot| {
             let guard = slot.borrow();
@@ -166,17 +178,37 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
             window.set_mods_content_dir(content_dir_str.into());
             let selected_count = ui_mods.iter().filter(|m| m.selected).count() as i32;
             window.set_mods_selected_count(selected_count);
-            let model = Rc::new(VecModel::from(ui_mods));
-            MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(model.clone()));
-            window.set_mods_items(ModelRc::from(model));
+            let existing = MODS_ITEMS_MODEL.with(|slot| slot.borrow().clone());
+            if let Some(model) = existing {
+                if model.row_count() == ui_mods.len() {
+                    for (i, item) in ui_mods.into_iter().enumerate() {
+                        if model.row_data(i).as_ref() != Some(&item) {
+                            model.set_row_data(i, item);
+                        }
+                    }
+                } else {
+                    model.set_vec(ui_mods);
+                }
+            } else {
+                let model = Rc::new(VecModel::from(ui_mods));
+                MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(model.clone()));
+                window.set_mods_items(ModelRc::from(model));
+            }
         }
     } else {
         window.set_mods_target_server("".into());
         window.set_mods_content_dir("".into());
         window.set_mods_selected_count(0);
-        let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
-        MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
-        window.set_mods_items(ModelRc::from(empty_model));
+        let existing = MODS_ITEMS_MODEL.with(|slot| slot.borrow().clone());
+        if let Some(model) = existing {
+            if model.row_count() > 0 {
+                model.set_vec(Vec::new());
+            }
+        } else {
+            let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
+            MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
+            window.set_mods_items(ModelRc::from(empty_model));
+        }
     }
 
     let ui_queue: Vec<UiModQueueItem> = queue

@@ -129,7 +129,7 @@ pub(super) fn sort_and_dedup_cached_versions(versions: &mut Vec<CachedLoaderVers
         let key = v.version.trim().to_ascii_lowercase();
         !key.is_empty() && seen.insert(key)
     });
-    versions.sort_by(|a, b| compare_version_desc(&a.version, &b.version));
+    versions.sort_unstable_by(|a, b| compare_version_desc(&a.version, &b.version));
 }
 
 /// 判斷是否為正式 Minecraft 版本號碼（例如 1.21.4、1.20），排除快照／預發布／RC。
@@ -360,11 +360,23 @@ pub(super) fn save_unified_builds(path: &Path, data: &UnifiedLoaderBuildsFile) -
 
     let mut universal_out: BTreeMap<String, ConsolidatedMcBuildBucket> = BTreeMap::new();
     for (slug, bucket) in &data.universal {
-        let mut sorted_versions = bucket.versions.clone();
-        for item in &mut sorted_versions {
-            item.minecraft_version = None;
-        }
-        sort_and_dedup_cached_versions(&mut sorted_versions);
+        let needs_sort = bucket
+            .versions
+            .iter()
+            .any(|v| v.minecraft_version.is_some())
+            || bucket.versions.windows(2).any(|w| {
+                compare_version_desc(&w[0].version, &w[1].version) != std::cmp::Ordering::Less
+            });
+        let sorted_versions = if needs_sort {
+            let mut v = bucket.versions.clone();
+            for item in &mut v {
+                item.minecraft_version = None;
+            }
+            sort_and_dedup_cached_versions(&mut v);
+            v
+        } else {
+            bucket.versions.clone()
+        };
         universal_out.insert(
             slug.clone(),
             ConsolidatedMcBuildBucket {
@@ -379,8 +391,16 @@ pub(super) fn save_unified_builds(path: &Path, data: &UnifiedLoaderBuildsFile) -
     for (slug, mc_map) in &data.by_mc_version {
         let mut ordered_mc: BTreeMap<String, ConsolidatedMcBuildBucket> = BTreeMap::new();
         for (key, bucket) in mc_map {
-            let mut sorted_versions = bucket.versions.clone();
-            sort_and_dedup_cached_versions(&mut sorted_versions);
+            let needs_sort = bucket.versions.windows(2).any(|w| {
+                compare_version_desc(&w[0].version, &w[1].version) != std::cmp::Ordering::Less
+            });
+            let sorted_versions = if needs_sort {
+                let mut v = bucket.versions.clone();
+                sort_and_dedup_cached_versions(&mut v);
+                v
+            } else {
+                bucket.versions.clone()
+            };
             ordered_mc.insert(
                 key.clone(),
                 ConsolidatedMcBuildBucket {
@@ -432,23 +452,32 @@ pub fn strip_loader_version_label(display: &str) -> &str {
     }
 }
 
-fn load_unified_builds_cached(cache_dir: &Path) -> UnifiedLoaderBuildsFile {
+fn with_unified_builds_cached<R>(
+    cache_dir: &Path,
+    f: impl FnOnce(&UnifiedLoaderBuildsFile) -> R,
+) -> R {
     let unified_key = PathBuf::from(cache_dir.to_string_lossy().to_ascii_lowercase());
     if let Ok(guard) = MEMORY_UNIFIED_CACHE.read()
         && let Some(cached) = guard.get(&unified_key)
     {
-        return cached.clone();
+        return f(cached);
     }
-    let loaded = {
-        let _file_guard = UNIFIED_BUILDS_FILE_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        load_and_migrate_unified_builds(cache_dir)
-    };
+
+    let _file_guard = UNIFIED_BUILDS_FILE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // 取得鎖後再次確認，避免多執行緒重複讀取與寫入整份統一快取。
+    if let Ok(guard) = MEMORY_UNIFIED_CACHE.read()
+        && let Some(cached) = guard.get(&unified_key)
+    {
+        return f(cached);
+    }
+    let data = load_and_migrate_unified_builds(cache_dir);
+    let out = f(&data);
     if let Ok(mut guard) = MEMORY_UNIFIED_CACHE.write() {
-        guard.insert(unified_key, loaded.clone());
+        guard.insert(unified_key, data);
     }
-    loaded
+    out
 }
 
 fn lookup_unified_bucket<'a>(
@@ -487,20 +516,23 @@ pub fn read_loader_build_entries_memory(
         return Some(entry.versions.clone());
     }
 
-    let unified = load_unified_builds_cached(cache_dir);
-    let bucket_opt = lookup_unified_bucket(&unified, loader, mc_version);
+    let fresh_bucket = with_unified_builds_cached(cache_dir, |unified| {
+        let bucket = lookup_unified_bucket(unified, loader, mc_version)?;
+        if bucket.versions.is_empty()
+            || now.saturating_sub(bucket.updated_at_epoch_secs) >= CACHE_TTL_SECS
+        {
+            return None;
+        }
+        Some((bucket.updated_at_epoch_secs, bucket.versions.clone()))
+    });
 
-    if let Some(bucket) = bucket_opt
-        && !bucket.versions.is_empty()
-        && now.saturating_sub(bucket.updated_at_epoch_secs) < CACHE_TTL_SECS
-    {
-        let mut sorted = bucket.versions.clone();
+    if let Some((updated_at_epoch_secs, mut sorted)) = fresh_bucket {
         sort_and_dedup_cached_versions(&mut sorted);
         if let Ok(mut guard) = MEMORY_LOADER_CACHE.write() {
             guard.insert(
                 key,
                 MemoryCacheEntry {
-                    expires_at_epoch_secs: bucket.updated_at_epoch_secs + CACHE_TTL_SECS,
+                    expires_at_epoch_secs: updated_at_epoch_secs + CACHE_TTL_SECS,
                     versions: sorted.clone(),
                 },
             );
@@ -516,12 +548,13 @@ pub fn read_loader_build_entries_stale(
     loader: LoaderKind,
     mc_version: &str,
 ) -> Option<Vec<CachedLoaderVersion>> {
-    let unified = load_unified_builds_cached(cache_dir);
-    let bucket = lookup_unified_bucket(&unified, loader, mc_version)?;
-    if bucket.versions.is_empty() {
-        return None;
-    }
-    let mut sorted = bucket.versions.clone();
+    let mut sorted = with_unified_builds_cached(cache_dir, |unified| {
+        let bucket = lookup_unified_bucket(unified, loader, mc_version)?;
+        if bucket.versions.is_empty() {
+            return None;
+        }
+        Some(bucket.versions.clone())
+    })?;
     sort_and_dedup_cached_versions(&mut sorted);
     Some(sorted)
 }

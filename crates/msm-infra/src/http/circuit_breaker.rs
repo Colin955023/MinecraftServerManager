@@ -31,12 +31,17 @@ impl HostCircuitBreaker {
         }
     }
 
+    fn lock_states(&self) -> std::sync::MutexGuard<'_, HashMap<String, HostState>> {
+        self.states.lock().unwrap_or_else(|e| {
+            crate::logging::AppLogger::warn("http", "主機熔斷器鎖狀態異常，已嘗試復原");
+            e.into_inner()
+        })
+    }
+
     /// 判斷主機於 now 時刻是否處於熔斷期間。
     pub fn is_open_at(&self, host: &str, now: Instant) -> bool {
         let key = host.to_ascii_lowercase();
-        let Ok(guard) = self.states.lock() else {
-            return false;
-        };
+        let guard = self.lock_states();
         guard
             .get(&key)
             .and_then(|s| s.open_until)
@@ -51,24 +56,21 @@ impl HostCircuitBreaker {
     /// 請求成功時清除主機失敗紀錄。
     pub fn record_success(&self, host: &str) {
         let key = host.to_ascii_lowercase();
-        if let Ok(mut guard) = self.states.lock() {
-            guard.remove(&key);
-        }
+        self.lock_states().remove(&key);
     }
 
     /// 記錄一次傳輸失敗；達門檻即進入熔斷。
     pub fn record_failure_at(&self, host: &str, now: Instant) {
         let key = host.to_ascii_lowercase();
-        if let Ok(mut guard) = self.states.lock() {
-            let entry = guard.entry(key).or_insert(HostState {
-                consecutive_failures: 0,
-                open_until: None,
-            });
-            entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
-            if entry.consecutive_failures >= self.failure_threshold {
-                entry.consecutive_failures = 0;
-                entry.open_until = Some(now + self.open_duration);
-            }
+        let mut guard = self.lock_states();
+        let entry = guard.entry(key).or_insert(HostState {
+            consecutive_failures: 0,
+            open_until: None,
+        });
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        if entry.consecutive_failures >= self.failure_threshold {
+            entry.consecutive_failures = 0;
+            entry.open_until = Some(now + self.open_duration);
         }
     }
 

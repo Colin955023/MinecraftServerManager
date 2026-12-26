@@ -47,37 +47,63 @@ impl LoaderCatalogClient {
                         .get_text(PAPER_FILL_V3_PROJECT_URL, hosts, MAX_API_JSON_BYTES)?;
                 let mut candidates = parse_paper_versions(&text)?;
                 candidates.retain(|v| has_official_server_jar(v));
-                // 僅保留至少有一個含 HTTPS 下載連結之 STABLE build 的 Paper 版本，避免無下載連結寫入快取。
-                let mut verified = Vec::with_capacity(candidates.len());
-                for ver in candidates {
-                    let builds_url = format!("{PAPER_FILL_V3_PROJECT_URL}/versions/{ver}/builds");
-                    match self
-                        .http
-                        .get_text(&builds_url, hosts, MAX_API_JSON_BYTES)
-                        .and_then(|json| crate::loaders::parsers::parse_paper_fill_v3_builds(&json))
-                    {
-                        Ok(builds)
-                            if builds
-                                .iter()
-                                .any(|b| b.download_url.starts_with("https://")) =>
-                        {
-                            verified.push(ver);
-                        }
-                        Ok(_) => {
-                            crate::logging::AppLogger::info(
-                                "catalog",
-                                format!("略過無 STABLE 下載連結的 Paper 版本：{ver}"),
-                            );
-                        }
-                        Err(err) => {
-                            crate::logging::AppLogger::warn_with_detail(
-                                "catalog",
-                                format!("檢查 Paper {ver} 下載建置失敗，略過不寫入快取"),
-                                &err,
-                            );
-                        }
+                // 僅保留至少有一個含 HTTPS 下載連結之 STABLE build 的 Paper 版本，採 4 執行緒有限併發降低串列等待。
+                let next_idx = std::sync::atomic::AtomicUsize::new(0);
+                let ok_flags = std::sync::Mutex::new(vec![false; candidates.len()]);
+                let worker_count = candidates.len().clamp(1, 4);
+                std::thread::scope(|scope| {
+                    for _ in 0..worker_count {
+                        scope.spawn(|| {
+                            loop {
+                                let idx =
+                                    next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if idx >= candidates.len() {
+                                    break;
+                                }
+                                let ver = &candidates[idx];
+                                let builds_url =
+                                    format!("{PAPER_FILL_V3_PROJECT_URL}/versions/{ver}/builds");
+                                match self
+                                    .http
+                                    .get_text(&builds_url, hosts, MAX_API_JSON_BYTES)
+                                    .and_then(|json| {
+                                        crate::loaders::parsers::parse_paper_fill_v3_builds(&json)
+                                    }) {
+                                    Ok(builds)
+                                        if builds
+                                            .iter()
+                                            .any(|b| b.download_url.starts_with("https://")) =>
+                                    {
+                                        if let Ok(mut guard) = ok_flags.lock() {
+                                            guard[idx] = true;
+                                        }
+                                    }
+                                    Ok(_) => {
+                                        crate::logging::AppLogger::info(
+                                            "catalog",
+                                            format!("略過無 STABLE 下載連結的 Paper 版本：{ver}"),
+                                        );
+                                    }
+                                    Err(err) => {
+                                        crate::logging::AppLogger::warn_with_detail(
+                                            "catalog",
+                                            format!(
+                                                "檢查 Paper {ver} 下載建置失敗，略過不寫入快取"
+                                            ),
+                                            &err,
+                                        );
+                                    }
+                                }
+                            }
+                        });
                     }
-                }
+                });
+                let flags = ok_flags.into_inner().unwrap_or_default();
+                let verified: Vec<String> = candidates
+                    .into_iter()
+                    .zip(flags)
+                    .filter_map(|(v, ok)| ok.then_some(v))
+                    .collect();
                 Ok(verified)
             }
             LoaderKind::Vanilla => {
@@ -96,7 +122,7 @@ impl LoaderCatalogClient {
                     })
                     .map(|(v, _)| v)
                     .collect();
-                versions.sort_by(|a, b| compare_mc_desc(a, b));
+                versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
                 versions.dedup();
                 Ok(versions)
             }

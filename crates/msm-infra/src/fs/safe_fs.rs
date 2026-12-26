@@ -274,7 +274,11 @@ impl SafeFileSystem {
                 let path = entry.path();
                 let meta = fs::symlink_metadata(&path)
                     .map_err(|e| CoreError::io(format!("讀取項目屬性失敗：{e}")))?;
-                let is_reparse = is_reparse_or_err(&path);
+                let is_reparse = {
+                    use std::os::windows::fs::MetadataExt;
+                    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                };
                 let is_dir = meta.is_dir() && !is_reparse;
                 let rel = path
                     .strip_prefix(&stable_root)
@@ -299,7 +303,7 @@ impl SafeFileSystem {
             }
         }
 
-        entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        entries.sort_unstable_by(|a, b| a.relative_path.cmp(&b.relative_path));
         Ok(entries)
     }
 
@@ -419,16 +423,25 @@ impl SafeFileSystem {
             .filter(|e| !e.is_reparse_point && !e.is_dir)
             .count();
         let mut copied = 0usize;
+        let mut verified_parents: std::collections::HashSet<PathBuf> =
+            std::collections::HashSet::new();
+        verified_parents.insert(dst.to_path_buf());
         for entry in entries {
             if entry.is_reparse_point {
                 continue;
             }
             let target = dst.join(&entry.relative_path);
             if entry.is_dir {
-                Self::resolve_stable_directory(&target, true)?;
+                if !verified_parents.contains(&target) {
+                    Self::resolve_stable_directory(&target, true)?;
+                    verified_parents.insert(target);
+                }
             } else {
-                if let Some(parent) = target.parent() {
+                if let Some(parent) = target.parent()
+                    && !verified_parents.contains(parent)
+                {
                     Self::resolve_stable_directory(parent, true)?;
+                    verified_parents.insert(parent.to_path_buf());
                 }
                 fs::copy(&entry.full_path, &target).map_err(|e| {
                     CoreError::io(format!("複製檔案失敗 {}：{e}", target.display()))

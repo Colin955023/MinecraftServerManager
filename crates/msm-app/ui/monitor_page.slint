@@ -5,7 +5,6 @@ import {
     ListView,
     Switch,
     TextEdit,
-    ScrollView,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import {
@@ -118,10 +117,10 @@ export component MonitorPage inherits VerticalLayout {
             }
 
             Text {
-                text: is-ready ? "狀態：● 伺服器已就緒"
+                text: (is-running && is-ready) ? "狀態：● 伺服器已就緒"
                     : (is-running ? "狀態：● 啟動執行中" : "狀態：○ 已停止（檢視最近日誌與崩潰報告）");
                 font-size: 13px;
-                color: is-ready ? AppTheme.success
+                color: (is-running && is-ready) ? AppTheme.success
                     : (is-running ? AppTheme.warning : AppTheme.text-muted);
             }
         }
@@ -265,7 +264,7 @@ export component MonitorPage inherits VerticalLayout {
                 alignment: end;
 
                 ComboBox {
-                    width: 148px;
+                    width: 192px;
                     enabled: !network-is-bound-ip;
                     model: ["自動（優先開啟埠）", "僅 VPN", "僅公網 IP", "僅區網"];
                     current-index: network-filter-index;
@@ -280,13 +279,6 @@ export component MonitorPage inherits VerticalLayout {
                     text: network-ip-revealed ? "隱藏 IP" : "顯示 IP";
                     enabled: network-ip-raw != "";
                     clicked => { network-ip-revealed = !network-ip-revealed; }
-                }
-
-                Button {
-                    height: 30px;
-                    text: "複製連線位址";
-                    enabled: network-ip-raw != "";
-                    clicked => { root.copy-network-address-requested(); }
                 }
 
                 Button {
@@ -364,22 +356,6 @@ export component MonitorPage inherits VerticalLayout {
                     if auto-scroll-enabled {
                         console-scroll.content-y = min(0px, console-scroll.height - console-scroll.content-height);
                     }
-                }
-            }
-
-            Button {
-                height: 30px;
-                text: "A-";
-                clicked => {
-                    console-font-size = max(10px, console-font-size - 1px);
-                }
-            }
-
-            Button {
-                height: 30px;
-                text: "A+";
-                clicked => {
-                    console-font-size = min(20px, console-font-size + 1px);
                 }
             }
 
@@ -515,13 +491,15 @@ export component MonitorPage inherits VerticalLayout {
                 ? "目前尚無玩家紀錄。"
                 : "點選玩家名稱即可複製；右側按鈕可直接執行管理指令（OP、踢出、封鎖、封鎖 IP）。";
 
-            ScrollView {
+            if player-roster.length > 0: ListView {
                 height: min(250px, player-roster.length * 50px);
-                content-height: player-roster.length * 50px;
 
-                VerticalLayout {
-                    spacing: 6px;
-                    for player in player-roster: Rectangle {
+                for player in player-roster: VerticalLayout {
+                    height: 50px;
+                    padding-bottom: 6px;
+                    padding-right: 6px;
+
+                    Rectangle {
                         height: 44px;
                         border-radius: AppTheme.radius-control;
                         border-width: 1px;
@@ -582,37 +560,41 @@ export component MonitorPage inherits VerticalLayout {
                                 }
                             }
 
-                            HorizontalLayout {
-                                spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
 
-                                Button {
-                                    height: 30px;
-                                    text: player.is-op ? "取消 OP" : "OP";
-                                    enabled: is-running;
-                                    clicked => {
-                                        root.send-command-requested((player.is-op ? "deop " : "op ") + player.name);
+                                HorizontalLayout {
+                                    spacing: 6px;
+
+                                    Button {
+                                        height: 30px;
+                                        text: player.is-op ? "取消 OP" : "OP";
+                                        enabled: is-running;
+                                        clicked => {
+                                            root.send-command-requested((player.is-op ? "deop " : "op ") + player.name);
+                                        }
                                     }
-                                }
 
-                                Button {
-                                    height: 30px;
-                                    text: "踢出";
-                                    enabled: is-running && player.is-online;
-                                    clicked => { root.send-command-requested("kick " + player.name); }
-                                }
+                                    Button {
+                                        height: 30px;
+                                        text: "踢出";
+                                        enabled: is-running && player.is-online;
+                                        clicked => { root.send-command-requested("kick " + player.name); }
+                                    }
 
-                                Button {
-                                    height: 30px;
-                                    text: "封鎖";
-                                    enabled: is-running;
-                                    clicked => { root.send-command-requested("ban " + player.name); }
-                                }
+                                    Button {
+                                        height: 30px;
+                                        text: "封鎖";
+                                        enabled: is-running;
+                                        clicked => { root.send-command-requested("ban " + player.name); }
+                                    }
 
-                                Button {
-                                    height: 30px;
-                                    text: "封鎖 IP";
-                                    enabled: is-running;
-                                    clicked => { root.send-command-requested("ban-ip " + player.name); }
+                                    Button {
+                                        height: 30px;
+                                        text: "封鎖 IP";
+                                        enabled: is-running;
+                                        clicked => { root.send-command-requested("ban-ip " + player.name); }
+                                    }
                                 }
                             }
                         }
@@ -661,13 +643,15 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                if op-names.length > 0: ScrollView {
+                if op-names.length > 0: ListView {
                     height: min(174px, op-names.length * 34px);
-                    content-height: op-names.length * 34px;
 
-                    VerticalLayout {
-                        spacing: 4px;
-                        for p in op-names: HorizontalLayout {
+                    for p in op-names: VerticalLayout {
+                        height: 34px;
+                        padding-bottom: 4px;
+                        padding-right: 6px;
+
+                        HorizontalLayout {
                             height: 30px;
                             spacing: 6px;
 
@@ -727,13 +711,15 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                if whitelist-names.length > 0: ScrollView {
+                if whitelist-names.length > 0: ListView {
                     height: min(174px, whitelist-names.length * 34px);
-                    content-height: whitelist-names.length * 34px;
 
-                    VerticalLayout {
-                        spacing: 4px;
-                        for p in whitelist-names: HorizontalLayout {
+                    for p in whitelist-names: VerticalLayout {
+                        height: 34px;
+                        padding-bottom: 4px;
+                        padding-right: 6px;
+
+                        HorizontalLayout {
                             height: 30px;
                             spacing: 6px;
 
@@ -793,13 +779,15 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                if banned-names.length > 0: ScrollView {
+                if banned-names.length > 0: ListView {
                     height: min(174px, banned-names.length * 34px);
-                    content-height: banned-names.length * 34px;
 
-                    VerticalLayout {
-                        spacing: 4px;
-                        for p in banned-names: HorizontalLayout {
+                    for p in banned-names: VerticalLayout {
+                        height: 34px;
+                        padding-bottom: 4px;
+                        padding-right: 6px;
+
+                        HorizontalLayout {
                             height: 30px;
                             spacing: 6px;
 
@@ -859,13 +847,15 @@ export component MonitorPage inherits VerticalLayout {
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
-                if banned-ips.length > 0: ScrollView {
+                if banned-ips.length > 0: ListView {
                     height: min(174px, banned-ips.length * 34px);
-                    content-height: banned-ips.length * 34px;
 
-                    VerticalLayout {
-                        spacing: 4px;
-                        for ip in banned-ips: HorizontalLayout {
+                    for ip in banned-ips: VerticalLayout {
+                        height: 34px;
+                        padding-bottom: 4px;
+                        padding-right: 6px;
+
+                        HorizontalLayout {
                             height: 30px;
                             spacing: 6px;
 
@@ -895,41 +885,48 @@ export component MonitorPage inherits VerticalLayout {
         heading: "崩潰報告 (crash-reports/)";
         subtitle: crash-reports.length == 0 ? "目前尚無崩潰報告。" : "點選任一報告檔名檢視內容（上限 2 MB）。";
 
-        VerticalLayout {
-            spacing: 6px;
-            for report in crash-reports: Rectangle {
-                height: 30px;
-                border-radius: AppTheme.radius-control;
-                border-width: 1px;
-                border-color: report.file-name == selected-crash-file ? AppTheme.accent : AppTheme.border-subtle;
-                background: report.file-name == selected-crash-file ? AppTheme.bg-hover : AppTheme.bg-root;
+        if crash-reports.length > 0: ListView {
+            height: min(216px, crash-reports.length * 36px);
 
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.select-crash-report-requested(report.file-name);
-                    }
-                }
+            for report in crash-reports: VerticalLayout {
+                height: 36px;
+                padding-bottom: 6px;
+                padding-right: 6px;
 
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    alignment: space-between;
+                Rectangle {
+                    height: 30px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: report.file-name == selected-crash-file ? AppTheme.accent : AppTheme.border-subtle;
+                    background: report.file-name == selected-crash-file ? AppTheme.bg-hover : AppTheme.bg-root;
 
-                    Text {
-                        text: report.file-name;
-                        font-size: 12px;
-                        font-family: "Consolas";
-                        color: AppTheme.text-primary;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.select-crash-report-requested(report.file-name);
+                        }
                     }
 
-                    Text {
-                        text: report.size-label;
-                        font-size: 11px;
-                        color: AppTheme.text-muted;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        alignment: space-between;
+
+                        Text {
+                            text: report.file-name;
+                            font-size: 12px;
+                            font-family: "Consolas";
+                            color: AppTheme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: report.size-label;
+                            font-size: 11px;
+                            color: AppTheme.text-muted;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }

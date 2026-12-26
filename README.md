@@ -24,7 +24,7 @@
 
 ## 使用方法
 
-下載 `MinecraftServerManager.exe`，直接按兩下即可使用（無須安裝執行階段或解壓縮）。
+下載 `MinecraftServerManager.exe` 按兩下直接執行（免安裝、免解壓縮）。完整功能介紹、快速鍵與操作技巧請參閱**[使用手冊](docs/USER_GUIDE.md)**。
 
 > [!NOTE]
 > **Windows 10 21H1 及以下版本使用者注意（`winget`）**：`winget` 自 Windows 10 21H2 才預設內建，21H1 及以下版本需先至 **Microsoft Store** 更新或安裝「**應用程式安裝程式（App Installer）**」，或手動從 [`microsoft/winget-cli`](https://github.com/microsoft/winget-cli/releases) 下載安裝；也可以自行從官網安裝 Java 後讓本程式自動偵測。

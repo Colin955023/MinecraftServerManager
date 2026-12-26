@@ -69,6 +69,7 @@ impl ServersRootRelocator {
         let mut settings = settings_mgr.load()?;
 
         let old_store = ServerRegistryStore::new(&stable_old);
+        let raw_registry_count = raw_registry_entry_count(old_store.file_path());
         let servers = old_store.get_all()?;
         let new_store = ServerRegistryStore::new(&stable_new);
 
@@ -79,6 +80,13 @@ impl ServersRootRelocator {
             let src_dir = Path::new(cfg.path());
             let dst_dir = stable_new.join(cfg.name().as_str());
             if src_dir.is_dir() {
+                if msm_win32::is_reparse_point(src_dir).unwrap_or(true) {
+                    rollback_moved_dirs(&moved_pairs, Some(&new_registry_path));
+                    return Err(CoreError::validation(format!(
+                        "拒絕遷移符號連結或 Junction 伺服器目錄：{}",
+                        src_dir.display()
+                    )));
+                }
                 if dst_dir.exists() {
                     rollback_moved_dirs(&moved_pairs, Some(&new_registry_path));
                     return Err(CoreError::validation(format!(
@@ -106,15 +114,34 @@ impl ServersRootRelocator {
             return Err(err);
         }
 
-        // 遷移完成後：若原目錄僅剩 servers.json（或已空），刪除 servers.json 與原 servers 資料夾；
-        // 若仍有其他未登記的伺服器或檔案則保留原資料夾。
-        cleanup_old_servers_root_if_empty(&stable_old);
+        // 遷移完成後：僅在原始 servers.json 筆數與已遷移筆數一致且無其他檔案時，才刪除舊 servers.json 與原目錄。
+        let has_unmigrated_entries = raw_registry_count.is_some_and(|raw_n| raw_n > moved);
+        cleanup_old_servers_root_if_empty(&stable_old, has_unmigrated_entries);
 
         Ok(moved)
     }
 }
 
-fn cleanup_old_servers_root_if_empty(old_root: &Path) {
+fn raw_registry_entry_count(registry_path: &Path) -> Option<usize> {
+    if !registry_path.is_file() {
+        return Some(0);
+    }
+    let bytes = SafeFileSystem::read_bytes_bounded(registry_path, 16 * 1024 * 1024).ok()?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    val.as_object().map(serde_json::Map::len)
+}
+
+fn cleanup_old_servers_root_if_empty(old_root: &Path, has_unmigrated_entries: bool) {
+    if has_unmigrated_entries {
+        crate::logging::AppLogger::warn(
+            "relocator",
+            format!(
+                "原 servers.json 含未遷移或無法解析的條目，已保留舊清單檔以防資料遺失：{}",
+                old_root.display()
+            ),
+        );
+        return;
+    }
     let Ok(entries) = fs::read_dir(old_root) else {
         return;
     };
@@ -186,10 +213,34 @@ fn rollback_moved_dirs(
 }
 
 fn move_directory_fallback(src: &Path, dst: &Path) -> CoreResult<()> {
+    if msm_win32::is_reparse_point(src).unwrap_or(true) {
+        return Err(CoreError::validation(format!(
+            "拒絕搬移符號連結或 Junction 目錄：{}",
+            src.display()
+        )));
+    }
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    SafeFileSystem::copy_tree_bounded(src, dst, 100_000, 64)?;
+    let entries = SafeFileSystem::enumerate_tree_bounded(src, 100_000, 64)?;
+    if entries.iter().any(|e| e.is_reparse_point) {
+        return Err(CoreError::validation(format!(
+            "跨磁碟遷移中止：來源目錄包含符號連結或 Junction：{}",
+            src.display()
+        )));
+    }
+    if let Err(err) = SafeFileSystem::copy_tree_bounded(src, dst, 100_000, 64) {
+        if dst.exists()
+            && let Err(clean_err) = fs::remove_dir_all(dst)
+        {
+            crate::logging::AppLogger::warn_with_detail(
+                "relocator",
+                format!("清理跨磁碟遷移失敗之半套目標目錄失敗 ({})", dst.display()),
+                &clean_err,
+            );
+        }
+        return Err(err);
+    }
     fs::remove_dir_all(src).map_err(|e| CoreError::io(format!("移除舊目錄失敗：{e}")))?;
     Ok(())
 }

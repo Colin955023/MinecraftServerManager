@@ -148,34 +148,53 @@ impl ServerPropertiesForm {
             ("level-seed", self.level_seed.as_str()),
         ];
 
-        let mut remaining: BTreeMap<&str, &str> = updates.into_iter().collect();
-        let mut out_lines: Vec<String> = Vec::new();
-        for line in raw.lines() {
-            let trimmed = line.trim_start();
-            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
-                out_lines.push(line.to_owned());
+        rewrite_properties_lines(raw, &updates, false)
+    }
+}
+
+fn rewrite_properties_lines<'a>(
+    raw: &str,
+    ordered_updates: &[(&'a str, &'a str)],
+    skip_default_for_new: bool,
+) -> String {
+    let mut remaining: BTreeMap<&'a str, &'a str> = ordered_updates.iter().copied().collect();
+    let mut handled_keys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            out_lines.push(line.to_owned());
+            continue;
+        }
+        if let Some((k, _)) = line.split_once('=') {
+            let key = k.trim();
+            if let Some(new_val) = remaining.remove(key) {
+                handled_keys.insert(key);
+                out_lines.push(format!("{key}={new_val}"));
                 continue;
             }
-            if let Some((k, _)) = line.split_once('=') {
-                let key = k.trim();
-                if let Some(new_val) = remaining.remove(key) {
-                    out_lines.push(format!("{key}={new_val}"));
+            if handled_keys.contains(key) {
+                continue;
+            }
+        }
+        out_lines.push(line.to_owned());
+    }
+    for (k, v) in ordered_updates {
+        if remaining.remove(k).is_some() {
+            if skip_default_for_new {
+                let default_v = ServerPropertiesMetadata::find(k).map_or("", |m| m.default_value);
+                if *v == default_v {
                     continue;
                 }
             }
-            out_lines.push(line.to_owned());
+            out_lines.push(format!("{k}={v}"));
         }
-        for (k, v) in updates {
-            if remaining.remove(k).is_some() {
-                out_lines.push(format!("{k}={v}"));
-            }
-        }
-        let mut joined = out_lines.join("\n");
-        if !joined.is_empty() && !joined.ends_with('\n') {
-            joined.push('\n');
-        }
-        joined
     }
+    let mut joined = out_lines.join("\n");
+    if !joined.is_empty() && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
 }
 
 /// 進階 server.properties 圖形化列項目（排除常用設定後的全部官方與自訂屬性）。
@@ -277,33 +296,6 @@ pub fn apply_advanced_property_entries_to_raw(
         updates.insert(entry.key.as_str(), val);
     }
 
-    let mut remaining = updates.clone();
-    let mut out_lines: Vec<String> = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
-            out_lines.push(line.to_owned());
-            continue;
-        }
-        if let Some((k, _)) = line.split_once('=') {
-            let key = k.trim();
-            if let Some(new_val) = remaining.remove(key) {
-                out_lines.push(format!("{key}={new_val}"));
-                continue;
-            }
-        }
-        out_lines.push(line.to_owned());
-    }
-    for (k, v) in remaining {
-        // 僅在值與官方預設不同時補寫，避免不必要地塞滿預設鍵；若已有值則會於上方原地更新
-        let default_v = ServerPropertiesMetadata::find(k).map_or("", |m| m.default_value);
-        if v != default_v {
-            out_lines.push(format!("{k}={v}"));
-        }
-    }
-    let mut joined = out_lines.join("\n");
-    if !joined.is_empty() && !joined.ends_with('\n') {
-        joined.push('\n');
-    }
-    joined
+    let ordered: Vec<(&str, &str)> = updates.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    rewrite_properties_lines(raw, &ordered, true)
 }

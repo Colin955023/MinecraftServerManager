@@ -120,3 +120,35 @@ fn rejects_zip_bomb_exceeding_member_total_or_ratio_limits() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn rejects_multi_member_archive_exceeding_whole_archive_ratio_limit() {
+    let root = make_temp_dir("whole_bomb");
+    let zip_path = root.join("split_bomb.zip");
+    {
+        let mut w = ZipWriter::new(File::create(&zip_path).unwrap());
+        let payload = vec![0u8; 32 * 1024];
+        for i in 0..8 {
+            w.start_file(format!("part_{i}.bin"), SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(&payload).unwrap();
+        }
+        w.finish().unwrap();
+    }
+    let limits = ZipLimits {
+        max_member_bytes: 1024 * 1024,
+        max_total_bytes: 10 * 1024 * 1024,
+        max_compression_ratio: 10.0,
+        ratio_check_min_member_bytes: 100 * 1024,
+        ..ZipLimits::default()
+    };
+    assert!(
+        SafeZipArchive::extract_to_directory_with_limits(
+            &zip_path,
+            &root.join("out_split"),
+            limits
+        )
+        .is_err()
+    );
+    let _ = fs::remove_dir_all(&root);
+}
