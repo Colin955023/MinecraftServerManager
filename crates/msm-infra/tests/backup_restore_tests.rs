@@ -1,19 +1,15 @@
 use std::fs;
 use std::path::PathBuf;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use msm_core::BackupMode;
 use msm_infra::servers::ServerBackupService;
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_backup_{label}_{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    common::make_temp_dir("msm_backup", label)
 }
 
 #[test]

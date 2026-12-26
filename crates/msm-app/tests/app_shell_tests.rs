@@ -1,26 +1,21 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_app::app_shell::{AppShellState, NavPage};
 use msm_app::theme::ThemeMode;
 use msm_infra::SettingsManager;
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_app_shell_{label}_{stamp}"));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    common::make_temp_dir("msm_app_shell", label)
 }
 
 #[test]
 fn bootstrap_and_persist_visual_preferences() {
     let dir = make_temp_dir("persist");
     {
-        let mut shell = AppShellState::bootstrap(dir.clone()).expect("bootstrap shell");
+        let mut shell = AppShellState::bootstrap(&dir).expect("bootstrap shell");
         assert_eq!(shell.active_page(), NavPage::Create);
         assert!(shell.needs_initial_setup());
         assert_eq!(shell.server_count(), 0);
@@ -30,7 +25,7 @@ fn bootstrap_and_persist_visual_preferences() {
         let chosen_root = dir.join("custom_root");
         let expected_root = chosen_root.join("servers");
         shell
-            .complete_initial_setup(chosen_root)
+            .complete_initial_setup(&chosen_root)
             .expect("complete initial setup");
         assert!(!shell.needs_initial_setup());
         assert_eq!(shell.servers_root_path(), expected_root);
@@ -41,16 +36,12 @@ fn bootstrap_and_persist_visual_preferences() {
 
         shell.set_theme_mode(ThemeMode::Light).expect("save theme");
         let saved_accent = shell
-            .set_accent_color(Some("#107c41".to_owned()))
+            .set_accent_color(Some("#107c41"))
             .expect("save accent");
         assert_eq!(saved_accent.as_deref(), Some("#107C41"));
         shell.set_sound_effects(false).expect("save sound");
 
-        assert!(
-            shell
-                .set_accent_color(Some("bad-color".to_owned()))
-                .is_err()
-        );
+        assert!(shell.set_accent_color(Some("bad-color")).is_err());
     }
 
     let reloaded = SettingsManager::new(&dir).load().expect("reload settings");

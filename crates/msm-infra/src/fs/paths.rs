@@ -65,21 +65,10 @@ impl RuntimePaths {
         Ok(Self::user_data_dir()?.join("Cache"))
     }
 
-    /// 版本清單快取目錄（確保安全存在）。
-    pub fn version_cache_dir() -> CoreResult<PathBuf> {
-        let path = Self::cache_dir()?.join("versions");
-        SafeFileSystem::resolve_stable_directory(&path, true)
-    }
-
     /// 載入器安裝器快取目錄（確保安全存在）。
     pub fn installer_cache_dir() -> CoreResult<PathBuf> {
         let path = Self::cache_dir()?.join("installers");
         SafeFileSystem::resolve_stable_directory(&path, true)
-    }
-
-    /// 日誌目錄。
-    pub fn log_dir() -> CoreResult<PathBuf> {
-        Ok(Self::user_data_dir()?.join("Logs"))
     }
 }
 

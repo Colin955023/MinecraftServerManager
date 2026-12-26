@@ -25,17 +25,6 @@ pub struct NetworkAdapterCandidate {
     pub is_radmin: bool,
 }
 
-/// 偵測到的 VPN 介面 IPv4 資訊（相容既有介面）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VpnAdapterInfo {
-    /// VPN 介面友善名稱（例如 Radmin VPN）。
-    pub adapter_name: String,
-    /// 指派給該介面的 IPv4 位址。
-    pub ip: Ipv4Addr,
-    /// 是否為 Radmin VPN。
-    pub is_radmin: bool,
-}
-
 /// 列舉本機所有已連線的 IPv4 網路介面（含 VPN 與區網，依優先順序排序並去除重複 IP）。
 #[must_use]
 pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
@@ -137,19 +126,6 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
         return results;
     }
     Vec::new()
-}
-
-/// 掃描本機已連線的 Windows 網路介面，優先回傳 Radmin VPN 或常見虛擬區網 VPN 的 IPv4 位址。
-#[must_use]
-pub fn detect_vpn_ipv4() -> Option<VpnAdapterInfo> {
-    enumerate_ipv4_adapters()
-        .into_iter()
-        .find(|c| c.kind == NetworkInterfaceKind::Vpn)
-        .map(|c| VpnAdapterInfo {
-            adapter_name: c.adapter_name,
-            ip: c.ip,
-            is_radmin: c.is_radmin,
-        })
 }
 
 fn wide_ptr_to_string(ptr: *const u16) -> String {

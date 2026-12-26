@@ -1,20 +1,15 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_app::monitor_view::{
     CommandHistory, OnlinePlayerTracker, ServerMonitorSession, list_crash_reports,
     load_player_lists_summary, read_crash_report,
 };
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_monitor_{label}_{stamp}"));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    common::make_temp_dir("msm_monitor", label)
 }
 
 #[test]

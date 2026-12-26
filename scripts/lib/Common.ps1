@@ -400,33 +400,7 @@ function Get-RemoteTagCommit
         return ([string]$refObj.object.sha).Trim()
     }
 
-    $lsOutput = @(git ls-remote --tags origin "refs/tags/$Tag" "refs/tags/$Tag^{}")
-    if ($LASTEXITCODE -ne 0)
-    {
-        throw "查詢遠端標籤 $Tag 失敗（結束代碼 $LASTEXITCODE）"
-    }
-
-    $peeledCommit = $null
-    $directCommit = $null
-    foreach ($line in $lsOutput)
-    {
-        if ($line -match '^([0-9a-fA-F]{40})\s+refs/tags/(.+)$')
-        {
-            $sha = $Matches[1].ToLowerInvariant()
-            $refName = $Matches[2]
-            if ($refName -eq "$Tag^{}")
-            {
-                $peeledCommit = $sha
-            }
-            elseif ($refName -eq $Tag)
-            {
-                $directCommit = $sha
-            }
-        }
-    }
-
-    $global:LASTEXITCODE = 0
-    return $(if ($null -ne $peeledCommit) { $peeledCommit } else { $directCommit })
+    throw "Get-RemoteTagCommit 僅支援於具備 gh CLI 的 GitHub Actions 環境執行。"
 }
 
 function Test-ReleaseTagAtHead

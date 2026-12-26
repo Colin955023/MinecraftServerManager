@@ -302,24 +302,7 @@ impl LoaderKind {
         Self::parse(value).unwrap_or(fallback)
     }
 
-    /// 解析 Modrinth 載入器識別字（排除 unknown、datapack 等）。
-    pub fn parse_modrinth_id(id: &str) -> Option<Self> {
-        match id.trim().to_ascii_lowercase().as_str() {
-            "paper" => Some(Self::Paper),
-            "fabric" => Some(Self::Fabric),
-            "forge" => Some(Self::Forge),
-            "neoforge" => Some(Self::NeoForge),
-            "quilt" => Some(Self::Quilt),
-            "vanilla" => Some(Self::Vanilla),
-            _ => None,
-        }
-    }
-
     pub const fn content_term(self) -> &'static str {
         self.descriptor().content_term
-    }
-
-    pub const fn to_modrinth_id(self) -> &'static str {
-        self.descriptor().modrinth_id
     }
 }

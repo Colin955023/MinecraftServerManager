@@ -42,7 +42,7 @@ const KNOWN_GC_OPTIONS: &[&str] = &[
     "-XX:+UseEpsilonGC",
 ];
 
-const CONSOLE_UTF8_PROPERTY_PREFIXES: &[&str] = &[
+pub const CONSOLE_UTF8_PROPERTY_PREFIXES: &[&str] = &[
     "-Dstdout.encoding=",
     "-Dstderr.encoding=",
     "-Dsun.stdout.encoding=",
@@ -151,17 +151,6 @@ impl JvmOptionPolicy {
     /// 判斷參數是否不得寫入啟動腳本或引數檔。
     pub fn is_rejected_custom_argument(argument: &str) -> bool {
         Self::contains_script_unsafe_chars(argument) || Self::is_command_execution_option(argument)
-    }
-
-    /// 判斷整行命令列文字是否含有可執行外部命令的 JVM 選項。
-    pub fn contains_command_execution_option(command_line: &str) -> bool {
-        let normalized = strip_quotes(command_line);
-        if matches_blocked_prefix(&normalized, true) {
-            return true;
-        }
-        Self::normalize_jvm_args(&normalized)
-            .iter()
-            .any(|token| is_unsafe_xlog_option(token))
     }
 
     /// 依引號規則拆分自訂 JVM 參數；未閉合引號之尾段保留原文以利安全檢查攔截。

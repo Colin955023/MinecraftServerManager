@@ -302,11 +302,7 @@ pub fn list_crash_reports(server_dir: &Path) -> Vec<CrashReportItem> {
         };
         let modified = meta.modified().ok();
         let size_bytes = meta.len();
-        let size_label = if size_bytes >= 1024 {
-            format!("{:.1} KB", size_bytes as f64 / 1024.0)
-        } else {
-            format!("{size_bytes} B")
-        };
+        let size_label = msm_infra::servers::format_size_bytes(size_bytes);
         items.push((
             modified,
             CrashReportItem {

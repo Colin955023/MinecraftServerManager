@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_infra::java::IMAGE_FILE_MACHINE_AMD64;
 use msm_infra::servers::{
@@ -9,14 +8,10 @@ use msm_infra::servers::{
 };
 use msm_infra::updater::{AppUpdateService, GitHubReleaseTrustPolicy};
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_upd_{label}_{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    common::make_temp_dir("msm_upd", label)
 }
 
 fn synthetic_pe(machine: u16) -> Vec<u8> {

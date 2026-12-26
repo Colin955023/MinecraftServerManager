@@ -87,13 +87,6 @@ pub fn check_java_updates_winget(rows: &mut [JavaCandidateRow]) -> usize {
     updated_count
 }
 
-/// 透過 winget 安裝指定主要版本的 Java，回傳使用的套件識別碼。
-pub fn install_java_major(major_version: u32) -> CoreResult<String> {
-    let pkg_id = JavaWingetPackageCatalog::resolve_install_package_id(major_version)?;
-    JavaWingetInstaller::new().install_major(major_version)?;
-    Ok(pkg_id)
-}
-
 /// 透過 winget 安裝指定廠商（`microsoft` / `temurin`）與主要版本的 Java，回傳使用的套件識別碼。
 pub fn install_java_major_with_vendor(major_version: u32, vendor: &str) -> CoreResult<String> {
     let pkg_id =

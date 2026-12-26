@@ -30,9 +30,8 @@ use msm_infra::{
 
 pub use crate::server_pages_backup::{
     BackupListEntry, create_live_backup, create_offline_backup, delete_server_backup,
-    delete_server_backups_for, format_system_time_ymd_hm, get_server_backup_files_if_any,
-    list_server_backup_entries, list_server_backups, require_configured_backup_dir,
-    restore_server_backup, save_server_backup_path,
+    delete_server_backups_for, get_server_backup_files_if_any, list_server_backup_entries,
+    require_configured_backup_dir, restore_server_backup, save_server_backup_path,
 };
 pub use crate::server_pages_properties::{
     AdvancedPropertyEntry, ServerPropertiesForm, apply_advanced_property_entries_to_raw,
@@ -129,7 +128,7 @@ pub struct ServerSummaryRow {
 /// 建立新伺服器目錄、設定檔、啟動腳本並登記至 servers.json。
 pub fn create_server(
     servers_root: &Path,
-    input: CreateServerFormInput,
+    input: &CreateServerFormInput,
 ) -> CoreResult<CreateServerResult> {
     let name = ServerName::parse(input.name.trim())
         .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
@@ -172,7 +171,7 @@ pub fn create_server(
 /// 從資料夾、ZIP 或 .mrpack 匯入既有伺服器。
 pub fn import_server(
     servers_root: &Path,
-    input: ImportServerFormInput,
+    input: &ImportServerFormInput,
 ) -> CoreResult<ImportServerOutcome> {
     import_server_with_progress(servers_root, input, |_, _| {})
 }
@@ -180,7 +179,7 @@ pub fn import_server(
 /// 從資料夾、ZIP 或 .mrpack 匯入既有伺服器，並透過 `on_progress(percent, message)` 回報進度。
 pub fn import_server_with_progress<F>(
     servers_root: &Path,
-    input: ImportServerFormInput,
+    input: &ImportServerFormInput,
     on_progress: F,
 ) -> CoreResult<ImportServerOutcome>
 where
@@ -203,7 +202,7 @@ where
         ImportSourceKind::Mrpack => {
             on_progress(10, "正在讀取並解壓縮 .mrpack 模組包...");
             let (imported, manifest) =
-                ServerImportWorkflow::prepare_from_mrpack(servers_root, &source_path, name)?;
+                ServerImportWorkflow::prepare_from_mrpack(servers_root, &source_path, &name)?;
             on_progress(100, "模組包準備完成");
             Ok(ImportServerOutcome {
                 server_name: imported.config.name().as_str().to_owned(),
@@ -399,7 +398,7 @@ pub struct UpdateServerSettingsInput<'a> {
 }
 
 /// 更新指定伺服器的記憶體、JVM 參數、Java 與備份路徑，並於偵測到啟動目標時同步更新啟動腳本。
-pub fn update_server_settings(input: UpdateServerSettingsInput<'_>) -> CoreResult<ServerConfig> {
+pub fn update_server_settings(input: &UpdateServerSettingsInput<'_>) -> CoreResult<ServerConfig> {
     let UpdateServerSettingsInput {
         servers_root,
         user_data_dir,
@@ -409,7 +408,7 @@ pub fn update_server_settings(input: UpdateServerSettingsInput<'_>) -> CoreResul
         jvm_args_text,
         backup_path,
         java_path,
-    } = input;
+    } = *input;
     let store = ServerRegistryStore::new(servers_root);
     let existing = require_server_config(&store, server_name)?;
 
@@ -579,7 +578,7 @@ pub fn relocate_servers_root(
     ServersRootRelocator::relocate(user_data_dir, old_root, new_root)
 }
 
-fn loader_from_index(index: i32) -> CoreResult<LoaderKind> {
+pub fn loader_from_index(index: i32) -> CoreResult<LoaderKind> {
     let idx = usize::try_from(index)
         .ok()
         .filter(|&i| i < CREATABLE_LOADERS.len())
@@ -791,7 +790,7 @@ pub fn resolve_java_exe_for_mc(
 pub fn create_server_online(
     servers_root: &Path,
     user_data_dir: &Path,
-    input: CreateServerFormInput,
+    input: &CreateServerFormInput,
 ) -> CoreResult<CreateServerResult> {
     create_server_online_with_progress(servers_root, user_data_dir, input, |_, _| {})
 }
@@ -800,7 +799,7 @@ pub fn create_server_online(
 pub fn create_server_online_with_progress<F>(
     servers_root: &Path,
     user_data_dir: &Path,
-    input: CreateServerFormInput,
+    input: &CreateServerFormInput,
     on_progress: F,
 ) -> CoreResult<CreateServerResult>
 where
@@ -878,7 +877,7 @@ where
 pub fn import_server_online(
     servers_root: &Path,
     user_data_dir: &Path,
-    input: ImportServerFormInput,
+    input: &ImportServerFormInput,
 ) -> CoreResult<ImportServerOutcome> {
     import_server_online_with_progress(servers_root, user_data_dir, input, |_, _| {})
 }
@@ -887,7 +886,7 @@ pub fn import_server_online(
 pub fn import_server_online_with_progress<F>(
     servers_root: &Path,
     user_data_dir: &Path,
-    input: ImportServerFormInput,
+    input: &ImportServerFormInput,
     on_progress: F,
 ) -> CoreResult<ImportServerOutcome>
 where
@@ -904,7 +903,7 @@ where
         .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
     on_progress(5, "正在讀取並解壓縮 .mrpack 覆寫檔...");
     let (imported, manifest) =
-        ServerImportWorkflow::prepare_from_mrpack(servers_root, Path::new(source_raw), name)?;
+        ServerImportWorkflow::prepare_from_mrpack(servers_root, Path::new(source_raw), &name)?;
 
     let finish_res: CoreResult<usize> = (|| {
         on_progress(20, "正在平行下載 .mrpack 模組資源...");
@@ -1424,7 +1423,7 @@ where
 pub fn create_server_online_and_verify<F>(
     servers_root: &Path,
     user_data_dir: &Path,
-    input: CreateServerFormInput,
+    input: &CreateServerFormInput,
     mut on_stage: F,
 ) -> CoreResult<(CreateServerResult, InitialBootVerification)>
 where

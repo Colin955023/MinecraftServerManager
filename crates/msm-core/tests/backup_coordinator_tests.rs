@@ -1,9 +1,8 @@
 use std::time::{Duration, SystemTime};
 
 use msm_core::{
-    LiveBackupCoordinator, LiveBackupState, MemoryCheckLevel, SaveOutputSignal,
-    ScheduledBackupPolicy, apply_memory_flags, calculate_memory_fraction_mb, check_server_memory,
-    normalize_optional_min_memory_mb, parse_memory_setting,
+    LiveBackupCoordinator, LiveBackupState, SaveOutputSignal, ScheduledBackupPolicy,
+    apply_memory_flags, normalize_optional_min_memory_mb, parse_memory_setting,
 };
 use msm_domain::{LoaderKind, MinecraftVersion, ServerConfig, ServerConfigParams, ServerName};
 
@@ -137,13 +136,6 @@ fn memory_helpers_parse_check_and_rewrite() {
         normalize_optional_min_memory_mb(Some(1024), 4096),
         Some(1024)
     );
-    assert_eq!(calculate_memory_fraction_mb(16_384, 1, 4), Some(4096));
-
-    let warn = check_server_memory("10000", "2048", 16_384, false);
-    assert_eq!(warn.level, MemoryCheckLevel::Warning);
-    let clamped = check_server_memory("20000", "2048", 16_384, true);
-    assert_eq!(clamped.level, MemoryCheckLevel::Warning);
-    assert_eq!(clamped.max_mb, 16_384);
 
     let updated = apply_memory_flags("java -Xmx2G -jar server.jar", 1024, 4096);
     assert_eq!(updated, "java -Xms1024M -Xmx4096M -jar server.jar");

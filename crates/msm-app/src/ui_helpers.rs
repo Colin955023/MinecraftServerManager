@@ -5,7 +5,6 @@ use std::process::Command;
 
 use msm_app::server_pages::ServerSummaryRow;
 use msm_app::theme::RgbColor;
-use msm_domain::LoaderKind;
 use msm_infra::SafeFileSystem;
 use slint::{Color, ModelRc, SharedString, VecModel};
 
@@ -77,15 +76,4 @@ pub(crate) fn open_directory_in_explorer(path: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|err| format!("無法啟動檔案總管：{err}"))?;
     Ok(())
-}
-
-/// 將建立頁下拉選單索引轉換為 `LoaderKind`。
-pub(crate) fn loader_kind_from_index(idx: i32) -> LoaderKind {
-    match idx {
-        1 => LoaderKind::Vanilla,
-        2 => LoaderKind::Fabric,
-        3 => LoaderKind::Forge,
-        4 => LoaderKind::NeoForge,
-        _ => LoaderKind::Paper,
-    }
 }

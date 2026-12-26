@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_core::{JavaDetectorPort, JavaInstallerPort};
 use msm_infra::java::{
@@ -12,14 +11,10 @@ use msm_infra::{
     PortableExecutableInspector,
 };
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_java_{label}_{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    common::make_temp_dir("msm_java", label)
 }
 
 fn synthetic_pe(machine: u16) -> Vec<u8> {
@@ -141,7 +136,7 @@ fn detect_all_fresh_bypasses_stale_cache_and_rewrites_file() {
             file_size: meta.len(),
             detailed_version: Some("17.0.10".to_owned()),
         }],
-        source_fingerprint: Some(fp.clone()),
+        source_fingerprint: Some(fp),
     };
     let json = serde_json::to_vec_pretty(&payload).unwrap();
     fs::write(root.join(JAVA_CACHE_FILE_NAME), json).unwrap();

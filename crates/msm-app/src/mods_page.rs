@@ -447,17 +447,6 @@ impl ModInstallQueue {
     }
 }
 
-/// 格式化檔案大小標籤。
-pub fn format_mod_size(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
 fn validate_mod_file_path(content_dir: &Path, file_name: &str) -> CoreResult<PathBuf> {
     let safe_name = SafeFileSystem::sanitize_single_file_name(file_name)
         .map_err(|_| CoreError::validation("模組檔名無效或包含非法路徑"))?;
@@ -878,7 +867,7 @@ pub fn check_modrinth_updates_for_selection(
         let mut req_ids = dep_plan.required_to_install.clone();
         let mut req_seen: std::collections::HashSet<String> =
             req_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
-        let mut conflict_ids = dep_plan.conflicts.clone();
+        let mut conflict_ids = dep_plan.conflicts;
         let mut conflict_seen: std::collections::HashSet<String> = conflict_ids
             .iter()
             .map(|id| id.to_ascii_lowercase())
@@ -1090,17 +1079,6 @@ pub fn list_modrinth_project_versions_with_deps(
         .collect())
 }
 
-/// 套用單筆 Modrinth 更新（先驗證下載新檔，再安全移除舊檔）。
-pub fn apply_modrinth_update(
-    servers_root: &Path,
-    server_name: &str,
-    candidate: &ModUpdateCandidate,
-) -> CoreResult<PathBuf> {
-    let target = resolve_mod_target(servers_root, server_name)?;
-    let client = ModrinthClient::new()?;
-    apply_modrinth_update_with_context(&target, &client, candidate)
-}
-
 /// 依舊檔名是否已停用決定更新後的目標檔名，避免覆寫更新時靜默重新啟用已停用模組。
 pub fn resolved_update_target_filename(local_file_name: &str, download_filename: &str) -> String {
     let keep_disabled = local_file_name.to_ascii_lowercase().ends_with(".disabled");
@@ -1220,15 +1198,6 @@ pub struct BatchModUpdateOutcome {
     pub updated_files: Vec<String>,
     pub failed_items: Vec<(String, String)>,
     pub installed_deps: usize,
-}
-
-/// 批次套用已勾選的 Modrinth 更新（最多 4 執行緒平行下載並驗證 SHA-512）並自動補齊缺失的必裝依賴。
-pub fn apply_modrinth_updates_batch(
-    servers_root: &Path,
-    server_name: &str,
-    candidates: &[ModUpdateCandidate],
-) -> CoreResult<BatchModUpdateOutcome> {
-    apply_modrinth_updates_batch_with_progress(servers_root, server_name, candidates, |_, _, _| {})
 }
 
 /// 批次套用已勾選的 Modrinth 更新並透過 `on_progress(done, total, label)` 即時回報下載數量進度。
@@ -1401,15 +1370,6 @@ where
         failed_items,
         installed_deps: installed_deps.into_inner(),
     })
-}
-
-/// 針對安裝佇列（同時涵蓋本機 `.jar` 與 Modrinth 線上專案）執行低消耗 O(I+Q+D) 相容／相依／衝突檢查。
-pub fn analyze_queue_compatibility(
-    servers_root: &Path,
-    server_name: &str,
-    queue_items: &[ModQueueItem],
-) -> CoreResult<QueueCompatibilityReport> {
-    analyze_queue_compatibility_cancellable(servers_root, server_name, queue_items, &|| false)
 }
 
 /// 取得本機已啟用模組的識別 token（含 JAR `id`、`name`、`embedded_ids` 以及透過 SHA-512 批次反查到的 Modrinth 真實 `project_id`）。

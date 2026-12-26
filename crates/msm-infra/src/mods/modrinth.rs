@@ -232,18 +232,11 @@ pub fn parse_modrinth_versions(json: &str) -> CoreResult<Vec<ModrinthVersionInfo
         .collect())
 }
 
-/// 簡易 URL query 編碼。
+/// URL query 元件編碼（複用 `url::form_urlencoded`，空白統一轉為 `%20`）。
 fn encode_query_component(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
+    url::form_urlencoded::byte_serialize(raw.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
 }
 
 /// Modrinth 專案分頁搜尋請求參數。
@@ -466,7 +459,7 @@ impl ModrinthClient {
         };
         let cache_key = (
             project_id.trim().to_ascii_lowercase(),
-            loaders_key.clone(),
+            loaders_key,
             mc_version.trim().to_owned(),
         );
         if let Ok(guard) = project_versions_cache().lock()

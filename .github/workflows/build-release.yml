@@ -104,6 +104,7 @@ jobs:
       - name: Generate SBOM (SPDX)
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          # renovate: datasource=github-release-attachments depName=anchore/syft
           SYFT_VERSION: v1.58.0
           SYFT_SHA256: ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f
         run: |

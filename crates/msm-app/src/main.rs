@@ -15,8 +15,8 @@ mod ui_sync_mods;
 mod ui_sync_monitor;
 mod ui_sync_servers;
 use ui_helpers::{
-    format_backup_schedule_status, loader_kind_from_index, open_directory_in_explorer,
-    to_empty_model, to_model, to_slint_color, to_string_model, to_ui_server_item,
+    format_backup_schedule_status, open_directory_in_explorer, to_empty_model, to_model,
+    to_slint_color, to_string_model, to_ui_server_item,
 };
 use ui_sync_mods::*;
 use ui_sync_monitor::*;
@@ -29,11 +29,10 @@ use msm_app::java_and_settings::{
     uninstall_java_package, upgrade_java_package,
 };
 use msm_app::mods_page::{
-    ModInstallQueue, apply_modrinth_update, batch_set_mods_enabled,
-    check_modrinth_updates_for_selection, delete_server_mod, export_server_mods_to_file,
-    format_mod_size, install_modrinth_project, install_modrinth_version,
-    list_modrinth_project_versions_with_deps, scan_server_mods, search_modrinth_for_server,
-    search_modrinth_paged, toggle_server_mod,
+    ModInstallQueue, batch_set_mods_enabled, check_modrinth_updates_for_selection,
+    delete_server_mod, export_server_mods_to_file, install_modrinth_project,
+    install_modrinth_version, list_modrinth_project_versions_with_deps, scan_server_mods,
+    search_modrinth_for_server, search_modrinth_paged, toggle_server_mod,
 };
 use msm_app::monitor_view::{
     MonitorPollDelta, PlayerListKind, ServerMonitorSession, add_player_to_list,
@@ -48,9 +47,10 @@ use msm_app::server_pages::{
     delete_server_backup, delete_server_backups_for, fetch_loader_versions_for_mc_cached,
     fetch_mc_versions_for_loader_cached, get_server_backup_files_if_any,
     import_server_online_with_progress, list_servers_with_size_cache, load_properties_text,
-    preview_java_and_recommended_jvm, prewarm_version_caches, relocate_servers_root,
-    restore_server_backup, save_properties_text, try_read_cached_loader_versions,
-    try_read_cached_mc_versions, update_server_settings, upgrade_server_core,
+    loader_from_index, preview_java_and_recommended_jvm, prewarm_version_caches,
+    relocate_servers_root, restore_server_backup, save_properties_text,
+    try_read_cached_loader_versions, try_read_cached_mc_versions, update_server_settings,
+    upgrade_server_core,
 };
 use msm_app::server_pages::{
     UpdateServerSettingsInput, redetect_single_server, save_server_backup_path,
@@ -338,7 +338,7 @@ fn main() {
         }));
     }
 
-    let shell = match AppShellState::bootstrap(user_data_dir) {
+    let shell = match AppShellState::bootstrap(&user_data_dir) {
         Ok(state) => state,
         Err(err) => {
             AppLogger::error("startup", format!("初始化主視窗狀態失敗：{err}"));
@@ -353,7 +353,7 @@ fn main() {
     };
 
     if smoke_test {
-        if let Err(err) = run_smoke_test(shell, caps, backend_name) {
+        if let Err(err) = run_smoke_test(&shell, caps, backend_name) {
             eprintln!("smoke test error: {err}");
             std::process::exit(1);
         }
@@ -375,14 +375,14 @@ fn main() {
 }
 
 fn run_smoke_test(
-    shell: AppShellState,
+    shell: &AppShellState,
     caps: WindowVisualCapabilities,
     backend_name: &str,
 ) -> Result<(), slint::PlatformError> {
-    let resolved = resolve_current_theme(&shell, &caps);
+    let resolved = resolve_current_theme(shell, &caps);
     let window = MainWindow::new()?;
     attach_embedded_app_icon(&window);
-    sync_static_metadata(&window, &shell, &caps, backend_name);
+    sync_static_metadata(&window, shell, backend_name);
     apply_theme_to_ui(&window, &resolved, &caps);
 
     // 驗證主要頁面（含匯入、監控、Java 管理）索引切換與屬性初始化
@@ -433,7 +433,7 @@ fn run_gui(
     {
         let borrowed = state.borrow();
         let resolved = resolve_current_theme(&borrowed, &caps);
-        sync_static_metadata(&window, &borrowed, &caps, backend_name);
+        sync_static_metadata(&window, &borrowed, backend_name);
         apply_theme_to_ui(&window, &resolved, &caps);
         window.set_active_page(borrowed.active_page().as_index());
         window.set_ui_scale_index(match borrowed.ui_scale() {
@@ -597,7 +597,7 @@ fn run_gui(
                 );
                 return;
             }
-            let res = state_init.borrow_mut().complete_initial_setup(chosen_path);
+            let res = state_init.borrow_mut().complete_initial_setup(&chosen_path);
             match res {
                 Ok(chosen) => {
                     let chosen_str = chosen.display().to_string();
@@ -767,8 +767,8 @@ fn run_gui(
         });
 
         let state_fwd = state.clone();
-        let back_f = nav_back.clone();
-        let fwd_f = nav_forward.clone();
+        let back_f = nav_back;
+        let fwd_f = nav_forward;
         let sync_fwd = sync_page.clone();
         let weak_fwd = window.as_weak();
         window.on_nav_forward_requested(move || {
@@ -912,7 +912,7 @@ fn run_gui(
             let opt = (!input.is_empty()).then_some(input);
             let (save_res, resolved, _sound_on) = {
                 let mut borrowed = state_accent.borrow_mut();
-                let res = borrowed.set_accent_color(opt);
+                let res = borrowed.set_accent_color(opt.as_deref());
                 let resolved = resolve_current_theme(&borrowed, &caps);
                 (res, resolved, borrowed.sound_effects_enabled())
             };
@@ -1586,14 +1586,8 @@ fn resolve_current_theme(shell: &AppShellState, caps: &WindowVisualCapabilities)
     )
 }
 
-fn sync_static_metadata(
-    window: &MainWindow,
-    shell: &AppShellState,
-    caps: &WindowVisualCapabilities,
-    backend_name: &str,
-) {
+fn sync_static_metadata(window: &MainWindow, shell: &AppShellState, backend_name: &str) {
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
-    window.set_os_label(format!("Build {} — {}", caps.build_number, caps.mode_label()).into());
     window.set_renderer_label(backend_name.into());
     window.set_data_dir_label(shell.user_data_dir().display().to_string().into());
     spawn_data_dir_sizes_refresh(window, shell.user_data_dir());

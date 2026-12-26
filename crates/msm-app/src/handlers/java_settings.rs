@@ -39,17 +39,49 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     }
     {
         let weak_jl = window.as_weak();
+        let state_jl = state.clone();
         window.on_java_install_label_requested(move |label| {
             let Some(w) = weak_jl.upgrade() else {
                 return;
             };
             let trimmed = label.trim();
             let major_str = trimmed.strip_prefix("Java ").unwrap_or(trimmed).trim();
-            if let Ok(major) = major_str.parse::<i32>()
-                && major >= 8
-            {
-                w.invoke_java_install_requested(major);
+            let Ok(major) = major_str.parse::<i32>() else {
+                return;
+            };
+            if major < 8 {
+                return;
             }
+            let major_u32 = major as u32;
+            let vendor = if w.get_java_vendor_index() == 1 {
+                "temurin"
+            } else {
+                "microsoft"
+            };
+            let busy = format!("正在透過 winget 安裝 Java {major_u32}...");
+            let state_done = state_jl.clone();
+            spawn_ui_task(
+                &w,
+                &busy,
+                move || install_java_major_with_vendor(major_u32, vendor),
+                move |w, res| match res {
+                    Ok(pkg) => {
+                        spawn_java_scan(&w, &state_done, true);
+                        refresh_server_list(&w, &state_done, None);
+                        AppLogger::info("java", format!("已安裝 {pkg}"));
+                        show_toast(
+                            &w,
+                            "Java 安裝完成",
+                            &format!("已安裝 {pkg}"),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        AppLogger::warn_with_detail("java", "Java 安裝失敗", &err);
+                        show_toast(&w, "Java 安裝失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
         });
     }
     // Java 管理回呼（背景執行緒避免凍結 UI）
@@ -90,52 +122,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         } else {
                             "檢查完成：所有已偵測 Java 皆已是最新版本。".to_owned()
                         };
-                        w.set_java_status_text(msg.clone().into());
+                        w.set_java_status_text(msg.into());
                         w.set_java_status_is_ok(updates == 0);
                     }
                     Err(err) => {
                         w.set_java_status_is_ok(false);
                         AppLogger::warn("java", format!("winget 更新檢查失敗：{err}"));
                         show_toast(&w, "檢查更新失敗", &err.to_string(), ToastSeverity::Warning);
-                    }
-                },
-            );
-        });
-    }
-    {
-        let state_ji = state.clone();
-        let weak_ji = window.as_weak();
-        window.on_java_install_requested(move |major| {
-            let Some(w) = weak_ji.upgrade() else {
-                return;
-            };
-            let major_u32 = major.max(0) as u32;
-            let vendor = if w.get_java_vendor_index() == 1 {
-                "temurin"
-            } else {
-                "microsoft"
-            };
-            let busy = format!("正在透過 winget 安裝 Java {major_u32}...");
-            let state_done = state_ji.clone();
-            spawn_ui_task(
-                &w,
-                &busy,
-                move || install_java_major_with_vendor(major_u32, vendor),
-                move |w, res| match res {
-                    Ok(pkg) => {
-                        spawn_java_scan(&w, &state_done, true);
-                        refresh_server_list(&w, &state_done, None);
-                        AppLogger::info("java", format!("已安裝 {pkg}"));
-                        show_toast(
-                            &w,
-                            "Java 安裝完成",
-                            &format!("已安裝 {pkg}"),
-                            ToastSeverity::Success,
-                        );
-                    }
-                    Err(err) => {
-                        AppLogger::warn_with_detail("java", "Java 安裝失敗", &err);
-                        show_toast(&w, "Java 安裝失敗", &err.to_string(), ToastSeverity::Error);
                     }
                 },
             );

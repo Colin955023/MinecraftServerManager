@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_app::mods_page::{
     ModInstallQueue, QueueItemStatus, delete_server_mod, export_server_mods_to_file,
@@ -10,14 +9,10 @@ use msm_app::mods_page::{
 use msm_app::server_pages::{CreateServerFormInput, create_server};
 use msm_infra::mods::{DependencyKind, ModDependencyRef};
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_mods_page_{label}_{stamp}"));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    common::make_temp_dir("msm_mods_page", label)
 }
 
 #[test]
@@ -29,7 +24,7 @@ fn scan_toggle_delete_export_and_queue_flow() {
     // 建立 Fabric 伺服器（使用 mods/ 目錄）
     let created = create_server(
         &servers_root,
-        CreateServerFormInput {
+        &CreateServerFormInput {
             name: "FabricModded".to_owned(),
             minecraft_version: "1.21.4".to_owned(),
             loader_index: 1,

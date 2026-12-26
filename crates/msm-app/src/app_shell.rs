@@ -1,6 +1,6 @@
 //! 主視窗外殼狀態管理、設定持久化與導覽頁面定義。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use msm_core::{CoreResult, RunningServerRegistryPort};
 use msm_domain::ServerDefaults;
@@ -50,18 +50,6 @@ impl NavPage {
             _ => Self::Manage,
         }
     }
-
-    pub const fn display_title(self) -> &'static str {
-        match self {
-            Self::Create => "建立伺服器",
-            Self::Manage => "管理伺服器",
-            Self::Mods => "模組管理",
-            Self::AboutPreferences => "關於與設定",
-            Self::Import => "匯入伺服器",
-            Self::Monitor => "伺服器監控",
-            Self::Java => "Java 管理",
-        }
-    }
 }
 
 /// 右上角通知嚴重等級。
@@ -99,8 +87,8 @@ pub struct AppShellState {
 
 impl AppShellState {
     /// 初始化外殼狀態：確保資料目錄存在、載入偏好設定並判斷是否需初次設定伺服器根目錄。
-    pub fn bootstrap(user_data_dir: PathBuf) -> CoreResult<Self> {
-        let resolved_dir = SafeFileSystem::resolve_stable_directory(&user_data_dir, true)?;
+    pub fn bootstrap(user_data_dir: &Path) -> CoreResult<Self> {
+        let resolved_dir = SafeFileSystem::resolve_stable_directory(user_data_dir, true)?;
         let settings_manager = SettingsManager::new(&resolved_dir);
         let settings = settings_manager.load()?;
         let needs_initial_setup = settings.servers_root.trim().is_empty();
@@ -179,20 +167,12 @@ impl AppShellState {
         (self.trial_dir.clone(), self.official_dir_to_clean.clone())
     }
 
-    /// 清理試用模式產生的臨時目錄（以及本次啟動建立且無使用者資料的正式空資料夾）。
-    pub fn cleanup_trial_data(&self) {
-        cleanup_trial_dirs(
-            self.trial_dir.as_deref(),
-            self.official_dir_to_clean.as_deref(),
-        );
-    }
-
     pub fn default_servers_root(&self) -> PathBuf {
         self.user_data_dir.join("servers")
     }
 
     /// 完成初次啟動伺服器存放路徑設定並寫入 user_settings.json（若非 servers 結尾，自動補上 servers 子資料夾）。
-    pub fn complete_initial_setup(&mut self, chosen_root: PathBuf) -> CoreResult<PathBuf> {
+    pub fn complete_initial_setup(&mut self, chosen_root: &Path) -> CoreResult<PathBuf> {
         let raw = chosen_root.to_string_lossy();
         let trimmed = raw.trim();
         let target = if trimmed.is_empty() {
@@ -311,8 +291,8 @@ impl AppShellState {
     }
 
     /// 更新並原子儲存強調色（傳入 None 或空字串還原系統預設藍）。
-    pub fn set_accent_color(&mut self, hex: Option<String>) -> CoreResult<Option<String>> {
-        let normalized = match hex.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    pub fn set_accent_color(&mut self, hex: Option<&str>) -> CoreResult<Option<String>> {
+        let normalized = match hex.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
                 let parsed = RgbColor::parse_hex(raw).ok_or_else(|| {
                     msm_core::CoreError::validation(format!("無效的色碼格式：{raw}"))

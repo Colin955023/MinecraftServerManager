@@ -4,7 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use msm_core::{CoreError, CoreResult, JvmOptionPolicy, parse_memory_setting};
+use msm_core::{
+    CONSOLE_UTF8_PROPERTY_PREFIXES as SKIP_ENCODING_PREFIXES, CoreError, CoreResult,
+    JvmOptionPolicy, parse_memory_setting,
+};
 use msm_domain::{LoaderLayout, ServerDefaults};
 
 use crate::config::SafeScriptValidator;
@@ -12,12 +15,6 @@ use crate::fs::SafeFileSystem;
 
 const SCRIPT_EXTS: &[&str] = &["bat", "cmd", "ps1", "sh"];
 const MAX_SCRIPT_BYTES: u64 = 256 * 1024;
-const SKIP_ENCODING_PREFIXES: &[&str] = &[
-    "-Dstdout.encoding=",
-    "-Dstderr.encoding=",
-    "-Dsun.stdout.encoding=",
-    "-Dsun.stderr.encoding=",
-];
 const VALUE_TAKING_NON_JVM_FLAGS: &[&str] = &["-cp", "-classpath", "-p", "--module-path"];
 
 /// 從匯入伺服器所有啟動相關腳本（含 `user_jvm_args.txt`）抽取出的設定。

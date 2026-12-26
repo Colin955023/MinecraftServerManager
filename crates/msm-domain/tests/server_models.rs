@@ -65,12 +65,6 @@ fn loader_parsing_descriptors_and_layout() {
         LoaderKind::parse_or_default("bad", LoaderKind::Fabric),
         LoaderKind::Fabric
     );
-    assert_eq!(
-        LoaderKind::parse_modrinth_id("neoforge"),
-        Some(LoaderKind::NeoForge)
-    );
-    assert_eq!(LoaderKind::parse_modrinth_id("datapack"), None);
-    assert_eq!(LoaderKind::parse_modrinth_id("unknown"), None);
 
     assert_eq!(LoaderKind::Paper.content_term(), "外掛");
     assert_eq!(
@@ -128,15 +122,8 @@ fn server_config_validates_invariants_and_immutable_updates() {
     assert_eq!(cfg.effective_min_memory_mb(), 1024);
     assert_eq!(cfg.java_path(), "C:\\Java\\bin\\java.exe");
     assert!(cfg.has_custom_java());
-    assert!(!cfg.has_backup_path());
     assert!(cfg.is_scheduled_backup_enabled());
     assert_eq!(cfg.content_dir_name(), "plugins");
-
-    let updated = cfg.with_memory(512, None).expect("調小上限仍合法");
-    assert_eq!(updated.effective_min_memory_mb(), 512);
-    assert!(updated.with_memory(512, Some(1024)).is_err());
-    assert!(updated.with_memory(0, None).is_err());
-    assert!(updated.with_backup_interval(5).is_err());
 
     let invalid_interval = ServerConfigParams {
         backup_interval_hours: 7,

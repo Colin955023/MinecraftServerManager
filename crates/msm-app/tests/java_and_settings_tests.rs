@@ -1,27 +1,22 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_app::app_shell::{AppShellState, NavPage};
 use msm_app::java_and_settings::{UpdateCheckStatus, evaluate_release_check};
 use msm_domain::ServerDefaults;
 use msm_infra::SettingsManager;
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_java_settings_{label}_{stamp}"));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    common::make_temp_dir("msm_java_settings", label)
 }
 
 #[test]
 fn persists_update_and_backup_preferences_with_clamping() {
     let dir = make_temp_dir("prefs");
     {
-        let mut shell = AppShellState::bootstrap(dir.clone()).expect("bootstrap shell");
+        let mut shell = AppShellState::bootstrap(&dir).expect("bootstrap shell");
         assert_eq!(NavPage::from_index(NavPage::Java.as_index()), NavPage::Java);
 
         shell.set_auto_update_enabled(false).expect("save update");

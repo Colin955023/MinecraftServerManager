@@ -1,22 +1,17 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_app::server_pages::{
     CreateServerFormInput, ImportServerFormInput, ImportSourceKind, create_offline_backup,
-    create_server, delete_server, import_server, list_server_backups, list_servers,
+    create_server, delete_server, import_server, list_server_backup_entries, list_servers,
     load_properties_text, relocate_servers_root, restore_server_backup, save_properties_text,
     update_server_settings,
 };
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_server_pages_{label}_{stamp}"));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    common::make_temp_dir("msm_server_pages", label)
 }
 
 #[test]
@@ -29,7 +24,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     // 阻擋危險 JVM 參數
     let blocked = create_server(
         &servers_root,
-        CreateServerFormInput {
+        &CreateServerFormInput {
             name: "BadServer".to_owned(),
             minecraft_version: "1.21.4".to_owned(),
             loader_index: 0,
@@ -47,7 +42,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     // 正常建立 Paper 伺服器
     let created = create_server(
         &servers_root,
-        CreateServerFormInput {
+        &CreateServerFormInput {
             name: "Alpha".to_owned(),
             minecraft_version: "1.21.4".to_owned(),
             loader_index: 0,
@@ -73,7 +68,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     let external_backup_dir = user_data_dir.parent().unwrap().join("external_backups");
     std::fs::create_dir_all(&external_backup_dir).expect("create external backup dir");
     // 嚴禁將備份路徑設於程式資料目錄內
-    let forbidden_err = update_server_settings(msm_app::server_pages::UpdateServerSettingsInput {
+    let forbidden_err = update_server_settings(&msm_app::server_pages::UpdateServerSettingsInput {
         servers_root: &servers_root,
         user_data_dir: &user_data_dir,
         server_name: "Alpha",
@@ -88,7 +83,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
         "backup inside user_data_dir must be rejected"
     );
 
-    let updated = update_server_settings(msm_app::server_pages::UpdateServerSettingsInput {
+    let updated = update_server_settings(&msm_app::server_pages::UpdateServerSettingsInput {
         servers_root: &servers_root,
         user_data_dir: &user_data_dir,
         server_name: "Alpha",
@@ -117,8 +112,14 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     let backup = create_offline_backup(&servers_root, &user_data_dir, "Alpha", 5)
         .expect("create offline backup");
     let backups =
-        list_server_backups(&servers_root, &user_data_dir, "Alpha").expect("list backups");
-    assert_eq!(backups, vec![backup.file_name.clone()]);
+        list_server_backup_entries(&servers_root, &user_data_dir, "Alpha").expect("list backups");
+    assert_eq!(
+        backups
+            .iter()
+            .map(|e| e.file_name.as_str())
+            .collect::<Vec<_>>(),
+        vec![backup.file_name.as_str()]
+    );
 
     fs::write(&marker, "after").expect("overwrite marker");
     restore_server_backup(&servers_root, &user_data_dir, "Alpha", &backup.file_name)
@@ -131,7 +132,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     fs::write(external_src.join("server.jar"), b"fake").expect("write fake jar");
     let imported = import_server(
         &servers_root,
-        ImportServerFormInput {
+        &ImportServerFormInput {
             source_kind: ImportSourceKind::Directory,
             source_path: external_src.display().to_string(),
             name: "Imported".to_owned(),
@@ -171,7 +172,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
 
 #[test]
 fn format_system_time_ymd_hm_matches_expected_pattern() {
-    let epoch_text = msm_app::server_pages::format_system_time_ymd_hm(std::time::UNIX_EPOCH);
+    let epoch_text = msm_win32::format_system_time_ymd_hm(std::time::UNIX_EPOCH);
     let bytes = epoch_text.as_bytes();
     assert_eq!(bytes.len(), 16, "unexpected format: {epoch_text}");
     assert_eq!(bytes[4], b'/', "unexpected format: {epoch_text}");
@@ -185,7 +186,7 @@ fn format_system_time_ymd_hm_matches_expected_pattern() {
 
     // 2026-12-25 13:46:40 UTC（對齊共用資料夾截圖時間戳，絕不可變成 5347 年）
     let sample = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_206_400);
-    let sample_text = msm_app::server_pages::format_system_time_ymd_hm(sample);
+    let sample_text = msm_win32::format_system_time_ymd_hm(sample);
     assert!(
         sample_text.starts_with("2026/12/25") || sample_text.starts_with("2026/12/26"),
         "sample date out of range (UNIX_TO_FILETIME_SECS regression?): {sample_text}"

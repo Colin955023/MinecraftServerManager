@@ -194,7 +194,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             };
 
             if !auto_backup {
-                let root_bg = root.clone();
+                let root_bg = root;
                 let user_bg = user_dir.clone();
                 let srv_bg = srv_name.clone();
                 let monitor_bg = monitor_start.clone();
@@ -749,7 +749,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
         let monitor_poll = monitor.clone();
         let bg_mon_poll = background_monitors.clone();
         let bounds_poll = restored_bounds.clone();
-        let last_min_poll = last_minimized.clone();
+        let last_min_poll = last_minimized;
         let in_flight_poll = scheduled_in_flight.clone();
         let user_dir = state_poll.borrow().user_data_dir().clone();
         let idle_tick = Cell::new(0u8);
@@ -1150,8 +1150,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
         let state_sched = state.clone();
         let monitor_sched = monitor.clone();
         let bg_mon_sched = background_monitors.clone();
-        let next_runs = scheduled_next_runs.clone();
-        let in_flight = scheduled_in_flight.clone();
+        let next_runs = scheduled_next_runs;
+        let in_flight = scheduled_in_flight;
         scheduled_backup_timer.start(TimerMode::Repeated, Duration::from_secs(60), move || {
             let (root, user_dir, retention) = {
                 let b = state_sched.borrow();

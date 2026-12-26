@@ -78,7 +78,6 @@ export component MainWindow inherits Window {
     in-out property <bool> sound-enabled: true;
 
     in property <string> app-version: "";
-    in property <string> os-label: "";
     in property <string> renderer-label: "";
     in property <string> data-dir-label: "";
     in property <string> servers-root-label: "";
@@ -290,7 +289,6 @@ export component MainWindow inherits Window {
     callback save-server-settings-requested();
     callback delete-server-requested(string, bool);
     callback reload-properties-requested();
-    callback save-properties-requested(string);
     callback save-visual-properties-requested();
     callback manage-auto-detect-java-requested();
     callback reload-manage-players-requested();
@@ -342,7 +340,6 @@ export component MainWindow inherits Window {
     callback mods-modrinth-install-version-requested(string, string, string);
     callback mods-modrinth-close-picker-requested();
     callback mods-check-updates-requested();
-    callback mods-apply-update-requested(string);
     callback mods-apply-selected-updates-requested();
     callback mods-toggle-update-selected-requested(string, bool);
     callback mods-select-all-updates-requested(bool);
@@ -358,7 +355,6 @@ export component MainWindow inherits Window {
     // Java 管理回呼
     callback java-scan-requested();
     callback java-check-updates-requested();
-    callback java-install-requested(int);
     callback java-install-label-requested(string);
     callback java-upgrade-requested(string);
     callback java-uninstall-package-requested(string);
@@ -693,12 +689,7 @@ export component MainWindow inherits Window {
                                 refresh-jvm-preview-requested => { root.create-refresh-jvm-preview-requested(); }
                                 reset-form-requested => { root.create-reset-form-requested(); }
                                 reset-jvm-requested => { root.create-reset-jvm-requested(); }
-                                open-root-requested => { root.open-folder-requested(); }
                                 open-eula-requested => { root.open-url-requested("https://www.minecraft.net/eula"); }
-                                back-to-manage => {
-                                    active-page = 1;
-                                    navigate-requested(1);
-                                }
                             }
 
                             if active-page == 1: ManagePage {
@@ -739,17 +730,8 @@ export component MainWindow inherits Window {
                                 manage-op-names: manage-op-names;
                                 manage-whitelist-names: manage-whitelist-names;
                                 manage-banned-names: manage-banned-names;
-                                properties-text <=> properties-text;
                                 selected-backup-file <=> selected-backup-file;
                                 new-root-input <=> new-root-input;
-                                go-create-requested => {
-                                    active-page = 0;
-                                    navigate-requested(0);
-                                }
-                                go-import-requested => {
-                                    active-page = 4;
-                                    navigate-requested(4);
-                                }
                                 open-root-requested => { root.open-folder-requested(); }
                                 advanced-properties: manage-advanced-properties;
                                 advanced-prop-category-index <=> manage-advanced-prop-category-index;
@@ -773,7 +755,6 @@ export component MainWindow inherits Window {
                                 save-server-settings-requested => { root.save-server-settings-requested(); }
                                 delete-server-requested(name, delete-files) => { root.delete-server-requested(name, delete-files); }
                                 reload-properties-requested => { root.reload-properties-requested(); }
-                                save-properties-requested(text) => { root.save-properties-requested(text); }
                                 save-visual-properties-requested => { root.save-visual-properties-requested(); }
                                 reload-manage-players-requested => { root.reload-manage-players-requested(); }
                                 add-manage-player-requested(kind, name) => { root.add-manage-player-requested(kind, name); }
@@ -833,7 +814,6 @@ export component MainWindow inherits Window {
                                 modrinth-install-version-requested(pid, vid, title) => { root.mods-modrinth-install-version-requested(pid, vid, title); }
                                 modrinth-close-picker-requested => { root.mods-modrinth-close-picker-requested(); }
                                 check-updates-requested => { root.mods-check-updates-requested(); }
-                                apply-update-requested(file) => { root.mods-apply-update-requested(file); }
                                 apply-selected-updates-requested => { root.mods-apply-selected-updates-requested(); }
                                 toggle-update-selected-requested(f, sel) => { root.mods-toggle-update-selected-requested(f, sel); }
                                 select-all-updates-requested(sel) => { root.mods-select-all-updates-requested(sel); }
@@ -852,7 +832,6 @@ export component MainWindow inherits Window {
                             if active-page == 3: SettingsPage {
                                 pane-width: content-pane.width;
                                 app-version: root.app-version;
-                                os-label: root.os-label;
                                 renderer-label: root.renderer-label;
                                 data-dir-label: root.data-dir-label;
                                 cache-size-label: root.cache-size-label;
@@ -894,10 +873,6 @@ export component MainWindow inherits Window {
                                 transfer-mode <=> import-transfer-mode;
                                 submit-import => { root.import-server-submitted(); }
                                 browse-source-requested => { root.browse-import-source-requested(); }
-                                back-to-manage => {
-                                    active-page = 1;
-                                    navigate-requested(1);
-                                }
                             }
 
                             if active-page == 5: MonitorPage {
@@ -938,10 +913,6 @@ export component MainWindow inherits Window {
                                 network-filter-changed(idx) => { root.monitor-network-filter-changed(idx); }
                                 copy-network-address-requested => { root.monitor-copy-network-address-requested(); }
                                 copy-player-name-requested(name) => { root.monitor-copy-player-name-requested(name); }
-                                back-to-manage => {
-                                    active-page = 1;
-                                    navigate-requested(1);
-                                }
                                 filter-changed(level, kw) => { root.monitor-filter-changed(level, kw); }
                                 clear-logs-requested => { root.monitor-clear-logs-requested(); }
                                 copy-logs-requested => { root.monitor-copy-logs-requested(); }

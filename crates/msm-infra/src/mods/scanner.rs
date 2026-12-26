@@ -743,27 +743,7 @@ fn unescape_toml_string(value: &str) -> String {
 
 /// 計算指定檔案的小寫十六進位 SHA-512 雜湊（供 Modrinth 批次更新檢查使用）。
 pub fn compute_file_sha512(path: &Path) -> CoreResult<String> {
-    use sha2::{Digest, Sha512};
-    let mut file = File::open(path)
-        .map_err(|e| CoreError::io(format!("開啟模組檔以計算 SHA-512 失敗：{e}")))?;
-    let mut hasher = Sha512::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| CoreError::io(format!("讀取模組檔計算 SHA-512 失敗：{e}")))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    Ok(hex)
+    crate::http::compute_file_hash_hex(path, msm_core::HashAlgorithm::Sha512)
 }
 
 fn read_zip_text<R: Read + std::io::Seek>(

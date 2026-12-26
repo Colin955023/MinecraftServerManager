@@ -46,7 +46,6 @@ export struct UiModrinthVersion {
     version-number: string,
     name: string,
     loaders-label: string,
-    dep-count: int,
     dep-summary: string,
     has-conflict: bool,
 }
@@ -104,7 +103,6 @@ export component ModsPage inherits VerticalLayout {
     callback modrinth-install-version-requested(string, string, string);
     callback modrinth-close-picker-requested();
     callback check-updates-requested();
-    callback apply-update-requested(string);
     callback apply-selected-updates-requested();
     callback toggle-update-selected-requested(string, bool);
     callback select-all-updates-requested(bool);

@@ -1,18 +1,14 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use msm_infra::{RuntimePaths, SafeFileSystem};
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_safe_fs_{label}_{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    common::make_temp_dir("msm_safe_fs", label)
 }
 
 #[test]

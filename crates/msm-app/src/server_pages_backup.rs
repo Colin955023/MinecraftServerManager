@@ -183,11 +183,6 @@ pub struct BackupListEntry {
     pub created_text: String,
 }
 
-/// 將 `SystemTime` 轉為本機時區 `YYYY/MM/DD hh:mm` 字串（委派 `msm_win32::time_format` 共用實作，支援歷史夏令時間）。
-pub fn format_system_time_ymd_hm(time: std::time::SystemTime) -> String {
-    msm_win32::format_system_time_ymd_hm(time)
-}
-
 /// 列出指定伺服器可用的備份檔名、檔案大小與建立時間（由新到舊）。
 pub fn list_server_backup_entries(
     servers_root: &Path,
@@ -211,38 +206,15 @@ pub fn list_server_backup_entries(
         .into_iter()
         .filter_map(|(p, bytes, created)| {
             let file_name = p.file_name().and_then(|s| s.to_str()).map(str::to_owned)?;
-            let created_text = created.map(format_system_time_ymd_hm).unwrap_or_default();
+            let created_text = created
+                .map(msm_win32::format_system_time_ymd_hm)
+                .unwrap_or_default();
             Some(BackupListEntry {
                 file_name,
                 size_text: msm_infra::servers::format_size_bytes(bytes),
                 created_text,
             })
         })
-        .collect())
-}
-
-/// 列出指定伺服器可用的備份檔名（由新到舊）。
-pub fn list_server_backups(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    server_name: &str,
-) -> CoreResult<Vec<String>> {
-    let store = ServerRegistryStore::new(servers_root);
-    let cfg = require_server_config(&store, server_name)?;
-    if cfg.backup_path().trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let backup_dir = require_configured_backup_dir(
-        servers_root,
-        user_data_dir,
-        Path::new(cfg.path()),
-        cfg.backup_path(),
-    )?;
-    let service = ServerBackupService::new(servers_root);
-    let files = service.list_backups(cfg.name().as_str(), &backup_dir)?;
-    Ok(files
-        .into_iter()
-        .filter_map(|p| p.file_name().and_then(|s| s.to_str()).map(str::to_owned))
         .collect())
 }
 

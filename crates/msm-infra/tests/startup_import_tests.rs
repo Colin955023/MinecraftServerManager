@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_domain::{LoaderKind, ServerDefaults, ServerName};
 use msm_infra::config::{
@@ -9,14 +8,10 @@ use msm_infra::config::{
 };
 use msm_infra::servers::ServerImportWorkflow;
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_startup_import_{label}_{stamp}"));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    common::make_temp_dir("msm_startup_import", label)
 }
 
 #[test]

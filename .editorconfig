@@ -18,7 +18,7 @@ end_of_line = lf
 [Cargo.lock]
 end_of_line = lf
 
-[*.{yml,yaml,json,html,css,js,svg,xml,config}]
+[*.{yml,yaml,json,html,css,js,svg}]
 indent_size = 2
 end_of_line = lf
 

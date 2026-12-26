@@ -168,7 +168,7 @@ struct FileDialogRequest<'a> {
     default_ext: Option<&'a str>,
 }
 
-fn run_file_dialog(req: FileDialogRequest<'_>) -> Option<PathBuf> {
+fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
     let _com = ComGuard::init_sta()?;
     let mut dialog: *mut c_void = null_mut();
     // Safety: 透過標準 CLSID / IID 建立系統內建之 IFileOpenDialog / IFileSaveDialog。
@@ -244,7 +244,7 @@ fn run_file_dialog(req: FileDialogRequest<'_>) -> Option<PathBuf> {
 
 /// 開啟原生「選擇資料夾」對話框（IFileOpenDialog + FOS_PICKFOLDERS）。
 pub fn pick_folder(owner_hwnd: isize, title: &str) -> Option<PathBuf> {
-    run_file_dialog(FileDialogRequest {
+    run_file_dialog(&FileDialogRequest {
         clsid: &CLSID_FILE_OPEN_DIALOG,
         iid: &IID_IFILE_OPEN_DIALOG,
         owner_hwnd,
@@ -258,7 +258,7 @@ pub fn pick_folder(owner_hwnd: isize, title: &str) -> Option<PathBuf> {
 
 /// 開啟原生「選擇檔案」對話框（IFileOpenDialog）。
 pub fn pick_open_file(owner_hwnd: isize, title: &str, filters: &[(&str, &str)]) -> Option<PathBuf> {
-    run_file_dialog(FileDialogRequest {
+    run_file_dialog(&FileDialogRequest {
         clsid: &CLSID_FILE_OPEN_DIALOG,
         iid: &IID_IFILE_OPEN_DIALOG,
         owner_hwnd,
@@ -280,7 +280,7 @@ pub fn pick_save_file(
     let default_ext = std::path::Path::new(default_name)
         .extension()
         .and_then(|e| e.to_str());
-    run_file_dialog(FileDialogRequest {
+    run_file_dialog(&FileDialogRequest {
         clsid: &CLSID_FILE_SAVE_DIALOG,
         iid: &IID_IFILE_SAVE_DIALOG,
         owner_hwnd,

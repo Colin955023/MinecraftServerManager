@@ -21,10 +21,7 @@ pub use fs_handle::{
     clear_readonly_attribute, final_path_by_handle, get_disk_free_space_bytes, is_reparse_point,
     open_file_no_reparse, replace_file_atomic, set_hidden_attribute, strip_extended_length_prefix,
 };
-pub use network::{
-    NetworkAdapterCandidate, NetworkInterfaceKind, VpnAdapterInfo, detect_vpn_ipv4,
-    enumerate_ipv4_adapters,
-};
+pub use network::{NetworkAdapterCandidate, NetworkInterfaceKind, enumerate_ipv4_adapters};
 pub use process_safety::{
     JobObject, MitigationReport, ProcessCpuTimes, ProcessMemoryStats, SleepInhibitor,
     apply_process_mitigations, query_process_memory, query_process_times,

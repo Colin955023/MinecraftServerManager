@@ -1,4 +1,13 @@
-import { copyPlainText } from "./util.js";
+/** 以非同步剪貼簿 API 寫入純文字，回傳是否成功（不支援或權限遭拒時為 false） */
+async function copyPlainText(text) {
+  if (!navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(String(text ?? ""));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const THEME_STORAGE_KEY = "theme";
 
@@ -247,11 +256,11 @@ function initScreenshotStage() {
 
     let currentIndex = 0;
 
-    function renderSlide(idx) {
+    function renderSlide(idx, { isInit = false } = {}) {
       currentIndex = (idx + items.length) % items.length;
       const item = items[currentIndex];
       if (previewImg && item.src) {
-        previewImg.removeAttribute("loading");
+        if (!isInit) previewImg.removeAttribute("loading");
         if (item.srcset) previewImg.srcset = item.srcset;
         previewImg.src = item.src;
         previewImg.alt = item.alt || item.title;
@@ -288,7 +297,7 @@ function initScreenshotStage() {
       }
     });
 
-    renderSlide(0);
+    renderSlide(0, { isInit: true });
   }
 
   const initialTab = tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs[0];

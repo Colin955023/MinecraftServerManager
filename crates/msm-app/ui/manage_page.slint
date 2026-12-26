@@ -67,7 +67,6 @@ export component ManagePage inherits VerticalLayout {
     in property <string> edit-recommended-jvm-preview: "";
     in-out property <string> edit-jvm-args: "";
     in-out property <bool> delete-files-flag: false;
-    in-out property <string> properties-text: "";
     in-out property <bool> properties-raw-mode: false;
     in property <[UiAdvancedPropertyItem]> advanced-properties: [];
     in-out property <int> advanced-prop-category-index: 0;
@@ -96,8 +95,6 @@ export component ManagePage inherits VerticalLayout {
     in-out property <string> selected-backup-file: "";
     in-out property <string> new-root-input: "";
 
-    callback go-create-requested();
-    callback go-import-requested();
     callback open-root-requested();
     callback refresh-servers-requested();
     callback scan-servers-requested();
@@ -115,7 +112,6 @@ export component ManagePage inherits VerticalLayout {
     callback save-server-settings-requested();
     callback delete-server-requested(string, bool);
     callback reload-properties-requested();
-    callback save-properties-requested(string);
     callback save-visual-properties-requested();
     callback reload-manage-players-requested();
     callback add-manage-player-requested(int, string);

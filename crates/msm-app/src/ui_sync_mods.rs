@@ -151,7 +151,7 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
                         mod_id: m.id.clone().into(),
                         version: m.version.clone().into(),
                         loader_hint: m.loader_hint.clone().into(),
-                        size_label: format_mod_size(m.file_size).into(),
+                        size_label: msm_infra::servers::format_size_bytes(m.file_size).into(),
                         authors: m.authors.clone().into(),
                         description: m.description.clone().into(),
                         enabled: m.enabled,

@@ -52,8 +52,8 @@ pub(crate) fn sync_monitor_ui_delta(
         let stats_snap = stats_changed.then(|| {
             (
                 format!("{} MB", session.memory_mb()),
-                session.cpu_percent_label().to_owned(),
-                session.uptime_label().to_owned(),
+                session.cpu_percent_label(),
+                session.uptime_label(),
             )
         });
         let players_snap = players_changed.then(|| session.online_players());

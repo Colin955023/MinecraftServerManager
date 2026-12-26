@@ -465,6 +465,24 @@ pub fn compute_hex_digest(algorithm: HashAlgorithm, data: &[u8]) -> String {
     hasher.finalize_hex()
 }
 
+/// 串流讀取檔案並計算小寫十六進位雜湊值。
+pub fn compute_file_hash_hex(path: &Path, algorithm: HashAlgorithm) -> CoreResult<String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| CoreError::io(format!("開啟檔案計算雜湊失敗 ({})：{e}", path.display())))?;
+    let mut hasher = StreamingHasher::new(algorithm);
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| {
+            CoreError::io(format!("讀取檔案計算雜湊失敗 ({})：{e}", path.display()))
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize_hex())
+}
+
 enum StreamingHasher {
     Sha256(Sha256),
     Sha512(Sha512),

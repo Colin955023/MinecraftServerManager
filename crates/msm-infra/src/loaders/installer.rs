@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -11,27 +11,19 @@ use msm_core::{
     CoreError, CoreResult, DownloadExpectation, HashAlgorithm, HttpPort, ProcessLaunchSpec,
 };
 use msm_domain::{LoaderKind, ServerDefaults};
-use sha2::{Digest, Sha256};
 
 use crate::fs::{RuntimePaths, SafeFileSystem};
-use crate::http::HttpDownloadClient;
+use crate::http::{HttpDownloadClient, compute_file_hash_hex};
 use crate::loaders::catalog::allowed_hosts_for_loader;
 use crate::loaders::catalog_client::{
-    HTTP_USER_AGENT, MAX_API_JSON_BYTES, PAPER_FILL_V3_PROJECT_URL,
+    HTTP_USER_AGENT, LoaderCatalogClient, MAX_API_JSON_BYTES, PAPER_FILL_V3_PROJECT_URL,
 };
 use crate::loaders::integrity::detect_launch_target;
+use crate::loaders::parsers::{
+    parse_fabric_loader_versions, parse_maven_metadata_release, parse_paper_fill_v3_builds,
+};
 use crate::logging::AppLogger;
 use crate::process::ProcessRunner;
-
-pub use crate::loaders::catalog_client::LoaderCatalogClient;
-pub use crate::loaders::parsers::{
-    PaperBuildDownload, derive_mc_version_from_neoforge, filter_neoforge_for_mc,
-    is_neoforge_compatible, neoforge_mc_versions, parse_fabric_game_versions,
-    parse_fabric_loader_versions, parse_forge_loader_entries, parse_forge_loader_versions,
-    parse_forge_maven_loader_versions, parse_forge_maven_mc_versions, parse_forge_mc_versions,
-    parse_maven_metadata_release, parse_neoforge_versions, parse_paper_builds,
-    parse_paper_fill_v3_builds, parse_paper_versions, select_neoforge_compact_entries,
-};
 
 const MAX_CORE_JAR_BYTES: u64 = 512 * 1024 * 1024;
 const DEFAULT_INSTALLER_CACHE_KEEP_COUNT: usize = 2;
@@ -185,29 +177,7 @@ fn cache_policy_for(loader: LoaderKind) -> Option<InstallerCachePolicy> {
 }
 
 fn compute_sha256_hex(path: &Path) -> CoreResult<String> {
-    let mut file = File::open(path).map_err(|e| {
-        CoreError::io(format!(
-            "開啟檔案計算 SHA-256 失敗 ({})：{e}",
-            path.display()
-        ))
-    })?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| CoreError::io(format!("讀取檔案計算 SHA-256 失敗：{e}")))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        hex.push_str(&format!("{b:02x}"));
-    }
-    Ok(hex)
+    compute_file_hash_hex(path, HashAlgorithm::Sha256)
 }
 
 fn is_valid_sha256_hex(text: &str) -> bool {
@@ -309,7 +279,7 @@ pub fn cleanup_old_cached_installers(cache_dir: &Path, loader: LoaderKind, curre
         } else if let Some(stem) = lower.strip_suffix(".part") {
             (stem.to_owned(), true, false)
         } else {
-            (lower.clone(), false, true)
+            (lower, false, true)
         };
         if !jar_key.starts_with(policy.prefix)
             || !jar_key.ends_with(policy.suffix)

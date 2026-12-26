@@ -478,17 +478,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                     version_number: v.version_number.into(),
                                     name: v.name.into(),
                                     loaders_label: v.loaders.join(" / ").into(),
-                                    dep_count: v
-                                        .dependencies
-                                        .iter()
-                                        .filter(|d| {
-                                            matches!(
-                                                d.dependency_type,
-                                                msm_infra::mods::DependencyKind::Required
-                                            )
-                                        })
-                                        .count()
-                                        as i32,
                                     dep_summary: item.dependency_summary.into(),
                                     has_conflict: item.has_conflict,
                                 }
@@ -734,97 +723,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                     Err(err) => {
                         show_toast(&w, "檢查更新失敗", &err.to_string(), ToastSeverity::Warning);
-                    }
-                },
-            );
-        });
-    }
-    // 模組管理：套用單一模組更新
-    {
-        let state_mau = state.clone();
-        let q_mau = mods_queue.clone();
-        let kw_mau = mods_keyword.clone();
-        let weak_mau = window.as_weak();
-        window.on_mods_apply_update_requested(move |local_file| {
-            let Some(w) = weak_mau.upgrade() else {
-                return;
-            };
-            let srv = w.get_mods_target_server().to_string();
-            let (root, _sound_on) = {
-                let b = state_mau.borrow();
-                (b.servers_root_path(), b.sound_effects_enabled())
-            };
-            let target_file = local_file.to_string();
-            let cached_candidate = MODS_UPDATE_CANDIDATES_CACHE.with(|slot| {
-                let guard = slot.borrow();
-                if guard.0.eq_ignore_ascii_case(&srv) {
-                    guard
-                        .1
-                        .iter()
-                        .find(|u| u.local_file_name.eq_ignore_ascii_case(&target_file))
-                        .cloned()
-                } else {
-                    None
-                }
-            });
-            let state_done = state_mau.clone();
-            let q_done = q_mau.clone();
-            let kw_done = kw_mau.clone();
-            spawn_ui_task(
-                &w,
-                &format!("正在更新 {target_file}..."),
-                move || {
-                    let candidate = if let Some(hit) = cached_candidate {
-                        hit
-                    } else {
-                        let updates = check_modrinth_updates_for_selection(
-                            &root,
-                            &srv,
-                            std::slice::from_ref(&target_file),
-                        )?
-                        .updates;
-                        let Some(found) = updates
-                            .into_iter()
-                            .find(|u| u.local_file_name.eq_ignore_ascii_case(&target_file))
-                        else {
-                            return Err(msm_core::CoreError::validation("找不到對應的待更新項目"));
-                        };
-                        found
-                    };
-                    apply_modrinth_update(&root, &srv, &candidate)?;
-                    Ok::<_, msm_core::CoreError>(target_file)
-                },
-                move |w, res| match res {
-                    Ok(updated_file) => {
-                        let remaining: Vec<UiModUpdateItem> = w
-                            .get_mods_update_items()
-                            .iter()
-                            .filter(|u| {
-                                !u.local_file_name
-                                    .as_str()
-                                    .eq_ignore_ascii_case(&updated_file)
-                            })
-                            .collect();
-                        w.set_mods_update_items(to_model(remaining));
-                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                        let term =
-                            target_content_term(&w, &state_done.borrow().servers_root_path());
-                        show_toast(
-                            &w,
-                            &format!("{term}已更新"),
-                            &updated_file,
-                            ToastSeverity::Success,
-                        );
-                    }
-                    Err(err) => {
-                        let term =
-                            target_content_term(&w, &state_done.borrow().servers_root_path());
-                        show_toast(
-                            &w,
-                            &format!("更新{term}失敗"),
-                            &err.to_string(),
-                            ToastSeverity::Error,
-                        );
                     }
                 },
             );

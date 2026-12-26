@@ -9,15 +9,15 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_files_by_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect_rs_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            collect_files_by_ext(&path, ext, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some(ext) {
             out.push(path);
         }
     }
@@ -59,7 +59,11 @@ fn crate_src_directories_do_not_embed_cfg_test() {
     ];
     for name in crates {
         let mut files = Vec::new();
-        collect_rs_files(&root.join("crates").join(name).join("src"), &mut files);
+        collect_files_by_ext(
+            &root.join("crates").join(name).join("src"),
+            "rs",
+            &mut files,
+        );
         for file in files {
             let content = fs::read_to_string(&file).expect("讀取 .rs 檔失敗");
             assert!(
@@ -83,7 +87,11 @@ fn crate_src_directories_do_not_shell_out_via_cmd_exe() {
     ];
     for name in crates {
         let mut files = Vec::new();
-        collect_rs_files(&root.join("crates").join(name).join("src"), &mut files);
+        collect_files_by_ext(
+            &root.join("crates").join(name).join("src"),
+            "rs",
+            &mut files,
+        );
         for file in files {
             let content = fs::read_to_string(&file).expect("讀取 .rs 檔失敗");
             let lower = content.to_ascii_lowercase();
@@ -96,25 +104,11 @@ fn crate_src_directories_do_not_shell_out_via_cmd_exe() {
     }
 }
 
-fn collect_ps1_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_ps1_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("ps1") {
-            out.push(path);
-        }
-    }
-}
-
 #[test]
 fn powershell_scripts_use_utf8_with_bom_and_require_pwsh_7() {
     let scripts_dir = workspace_root().join("scripts");
     let mut files = Vec::new();
-    collect_ps1_files(&scripts_dir, &mut files);
+    collect_files_by_ext(&scripts_dir, "ps1", &mut files);
     for path in files {
         let bytes = fs::read(&path).expect("讀取 .ps1 腳本失敗");
         assert!(

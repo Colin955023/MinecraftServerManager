@@ -131,20 +131,12 @@ impl ServerConfig {
         !self.java_path.trim().is_empty()
     }
 
-    pub fn has_backup_path(&self) -> bool {
-        !self.backup_path.trim().is_empty()
-    }
-
     pub fn is_scheduled_backup_enabled(&self) -> bool {
         self.backup_interval_hours > 0
     }
 
     pub const fn content_dir_name(&self) -> &'static str {
         self.loader_type.descriptor().content_dir_name
-    }
-
-    pub const fn supports_core_upgrade(&self) -> bool {
-        self.loader_type.descriptor().supports_upgrade
     }
 
     pub fn with_path(&self, path: impl Into<String>) -> Self {
@@ -159,29 +151,10 @@ impl ServerConfig {
         next
     }
 
-    pub fn with_memory(
-        &self,
-        memory_max_mb: u32,
-        memory_min_mb: Option<u32>,
-    ) -> Result<Self, DomainError> {
-        Self::new(ServerConfigParams {
-            memory_max_mb,
-            memory_min_mb,
-            ..self.to_params()
-        })
-    }
-
     pub fn with_backup_path(&self, backup_path: impl Into<String>) -> Self {
         let mut next = self.clone();
         next.backup_path = backup_path.into();
         next
-    }
-
-    pub fn with_backup_interval(&self, backup_interval_hours: u32) -> Result<Self, DomainError> {
-        Self::new(ServerConfigParams {
-            backup_interval_hours,
-            ..self.to_params()
-        })
     }
 
     pub fn with_loader(
@@ -195,33 +168,5 @@ impl ServerConfig {
         next.loader_type = loader_type;
         next.loader_version = loader_version.into();
         next
-    }
-
-    pub fn with_java_path(&self, java_path: impl AsRef<str>) -> Self {
-        let mut next = self.clone();
-        next.java_path = java_path.as_ref().trim().to_owned();
-        next
-    }
-
-    pub fn with_jvm_args(&self, jvm_args: Vec<String>) -> Self {
-        let mut next = self.clone();
-        next.jvm_args = jvm_args;
-        next
-    }
-
-    fn to_params(&self) -> ServerConfigParams {
-        ServerConfigParams {
-            name: self.name.clone(),
-            minecraft_version: self.minecraft_version.clone(),
-            loader_type: self.loader_type,
-            loader_version: self.loader_version.clone(),
-            memory_max_mb: self.memory_max_mb,
-            memory_min_mb: self.memory_min_mb,
-            path: self.path.clone(),
-            jvm_args: self.jvm_args.clone(),
-            backup_path: self.backup_path.clone(),
-            java_path: self.java_path.clone(),
-            backup_interval_hours: self.backup_interval_hours,
-        }
     }
 }

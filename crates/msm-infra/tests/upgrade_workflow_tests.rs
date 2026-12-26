@@ -1,21 +1,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_core::{CoreResult, ServerRegistryPort};
 use msm_domain::{LoaderKind, MinecraftVersion, ServerConfig, ServerConfigParams, ServerName};
 use msm_infra::ServerRegistryStore;
 use msm_infra::servers::{ServerUpgradeWorkflow, UpgradeHooks, is_server_ready_line};
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_upgrade_{label}_{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    common::make_temp_dir("msm_upgrade", label)
 }
 
 struct MockUpgradeHooks {

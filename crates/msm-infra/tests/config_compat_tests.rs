@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use msm_core::{
     CoreResult, ProcessInspectorPort, ProcessResourceSnapshot, ProcessStartTimeStatus,
@@ -14,14 +13,10 @@ use msm_infra::{
     StartScriptWriter, UserSettings,
 };
 
+mod common;
+
 fn make_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("msm_cfg_{label}_{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    common::make_temp_dir("msm_cfg", label)
 }
 
 struct FakeInspector {

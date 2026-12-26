@@ -12,10 +12,11 @@ pub use backup_coordinator::{
     BackupMode, LiveBackupCoordinator, LiveBackupState, SaveOutputSignal, ScheduledBackupPolicy,
 };
 pub use error::{CoreError, CoreResult};
-pub use jvm_policy::{INJECTED_JAVA_OPTION_VARIABLES, JvmOptionPolicy};
+pub use jvm_policy::{
+    CONSOLE_UTF8_PROPERTY_PREFIXES, INJECTED_JAVA_OPTION_VARIABLES, JvmOptionPolicy,
+};
 pub use memory::{
-    MemoryCheckLevel, MemoryCheckResult, apply_memory_flags, calculate_memory_fraction_mb,
-    check_server_memory, normalize_optional_min_memory_mb, parse_memory_setting,
+    apply_memory_flags, normalize_optional_min_memory_mb, parse_memory_setting,
     resolve_effective_min_memory_mb,
 };
 pub use ports::{

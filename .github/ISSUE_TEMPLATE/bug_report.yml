@@ -7,7 +7,7 @@ body:
     attributes:
       label: 主程式版本
       description: 「關於與設定」頁面顯示的版本號碼
-      placeholder: 例如 v2.x.x
+      placeholder: 例如 v3.x.x
     validations:
       required: true
   - type: input

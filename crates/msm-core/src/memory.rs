@@ -2,23 +2,6 @@
 
 use msm_domain::ServerDefaults;
 
-/// 記憶體設定檢查等級。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemoryCheckLevel {
-    Ok,
-    Warning,
-    Error,
-}
-
-/// 記憶體設定檢查結果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoryCheckResult {
-    pub level: MemoryCheckLevel,
-    pub message: String,
-    pub max_mb: u32,
-    pub min_mb: Option<u32>,
-}
-
 /// 將選填最小記憶體夾限為有效值（大於 0 且不超過最大記憶體，否則回傳 None）。
 pub const fn normalize_optional_min_memory_mb(
     configured_min_mb: Option<u32>,
@@ -38,22 +21,6 @@ pub fn resolve_effective_min_memory_mb(memory_min_mb: Option<u32>, memory_max_mb
         return min.min(memory_max_mb.max(1));
     }
     ServerDefaults::DEFAULT_MEMORY_MIN_MB.min(memory_max_mb.max(1))
-}
-
-/// 依系統總記憶體與比例計算建議記憶體（MB）；系統記憶體未知時回傳 None。
-pub fn calculate_memory_fraction_mb(
-    system_memory_mb: u64,
-    numerator: u32,
-    denominator: u32,
-) -> Option<u32> {
-    if system_memory_mb == 0 || numerator == 0 || denominator == 0 {
-        return None;
-    }
-    let mb = (u128::from(system_memory_mb) * u128::from(numerator)) / u128::from(denominator);
-    if mb <= 1 {
-        return Some(1);
-    }
-    Some(mb.min(u128::from(u32::MAX)) as u32)
 }
 
 /// 解析 -Xmx 或 -Xms（無單位視為位元組）；出現多次時以最後一個有效值為準。
@@ -78,101 +45,6 @@ pub fn parse_memory_setting(text: &str, setting_type: &str) -> Option<u32> {
     }
 
     parsed
-}
-
-/// 檢查記憶體設定文字是否合法；clamp_to_system 為 true 時超出系統總量會自動調降並回傳警告。
-pub fn check_server_memory(
-    max_memory_text: &str,
-    min_memory_text: &str,
-    system_memory_mb: u64,
-    clamp_to_system: bool,
-) -> MemoryCheckResult {
-    let Ok(max_mb) = max_memory_text.trim().parse::<u32>() else {
-        return MemoryCheckResult {
-            level: MemoryCheckLevel::Error,
-            message: "最大記憶體必須為大於 0 的整數 (MB)".to_owned(),
-            max_mb: 0,
-            min_mb: None,
-        };
-    };
-    if max_mb == 0 {
-        return MemoryCheckResult {
-            level: MemoryCheckLevel::Error,
-            message: "最大記憶體必須為大於 0 的整數 (MB)".to_owned(),
-            max_mb: 0,
-            min_mb: None,
-        };
-    }
-
-    let min_trimmed = min_memory_text.trim();
-    let min_mb = if min_trimmed.is_empty() {
-        None
-    } else {
-        let Ok(parsed_min) = min_trimmed.parse::<u32>() else {
-            return MemoryCheckResult {
-                level: MemoryCheckLevel::Error,
-                message: "最小記憶體必須為大於 0 的整數 (MB)".to_owned(),
-                max_mb: 0,
-                min_mb: None,
-            };
-        };
-        if parsed_min == 0 {
-            return MemoryCheckResult {
-                level: MemoryCheckLevel::Error,
-                message: "最小記憶體必須為大於 0 的整數 (MB)".to_owned(),
-                max_mb: 0,
-                min_mb: None,
-            };
-        }
-        if parsed_min > max_mb {
-            return MemoryCheckResult {
-                level: MemoryCheckLevel::Error,
-                message: "最小記憶體不可大於最大記憶體".to_owned(),
-                max_mb: 0,
-                min_mb: None,
-            };
-        }
-        Some(parsed_min)
-    };
-
-    if system_memory_mb > 0 {
-        let sys_u32 = system_memory_mb.min(u64::from(u32::MAX)) as u32;
-        if u64::from(max_mb) > system_memory_mb {
-            if !clamp_to_system {
-                return MemoryCheckResult {
-                    level: MemoryCheckLevel::Error,
-                    message: format!("設定記憶體超過系統總記憶體 ({system_memory_mb} MB)"),
-                    max_mb,
-                    min_mb,
-                };
-            }
-            return MemoryCheckResult {
-                level: MemoryCheckLevel::Warning,
-                message: format!(
-                    "設定記憶體超出系統總實體記憶體 ({system_memory_mb} MB)，已自動調整為上限值 {sys_u32} MB"
-                ),
-                max_mb: max_mb.min(sys_u32),
-                min_mb: min_mb.map(|v| v.min(sys_u32)),
-            };
-        }
-
-        let half = system_memory_mb / 2;
-        if u64::from(max_mb) > half {
-            return MemoryCheckResult {
-                level: MemoryCheckLevel::Warning,
-                message: format!("設定記憶體超過系統記憶體的一半 ({half} MB)"),
-                max_mb,
-                min_mb,
-            };
-        }
-    }
-
-    MemoryCheckResult {
-        level: MemoryCheckLevel::Ok,
-        message: String::new(),
-        max_mb,
-        min_mb,
-    }
 }
 
 /// 改寫啟動腳本內容中的 -Xmx 與 -Xms；若缺少 -Xms 則插在第一個 -Xmx 前方。

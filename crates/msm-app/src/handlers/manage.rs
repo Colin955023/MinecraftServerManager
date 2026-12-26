@@ -209,7 +209,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             if confirm_yes_no(hwnd, &format!("檢查{term}更新"), &prompt) {
                                 w.set_active_page(NavPage::Mods.as_index());
                                 state_done.borrow_mut().set_active_page(NavPage::Mods);
-                                w.invoke_mods_select_server_requested(srv.clone().into());
+                                w.invoke_mods_select_server_requested(srv.into());
                                 w.invoke_mods_select_all_requested(true);
                                 w.invoke_mods_check_updates_requested();
                             }
@@ -419,7 +419,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     return;
                 }
             };
-            match update_server_settings(UpdateServerSettingsInput {
+            match update_server_settings(&UpdateServerSettingsInput {
                 servers_root: &root,
                 user_data_dir: &user_dir,
                 server_name: &selected,
@@ -560,33 +560,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     show_toast(
                         &w,
                         "讀取 server.properties 失敗",
-                        &err.to_string(),
-                        ToastSeverity::Error,
-                    );
-                }
-            }
-        });
-    }
-
-    // 驗證並儲存 server.properties
-    {
-        let weak_prop = window.as_weak();
-        window.on_save_properties_requested(move |text| {
-            let Some(w) = weak_prop.upgrade() else {
-                return;
-            };
-            let dir = w.get_selected_server_path().to_string();
-            if dir.is_empty() {
-                return;
-            }
-            match save_properties_text(Path::new(&dir), text.as_str()) {
-                Ok(_count) => {
-                    apply_visual_properties_to_ui(&w, text.as_str());
-                }
-                Err(err) => {
-                    show_toast(
-                        &w,
-                        "server.properties 驗證失敗",
                         &err.to_string(),
                         ToastSeverity::Error,
                     );

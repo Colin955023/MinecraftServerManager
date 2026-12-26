@@ -181,7 +181,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     return;
                 }
                 if !picked_mc.is_empty() {
-                    let mc_bg = picked_mc.clone();
+                    let mc_bg = picked_mc;
                     let req_gen = CREATE_CATALOG_GEN.with(|g| g.get());
                     spawn_ui_task(
                         &w,
@@ -403,7 +403,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 )
             };
             let loader_idx = w.get_create_loader_index();
-            let loader_kind = loader_kind_from_index(loader_idx);
+            let loader_kind = match loader_from_index(loader_idx) {
+                Ok(kind) => kind,
+                Err(err) => {
+                    show_toast(&w, "表單驗證失敗", &err.to_string(), ToastSeverity::Warning);
+                    return;
+                }
+            };
             let name_raw = w.get_create_name().to_string();
             let name_trimmed = name_raw.trim();
             if name_trimmed.is_empty() {
@@ -572,14 +578,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                 });
             }
-            let target_cb = stage_target.clone();
-            let done_cb = stage_done.clone();
-            let anim_hold = anim_timer.clone();
+            let target_cb = stage_target;
+            let done_cb = stage_done;
+            let anim_hold = anim_timer;
             spawn_ui_task(
                 &w,
                 "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
                 move || {
-                    create_server_online_and_verify(&root, &user_dir, input, |stage| {
+                    create_server_online_and_verify(&root, &user_dir, &input, |stage| {
                         let (base_pct, ceil_pct) = if stage.starts_with("步驟 3/") {
                             (82, 98)
                         } else if stage.starts_with("步驟 2/") {
@@ -713,7 +719,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     import_server_online_with_progress(
                         &root,
                         &user_dir,
-                        input,
+                        &input,
                         |pct, msg| {
                             let msg_owned = msg.to_owned();
                             let weak_cb = weak_imp_prog.clone();

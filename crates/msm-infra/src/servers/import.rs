@@ -334,7 +334,7 @@ impl ServerImportWorkflow {
     pub fn prepare_from_mrpack(
         servers_root: &Path,
         mrpack_path: &Path,
-        name: ServerName,
+        name: &ServerName,
     ) -> CoreResult<(ImportServerResult, crate::servers::mrpack::MrpackManifest)> {
         let manifest = MrpackPackageReader::inspect(mrpack_path)?;
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
