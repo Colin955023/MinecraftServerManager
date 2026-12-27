@@ -585,10 +585,14 @@ impl ServerImportWorkflow {
                             }
                             break;
                         }
-                        let max_bytes = entry
-                            .file_size
-                            .saturating_add(1024)
-                            .min(MAX_MRPACK_SINGLE_FILE_BYTES);
+                        let max_bytes = if entry.file_size == 0 {
+                            MAX_MRPACK_SINGLE_FILE_BYTES
+                        } else {
+                            entry
+                                .file_size
+                                .saturating_add(1024)
+                                .min(MAX_MRPACK_SINGLE_FILE_BYTES)
+                        };
                         let mut ok = false;
                         let mut last_err = String::new();
                         for url in &entry.downloads {

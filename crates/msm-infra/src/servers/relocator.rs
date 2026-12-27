@@ -127,8 +127,9 @@ fn raw_registry_entry_count(registry_path: &Path) -> Option<usize> {
         return Some(0);
     }
     let bytes = SafeFileSystem::read_bytes_bounded(registry_path, 16 * 1024 * 1024).ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    val.as_object().map(serde_json::Map::len)
+    let map: std::collections::BTreeMap<String, serde::de::IgnoredAny> =
+        serde_json::from_slice(&bytes).ok()?;
+    Some(map.len())
 }
 
 fn cleanup_old_servers_root_if_empty(old_root: &Path, has_unmigrated_entries: bool) {

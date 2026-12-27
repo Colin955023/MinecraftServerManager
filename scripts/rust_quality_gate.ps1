@@ -137,7 +137,7 @@ try
     }
     foreach ($m in $verMatches)
     {
-        if (-not $m.Groups[1].Value.Contains($version))
+        if ($m.Groups[1].Value.Trim() -notmatch ('(?<![\w.\-])v?' + [regex]::Escape($version) + '(?![\w.\-])'))
         {
             throw "docs/index.html 的 data-app-version 內容 ($($m.Groups[1].Value)) 與 Cargo.toml ($version) 不一致。"
         }

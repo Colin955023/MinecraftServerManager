@@ -59,7 +59,7 @@ jobs:
       - name: Build Workspace for CodeQL
         if: matrix.language == 'rust'
         run: |
-          cargo build --workspace --all-targets
+          cargo build --workspace --all-targets --locked
           if ($LASTEXITCODE -ne 0) { throw "建置失敗" }
 
       - name: Perform CodeQL Analysis

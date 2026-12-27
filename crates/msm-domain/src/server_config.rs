@@ -145,10 +145,15 @@ impl ServerConfig {
         next
     }
 
-    pub fn with_backup_interval_hours(&self, hours: u32) -> Self {
+    pub fn with_backup_interval_hours(&self, hours: u32) -> Result<Self, DomainError> {
+        if !ALLOWED_BACKUP_INTERVALS.contains(&hours) {
+            return Err(DomainError::new(format!(
+                "不支援的排程備份間隔：{hours} 小時"
+            )));
+        }
         let mut next = self.clone();
         next.backup_interval_hours = hours;
-        next
+        Ok(next)
     }
 
     pub fn with_loader(

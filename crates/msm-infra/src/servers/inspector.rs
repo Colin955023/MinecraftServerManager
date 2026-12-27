@@ -359,7 +359,7 @@ pub fn calculate_directory_size_bytes(dir: &Path) -> u64 {
             if visited > MAX_ENTRIES {
                 return total;
             }
-            let Ok(meta) = entry.metadata() else {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
                 continue;
             };
             use std::os::windows::fs::MetadataExt;
@@ -437,11 +437,15 @@ impl ServerInspector {
             .map_err(|e| msm_core::CoreError::io(format!("讀取伺服器存放區失敗：{e}")))?
             .flatten()
             .collect();
-        entries.sort_by_key(|e| e.file_name());
+        entries.sort_unstable_by_key(|e| e.file_name());
 
         for entry in entries {
             let path = entry.path();
-            if !path.is_dir() {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            use std::os::windows::fs::MetadataExt;
+            if (meta.file_attributes() & 0x0400) != 0 || !meta.is_dir() {
                 continue;
             }
             let Some(folder_name) = path.file_name().and_then(|s| s.to_str()) else {

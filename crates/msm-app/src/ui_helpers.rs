@@ -22,7 +22,7 @@ pub(crate) fn to_empty_model<T: Clone + 'static>() -> ModelRc<T> {
 
 /// 將字串切片轉換為 Slint `ModelRc<SharedString>`，消除重複的 `VecModel::from` 樣板。
 pub(crate) fn to_string_model(items: &[String]) -> ModelRc<SharedString> {
-    let model: Vec<SharedString> = items.iter().cloned().map(Into::into).collect();
+    let model: Vec<SharedString> = items.iter().map(SharedString::from).collect();
     to_model(model)
 }
 

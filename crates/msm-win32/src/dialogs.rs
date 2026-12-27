@@ -97,16 +97,11 @@ pub(crate) fn os_to_wide_null(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
         .collect()
 }
 
-#[inline]
-pub fn to_wide_null(text: &str) -> Vec<u16> {
-    os_to_wide_null(text)
-}
-
 /// 將 (顯示名稱, 副檔名模式) 陣列編碼為 UTF-16 null 結尾緩衝區。
 pub fn encode_dialog_filters(filters: &[(&str, &str)]) -> Vec<(Vec<u16>, Vec<u16>)> {
     filters
         .iter()
-        .map(|(name, spec)| (to_wide_null(name), to_wide_null(spec)))
+        .map(|(name, spec)| (os_to_wide_null(name), os_to_wide_null(spec)))
         .collect()
 }
 
@@ -200,7 +195,7 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
         }
 
         if !req.title.is_empty() {
-            let title_w = to_wide_null(req.title);
+            let title_w = os_to_wide_null(req.title);
             let _ = ((*vtbl).set_title)(dialog, title_w.as_ptr());
         }
 
@@ -219,14 +214,14 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
         if let Some(name) = req.default_name
             && !name.is_empty()
         {
-            let name_w = to_wide_null(name);
+            let name_w = os_to_wide_null(name);
             let _ = ((*vtbl).set_file_name)(dialog, name_w.as_ptr());
         }
 
         if let Some(ext) = req.default_ext
             && !ext.is_empty()
         {
-            let ext_w = to_wide_null(ext);
+            let ext_w = os_to_wide_null(ext);
             let _ = ((*vtbl).set_default_extension)(dialog, ext_w.as_ptr());
         }
 
@@ -301,8 +296,8 @@ pub fn pick_save_file(
 
 /// 顯示原生錯誤訊息視窗（用於啟動失敗或未預期 panic 診斷通知）。
 pub fn show_error_message_box(title: &str, message: &str) {
-    let title_w = to_wide_null(title);
-    let msg_w = to_wide_null(message);
+    let title_w = os_to_wide_null(title);
+    let msg_w = os_to_wide_null(message);
     // Safety: 傳入 null 結尾的 UTF-16 字串指標。
     unsafe {
         let _ = MessageBoxW(
@@ -316,8 +311,8 @@ pub fn show_error_message_box(title: &str, message: &str) {
 
 /// 顯示原生「是／否」確認視窗（MessageBoxW），使用者按「是」回傳 true。
 pub fn confirm_yes_no(owner_hwnd: isize, title: &str, message: &str) -> bool {
-    let title_w = to_wide_null(title);
-    let msg_w = to_wide_null(message);
+    let title_w = os_to_wide_null(title);
+    let msg_w = os_to_wide_null(message);
     // Safety: 傳入 null 結尾的 UTF-16 字串指標與有效的視窗控制代碼。
     unsafe {
         MessageBoxW(

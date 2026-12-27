@@ -277,7 +277,7 @@ pub fn load_icon_rgba_from_resource(resource_id: u16, size: u32) -> Option<(u32,
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
 
-    if size == 0 {
+    if size == 0 || size > 1024 {
         return None;
     }
 
@@ -327,7 +327,10 @@ pub fn load_icon_rgba_from_resource(resource_id: u16, size: u32) -> Option<(u32,
                     },
                     bmiColors: [std::mem::zeroed(); 1],
                 };
-                let mut pixels = vec![0u8; (size * size * 4) as usize];
+                let pixel_bytes = (size as usize)
+                    .checked_mul(size as usize)
+                    .and_then(|n| n.checked_mul(4))?;
+                let mut pixels = vec![0u8; pixel_bytes];
                 let rows = GetDIBits(
                     hdc,
                     info.hbmColor,

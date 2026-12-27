@@ -59,19 +59,20 @@ impl ServerBackupService {
         backup_dir: &Path,
     ) -> CoreResult<PathBuf> {
         let stable_backup = Self::validate_external_backup_dir(server_dir, backup_dir)?;
-        if self.servers_root.exists() {
-            let stable_root = SafeFileSystem::resolve_stable_directory(&self.servers_root, false)
-                .map_err(|err| {
+        let root_check = if self.servers_root.exists() {
+            SafeFileSystem::resolve_stable_directory(&self.servers_root, false).map_err(|err| {
                 CoreError::backup(format!(
                     "無法驗證伺服器根目錄安全性（{}）：{err}",
                     self.servers_root.display()
                 ))
-            })?;
-            if SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_root) {
-                return Err(CoreError::backup(
-                    "備份路徑不得位於伺服器根目錄 (servers/) 或其子目錄內，請選擇其他儲存位置",
-                ));
-            }
+            })?
+        } else {
+            crate::fs::safe_fs::normalize_absolute(&self.servers_root)?
+        };
+        if SafeFileSystem::is_same_or_descendant(&stable_backup, &root_check) {
+            return Err(CoreError::backup(
+                "備份路徑不得位於伺服器根目錄 (servers/) 或其子目錄內，請選擇其他儲存位置",
+            ));
         }
         Ok(stable_backup)
     }
@@ -85,15 +86,18 @@ impl ServerBackupService {
         app_data_dir: &Path,
     ) -> CoreResult<PathBuf> {
         let stable_backup = self.validate_outside_servers_root(server_dir, backup_dir)?;
-        if !app_data_dir.as_os_str().is_empty() && app_data_dir.exists() {
-            let stable_app = SafeFileSystem::resolve_stable_directory(app_data_dir, false)
-                .map_err(|err| {
+        if !app_data_dir.as_os_str().is_empty() {
+            let app_check = if app_data_dir.exists() {
+                SafeFileSystem::resolve_stable_directory(app_data_dir, false).map_err(|err| {
                     CoreError::backup(format!(
                         "無法驗證程式資料目錄安全性（{}）：{err}",
                         app_data_dir.display()
                     ))
-                })?;
-            if SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_app) {
+                })?
+            } else {
+                crate::fs::safe_fs::normalize_absolute(app_data_dir)?
+            };
+            if SafeFileSystem::is_same_or_descendant(&stable_backup, &app_check) {
                 return Err(CoreError::backup(
                     r"備份路徑嚴禁位於程式資料目錄（%LOCALAPPDATA%\Programs\MinecraftServerManager）內，請選擇其他外部磁碟或資料夾",
                 ));
@@ -544,6 +548,9 @@ fn is_critical_backup_relative_path(relative_path: &str) -> bool {
 fn clear_readonly_recursive(dir: &Path) {
     if let Ok(entries) = SafeFileSystem::enumerate_tree_bounded(dir, 100_000, 64) {
         for entry in entries {
+            if entry.is_reparse_point {
+                continue;
+            }
             clear_readonly_attribute(&entry.full_path);
         }
     }

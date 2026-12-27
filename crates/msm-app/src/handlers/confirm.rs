@@ -352,35 +352,65 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 PendingConfirmAction::ForceKillMonitorServer => {
                     let user_dir = state_ok.borrow().user_data_dir().clone();
-                    let result = {
-                        let mut guard = monitor_ok.borrow_mut();
-                        match guard.as_mut() {
-                            Some(session) => session
-                                .force_kill(&user_dir)
-                                .map(|()| session.take_warnings()),
-                            None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
-                        }
+                    let session_opt = monitor_ok.borrow_mut().take();
+                    let Some(mut session) = session_opt else {
+                        show_toast(
+                            &w,
+                            "強制終止失敗",
+                            "尚未選擇監控的伺服器",
+                            ToastSeverity::Error,
+                        );
+                        return;
                     };
-                    match result {
-                        Ok(warnings) => {
-                            sync_monitor_ui(&w, &monitor_ok, true);
-                            refresh_server_list(&w, &state_ok, None);
-                            AppLogger::warn("monitor", "使用者已強制終止執行中的伺服器行程");
-                            show_toast(
-                                &w,
-                                "已強制終止",
-                                "伺服器行程已結束。",
-                                ToastSeverity::Warning,
-                            );
-                            for warn_msg in warnings {
-                                show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                    let monitor_done = monitor_ok.clone();
+                    let state_done = state_ok.clone();
+                    spawn_ui_task(
+                        &w,
+                        "正在強制終止伺服器行程...",
+                        move || {
+                            let res = session.force_kill(&user_dir);
+                            let warnings = session.take_warnings();
+                            (session, res, warnings)
+                        },
+                        move |w, (session, res, warnings)| {
+                            if monitor_done.borrow().is_none() {
+                                *monitor_done.borrow_mut() = Some(session);
                             }
-                        }
-                        Err(err) => {
-                            AppLogger::warn("monitor", format!("強制終止失敗：{err}"));
-                            show_toast(&w, "強制終止失敗", &err.to_string(), ToastSeverity::Error);
-                        }
-                    }
+                            sync_monitor_ui(&w, &monitor_done, true);
+                            refresh_server_list(&w, &state_done, None);
+                            match res {
+                                Ok(()) => {
+                                    AppLogger::warn(
+                                        "monitor",
+                                        "使用者已強制終止執行中的伺服器行程",
+                                    );
+                                    show_toast(
+                                        &w,
+                                        "已強制終止",
+                                        "伺服器行程已結束。",
+                                        ToastSeverity::Warning,
+                                    );
+                                    for warn_msg in warnings {
+                                        show_toast(
+                                            &w,
+                                            "登記表警告",
+                                            &warn_msg,
+                                            ToastSeverity::Warning,
+                                        );
+                                    }
+                                }
+                                Err(err) => {
+                                    AppLogger::warn("monitor", format!("強制終止失敗：{err}"));
+                                    show_toast(
+                                        &w,
+                                        "強制終止失敗",
+                                        &err.to_string(),
+                                        ToastSeverity::Error,
+                                    );
+                                }
+                            }
+                        },
+                    );
                 }
                 PendingConfirmAction::ResetCreateForm => {
                     let user_dir = state_ok.borrow().user_data_dir().clone();

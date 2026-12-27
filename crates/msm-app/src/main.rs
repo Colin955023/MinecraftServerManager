@@ -192,6 +192,8 @@ thread_local! {
         const { RefCell::new((String::new(), Vec::new())) };
     static MODS_FILTER_DEBOUNCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PENDING_LIVE_BACKUPS: RefCell<Vec<PendingLiveBackup>> = const { RefCell::new(Vec::new()) };
+    static ACTIVE_LIVE_BACKUPS: RefCell<std::collections::HashSet<String>> =
+        RefCell::new(std::collections::HashSet::new());
     static PENDING_SAVE_ON_RETRY: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};

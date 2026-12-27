@@ -321,18 +321,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             spawn_ui_task(
                 &w,
                 &format!("正在為「{srv_label}」執行{queue_term}安裝佇列..."),
-                move || {
-                    struct ResetQueueFlag;
-                    impl Drop for ResetQueueFlag {
-                        fn drop(&mut self) {
-                            MODS_QUEUE_IN_FLIGHT
-                                .store(false, std::sync::atomic::Ordering::Release);
-                        }
-                    }
-                    let _reset = ResetQueueFlag;
-                    msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending)
-                },
-                move |w, res| match res {
+                move || msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending),
+                move |w, res| {
+                    let _reset = AtomicFlagGuard(&MODS_QUEUE_IN_FLIGHT);
+                    match res {
                     Ok((count, outcomes)) => {
                         q_done.borrow_mut().apply_item_outcomes(&outcomes);
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
@@ -378,6 +370,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     Err(err) => {
                         AppLogger::warn("mods", format!("佇列執行失敗：{err}"));
                         show_toast(&w, "佇列執行失敗", &err.to_string(), ToastSeverity::Error);
+                    }
                     }
                 },
             );
@@ -1243,6 +1236,7 @@ thread_local! {
 
 fn apply_queue_compat_result(
     my_gen: u64,
+    expected_server: &str,
     res: msm_core::CoreResult<msm_app::mods_page::QueueCompatibilityReport>,
 ) {
     if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
@@ -1266,6 +1260,13 @@ fn apply_queue_compat_result(
             let Some(win) = weak_ui.upgrade() else {
                 return;
             };
+            if !win
+                .get_mods_target_server()
+                .as_str()
+                .eq_ignore_ascii_case(expected_server)
+            {
+                return;
+            }
             let has_conflict = !report.conflicts.is_empty();
             let missing_deps = report.missing_required;
             let conflicts = report.conflicts;
@@ -1384,7 +1385,7 @@ fn trigger_queue_compat_check(
             };
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(result) = res {
-                    apply_queue_compat_result(my_gen, result);
+                    apply_queue_compat_result(my_gen, &srv_bg, result);
                 }
                 if QUEUE_COMPAT_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
                     QUEUE_COMPAT_UI_CTX.with(|slot| {

@@ -174,7 +174,7 @@ mod win32_impl {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-        MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
+        MonitorFromPoint, MonitorFromRect,
     };
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -323,13 +323,6 @@ mod win32_impl {
             .unwrap_or((0, 0))
     }
 
-    fn monitor_offset_for_hwnd(hwnd: isize) -> (i32, i32) {
-        let monitor = unsafe { MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTOPRIMARY) };
-        monitor_metrics(monitor)
-            .map(workspace_origin_offset)
-            .unwrap_or((0, 0))
-    }
-
     /// 透過 Win32 `GetWindowPlacement` 取得視窗的權威還原矩形（已轉為螢幕座標）與是否最大化。
     pub fn get_window_normal_placement(hwnd: isize) -> Option<(RectPx, bool)> {
         if hwnd == 0 {
@@ -341,8 +334,9 @@ mod win32_impl {
             return None;
         }
         let is_max = wp.showCmd == SW_SHOWMAXIMIZED as u32;
-        let offset = monitor_offset_for_hwnd(hwnd);
-        let screen_rect = workspace_to_screen_rect(rect_to_px(wp.rcNormalPosition), offset);
+        let normal_rect = rect_to_px(wp.rcNormalPosition);
+        let offset = monitor_offset_for_rect(normal_rect);
+        let screen_rect = workspace_to_screen_rect(normal_rect, offset);
         Some((screen_rect, is_max))
     }
 

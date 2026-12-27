@@ -842,31 +842,31 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     match res {
                         Ok((created, init_report)) => {
                             let created_name = created.config.name().as_str().to_owned();
-                            w.set_create_name("".into());
-                            w.set_create_loader_version("".into());
-                            w.set_create_jvm_args("".into());
                             let go_manage = init_report.verified_ready || init_report.skipped;
                             if go_manage {
+                                w.set_create_name("".into());
+                                w.set_create_loader_version("".into());
+                                w.set_create_jvm_args("".into());
                                 w.set_active_page(NavPage::Manage.as_index());
                                 state_done.borrow_mut().set_active_page(NavPage::Manage);
                             }
                             refresh_server_list(&w, &state_done, Some(&created_name));
-                            let sev = if go_manage {
+                            let (toast_title, sev) = if go_manage {
                                 AppLogger::info(
                                     "create",
                                     format!("建立伺服器 {created_name}：{}", init_report.summary),
                                 );
-                                ToastSeverity::Success
+                                ("已建立伺服器", ToastSeverity::Success)
                             } else {
                                 AppLogger::warn(
                                     "create",
                                     format!("建立伺服器 {created_name}：{}", init_report.summary),
                                 );
-                                ToastSeverity::Error
+                                ("已建立伺服器（初始化未就緒）", ToastSeverity::Error)
                             };
                             show_toast(
                                 &w,
-                                "已建立伺服器",
+                                toast_title,
                                 &format!("{created_name}：{}", init_report.summary),
                                 sev,
                             );

@@ -868,6 +868,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                             is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name);
                         if !still_running {
                             let mut removed = pending.remove(idx);
+                            ACTIVE_LIVE_BACKUPS.with(|s| {
+                                s.borrow_mut().remove(&srv_key);
+                            });
                             let _ = removed.coordinator.begin_resume_save();
                             removed.coordinator.finish_resume();
                             actions.push(LiveBackupTickAction::FinishWithToast {
@@ -912,6 +915,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         }
                         if unknown || now >= pending[idx].deadline {
                             let mut removed = pending.remove(idx);
+                            ACTIVE_LIVE_BACKUPS.with(|s| {
+                                s.borrow_mut().remove(&srv_key);
+                            });
                             if let Some(resume_cmd) = removed.coordinator.begin_resume_save() {
                                 actions.push(LiveBackupTickAction::SendCmd {
                                     server_name: srv_name.clone(),
@@ -931,6 +937,49 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     }
                     actions
                 });
+                // 先重試上一 tick 送出失敗的 save-on，避免本 tick 剛失敗就立即重複寫入。
+                let retry_names: Vec<String> = PENDING_SAVE_ON_RETRY.with(|slot| {
+                    let mut list = slot.borrow_mut();
+                    std::mem::take(&mut *list)
+                });
+                let mut still_pending_save_on = Vec::new();
+                for srv_name in retry_names {
+                    if !is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name) {
+                        continue;
+                    }
+                    if send_command_to_running_session(
+                        &monitor_poll,
+                        &bg_mon_poll,
+                        &srv_name,
+                        "save-on",
+                    ) {
+                        let user_dir = state_poll.borrow().user_data_dir().clone();
+                        set_live_backup_active_logged(&user_dir, &srv_name, false);
+                        AppLogger::info(
+                            "backup",
+                            format!("已自動重試並成功送出 save-on 至伺服器：{srv_name}"),
+                        );
+                        show_toast(
+                            &w,
+                            "已恢復自動存檔",
+                            &format!("已成功對「{srv_name}」補送 `save-on` 指令。"),
+                            ToastSeverity::Success,
+                        );
+                    } else {
+                        still_pending_save_on.push(srv_name);
+                    }
+                }
+                if !still_pending_save_on.is_empty() {
+                    PENDING_SAVE_ON_RETRY.with(|slot| {
+                        let mut list = slot.borrow_mut();
+                        for name in still_pending_save_on {
+                            if !list.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                                list.push(name);
+                            }
+                        }
+                    });
+                }
+
                 // 釋放 PENDING_LIVE_BACKUPS 借用後再執行指令與 UI 更新，防止重入 RefCell panic。
                 let mut ready_backups: Vec<PendingLiveBackup> = Vec::new();
                 for act in tick_actions {
@@ -979,48 +1028,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         LiveBackupTickAction::StartArchive(job) => ready_backups.push(job),
                     }
                 }
-                // 重試先前送出失敗的 save-on，直到成功送出或伺服器停止。
-                let retry_names: Vec<String> = PENDING_SAVE_ON_RETRY.with(|slot| {
-                    let mut list = slot.borrow_mut();
-                    std::mem::take(&mut *list)
-                });
-                let mut still_pending_save_on = Vec::new();
-                for srv_name in retry_names {
-                    if !is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name) {
-                        continue;
-                    }
-                    if send_command_to_running_session(
-                        &monitor_poll,
-                        &bg_mon_poll,
-                        &srv_name,
-                        "save-on",
-                    ) {
-                        let user_dir = state_poll.borrow().user_data_dir().clone();
-                        set_live_backup_active_logged(&user_dir, &srv_name, false);
-                        AppLogger::info(
-                            "backup",
-                            format!("已自動重試並成功送出 save-on 至伺服器：{srv_name}"),
-                        );
-                        show_toast(
-                            &w,
-                            "已恢復自動存檔",
-                            &format!("已成功對「{srv_name}」補送 `save-on` 指令。"),
-                            ToastSeverity::Success,
-                        );
-                    } else {
-                        still_pending_save_on.push(srv_name);
-                    }
-                }
-                if !still_pending_save_on.is_empty() {
-                    PENDING_SAVE_ON_RETRY.with(|slot| {
-                        let mut list = slot.borrow_mut();
-                        for name in still_pending_save_on {
-                            if !list.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                                list.push(name);
-                            }
-                        }
-                    });
-                }
 
                 for job in ready_backups {
                     let selected = job.server_name;
@@ -1054,6 +1061,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                             .map(|r| (selected, r))
                         },
                         move |w, res| {
+                            ACTIVE_LIVE_BACKUPS.with(|s| {
+                                s.borrow_mut()
+                                    .remove(&selected_for_resume.to_ascii_lowercase());
+                            });
                             if let Some(key_done) = sched_key {
                                 in_flight_done.borrow_mut().remove(&key_done);
                             }
@@ -1210,6 +1221,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     Some(*entry)
                 };
                 let is_busy = in_flight.borrow().contains(&key)
+                    || ACTIVE_LIVE_BACKUPS.with(|slot| slot.borrow().contains(&key))
                     || PENDING_LIVE_BACKUPS.with(|slot| {
                         slot.borrow()
                             .iter()
@@ -1240,6 +1252,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     in_flight.borrow_mut().remove(&key);
                     continue;
                 }
+                ACTIVE_LIVE_BACKUPS.with(|slot| {
+                    slot.borrow_mut().insert(key.clone());
+                });
                 PENDING_LIVE_BACKUPS.with(|slot| {
                     slot.borrow_mut().push(job);
                 });

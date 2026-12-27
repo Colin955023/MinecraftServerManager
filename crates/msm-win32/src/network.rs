@@ -76,7 +76,10 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
                 let mut ua = adapter.FirstUnicastAddress;
                 while !ua.is_null() {
                     let unicast = unsafe { &*ua };
-                    if !unicast.Address.lpSockaddr.is_null() {
+                    if !unicast.Address.lpSockaddr.is_null()
+                        && (unicast.Address.iSockaddrLength as usize)
+                            >= std::mem::size_of::<SOCKADDR_IN>()
+                    {
                         let sa = unsafe { &*(unicast.Address.lpSockaddr.cast::<SOCKADDR_IN>()) };
                         if sa.sin_family == AF_INET {
                             let octets = unsafe { sa.sin_addr.S_un.S_un_b };

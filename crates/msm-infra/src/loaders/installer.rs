@@ -258,7 +258,7 @@ fn fetch_optional_upstream_sha256(
     download_url: &str,
 ) -> Option<String> {
     let sha_url = format!("{download_url}.sha256");
-    let text = http.get_text(&sha_url, hosts, 256).ok()?;
+    let text = http.get_text(&sha_url, hosts, 1024).ok()?;
     let candidate = text.split_whitespace().next()?.trim();
     if is_valid_sha256_hex(candidate) {
         Some(candidate.to_ascii_lowercase())

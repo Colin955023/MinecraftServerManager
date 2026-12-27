@@ -188,10 +188,7 @@ impl HttpDownloadClient {
                     .get(LOCATION)
                     .and_then(|v| v.to_str().ok())
                     .ok_or_else(|| CoreError::http("重導向回應缺少 Location 標頭"))?;
-                let next_url = current
-                    .join(loc)
-                    .map_err(|e| CoreError::http(format!("重導向網址無效：{e}")))?;
-                current = TrustedHostPolicy::parse_trusted(next_url.as_str(), allowed_hosts)?;
+                current = resolve_redirect_url(current.as_str(), loc, allowed_hosts)?;
                 continue;
             }
 
@@ -265,7 +262,11 @@ impl HttpDownloadClient {
                     resp.status()
                 )));
             }
-            let mut out = Vec::new();
+            let init_cap = resp
+                .content_length()
+                .map(|n| n.min(max_bytes).min(256 * 1024) as usize)
+                .unwrap_or(0);
+            let mut out = Vec::with_capacity(init_cap);
             while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
                 Ok(Ok(chunk)) => chunk,
                 Ok(Err(err)) => {
@@ -409,7 +410,11 @@ impl HttpPort for HttpDownloadClient {
     fn get_text(&self, url: &str, allowed_hosts: &[&str], max_bytes: u64) -> CoreResult<String> {
         self.runtime.block_on(async {
             let mut resp = self.send_get_with_redirects(url, allowed_hosts).await?;
-            let mut buf = Vec::new();
+            let init_cap = resp
+                .content_length()
+                .map(|n| n.min(max_bytes).min(256 * 1024) as usize)
+                .unwrap_or(0);
+            let mut buf = Vec::with_capacity(init_cap);
             while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
                 Ok(Ok(chunk)) => chunk,
                 Ok(Err(err)) => {
@@ -593,7 +598,7 @@ fn is_redirect_status(status: StatusCode) -> bool {
 }
 
 fn is_circuit_failure_status(status: StatusCode) -> bool {
-    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
+    status.is_server_error()
 }
 
 fn ensure_ip_literal_public(host: &str) -> CoreResult<()> {

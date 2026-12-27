@@ -126,14 +126,19 @@ fn read_escaped(line: &str, start: usize, target: &mut String, stop_at_key_term:
             return line.len();
         }
         let next = line[next_start..].chars().next().unwrap_or('\0');
-        if next == 'u'
-            && let Some(hex) = line.get(next_start + 1..next_start + 5)
-            && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Ok(code) = u32::from_str_radix(hex, 16)
-            && let Some(decoded) = char::from_u32(code)
-        {
-            target.push(decoded);
-            i = next_start + 5;
+        if next == 'u' {
+            if let Some(hex) = line.get(next_start + 1..next_start + 5)
+                && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                && let Ok(code) = u32::from_str_radix(hex, 16)
+                && let Some(decoded) = char::from_u32(code)
+            {
+                target.push(decoded);
+                i = next_start + 5;
+                continue;
+            }
+            target.push('\\');
+            target.push('u');
+            i = next_start + 1;
             continue;
         }
         match next {
@@ -292,7 +297,21 @@ impl ServerPropertiesValidator {
             | "spawn-monsters"
             | "spawn-animals"
             | "spawn-npcs" => check_bool(val),
-            _ => validate_by_default_type(val, default_value.unwrap_or("")),
+            _ => {
+                if let Some(meta) =
+                    crate::properties_metadata::ServerPropertiesMetadata::find(&lower_key)
+                {
+                    if meta.is_boolean {
+                        check_bool(val)
+                    } else if !meta.options.is_empty() {
+                        check_options(key, val, meta.options)
+                    } else {
+                        validate_by_default_type(val, default_value.unwrap_or(meta.default_value))
+                    }
+                } else {
+                    validate_by_default_type(val, default_value.unwrap_or(""))
+                }
+            }
         }
     }
 }

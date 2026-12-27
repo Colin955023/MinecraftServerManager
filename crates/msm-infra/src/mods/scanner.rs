@@ -1,7 +1,7 @@
 //! 本機模組／外掛 JAR 掃描、中繼資料解析與啟用／停用切換。
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -82,8 +82,11 @@ impl LocalModScanner {
         {
             let entry = entry.map_err(|e| CoreError::io(format!("列舉模組檔失敗：{e}")))?;
             let path = entry.path();
-            let meta = entry.metadata().ok();
-            if !meta.as_ref().is_some_and(std::fs::Metadata::is_file) {
+            let meta = fs::symlink_metadata(&path).ok();
+            if meta
+                .as_ref()
+                .is_none_or(|m| msm_win32::is_reparse_point(&path).unwrap_or(true) || !m.is_file())
+            {
                 continue;
             }
             let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
@@ -409,7 +412,8 @@ fn embedded_jar_file_to_id(file_path: &str) -> Option<String> {
 }
 
 fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
-    let file = File::open(path).ok()?;
+    let stable = crate::fs::SafeFileSystem::resolve_stable_path(path, false).ok()?;
+    let file = msm_win32::open_file_no_reparse(&stable, false, false).ok()?;
     let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file)).ok()?;
 
     if let Some(text) = read_zip_text(&mut archive, "fabric.mod.json") {

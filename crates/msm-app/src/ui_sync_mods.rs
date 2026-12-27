@@ -264,6 +264,19 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
                 MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(model.clone()));
                 window.set_mods_items(ModelRc::from(model));
             }
+        } else {
+            window.set_mods_content_dir("".into());
+            window.set_mods_selected_count(0);
+            let existing = MODS_ITEMS_MODEL.with(|slot| slot.borrow().clone());
+            if let Some(model) = existing {
+                if model.row_count() > 0 {
+                    model.set_vec(Vec::new());
+                }
+            } else {
+                let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
+                MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
+                window.set_mods_items(ModelRc::from(empty_model));
+            }
         }
     } else {
         window.set_mods_target_server("".into());

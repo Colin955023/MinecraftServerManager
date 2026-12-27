@@ -390,7 +390,7 @@ fn cleanup_old_logs(log_dir: &Path, max_keep: usize, max_age_days: u64) {
     }
 
     if logs.len() > max_keep {
-        logs.sort_by_key(|(_, modified)| *modified);
+        logs.sort_unstable_by_key(|(_, modified)| *modified);
         let remove_count = logs.len() - max_keep;
         for (path, _) in logs.into_iter().take(remove_count) {
             let _ = fs::remove_file(path);

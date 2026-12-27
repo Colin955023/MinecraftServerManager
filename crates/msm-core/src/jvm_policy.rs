@@ -133,43 +133,14 @@ impl JvmOptionPolicy {
 
     /// 判斷單一參數是否為可執行外部命令、載入原生程式庫或展開引數檔的危險 JVM 選項。
     pub fn is_command_execution_option(argument: &str) -> bool {
-        let trimmed = argument.trim();
-        if !trimmed.contains(['"', '\'']) {
-            return trimmed.starts_with('@')
-                || matches_blocked_prefix(trimmed)
-                || matches_custom_classpath_option(trimmed)
-                || is_unsafe_xlog_option(trimmed);
-        }
-        if has_unbalanced_quotes(trimmed) {
-            return true;
-        }
-        let unquoted = strip_quotes(trimmed);
-        unquoted.starts_with('@')
-            || matches_blocked_prefix(&unquoted)
-            || matches_custom_classpath_option(&unquoted)
-            || is_unsafe_xlog_option(&unquoted)
+        is_blocked_option_inner(argument, true)
     }
 
     /// 判斷官方載入器 argfile（如 `win_args.txt`）內的單一參數是否危險。
     /// 與自訂參數不同，此處允許 `-jar`／`-cp`／`-classpath`／`-p`／`--module-path`，
     /// 並由呼叫端立即對其路徑值執行目錄邊界驗證。
     pub fn is_rejected_argfile_argument(argument: &str) -> bool {
-        if Self::contains_script_unsafe_chars(argument) {
-            return true;
-        }
-        let trimmed = argument.trim();
-        if !trimmed.contains(['"', '\'']) {
-            return trimmed.starts_with('@')
-                || matches_blocked_prefix(trimmed)
-                || is_unsafe_xlog_option(trimmed);
-        }
-        if has_unbalanced_quotes(trimmed) {
-            return true;
-        }
-        let unquoted = strip_quotes(trimmed);
-        unquoted.starts_with('@')
-            || matches_blocked_prefix(&unquoted)
-            || is_unsafe_xlog_option(&unquoted)
+        Self::contains_script_unsafe_chars(argument) || is_blocked_option_inner(argument, false)
     }
 
     /// 判斷參數是否含換行、NUL、批次特殊字元，或含空白且以反斜線結尾。
@@ -432,21 +403,36 @@ fn is_unsafe_xlog_option(option: &str) -> bool {
         || output.eq_ignore_ascii_case("stderr"))
 }
 
+fn is_blocked_option_inner(argument: &str, block_custom_classpath: bool) -> bool {
+    let trimmed = argument.trim();
+    if !trimmed.contains(['"', '\'']) {
+        return trimmed.starts_with('@')
+            || matches_blocked_prefix(trimmed)
+            || (block_custom_classpath && matches_custom_classpath_option(trimmed))
+            || is_unsafe_xlog_option(trimmed);
+    }
+    if has_unbalanced_quotes(trimmed) {
+        return true;
+    }
+    let unquoted = strip_quotes(trimmed);
+    unquoted.starts_with('@')
+        || matches_blocked_prefix(&unquoted)
+        || (block_custom_classpath && matches_custom_classpath_option(&unquoted))
+        || is_unsafe_xlog_option(&unquoted)
+}
+
 fn has_unbalanced_quotes(text: &str) -> bool {
     let mut quote: Option<char> = None;
-    let mut prev: Option<char> = None;
     for c in text.chars() {
         if let Some(q) = quote {
             if c == q {
                 quote = None;
             }
-            prev = Some(c);
             continue;
         }
-        if c == '"' || (c == '\'' && matches!(prev, None | Some('=' | ':'))) {
+        if c == '"' || c == '\'' {
             quote = Some(c);
         }
-        prev = Some(c);
     }
     quote.is_some()
 }

@@ -121,7 +121,7 @@ pub fn parse_paper_fill_v3_builds(json: &str) -> CoreResult<Vec<PaperBuildDownlo
             },
         ));
     }
-    builds.sort_by_key(|a| std::cmp::Reverse(a.0));
+    builds.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
     Ok(builds.into_iter().map(|(_, b)| b).collect())
 }
 
@@ -159,6 +159,7 @@ pub fn parse_fabric_game_versions(json: &str) -> CoreResult<Vec<String>> {
         .filter_map(|item| {
             item.get("version")
                 .and_then(Value::as_str)
+                .filter(|v| is_safe_version_token(v))
                 .map(str::to_owned)
         })
         .collect())
@@ -226,6 +227,7 @@ pub fn parse_forge_mc_versions(json: &str) -> CoreResult<Vec<String>> {
             k.strip_suffix("-recommended")
                 .or_else(|| k.strip_suffix("-latest"))
         })
+        .filter(|v| is_safe_version_token(v))
         .map(str::to_owned)
         .collect();
     versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
@@ -250,12 +252,12 @@ pub fn parse_forge_loader_entries(
         .get(&format!("{mc}-recommended"))
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty() && is_safe_version_token(s));
     let latest = promos
         .get(&format!("{mc}-latest"))
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty() && is_safe_version_token(s));
 
     let mut out = Vec::new();
     match (rec, latest) {
@@ -312,6 +314,7 @@ pub fn parse_neoforge_versions(json: &str) -> CoreResult<Vec<String>> {
         .ok_or_else(|| CoreError::http("NeoForge 回應缺少 versions 陣列"))?
         .iter()
         .filter_map(Value::as_str)
+        .filter(|v| is_safe_version_token(v))
         .map(str::to_owned)
         .collect();
     versions.reverse();

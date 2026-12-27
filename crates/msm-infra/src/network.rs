@@ -287,7 +287,7 @@ impl NetworkProbeService {
         }
 
         // 3. 並行檢查所有候選 IP 的目標通訊埠開通狀態；再依優先權選取通訊埠已開啟之最高優先候選
-        candidates.sort_by_key(|c| c.priority);
+        candidates.sort_unstable_by_key(|c| c.priority);
         let mut join_set = tokio::task::JoinSet::new();
         for (idx, cand) in candidates.into_iter().enumerate() {
             let ip = cand.ip;
@@ -316,7 +316,7 @@ impl NetworkProbeService {
                 indexed.push(item);
             }
         }
-        indexed.sort_by_key(|(idx, _, _)| *idx);
+        indexed.sort_unstable_by_key(|(idx, _, _)| *idx);
         let probed: Vec<(CandidateEndpoint, bool)> = indexed
             .into_iter()
             .map(|(_, cand, open)| (cand, open))

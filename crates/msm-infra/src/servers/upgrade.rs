@@ -268,19 +268,10 @@ impl UpgradeHooks for RealUpgradeHooks {
     fn verify_server_boots(&self, server_dir: &Path) -> CoreResult<bool> {
         use msm_core::ProcessLaunchSpec;
 
-        let Some(launch_target) = crate::loaders::ServerIntegrityService::inspect(
-            server_dir,
-            msm_domain::LoaderKind::Unknown,
-        )
-        .launch_target
-        else {
-            return Ok(false);
-        };
-
-        let mut args = Vec::new();
-        if let Ok(Some(cfg)) = ServerRegistryStore::new(&self.servers_root)
+        let matched_cfg = ServerRegistryStore::new(&self.servers_root)
             .get_all()
-            .map(|list| {
+            .ok()
+            .and_then(|list| {
                 list.into_iter().find(|c| {
                     crate::fs::SafeFileSystem::is_same_or_descendant(
                         Path::new(c.path()),
@@ -290,8 +281,23 @@ impl UpgradeHooks for RealUpgradeHooks {
                         Path::new(c.path()),
                     )
                 })
-            })
-        {
+            });
+        let loader_type = matched_cfg
+            .as_ref()
+            .map(|c| c.loader_type())
+            .filter(|k| *k != msm_domain::LoaderKind::Unknown)
+            .unwrap_or_else(|| {
+                crate::servers::ServerInspector::inspect_directory(server_dir).loader_type
+            });
+
+        let Some(launch_target) =
+            crate::loaders::ServerIntegrityService::inspect(server_dir, loader_type).launch_target
+        else {
+            return Ok(false);
+        };
+
+        let mut args = Vec::new();
+        if let Some(cfg) = matched_cfg {
             args.extend(cfg.jvm_args().iter().cloned());
             args.push(format!("-Xms{}M", cfg.effective_min_memory_mb()));
             args.push(format!("-Xmx{}M", cfg.memory_max_mb()));
@@ -299,13 +305,18 @@ impl UpgradeHooks for RealUpgradeHooks {
             args.push("-Xms512M".to_owned());
             args.push("-Xmx2048M".to_owned());
         }
+        let nogui_flag = if loader_type.descriptor().uses_double_dash_nogui {
+            "--nogui"
+        } else {
+            "nogui"
+        };
         if launch_target.starts_with('@') {
             args.push(launch_target);
-            args.push("nogui".to_owned());
+            args.push(nogui_flag.to_owned());
         } else {
             args.push("-jar".to_owned());
             args.push(launch_target);
-            args.push("nogui".to_owned());
+            args.push(nogui_flag.to_owned());
         }
 
         let env_overrides = msm_core::JvmOptionPolicy::create_server_process_env_overrides(

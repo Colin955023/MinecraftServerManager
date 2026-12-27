@@ -507,13 +507,19 @@ fn inspect_argfile_server(
                             && !missing_jars.iter().any(|m| m == cleaned)
                         {
                             let p = Path::new(cleaned);
-                            let resolved = if p.is_absolute() {
+                            let raw_path = if p.is_absolute() {
                                 p.to_path_buf()
                             } else {
                                 server_dir.join(cleaned)
                             };
-                            if !resolved.is_file() {
-                                missing_items.push(format!("缺少引數檔參照之 shim JAR：{cleaned}"));
+                            let safe_resolved = normalize_lexical(&raw_path)
+                                .filter(|cand| path_starts_with_ci(cand, server_dir));
+                            match safe_resolved {
+                                Some(resolved) if resolved.is_file() => {}
+                                _ => {
+                                    missing_items
+                                        .push(format!("缺少引數檔參照之 shim JAR：{cleaned}"));
+                                }
                             }
                         }
                     }
@@ -642,13 +648,10 @@ fn push_missing_summary(missing_items: &mut Vec<String>, label: &str, entries: &
 
 /// 單次開啟核心 JAR 並萃取 MANIFEST、bundler 清單、Paperclip 與 Fabric 啟動標記。
 pub(crate) fn read_jar_metadata(jar_path: &Path) -> Result<JarMetadata, String> {
-    if !jar_path.is_file() {
-        return Err("找不到檔案".to_owned());
-    }
-    if msm_win32::is_reparse_point(jar_path).unwrap_or(true) {
-        return Err("不允許透過符號連結或重新剖析點載入核心 JAR".to_owned());
-    }
-    let file = fs::File::open(jar_path).map_err(|e| format!("開啟檔案失敗：{e}"))?;
+    let stable = SafeFileSystem::resolve_stable_path(jar_path, false)
+        .map_err(|_| "不允許透過符號連結或重新剖析點載入核心 JAR".to_owned())?;
+    let file = msm_win32::open_file_no_reparse(&stable, false, false)
+        .map_err(|e| format!("開啟檔案失敗：{e}"))?;
     let mut archive = zip::ZipArchive::new(BufReader::new(file))
         .map_err(|_| "核心 JAR 損毀或非有效 ZIP 封存檔".to_owned())?;
 
@@ -864,10 +867,16 @@ fn verify_win_args_classpath_jars(server_dir: &Path, content: &str) -> Vec<Strin
                     continue;
                 }
                 let p = Path::new(cleaned);
-                let resolved = if p.is_absolute() {
+                let raw_path = if p.is_absolute() {
                     p.to_path_buf()
                 } else {
                     server_dir.join(cleaned)
+                };
+                let Some(resolved) = normalize_lexical(&raw_path)
+                    .filter(|cand| path_starts_with_ci(cand, server_dir))
+                else {
+                    missing.push(format!("{cleaned}（路徑超出伺服器目錄）"));
+                    continue;
                 };
                 if !resolved.is_file() {
                     missing.push(cleaned.to_owned());

@@ -460,7 +460,7 @@ impl SafeFileSystem {
     }
 }
 
-fn normalize_absolute(path: &Path) -> CoreResult<PathBuf> {
+pub(crate) fn normalize_absolute(path: &Path) -> CoreResult<PathBuf> {
     if path.as_os_str().is_empty() {
         return Err(CoreError::validation("路徑不可為空"));
     }

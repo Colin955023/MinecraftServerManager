@@ -411,7 +411,10 @@ impl ServerRegistryStore {
 
         let modified = meta.modified().ok();
         let len = meta.len();
-        if cache.last_len == len && cache.last_modified == modified && !cache.corrupt_active {
+        if cache.last_len == len
+            && cache.last_modified == modified
+            && (!for_write || !cache.corrupt_active)
+        {
             return Ok(());
         }
 

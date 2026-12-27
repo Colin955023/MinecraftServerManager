@@ -28,7 +28,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let root = state_bi.borrow().servers_root_path();
             let store = ServerRegistryStore::new(&root);
             if let Ok(Some(cfg)) = store.find_by_str(&selected) {
-                let updated = cfg.with_backup_interval_hours(hours);
+                let updated = match cfg.with_backup_interval_hours(hours) {
+                    Ok(u) => u,
+                    Err(err) => {
+                        show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
+                        return;
+                    }
+                };
                 if let Err(err) = store.set(&updated) {
                     AppLogger::warn("backup", format!("儲存排程備份間隔失敗：{err}"));
                     show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
@@ -792,16 +798,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     );
                     return;
                 }
-                let already_pending = PENDING_LIVE_BACKUPS.with(|slot| {
-                    slot.borrow()
-                        .iter()
-                        .any(|p| p.server_name.eq_ignore_ascii_case(&selected))
-                });
+                let selected_key = selected.to_ascii_lowercase();
+                let already_pending =
+                    ACTIVE_LIVE_BACKUPS.with(|slot| slot.borrow().contains(&selected_key))
+                        || PENDING_LIVE_BACKUPS.with(|slot| {
+                            slot.borrow()
+                                .iter()
+                                .any(|p| p.server_name.eq_ignore_ascii_case(&selected))
+                        });
                 if already_pending {
                     show_toast(
                         &w,
                         "備份進行中",
-                        &format!("伺服器「{selected}」已在等待存檔完成以建立備份"),
+                        &format!("伺服器「{selected}」正在進行即時熱備份，請等待完成"),
                         ToastSeverity::Info,
                     );
                     return;
@@ -829,6 +838,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 w.set_busy_message(
                     format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...").into(),
                 );
+                ACTIVE_LIVE_BACKUPS.with(|slot| {
+                    slot.borrow_mut().insert(selected_key);
+                });
                 PENDING_LIVE_BACKUPS.with(|slot| {
                     slot.borrow_mut().push(job);
                 });

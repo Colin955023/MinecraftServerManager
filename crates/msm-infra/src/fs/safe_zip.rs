@@ -648,7 +648,7 @@ fn validate_entry_metadata<R: Read>(
     Ok(())
 }
 
-fn is_link_or_special_node<R: Read>(entry: &ZipFile<'_, R>) -> bool {
+pub(crate) fn is_link_or_special_node<R: Read>(entry: &ZipFile<'_, R>) -> bool {
     if entry.is_symlink() {
         return true;
     }

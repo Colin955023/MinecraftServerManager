@@ -349,68 +349,62 @@ pub(crate) fn refresh_backups_for(
     let root_bg = root.to_path_buf();
     let user_bg = user_dir.to_path_buf();
     let server_bg = server_name.to_owned();
-    let backup_gen = BACKUP_LIST_GEN.with(|g| {
-        let next = g.get().wrapping_add(1);
-        g.set(next);
-        next
-    });
     if BACKUP_LIST_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
         BACKUP_LIST_PENDING.store(true, std::sync::atomic::Ordering::Release);
         return;
     }
     BACKUP_LIST_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    let backup_gen = BACKUP_LIST_GEN.with(|g| {
+        let next = g.get().wrapping_add(1);
+        g.set(next);
+        next
+    });
     let weak_rerun = window.as_weak();
     let root_rerun = root.to_path_buf();
     let user_rerun = user_dir.to_path_buf();
     std::thread::spawn(move || {
-        let _reset = AtomicFlagGuard(&BACKUP_LIST_IN_FLIGHT);
         let entries_res =
             msm_app::server_pages::list_server_backup_entries(&root_bg, &user_bg, &server_bg);
         let _ = slint::invoke_from_event_loop(move || {
-            if BACKUP_LIST_GEN.with(|g| g.get()) != backup_gen {
-                return;
-            }
-            let Some(w) = weak.upgrade() else {
-                return;
-            };
-            if w.get_selected_server_name().as_str() != server_bg {
-                return;
-            }
-            let entries = match entries_res {
-                Ok(list) => list,
-                Err(err) => {
-                    show_toast(
-                        &w,
-                        "讀取備份清單失敗",
-                        &format!("{server_bg}：{err}"),
-                        ToastSeverity::Warning,
-                    );
-                    Vec::new()
-                }
-            };
-            let files: Vec<String> = entries.iter().map(|e| e.file_name.clone()).collect();
-            let sizes: Vec<String> = entries.iter().map(|e| e.size_text.clone()).collect();
-            let created_times: Vec<String> =
-                entries.iter().map(|e| e.created_text.clone()).collect();
-            let current = w.get_selected_backup_file().to_string();
-            if current.is_empty() || !files.iter().any(|f| f == &current) {
-                w.set_selected_backup_file(files.first().cloned().unwrap_or_default().into());
-            }
-            w.set_backup_files(to_string_model(&files));
-            w.set_backup_sizes(to_string_model(&sizes));
-            w.set_backup_created_times(to_string_model(&created_times));
-        });
-        drop(_reset);
-        if BACKUP_LIST_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(w) = weak_rerun.upgrade() {
-                    let latest = w.get_selected_server_name().to_string();
-                    if !latest.is_empty() {
-                        refresh_backups_for(&w, &root_rerun, &user_rerun, &latest);
+            let _reset = AtomicFlagGuard(&BACKUP_LIST_IN_FLIGHT);
+            if BACKUP_LIST_GEN.with(|g| g.get()) == backup_gen
+                && let Some(w) = weak.upgrade()
+                && w.get_selected_server_name().as_str() == server_bg
+            {
+                let entries = match entries_res {
+                    Ok(list) => list,
+                    Err(err) => {
+                        show_toast(
+                            &w,
+                            "讀取備份清單失敗",
+                            &format!("{server_bg}：{err}"),
+                            ToastSeverity::Warning,
+                        );
+                        Vec::new()
                     }
+                };
+                let files: Vec<String> = entries.iter().map(|e| e.file_name.clone()).collect();
+                let sizes: Vec<String> = entries.iter().map(|e| e.size_text.clone()).collect();
+                let created_times: Vec<String> =
+                    entries.iter().map(|e| e.created_text.clone()).collect();
+                let current = w.get_selected_backup_file().to_string();
+                if current.is_empty() || !files.iter().any(|f| f == &current) {
+                    w.set_selected_backup_file(files.first().cloned().unwrap_or_default().into());
                 }
-            });
-        }
+                w.set_backup_files(to_string_model(&files));
+                w.set_backup_sizes(to_string_model(&sizes));
+                w.set_backup_created_times(to_string_model(&created_times));
+            }
+            drop(_reset);
+            if BACKUP_LIST_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+                && let Some(w) = weak_rerun.upgrade()
+            {
+                let latest = w.get_selected_server_name().to_string();
+                if !latest.is_empty() {
+                    refresh_backups_for(&w, &root_rerun, &user_rerun, &latest);
+                }
+            }
+        });
     });
 }
 
