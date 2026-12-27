@@ -7,21 +7,6 @@ use serde::{Deserialize, Serialize};
 pub const MOJANG_VERSION_MANIFEST_URL: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
-/// 官方載入器 API 與下載主機白名單。
-pub const OFFICIAL_LOADER_HOSTS: &[&str] = &[
-    "launchermeta.mojang.com",
-    "piston-meta.mojang.com",
-    "piston-data.mojang.com",
-    "api.papermc.io",
-    "fill.papermc.io",
-    "fill-data.papermc.io",
-    "meta.fabricmc.net",
-    "meta.quiltmc.org",
-    "files.minecraftforge.net",
-    "maven.minecraftforge.net",
-    "maven.neoforged.net",
-];
-
 /// 載入器可選版本資訊。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoaderVersion {
@@ -56,9 +41,4 @@ pub fn allowed_hosts_for_loader(loader: LoaderKind) -> &'static [&'static str] {
         ],
         LoaderKind::Unknown => &[],
     }
-}
-
-/// 判斷載入器是否支援一鍵建服（5 大載入器）。
-pub const fn is_creatable_loader(loader: LoaderKind) -> bool {
-    loader.descriptor().supports_creation
 }

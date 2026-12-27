@@ -62,10 +62,6 @@ impl LiveBackupCoordinator {
         !matches!(self.state, LiveBackupState::Idle)
     }
 
-    pub const fn needs_save_on_recovery(&self) -> bool {
-        self.save_disabled
-    }
-
     pub const fn save_timeout(&self) -> Duration {
         self.save_timeout
     }

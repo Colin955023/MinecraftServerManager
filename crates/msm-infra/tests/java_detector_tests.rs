@@ -156,11 +156,11 @@ fn detect_all_fresh_bypasses_stale_cache_and_rewrites_file() {
 #[test]
 fn winget_catalog_resolves_ids_and_blocks_unsafe_input() {
     assert_eq!(
-        JavaWingetPackageCatalog::resolve_install_package_id(8).unwrap(),
+        JavaWingetPackageCatalog::resolve_install_package_id_with_vendor(8, "microsoft").unwrap(),
         "Oracle.JavaRuntimeEnvironment"
     );
     assert_eq!(
-        JavaWingetPackageCatalog::resolve_install_package_id(21).unwrap(),
+        JavaWingetPackageCatalog::resolve_install_package_id_with_vendor(21, "microsoft").unwrap(),
         "Microsoft.OpenJDK.21"
     );
     assert!(

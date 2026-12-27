@@ -512,7 +512,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     let (save_res, resolved) = {
                         let mut borrowed = state_ok.borrow_mut();
                         let res = borrowed.set_accent_color(None);
-                        let resolved = resolve_current_theme(&borrowed, &caps);
+                        let resolved = resolve_current_theme(&borrowed);
                         (res, resolved)
                     };
                     match save_res {
@@ -680,6 +680,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         },
                     );
                 }
+                PendingConfirmAction::PromptAppUpdate { .. } => {
+                    w.invoke_apply_update_requested();
+                }
             }
         });
     }
@@ -732,6 +735,16 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 Some(PendingConfirmAction::ConfirmForceKillShutdown) => {
                     let user_dir = state_sec.borrow().user_data_dir().clone();
                     spawn_graceful_shutdown(&w, &monitor_sec, &bg_sec, &confirm_sec, user_dir);
+                }
+                Some(PendingConfirmAction::PromptAppUpdate { release_page_url }) => {
+                    let safe_url = if msm_infra::updater::GitHubReleaseTrustPolicy::is_trusted_release_page_url(
+                        &release_page_url,
+                    ) {
+                        release_page_url
+                    } else {
+                        msm_infra::updater::DEFAULT_RELEASE_PAGE_URL.to_owned()
+                    };
+                    w.invoke_open_url_requested(safe_url.into());
                 }
                 _ => {}
             }

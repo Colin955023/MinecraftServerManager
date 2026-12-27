@@ -52,17 +52,6 @@ impl ManagedProcess {
         guard.drain(..).collect()
     }
 
-    /// 等待背景輸出讀取執行緒完成（通常於行程結束後呼叫）。
-    pub fn join_output_readers(&self) {
-        let handles = match self.readers.lock() {
-            Ok(mut guard) => std::mem::take(&mut *guard),
-            Err(_) => return,
-        };
-        for handle in handles {
-            let _ = handle.join();
-        }
-    }
-
     /// 有限時間等待背景輸出讀取執行緒結束；逾時時回傳 false，避免管線未關閉造成永久卡死。
     pub fn join_output_readers_timeout(&self, timeout: Duration) -> bool {
         let mut handles = match self.readers.lock() {

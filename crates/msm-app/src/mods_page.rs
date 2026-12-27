@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use msm_core::{CoreError, CoreResult};
 use msm_domain::LoaderKind;
 use msm_infra::mods::{
-    DependencyPlan, InstalledModInfo, LocalModScanner, ModDependencyPlanner, ModDependencyRef,
-    ModIndexPersistence, ModListExportFormat, ModListExporter, ModrinthClient, ModrinthProjectHit,
-    ModrinthVersionInfo, compute_file_sha512_cached,
+    InstalledModInfo, LocalModScanner, ModDependencyRef, ModIndexPersistence, ModListExportFormat,
+    ModListExporter, ModrinthClient, ModrinthProjectHit, ModrinthVersionInfo,
+    compute_file_sha512_cached,
 };
 use msm_infra::{SafeFileSystem, ServerRegistryStore};
 
@@ -45,32 +45,6 @@ pub fn resolve_mod_target(servers_root: &Path, server_name: &str) -> CoreResult<
         content_dir_name,
         content_dir,
     })
-}
-
-/// 依目標伺服器的載入器與 MC 版本搜尋 Modrinth 專案。
-pub fn search_modrinth_for_server(
-    servers_root: &Path,
-    server_name: &str,
-    query: &str,
-) -> CoreResult<Vec<ModrinthProjectHit>> {
-    let target = resolve_mod_target(servers_root, server_name)?;
-    let loader_slug = target.loader_display.to_ascii_lowercase();
-    let project_type = if target.content_dir_name == "plugins" {
-        "plugin"
-    } else {
-        "mod"
-    };
-    let client = ModrinthClient::new()?;
-    client.search_projects(query, &loader_slug, &target.mc_version, project_type, 20)
-}
-
-/// 從 Modrinth 下載並安裝指定專案的最新相容版本（驗證 SHA-512），並自動解析安裝必裝相依模組。
-pub fn install_modrinth_project(
-    servers_root: &Path,
-    server_name: &str,
-    project_id: &str,
-) -> CoreResult<PathBuf> {
-    install_modrinth_version(servers_root, server_name, project_id, "").map(|(p, _, _)| p)
 }
 
 /// 掃描目標伺服器已安裝的模組／外掛，並依關鍵字（不分大小寫）篩選。
@@ -188,13 +162,6 @@ impl ModInstallQueue {
         &self.items
     }
 
-    pub fn pending_count(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|i| i.status == QueueItemStatus::Pending)
-            .count()
-    }
-
     /// 將本機 .jar 加入安裝佇列（自動去重同路徑待安裝項目）。
     pub fn enqueue_local_jar(&mut self, jar_path: &Path) -> CoreResult<u64> {
         if !jar_path.is_file() {
@@ -289,44 +256,6 @@ impl ModInstallQueue {
             .collect()
     }
 
-    /// 依已安裝專案與相依宣告規劃必裝清單，並將缺少的必裝項目加入佇列。
-    pub fn enqueue_planned_dependencies(
-        &mut self,
-        installed_ids: &[String],
-        dependencies: &[ModDependencyRef],
-    ) -> DependencyPlan {
-        let plan = ModDependencyPlanner::plan(installed_ids, dependencies);
-        for req_id in &plan.required_to_install {
-            let exists = self.items.iter().any(|item| {
-                item.status == QueueItemStatus::Pending
-                    && item.project_id.eq_ignore_ascii_case(req_id)
-            });
-            if exists {
-                continue;
-            }
-            self.next_id += 1;
-            self.items.push(ModQueueItem {
-                id: self.next_id,
-                project_id: req_id.clone(),
-                version_id: String::new(),
-                display_name: req_id.clone(),
-                source_path: String::new(),
-                status: QueueItemStatus::Pending,
-                detail: "必裝相依項目（將自動下載安裝）".to_owned(),
-            });
-        }
-        plan
-    }
-
-    /// 擷取目前所有待安裝項目快照 `(id, source_path)` 供背景執行，避免整份覆蓋競態。
-    pub fn snapshot_pending_items(&self) -> Vec<(u64, String)> {
-        self.items
-            .iter()
-            .filter(|i| i.status == QueueItemStatus::Pending)
-            .map(|i| (i.id, i.source_path.clone()))
-            .collect()
-    }
-
     /// 依項目 `id` 套用背景安裝結果（不影響執行期間使用者新增、移除或清空的其他項目）。
     pub fn apply_item_outcomes(&mut self, outcomes: &[QueueItemOutcome]) {
         for (id, status, detail) in outcomes {
@@ -387,55 +316,6 @@ impl ModInstallQueue {
             }
         }
         Ok((installed, outcomes))
-    }
-
-    /// 執行所有待安裝項目，回傳成功複製安裝的數量。
-    pub fn process_pending(&mut self, content_dir: &Path) -> CoreResult<usize> {
-        let stable_dir = SafeFileSystem::resolve_stable_directory(content_dir, true)?;
-        let mut installed = 0usize;
-
-        for item in &mut self.items {
-            if item.status != QueueItemStatus::Pending {
-                continue;
-            }
-            if item.source_path.trim().is_empty() {
-                item.status = QueueItemStatus::Failed;
-                item.detail = "尚未提供來源 JAR 檔案路徑".to_owned();
-                continue;
-            }
-            let src = PathBuf::from(&item.source_path);
-            let Some(file_name) = src.file_name().and_then(|s| s.to_str()) else {
-                item.status = QueueItemStatus::Failed;
-                item.detail = "來源檔名無效".to_owned();
-                continue;
-            };
-            if !src.is_file() {
-                item.status = QueueItemStatus::Failed;
-                item.detail = "來源檔案不存在".to_owned();
-                continue;
-            }
-
-            let dst = stable_dir.join(file_name);
-            if dst.exists() {
-                item.status = QueueItemStatus::Failed;
-                item.detail = format!("目標已存在同名檔案：{file_name}");
-                continue;
-            }
-
-            match fs::copy(&src, &dst) {
-                Ok(_) => {
-                    item.status = QueueItemStatus::Completed;
-                    item.detail = format!("已安裝至 {}", dst.display());
-                    installed += 1;
-                }
-                Err(err) => {
-                    item.status = QueueItemStatus::Failed;
-                    item.detail = format!("複製失敗：{err}");
-                }
-            }
-        }
-
-        Ok(installed)
     }
 
     pub fn remove_item(&mut self, id: u64) {
@@ -586,12 +466,16 @@ fn install_modrinth_version_with_context(
         installed_ids.insert(chosen.project_id.trim().to_ascii_lowercase());
     }
 
-    let deps = client.resolve_required_dependencies_recursive(
+    let mut visited_deps = std::collections::HashSet::new();
+    let deps = client.resolve_required_dependencies_recursive_bounded(
         project_id,
         chosen,
         &loader_slug,
         &target.mc_version,
         4,
+        64,
+        &mut visited_deps,
+        &|| false,
     );
     let pending_dep_files: Vec<(String, msm_infra::mods::ModrinthVersionFile)> = deps
         .into_iter()

@@ -173,3 +173,62 @@ fn trusted_asset_redirect_hosts_includes_release_assets() {
     assert!(hosts.contains(&"objects.githubusercontent.com"));
     assert!(hosts.contains(&"release-assets.githubusercontent.com"));
 }
+
+#[test]
+fn release_page_trust_policy_and_null_release_fields_are_handled_safely() {
+    use msm_infra::updater::{DEFAULT_RELEASE_PAGE_URL, clean_release_notes};
+
+    assert!(GitHubReleaseTrustPolicy::is_trusted_release_page_url(
+        "https://github.com/Colin955023/MinecraftServerManager/releases"
+    ));
+    assert!(GitHubReleaseTrustPolicy::is_trusted_release_page_url(
+        "https://github.com/Colin955023/MinecraftServerManager/releases/tag/v3.0.0"
+    ));
+    assert!(GitHubReleaseTrustPolicy::is_trusted_release_page_url(
+        "https://GITHUB.COM/colin955023/minecraftservermanager/RELEASES/tag/v3.0.0"
+    ));
+    for bad in [
+        "http://github.com/Colin955023/MinecraftServerManager/releases",
+        "https://evil.example/Colin955023/MinecraftServerManager/releases",
+        "https://user:pass@github.com/Colin955023/MinecraftServerManager/releases",
+        "https://github.com/other/MinecraftServerManager/releases",
+        "https://github.com/Colin955023/MinecraftServerManager/releases-evil",
+        "https://github.com/Colin955023/MinecraftServerManager/releases?redirect=https://evil.example",
+        "https://github.com/Colin955023/MinecraftServerManager/releases#frag",
+    ] {
+        assert!(
+            !GitHubReleaseTrustPolicy::is_trusted_release_page_url(bad),
+            "should reject untrusted release page URL: {bad}"
+        );
+    }
+
+    assert_eq!(clean_release_notes("  \r\n===\r\n  "), "（無更新紀錄）");
+    assert_eq!(
+        clean_release_notes("\r\n===\r\n修正 A\r\n\r\n修正 B\r\n===\r\n"),
+        "修正 A\n\n修正 B"
+    );
+
+    let null_fields_json = r#"{
+  "tag_name": "v3.1.0",
+  "body": null,
+  "html_url": null,
+  "immutable": true,
+  "assets": [
+    {
+      "name": "MinecraftServerManager.exe",
+      "browser_download_url": "https://github.com/Colin955023/MinecraftServerManager/releases/download/v3.1.0/MinecraftServerManager.exe",
+      "size": 100
+    },
+    {
+      "name": "MinecraftServerManager.exe.sha256",
+      "browser_download_url": "https://github.com/Colin955023/MinecraftServerManager/releases/download/v3.1.0/MinecraftServerManager.exe.sha256",
+      "size": 90
+    }
+  ]
+}"#;
+    let info = AppUpdateService::check_release_json("3.0.0", null_fields_json, true)
+        .expect("null body/html_url should deserialize")
+        .expect("update should be available");
+    assert_eq!(info.release_notes, "（無更新紀錄）");
+    assert_eq!(info.release_page_url, DEFAULT_RELEASE_PAGE_URL);
+}

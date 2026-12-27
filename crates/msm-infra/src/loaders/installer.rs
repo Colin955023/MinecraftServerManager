@@ -175,10 +175,6 @@ fn cache_policy_for(loader: LoaderKind) -> Option<InstallerCachePolicy> {
     }
 }
 
-fn compute_sha256_hex(path: &Path) -> CoreResult<String> {
-    compute_file_hash_hex(path, HashAlgorithm::Sha256)
-}
-
 fn is_valid_sha256_hex(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -212,7 +208,7 @@ fn is_cached_installer_intact(jar_path: &Path) -> bool {
         );
         return false;
     }
-    match compute_sha256_hex(jar_path) {
+    match compute_file_hash_hex(jar_path, HashAlgorithm::Sha256) {
         Ok(actual) if actual.eq_ignore_ascii_case(&recorded) => true,
         Ok(_) => {
             AppLogger::warn(

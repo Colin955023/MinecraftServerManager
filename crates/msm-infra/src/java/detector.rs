@@ -259,18 +259,6 @@ impl JavaRuntimeDetector {
         SafeFileSystem::write_atomic(&self.cache_dir.join(JAVA_CACHE_FILE_NAME), &json)
     }
 
-    /// 依目標主要版本挑選最佳匹配（優先 64 位元精確匹配）。
-    pub fn find_best_match(&self, target_major: u32) -> CoreResult<Option<JavaRuntimeInfo>> {
-        let all = self.detect_all()?;
-        if let Some(exact64) = all
-            .iter()
-            .find(|r| r.major_version == target_major && r.is_64_bit)
-        {
-            return Ok(Some(exact64.clone()));
-        }
-        Ok(all.into_iter().find(|r| r.major_version == target_major))
-    }
-
     /// 強制略過記憶體與磁碟快取，重新掃描系統 Java 環境並覆寫快取檔與記憶體快取。
     pub fn detect_all_fresh(&self) -> CoreResult<Vec<JavaRuntimeInfo>> {
         let fingerprint = self.compute_fingerprint();

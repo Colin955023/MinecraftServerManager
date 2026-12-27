@@ -58,7 +58,9 @@ fn monitor_session_loads_log_detects_ready_and_filters() {
     .expect("write latest.log");
 
     let mut session = ServerMonitorSession::new("Demo".to_owned(), dir.clone());
-    let loaded = session.load_latest_log().expect("load latest.log");
+    let lines = ServerMonitorSession::read_latest_log_lines(&dir).expect("read latest.log");
+    let loaded = lines.len();
+    session.push_display_lines(&lines);
     assert_eq!(loaded, 5);
     assert!(!session.is_ready(), "停止中載入舊日誌不可誤判為已就緒");
     assert!(

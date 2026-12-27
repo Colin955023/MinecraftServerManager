@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use msm_domain::{
     FlexVersion, LoaderKind, MinecraftVersion, ServerUpgradePolicy, compare_mod_versions,
-    compare_numeric_segments_trimming_zeros, normalize_mod_version, trim_leading_zeros,
+    compare_numeric_segments, normalize_mod_version, trim_leading_zeros,
 };
 
 #[test]
@@ -10,14 +10,14 @@ fn numeric_segments_compare_without_overflow() {
     assert_eq!(trim_leading_zeros("000"), "0");
     assert_eq!(trim_leading_zeros("0012"), "12");
     assert_eq!(
-        compare_numeric_segments_trimming_zeros(
-            "9999999999999999999999999999999",
-            "10000000000000000000000000000000"
+        compare_numeric_segments(
+            trim_leading_zeros("9999999999999999999999999999999"),
+            trim_leading_zeros("10000000000000000000000000000000")
         ),
         Ordering::Less
     );
     assert_eq!(
-        compare_numeric_segments_trimming_zeros("00042", "42"),
+        compare_numeric_segments(trim_leading_zeros("00042"), trim_leading_zeros("42")),
         Ordering::Equal
     );
 }

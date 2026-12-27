@@ -254,6 +254,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     }
     {
         let pending_cu = pending_update.clone();
+        let confirm_cu = pending_confirm.clone();
         let weak_cu = window.as_weak();
         window.on_check_update_requested(move || {
             let Some(w) = weak_cu.upgrade() else {
@@ -264,6 +265,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             }
             let current_ver = env!("CARGO_PKG_VERSION");
             let pending_cb = pending_cu.clone();
+            let confirm_cb = confirm_cu.clone();
             w.set_update_check_status("正在檢查更新...".into());
             w.set_update_status_kind(0);
             spawn_ui_task(
@@ -284,15 +286,22 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             AppLogger::info("updater", &msg);
                         }
                         Ok(UpdateCheckStatus::UpdateAvailable(info)) => {
-                            let msg = format!("發現新版本 {}", info.tag_name);
+                            let tag = info.tag_name.clone();
+                            let msg = format!("發現新版本 {tag}（不可變正式版）");
+                            let info_for_dialog = info.clone();
                             if let Ok(mut slot) = pending_cb.lock() {
                                 *slot = Some(info);
                             }
                             w.set_update_available(true);
-                            w.set_update_check_status(msg.clone().into());
+                            w.set_update_check_status(msg.into());
                             w.set_update_status_kind(2);
-                            AppLogger::info("updater", &msg);
-                            show_toast(&w, "有可用更新", &msg, ToastSeverity::Info);
+                            AppLogger::info("updater", format!("發現新版本 {tag}"));
+                            show_update_available_dialog(
+                                &w,
+                                &confirm_cb,
+                                current_ver,
+                                &info_for_dialog,
+                            );
                         }
                         Err(err) => {
                             let msg = format!("檢查失敗：{err}");

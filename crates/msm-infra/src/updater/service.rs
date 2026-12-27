@@ -7,12 +7,12 @@ use std::path::Path;
 use msm_core::{CoreError, CoreResult};
 use msm_domain::compare_mod_versions;
 use msm_win32::fs_handle::{replace_file_atomic, replace_file_atomic_with_backup};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::fs::SafeFileSystem;
 use crate::java::PortableExecutableInspector;
 use crate::updater::trust_policy::{
-    GitHubReleaseTrustPolicy, RELEASE_EXE_NAME, RELEASE_SHA256_NAME,
+    DEFAULT_RELEASE_PAGE_URL, GitHubReleaseTrustPolicy, RELEASE_EXE_NAME, RELEASE_SHA256_NAME,
 };
 
 /// GitHub Release 資產資訊。
@@ -24,11 +24,20 @@ pub struct ReleaseAssetInfo {
     pub size: u64,
 }
 
+fn deserialize_null_default<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// GitHub Release JSON 模型。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct GitHubReleasePayload {
     pub tag_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub body: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub html_url: String,
     #[serde(default)]
     pub draft: bool,
@@ -46,8 +55,35 @@ pub struct AvailableUpdateInfo {
     pub tag_name: String,
     pub exe_url: String,
     pub sha256_url: String,
-    pub expected_size: u64,
+    pub release_notes: String,
+    pub release_page_url: String,
     pub immutable: bool,
+}
+
+/// 清理遠端 Release 說明文字（對齊 C# CleanReleaseNotes：移除 `===` 分隔行、去頭尾空行、最多 15 行）。
+pub fn clean_release_notes(notes: &str) -> String {
+    if notes.trim().is_empty() {
+        return "（無更新紀錄）".to_owned();
+    }
+    let kept: Vec<&str> = notes
+        .lines()
+        .filter(|line| !line.trim().contains("==="))
+        .collect();
+    let Some(start) = kept.iter().position(|line| !line.trim().is_empty()) else {
+        return "（無更新紀錄）".to_owned();
+    };
+    let end = kept
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .unwrap_or(start);
+    let slice = &kept[start..=end];
+    if slice.len() > 15 {
+        let mut out: Vec<&str> = slice[..15].to_vec();
+        out.push("...（完整內容請檢視發行頁面）");
+        out.join("\n")
+    } else {
+        slice.join("\n")
+    }
 }
 
 /// 單一 .exe 自動更新驗證與替換工具。
@@ -102,11 +138,20 @@ impl AppUpdateService {
             return Err(CoreError::validation("更新校驗檔下載網址未通過信任檢查"));
         }
 
+        let release_page_url =
+            if GitHubReleaseTrustPolicy::is_trusted_release_page_url(&payload.html_url) {
+                payload.html_url.trim().to_owned()
+            } else {
+                DEFAULT_RELEASE_PAGE_URL.to_owned()
+            };
+        let release_notes = clean_release_notes(&payload.body);
+
         Ok(Some(AvailableUpdateInfo {
             tag_name: payload.tag_name,
             exe_url: exe_asset.browser_download_url.clone(),
             sha256_url: sha_asset.browser_download_url.clone(),
-            expected_size: exe_asset.size,
+            release_notes,
+            release_page_url,
             immutable: payload.immutable,
         }))
     }

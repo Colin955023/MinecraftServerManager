@@ -6,8 +6,8 @@ use msm_domain::{LoaderKind, MinecraftVersion, ServerName};
 use msm_infra::ServerRegistryStore;
 use msm_infra::loaders::{
     CreateServerRequest, MinecraftJavaRequirementService, ServerCreationWorkflow,
-    ServerIntegrityService, allowed_hosts_for_loader, is_creatable_loader,
-    parse_java_major_from_version_json, parse_manifest_release_urls,
+    ServerIntegrityService, allowed_hosts_for_loader, parse_java_major_from_version_json,
+    parse_manifest_release_urls,
 };
 
 mod common;
@@ -53,10 +53,10 @@ fn five_loaders_allowlists_and_creation_workflow_work() {
         LoaderKind::Forge,
         LoaderKind::NeoForge,
     ] {
-        assert!(is_creatable_loader(loader));
+        assert!(loader.descriptor().supports_creation);
         assert!(!allowed_hosts_for_loader(loader).is_empty());
     }
-    assert!(!is_creatable_loader(LoaderKind::Unknown));
+    assert!(!LoaderKind::Unknown.descriptor().supports_creation);
 
     let root = make_temp_dir("create");
     let result = ServerCreationWorkflow::initialize_server(

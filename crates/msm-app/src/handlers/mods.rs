@@ -52,7 +52,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             if dir.is_empty() {
                 return;
             }
-            open_dir_with_toast(&w, Path::new(&dir), w.get_sound_enabled());
+            open_dir_with_toast(&w, Path::new(&dir));
         });
     }
     {
@@ -424,6 +424,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let srv = w.get_mods_target_server().to_string();
             let root = state_msearch.borrow().servers_root_path();
             let q_owned = query.to_string();
+            w.set_mods_modrinth_sort_index(0);
+            w.set_mods_modrinth_page(0);
             let req_gen = MODRINTH_SEARCH_GEN.with(|g| {
                 let next = g.get().wrapping_add(1);
                 g.set(next);
@@ -432,7 +434,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             spawn_ui_task(
                 &w,
                 "正在搜尋 Modrinth 專案...",
-                move || search_modrinth_for_server(&root, &srv, &q_owned),
+                move || search_modrinth_paged(&root, &srv, &q_owned, 0, 0),
                 move |w, res| {
                     if MODRINTH_SEARCH_GEN.with(|g| g.get()) != req_gen {
                         return;
@@ -480,19 +482,29 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             spawn_ui_task(
                 &w,
                 &format!("正在下載並安裝 {label}..."),
-                move || install_modrinth_project(&root, &srv, &pid),
+                move || install_modrinth_version(&root, &srv, &pid, ""),
                 move |w, res| match res {
-                    Ok(path) => {
+                    Ok((path, dep_count, failed_deps)) => {
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                        show_toast(
-                            &w,
-                            "已安裝完成",
-                            &path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                            ToastSeverity::Success,
-                        );
+                        let file_label = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        if failed_deps.is_empty() {
+                            let msg = if dep_count > 0 {
+                                format!("{file_label}（並自動安裝 {dep_count} 項必裝相依）")
+                            } else {
+                                file_label
+                            };
+                            show_toast(&w, "已安裝完成", &msg, ToastSeverity::Success);
+                        } else {
+                            let msg = format!(
+                                "{file_label}（部分相依安裝失敗：{}）",
+                                failed_deps.join("、")
+                            );
+                            AppLogger::warn("modrinth", &msg);
+                            show_toast(&w, "安裝完成但相依有警告", &msg, ToastSeverity::Warning);
+                        }
                     }
                     Err(err) => {
                         AppLogger::warn("modrinth", format!("安裝 Modrinth 模組失敗：{err}"));

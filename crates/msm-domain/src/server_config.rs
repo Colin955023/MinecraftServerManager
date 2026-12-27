@@ -151,12 +151,6 @@ impl ServerConfig {
         next
     }
 
-    pub fn with_backup_path(&self, backup_path: impl Into<String>) -> Self {
-        let mut next = self.clone();
-        next.backup_path = backup_path.into();
-        next
-    }
-
     pub fn with_loader(
         &self,
         minecraft_version: MinecraftVersion,

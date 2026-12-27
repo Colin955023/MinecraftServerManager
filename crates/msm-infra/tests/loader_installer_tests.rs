@@ -4,7 +4,7 @@ use msm_infra::loaders::{
     CachedLoaderVersion, derive_mc_version_from_neoforge, filter_neoforge_for_mc,
     has_official_server_jar, is_neoforge_compatible, is_official_release_version,
     neoforge_mc_versions, parse_fabric_game_versions, parse_fabric_loader_versions,
-    parse_forge_loader_versions, parse_forge_mc_versions, parse_maven_metadata_release,
+    parse_forge_loader_entries, parse_forge_mc_versions, parse_maven_metadata_release,
     parse_neoforge_versions, parse_paper_builds, parse_paper_fill_v3_builds, parse_paper_versions,
     read_loader_build_entries_stale, read_mc_versions_cache, strip_loader_version_label,
     write_loader_build_entries_memory, write_mc_versions_cache,
@@ -42,7 +42,11 @@ fn parses_forge_neoforge_and_maven_metadata() {
         vec!["1.21.4", "1.20.1"]
     );
     assert_eq!(
-        parse_forge_loader_versions(forge_json, "1.20.1").expect("forge ver"),
+        parse_forge_loader_entries(forge_json, "1.20.1")
+            .expect("forge ver")
+            .into_iter()
+            .map(|e| e.version)
+            .collect::<Vec<_>>(),
         vec!["47.3.0", "47.3.22"]
     );
     let nf_all = vec![

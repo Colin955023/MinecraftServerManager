@@ -284,21 +284,6 @@ impl LoaderCatalogClient {
         }
     }
 
-    /// 優先讀取記憶體快取取得載入器建置版本清單；缺少或 force_reload 時才連線抓取。
-    pub fn fetch_loader_versions_cached(
-        &self,
-        cache_dir: &Path,
-        loader: LoaderKind,
-        mc_version: &str,
-        force_reload: bool,
-    ) -> CoreResult<Vec<String>> {
-        Ok(self
-            .fetch_loader_build_entries_cached(cache_dir, loader, mc_version, force_reload)?
-            .into_iter()
-            .map(|e| e.version)
-            .collect())
-    }
-
     /// 取得指定載入器與 Minecraft 版本對應的載入器版本清單（最新在前）。
     pub fn fetch_loader_versions(
         &self,

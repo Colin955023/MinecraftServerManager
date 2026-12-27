@@ -567,14 +567,6 @@ impl ServerMonitorSession {
         self.log_buffer.push_batch(lines);
     }
 
-    /// 讀取 logs/latest.log 載入最近紀錄（上限 2 MB）。
-    pub fn load_latest_log(&mut self) -> CoreResult<usize> {
-        let lines = Self::read_latest_log_lines(&self.server_dir)?;
-        let count = lines.len();
-        self.log_buffer.push_batch(&lines);
-        Ok(count)
-    }
-
     /// 灌入一批原始輸出行，同步更新主控台、就緒狀態與線上玩家（直接掃描原始輸出，避免截斷後漏判訊號）。
     pub fn ingest_lines(&mut self, raw_lines: &[String]) {
         for raw in raw_lines {

@@ -702,35 +702,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             }
             let mem_max = w.get_create_memory_max().to_string();
-            let mem_max_mb = match mem_max.trim().parse::<u32>() {
-                Ok(v) if v > 0 => v,
-                _ => {
-                    show_toast(
-                        &w,
-                        "表單驗證失敗",
-                        "最大記憶體必須為大於 0 的正整數（單位 MB）。",
-                        ToastSeverity::Warning,
-                    );
-                    return;
-                }
-            };
             let mem_min_raw = w.get_create_memory_min().to_string();
-            let mem_min_opt = if mem_min_raw.trim().is_empty() {
-                None
-            } else {
-                match mem_min_raw.trim().parse::<u32>() {
-                    Ok(v) if v > 0 => Some(v),
-                    _ => {
-                        show_toast(
-                            &w,
-                            "表單驗證失敗",
-                            "最小記憶體必須為大於 0 的正整數（單位 MB）。",
-                            ToastSeverity::Warning,
-                        );
+            let (mem_max_mb, mem_min_opt) =
+                match msm_app::server_pages::parse_memory_pair(&mem_max, &mem_min_raw) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        show_toast(&w, "表單驗證失敗", &err.to_string(), ToastSeverity::Warning);
                         return;
                     }
-                }
-            };
+                };
             if let Err(err) =
                 msm_app::server_pages::validate_memory_against_system(mem_max_mb, mem_min_opt)
             {

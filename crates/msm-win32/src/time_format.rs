@@ -62,8 +62,8 @@ pub fn format_unix_secs_local(secs: u64) -> String {
     )
 }
 
-/// Howard Hinnant civil-from-days 演算法（作為 Win32 失敗與非 Windows 的 UTC 備援）。
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+/// Howard Hinnant civil-from-days 演算法（將 Unix 天數轉為 UTC 年／月／日）。
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;

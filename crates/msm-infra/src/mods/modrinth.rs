@@ -415,31 +415,6 @@ impl ModrinthClient {
         })
     }
 
-    /// 搜尋符合載入器、Minecraft 版本與伺服器環境相容性的模組／外掛。
-    pub fn search_projects(
-        &self,
-        query: &str,
-        loader_slug: &str,
-        mc_version: &str,
-        project_type: &str,
-        limit: usize,
-    ) -> CoreResult<Vec<ModrinthProjectHit>> {
-        let facets_json = build_modrinth_search_facets(loader_slug, mc_version, project_type);
-        let clamped_limit = limit.clamp(1, 30);
-        let url = format!(
-            "https://api.modrinth.com/v2/search?query={}&facets={}&limit={clamped_limit}",
-            encode_query_component(query.trim()),
-            encode_query_component(&facets_json),
-        );
-        let text = self
-            .http
-            .get_text(&url, MODRINTH_ALLOWED_HOSTS, MAX_API_JSON_BYTES)?;
-        Ok(parse_modrinth_search_hits(&text)?
-            .into_iter()
-            .filter(|h| !h.server_side.eq_ignore_ascii_case("unsupported"))
-            .collect())
-    }
-
     /// 取得專案符合指定載入器與 MC 版本的版本清單（以 `Arc` 共享快取，避免鎖內深複製整份清單）。
     pub fn get_project_versions_shared(
         &self,
@@ -878,28 +853,6 @@ impl ModrinthClient {
             }
         }
         Ok(out)
-    }
-
-    /// 多層遞迴解析 required 相依模組（防循環參照、不分大小寫去重、優先採用 `dep.version_id` 釘選版本，最多遞迴 max_depth 層）。
-    pub fn resolve_required_dependencies_recursive(
-        &self,
-        root_project_id: &str,
-        root_version: &ModrinthVersionInfo,
-        loader_slug: &str,
-        mc_version: &str,
-        max_depth: usize,
-    ) -> Vec<(String, ModrinthVersionInfo)> {
-        let mut visited: HashSet<String> = HashSet::new();
-        self.resolve_required_dependencies_recursive_bounded(
-            root_project_id,
-            root_version,
-            loader_slug,
-            mc_version,
-            max_depth,
-            64,
-            &mut visited,
-            &|| false,
-        )
     }
 
     /// 具共用 `visited`、總節點上限 `max_nodes` 與提早取消回呼的多層遞迴相依解析。

@@ -16,8 +16,7 @@ pub use jvm_policy::{
     CONSOLE_UTF8_PROPERTY_PREFIXES, INJECTED_JAVA_OPTION_VARIABLES, JvmOptionPolicy,
 };
 pub use memory::{
-    apply_memory_flags, normalize_optional_min_memory_mb, parse_memory_setting,
-    resolve_effective_min_memory_mb,
+    normalize_optional_min_memory_mb, parse_memory_setting, resolve_effective_min_memory_mb,
 };
 pub use ports::{
     DownloadExpectation, FileSystemPort, HashAlgorithm, HttpPort, JavaDetectorPort,

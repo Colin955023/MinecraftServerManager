@@ -44,11 +44,6 @@ impl JavaWingetPackageCatalog {
         }
     }
 
-    /// 取得自動安裝指定 Java 主版本時優先使用的 winget 套件識別碼（支援 Microsoft OpenJDK 與 Eclipse Temurin）。
-    pub fn resolve_install_package_id(major_version: u32) -> CoreResult<String> {
-        Self::resolve_install_package_id_with_vendor(major_version, "microsoft")
-    }
-
     /// 依據指定廠商（`microsoft` / `temurin`）與主版本解析 winget 安裝套件識別碼。
     pub fn resolve_install_package_id_with_vendor(
         major_version: u32,
@@ -251,7 +246,10 @@ impl JavaWingetInstaller {
 
 impl JavaInstallerPort for JavaWingetInstaller {
     fn install_major(&self, major_version: u32) -> CoreResult<()> {
-        let package_id = JavaWingetPackageCatalog::resolve_install_package_id(major_version)?;
+        let package_id = JavaWingetPackageCatalog::resolve_install_package_id_with_vendor(
+            major_version,
+            "microsoft",
+        )?;
         self.run_winget("install", &package_id)
     }
 

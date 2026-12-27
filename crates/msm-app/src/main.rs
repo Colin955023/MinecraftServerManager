@@ -30,9 +30,9 @@ use msm_app::java_and_settings::{
 };
 use msm_app::mods_page::{
     ModInstallQueue, batch_set_mods_enabled, check_modrinth_updates_for_selection,
-    delete_server_mod, export_server_mods_to_file, install_modrinth_project,
-    install_modrinth_version, list_modrinth_project_versions_with_deps, scan_server_mods,
-    search_modrinth_for_server, search_modrinth_paged, toggle_server_mod,
+    delete_server_mod, export_server_mods_to_file, install_modrinth_version,
+    list_modrinth_project_versions_with_deps, scan_server_mods, search_modrinth_paged,
+    toggle_server_mod,
 };
 use msm_app::monitor_view::{
     MonitorPollDelta, PlayerListKind, ServerMonitorSession, add_player_to_list,
@@ -207,6 +207,9 @@ enum PendingConfirmAction {
     CloseTrialMode,
     OpenJavaPageForInstall {
         required_major: u32,
+    },
+    PromptAppUpdate {
+        release_page_url: String,
     },
 }
 
@@ -400,7 +403,7 @@ fn run_smoke_test(
     caps: WindowVisualCapabilities,
     backend_name: &str,
 ) -> Result<(), slint::PlatformError> {
-    let resolved = resolve_current_theme(shell, &caps);
+    let resolved = resolve_current_theme(shell);
     let window = MainWindow::new()?;
     attach_embedded_app_icon(&window);
     sync_static_metadata(&window, shell, backend_name);
@@ -453,7 +456,7 @@ fn run_gui(
 
     {
         let borrowed = state.borrow();
-        let resolved = resolve_current_theme(&borrowed, &caps);
+        let resolved = resolve_current_theme(&borrowed);
         sync_static_metadata(&window, &borrowed, backend_name);
         apply_theme_to_ui(&window, &resolved, &caps);
         window.set_active_page(borrowed.active_page().as_index());
@@ -541,56 +544,103 @@ fn run_gui(
     }
 
     // 啟動時依設定背景自動檢查更新（開啟自動更新時自動觸發，關閉時不主動檢查）
-    if state.borrow().settings().auto_update_enabled {
+    let mut _startup_update_timer: Option<Rc<RefCell<Option<Timer>>>> = None;
+    if state.borrow().settings().auto_update_enabled
+        && !UPDATE_CHECK_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
         window.set_update_check_status("正在檢查更新...".into());
         window.set_update_status_kind(0);
         let weak_upd = window.as_weak();
         let pending_upd = pending_update.clone();
+        let confirm_upd = pending_confirm.clone();
+        let current_ver = env!("CARGO_PKG_VERSION");
+        let (upd_tx, upd_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let current_ver = env!("CARGO_PKG_VERSION");
             let res = fetch_latest_release_status(current_ver);
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(w) = weak_upd.upgrade() else {
-                    return;
-                };
-                match res {
-                    Ok(UpdateCheckStatus::UpToDate) => {
-                        if let Ok(mut slot) = pending_upd.lock() {
-                            *slot = None;
-                        }
-                        let msg = format!("目前已是最新版本（v{current_ver}）");
-                        w.set_update_available(false);
-                        w.set_update_check_status(msg.clone().into());
-                        w.set_update_status_kind(1);
-                        AppLogger::info("updater", &msg);
+            let _ = upd_tx.send(res);
+        });
+        let upd_timer_slot: Rc<RefCell<Option<Timer>>> = Rc::new(RefCell::new(None));
+        let upd_timer_weak = Rc::downgrade(&upd_timer_slot);
+        let upd_timer = Timer::default();
+        upd_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+            let res = match upd_rx.try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    UPDATE_CHECK_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+                    if let Some(slot) = upd_timer_weak.upgrade()
+                        && let Some(t) = slot.borrow_mut().take()
+                    {
+                        t.stop();
                     }
-                    Ok(UpdateCheckStatus::UpdateAvailable(info)) => {
-                        let tag = info.tag_name.clone();
-                        if let Ok(mut slot) = pending_upd.lock() {
-                            *slot = Some(info);
-                        }
-                        w.set_update_available(true);
-                        w.set_update_check_status(
-                            format!("發現新版本 {tag}（不可變正式版）").into(),
-                        );
-                        w.set_update_status_kind(2);
-                        AppLogger::info("updater", format!("發現新版本 {tag}"));
+                    let msg = "自動檢查更新失敗：背景檢查異常中止";
+                    AppLogger::warn("updater", msg);
+                    if let Some(w) = weak_upd.upgrade() {
+                        w.set_update_check_status(msg.into());
+                        w.set_update_status_kind(0);
+                    }
+                    return;
+                }
+            };
+            UPDATE_CHECK_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+            if let Some(slot) = upd_timer_weak.upgrade()
+                && let Some(t) = slot.borrow_mut().take()
+            {
+                t.stop();
+            }
+            let Some(w) = weak_upd.upgrade() else {
+                return;
+            };
+            match res {
+                Ok(UpdateCheckStatus::UpToDate) => {
+                    if let Ok(mut slot) = pending_upd.lock() {
+                        *slot = None;
+                    }
+                    let msg = format!("目前已是最新版本（v{current_ver}）");
+                    w.set_update_available(false);
+                    w.set_update_check_status(msg.clone().into());
+                    w.set_update_status_kind(1);
+                    AppLogger::info("updater", &msg);
+                }
+                Ok(UpdateCheckStatus::UpdateAvailable(info)) => {
+                    let tag = info.tag_name.clone();
+                    let info_for_dialog = info.clone();
+                    if let Ok(mut slot) = pending_upd.lock() {
+                        *slot = Some(info);
+                    }
+                    w.set_update_available(true);
+                    w.set_update_check_status(format!("發現新版本 {tag}（不可變正式版）").into());
+                    w.set_update_status_kind(2);
+                    AppLogger::info("updater", format!("發現新版本 {tag}"));
+                    if w.get_confirm_visible()
+                        || confirm_upd.borrow().is_some()
+                        || w.get_needs_initial_setup()
+                    {
                         show_toast(
                             &w,
                             "發現新版本",
-                            &format!("{tag} 已發布，請至「關於與設定」檢視或套用更新。"),
+                            &format!("{tag} 已發布，請至「設定與關於」檢視更新說明並進行更新"),
                             ToastSeverity::Info,
                         );
-                    }
-                    Err(err) => {
-                        let msg = format!("自動檢查更新失敗：{err}");
-                        w.set_update_check_status(msg.clone().into());
-                        w.set_update_status_kind(0);
-                        AppLogger::warn("updater", &msg);
+                    } else {
+                        show_update_available_dialog(
+                            &w,
+                            &confirm_upd,
+                            current_ver,
+                            &info_for_dialog,
+                        );
                     }
                 }
-            });
+                Err(err) => {
+                    let msg = format!("自動檢查更新失敗：{err}");
+                    w.set_update_check_status(msg.clone().into());
+                    w.set_update_status_kind(0);
+                    AppLogger::warn("updater", &msg);
+                }
+            }
         });
+        *upd_timer_slot.borrow_mut() = Some(upd_timer);
+        _startup_update_timer = Some(upd_timer_slot);
     }
 
     // 初次啟動伺服器存放位置引導回呼
@@ -831,15 +881,9 @@ fn run_gui(
         let state_folder = state.clone();
         let weak_folder = window.as_weak();
         window.on_open_folder_requested(move || {
-            let (root_path, sound_on) = {
-                let borrowed = state_folder.borrow();
-                (
-                    borrowed.servers_root_path(),
-                    borrowed.sound_effects_enabled(),
-                )
-            };
+            let root_path = state_folder.borrow().servers_root_path();
             if let Some(w) = weak_folder.upgrade() {
-                open_dir_with_toast(&w, &root_path, sound_on);
+                open_dir_with_toast(&w, &root_path);
             }
         });
     }
@@ -849,15 +893,9 @@ fn run_gui(
         let state_data_dir = state.clone();
         let weak_data_dir = window.as_weak();
         window.on_open_data_dir_requested(move || {
-            let (data_dir, sound_on) = {
-                let borrowed = state_data_dir.borrow();
-                (
-                    borrowed.user_data_dir().clone(),
-                    borrowed.sound_effects_enabled(),
-                )
-            };
+            let data_dir = state_data_dir.borrow().user_data_dir().clone();
             if let Some(w) = weak_data_dir.upgrade() {
-                open_dir_with_toast(&w, &data_dir, sound_on);
+                open_dir_with_toast(&w, &data_dir);
             }
         });
     }
@@ -871,7 +909,7 @@ fn run_gui(
             let (save_res, resolved, _sound_on) = {
                 let mut borrowed = state_theme.borrow_mut();
                 let res = borrowed.set_theme_mode(mode);
-                let resolved = resolve_current_theme(&borrowed, &caps);
+                let resolved = resolve_current_theme(&borrowed);
                 (res, resolved, borrowed.sound_effects_enabled())
             };
             if let Some(w) = weak_theme.upgrade() {
@@ -954,7 +992,7 @@ fn run_gui(
             let (save_res, resolved, _sound_on) = {
                 let mut borrowed = state_accent.borrow_mut();
                 let res = borrowed.set_accent_color(opt.as_deref());
-                let resolved = resolve_current_theme(&borrowed, &caps);
+                let resolved = resolve_current_theme(&borrowed);
                 (res, resolved, borrowed.sound_effects_enabled())
             };
             if let Some(w) = weak_accent.upgrade() {
@@ -1379,7 +1417,7 @@ fn run_gui(
             w.set_window_maximized(zoomed_now);
             let resolved = {
                 let borrowed = state_init.borrow();
-                resolve_current_theme(&borrowed, &caps)
+                resolve_current_theme(&borrowed)
             };
             apply_win32_window_style(w, &resolved, &caps);
             AppLogger::info(
@@ -1704,13 +1742,36 @@ fn show_confirm(window: &MainWindow, title: &str, message: &str, ok_text: &str, 
     window.set_confirm_visible(true);
 }
 
-fn resolve_current_theme(shell: &AppShellState, caps: &WindowVisualCapabilities) -> ResolvedTheme {
+fn show_update_available_dialog(
+    window: &MainWindow,
+    confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
+    current_ver: &str,
+    info: &AvailableUpdateInfo,
+) {
+    *confirm_slot.borrow_mut() = Some(PendingConfirmAction::PromptAppUpdate {
+        release_page_url: info.release_page_url.clone(),
+    });
+    window.set_confirm_title(format!("發現新版本 {}", info.tag_name).into());
+    window.set_confirm_message(
+        format!(
+            "發現新版本 {}（目前版本：v{current_ver}）！\n\n更新內容：\n{}\n\n是否立即更新主程式？",
+            info.tag_name, info.release_notes
+        )
+        .into(),
+    );
+    window.set_confirm_ok_text("立即更新".into());
+    window.set_confirm_secondary_text("前往 Release 頁面".into());
+    window.set_confirm_cancel_text("取消".into());
+    window.set_confirm_danger(false);
+    window.set_confirm_visible(true);
+}
+
+fn resolve_current_theme(shell: &AppShellState) -> ResolvedTheme {
     let prefs = &shell.settings().window_preferences;
     ResolvedTheme::resolve(
         &prefs.theme_mode,
         prefs.custom_accent_color.as_deref(),
         is_system_dark_mode(),
-        caps,
     )
 }
 
@@ -1898,7 +1959,7 @@ fn spawn_data_dir_sizes_refresh(window: &MainWindow, user_data_dir: &Path) {
     });
 }
 
-fn open_dir_with_toast(window: &MainWindow, path: &Path, _sound_on: bool) {
+fn open_dir_with_toast(window: &MainWindow, path: &Path) {
     if let Err(msg) = open_directory_in_explorer(path) {
         show_toast(window, "開啟資料夾失敗", &msg, ToastSeverity::Error);
     }

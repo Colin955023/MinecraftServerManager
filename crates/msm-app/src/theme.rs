@@ -1,7 +1,5 @@
 //! 主題模式、強調色解析與 Windows 10/11 視覺配色計算。
 
-use msm_win32::WindowVisualCapabilities;
-
 /// 預設 Fluent 強調色（Windows 11 經典藍）。
 pub const DEFAULT_ACCENT_HEX: &str = "#0078D4";
 
@@ -121,12 +119,7 @@ pub struct ResolvedTheme {
 
 impl ResolvedTheme {
     /// 依據設定檔欄位與系統深淺色解析最終主題（Windows 10/11 統一採用中性 Fluent 色票）。
-    pub fn resolve(
-        mode_str: &str,
-        custom_accent: Option<&str>,
-        system_dark: bool,
-        _caps: &WindowVisualCapabilities,
-    ) -> Self {
+    pub fn resolve(mode_str: &str, custom_accent: Option<&str>, system_dark: bool) -> Self {
         let mode = ThemeMode::from_setting(mode_str);
         let dark_mode = mode.resolves_to_dark(system_dark);
 

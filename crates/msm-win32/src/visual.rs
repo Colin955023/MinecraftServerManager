@@ -34,19 +34,6 @@ impl WindowVisualCapabilities {
         let ver = WindowsVersion::detect_current();
         Self::from_build_number(ver.build)
     }
-
-    /// 顯示用的視覺模式標籤。
-    pub const fn mode_label(&self) -> &'static str {
-        if self.supports_mica {
-            "Windows 11（原生 Mica + 圓角）"
-        } else if self.supports_rounded_corners {
-            "Windows 11（圓角 + 模擬 Mica）"
-        } else if self.supports_dark_titlebar {
-            "Windows 10（深色標題列 + 模擬 Mica）"
-        } else {
-            "標準模式"
-        }
-    }
 }
 
 /// 偵測目前 Windows 應用程式預設是否為深色模式（讀取 AppsUseLightTheme）。

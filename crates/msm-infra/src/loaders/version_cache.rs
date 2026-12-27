@@ -206,11 +206,6 @@ pub fn unified_loader_builds_cache_path(cache_dir: &Path) -> PathBuf {
     cache_dir.join("loader_builds_cache.json")
 }
 
-/// 保留公開 API 相容：統一指向 `loader_builds_cache.json`。
-pub fn consolidated_loader_builds_cache_path(cache_dir: &Path, _loader: LoaderKind) -> PathBuf {
-    unified_loader_builds_cache_path(cache_dir)
-}
-
 /// 判斷磁碟快取檔是否在 12 小時有效期限內。
 pub fn is_cache_file_fresh(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
@@ -557,45 +552,6 @@ pub fn read_loader_build_entries_stale(
     })?;
     sort_and_dedup_cached_versions(&mut sorted);
     Some(sorted)
-}
-
-/// 讀取指定 (loader, mc_version) 的載入器建置版本快取（記憶體 → 統一磁碟 JSON）。
-/// Fabric 與 Quilt 為跨 MC 通用清單，會忽略 `mc_version` 直接命中通用快取。
-pub fn read_loader_versions_memory(
-    cache_dir: &Path,
-    loader: LoaderKind,
-    mc_version: &str,
-) -> Option<Vec<String>> {
-    read_loader_build_entries_memory(cache_dir, loader, mc_version)
-        .map(|items| items.into_iter().map(|v| v.version).collect())
-}
-
-/// 寫入指定 (loader, mc_version) 的載入器建置版本快取（記憶體 + 統一磁碟 JSON）。
-/// Fabric 與 Quilt 統一寫入 `universal`，不依 MC 版本重複儲存。
-pub fn write_loader_versions_memory(
-    cache_dir: &Path,
-    loader: LoaderKind,
-    mc_version: &str,
-    versions: &[String],
-) {
-    let universal = is_universal_loader_builds(loader);
-    let mc_trimmed = mc_version.trim();
-    let entries: Vec<CachedLoaderVersion> = versions
-        .iter()
-        .filter(|v| !v.trim().is_empty())
-        .map(|v| CachedLoaderVersion {
-            version: v.trim().to_owned(),
-            url: None,
-            stable: true,
-            build: None,
-            sha256: None,
-            minecraft_version: (!universal && !mc_trimmed.is_empty())
-                .then(|| mc_trimmed.to_owned()),
-            java_major: None,
-            channel: None,
-        })
-        .collect();
-    write_loader_build_entries_memory(cache_dir, loader, mc_version, &entries);
 }
 
 /// 寫入含 `stable`／`channel` 標註的載入器建置版本快取（記憶體 + 統一磁碟 JSON）。

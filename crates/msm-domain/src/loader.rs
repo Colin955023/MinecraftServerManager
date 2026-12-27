@@ -42,11 +42,6 @@ impl LoaderLayout {
         file_name.to_ascii_lowercase().contains("installer")
     }
 
-    /// 檔名是否為現代 Forge Shim JAR（以 -shim.jar 結尾）。
-    pub fn is_shim_jar(file_name: &str) -> bool {
-        file_name.to_ascii_lowercase().ends_with("-shim.jar")
-    }
-
     /// 檔名是否為原版伺服器 JAR。
     pub fn is_vanilla_server_jar_name(file_name: &str) -> bool {
         file_name.eq_ignore_ascii_case(ServerDefaults::SERVER_JAR_FILE)
@@ -295,11 +290,6 @@ impl LoaderKind {
             "vanilla" => Some(Self::Vanilla),
             _ => None,
         }
-    }
-
-    /// 解析載入器名稱，失敗時回傳預設值。
-    pub fn parse_or_default(value: &str, fallback: Self) -> Self {
-        Self::parse(value).unwrap_or(fallback)
     }
 
     pub const fn content_term(self) -> &'static str {

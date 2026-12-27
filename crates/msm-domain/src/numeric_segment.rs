@@ -12,8 +12,3 @@ pub fn trim_leading_zeros(segment: &str) -> &str {
 pub fn compare_numeric_segments(left: &str, right: &str) -> Ordering {
     left.len().cmp(&right.len()).then_with(|| left.cmp(right))
 }
-
-/// 去除前導零後進行無溢位數值比較。
-pub fn compare_numeric_segments_trimming_zeros(left: &str, right: &str) -> Ordering {
-    compare_numeric_segments(trim_leading_zeros(left), trim_leading_zeros(right))
-}

@@ -128,57 +128,6 @@ pub struct ServerSummaryRow {
     pub size_label: String,
 }
 
-/// 建立新伺服器目錄、設定檔、啟動腳本並登記至 servers.json。
-pub fn create_server(
-    servers_root: &Path,
-    input: &CreateServerFormInput,
-) -> CoreResult<CreateServerResult> {
-    let name = ServerName::parse(input.name.trim())
-        .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
-    let minecraft_version = MinecraftVersion::parse(input.minecraft_version.trim())
-        .map_err(|e| CoreError::validation(format!("Minecraft 版本無效：{e}")))?;
-    let loader_type = loader_from_index(input.loader_index)?;
-    let (memory_max_mb, memory_min_mb) =
-        parse_memory_pair(&input.memory_max_mb_text, &input.memory_min_mb_text)?;
-    validate_memory_against_system(memory_max_mb, memory_min_mb)?;
-
-    let jvm_args = JvmOptionPolicy::normalize_jvm_args(&input.jvm_args_text);
-    SafeScriptValidator::validate_jvm_args(&jvm_args)?;
-
-    let java_path = input.java_path.trim().to_owned();
-    let launch_target = if loader_type.descriptor().uses_user_jvm_args_file {
-        String::new()
-    } else {
-        ServerDefaults::SERVER_JAR_FILE.to_owned()
-    };
-
-    ServerCreationWorkflow::initialize_server(
-        servers_root,
-        CreateServerRequest {
-            name,
-            minecraft_version,
-            loader_type,
-            loader_version: input.loader_version.trim().to_owned(),
-            memory_max_mb,
-            memory_min_mb,
-            jvm_args,
-            backup_path: input.backup_path.trim().to_owned(),
-            java_path,
-            java_major: None,
-            launch_target,
-            accept_eula: input.accept_eula,
-        },
-    )
-}
-
-/// 從資料夾、ZIP 或 .mrpack 匯入既有伺服器。
-pub fn import_server(
-    servers_root: &Path,
-    input: &ImportServerFormInput,
-) -> CoreResult<ImportServerOutcome> {
-    import_server_with_progress(servers_root, input, |_, _| {})
-}
-
 /// 從資料夾、ZIP 或 .mrpack 匯入既有伺服器，並透過 `on_progress(percent, message)` 回報進度。
 pub fn import_server_with_progress<F>(
     servers_root: &Path,
@@ -271,14 +220,6 @@ where
             })
         }
     }
-}
-
-/// 列出所有已登記伺服器、執行中狀態與目錄完整性摘要。
-pub fn list_servers(
-    user_data_dir: &Path,
-    servers_root: &Path,
-) -> CoreResult<Vec<ServerSummaryRow>> {
-    list_servers_internal(user_data_dir, servers_root, None)
 }
 
 /// 快速列出伺服器清單（使用記憶體容量快取或顯示「計算中...」，避免於 UI 主執行緒同步遞迴掃描磁碟）。
@@ -625,7 +566,7 @@ pub fn validate_memory_against_system(max_mb: u32, min_mb: Option<u32>) -> CoreR
     Ok(())
 }
 
-fn parse_memory_pair(max_text: &str, min_text: &str) -> CoreResult<(u32, Option<u32>)> {
+pub fn parse_memory_pair(max_text: &str, min_text: &str) -> CoreResult<(u32, Option<u32>)> {
     let max_mb: u32 = max_text
         .trim()
         .parse()
@@ -806,15 +747,6 @@ pub fn resolve_java_exe_for_mc(
     Ok((PathBuf::from(matched.path), required_major))
 }
 
-/// 完整線上建立伺服器：驗證 Mojang 官方 Java 需求 → 下載安裝 5 大載入器核心 → 寫入 start_server.bat 與 servers.json。
-pub fn create_server_online(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    input: &CreateServerFormInput,
-) -> CoreResult<CreateServerResult> {
-    create_server_online_with_progress(servers_root, user_data_dir, input, |_, _| {})
-}
-
 /// 完整線上建立伺服器，並透過 `on_progress(percent, message)` 回報下載與安裝器進度。
 pub fn create_server_online_with_progress<F>(
     servers_root: &Path,
@@ -917,28 +849,6 @@ where
         created.config.jvm_args(),
     );
     Ok(created)
-}
-
-/// 完整線上匯入伺服器（.mrpack 模式會平行下載所有模組資源並安裝載入器核心）。
-pub fn import_server_online(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    input: &ImportServerFormInput,
-) -> CoreResult<ImportServerOutcome> {
-    import_server_online_with_progress(servers_root, user_data_dir, input, |_, _| {})
-}
-
-/// 完整線上匯入伺服器並透過 `on_progress(percent, message)` 回報百分比進度。
-pub fn import_server_online_with_progress<F>(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    input: &ImportServerFormInput,
-    on_progress: F,
-) -> CoreResult<ImportServerOutcome>
-where
-    F: Fn(i32, &str) + Send + Sync,
-{
-    import_server_online_with_events(servers_root, user_data_dir, input, on_progress, |_| {})
 }
 
 /// 完整線上匯入伺服器，並透過 `on_progress` 與 `on_boot_event` 即時回報進度與初次啟動主控台輸出。
@@ -1451,27 +1361,6 @@ fn push_init_tail(tail: &mut VecDeque<String>, lines: &[String]) {
     }
 }
 
-/// 匯入伺服器同意 EULA 後補跑初始化：若缺少核心結構先安裝載入器並寫入啟動腳本，再執行啟動就緒驗證。
-pub fn finalize_imported_server_init<F>(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    server_name: &str,
-    server_dir: &Path,
-    on_progress: F,
-) -> CoreResult<InitialBootVerification>
-where
-    F: Fn(i32, &str) + Send + Sync,
-{
-    finalize_imported_server_init_with_events(
-        servers_root,
-        user_data_dir,
-        server_name,
-        server_dir,
-        on_progress,
-        |_| {},
-    )
-}
-
 /// 匯入伺服器同意 EULA 後補跑初始化並透過 `on_boot_event` 即時串流初次啟動主控台輸出。
 pub fn finalize_imported_server_init_with_events<F, E>(
     servers_root: &Path,
@@ -1583,27 +1472,6 @@ impl Drop for InitVerificationGuard {
     fn drop(&mut self) {
         ACTIVE_INIT_VERIFICATIONS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
     }
-}
-
-/// 執行伺服器初次啟動初始化驗證（等待 `"Done ("` / `"Done in "` 後平順停止）。
-pub fn verify_server_initial_boot<F>(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    server_name: &str,
-    server_dir: &Path,
-    on_stage: F,
-) -> CoreResult<InitialBootVerification>
-where
-    F: FnMut(&str) + Send + Sync,
-{
-    verify_server_initial_boot_with_events(
-        servers_root,
-        user_data_dir,
-        server_name,
-        server_dir,
-        on_stage,
-        |_| {},
-    )
 }
 
 /// 執行伺服器初次啟動初始化驗證，即時推送主控台輸出事件並於失敗／逾時記錄尾端診斷輸出。
@@ -1816,25 +1684,6 @@ where
         verified_ready: false,
         summary,
     })
-}
-
-/// 完整線上建立伺服器並執行初次啟動初始化驗證。
-pub fn create_server_online_and_verify<F>(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    input: &CreateServerFormInput,
-    on_stage: F,
-) -> CoreResult<(CreateServerResult, InitialBootVerification)>
-where
-    F: FnMut(&str) + Send + Sync,
-{
-    create_server_online_and_verify_with_events(
-        servers_root,
-        user_data_dir,
-        input,
-        on_stage,
-        |_| {},
-    )
 }
 
 /// 完整線上建立伺服器並執行初次啟動初始化驗證，即時推送主控台輸出事件。

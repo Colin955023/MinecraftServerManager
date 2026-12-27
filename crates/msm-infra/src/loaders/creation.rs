@@ -9,7 +9,6 @@ use msm_domain::{
 
 use crate::config::{ServerRegistryStore, StartScriptWriter};
 use crate::fs::SafeFileSystem;
-use crate::loaders::catalog::is_creatable_loader;
 
 /// 建服請求參數。
 #[derive(Debug, Clone)]
@@ -44,7 +43,7 @@ impl ServerCreationWorkflow {
         servers_root: &Path,
         request: CreateServerRequest,
     ) -> CoreResult<CreateServerResult> {
-        if !is_creatable_loader(request.loader_type) {
+        if !request.loader_type.descriptor().supports_creation {
             return Err(CoreError::validation(format!(
                 "不支援建立 {} 載入器伺服器",
                 request.loader_type.descriptor().display_name

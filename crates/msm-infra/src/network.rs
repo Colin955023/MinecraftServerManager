@@ -46,16 +46,6 @@ impl NetworkFilterMode {
             _ => Self::Auto,
         }
     }
-
-    #[must_use]
-    pub const fn to_index(self) -> i32 {
-        match self {
-            Self::Auto => 0,
-            Self::VpnOnly => 1,
-            Self::PublicOnly => 2,
-            Self::LanOnly => 3,
-        }
-    }
 }
 
 /// 監控頁網路位址與通訊埠探測結果。
@@ -94,12 +84,6 @@ struct CandidateEndpoint {
 pub struct NetworkProbeService;
 
 impl NetworkProbeService {
-    /// 以同步阻塞方式執行網路與通訊埠探測（相容舊呼叫端，預設無指定 server-ip 且為自動模式）。
-    #[must_use]
-    pub fn probe_blocking(port: u16) -> ServerNetworkStatus {
-        Self::probe_with_options_blocking(None, port, NetworkFilterMode::Auto)
-    }
-
     /// 依伺服器指定的 server-ip、目標 server-port 與篩選模式同步阻塞執行探測。
     #[must_use]
     pub fn probe_with_options_blocking(

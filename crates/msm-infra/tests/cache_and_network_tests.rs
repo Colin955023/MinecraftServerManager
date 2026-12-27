@@ -18,17 +18,16 @@ use msm_infra::loaders::java_requirement::{
 use msm_infra::loaders::parsers::{
     derive_mc_version_from_neoforge, filter_neoforge_for_mc, is_neoforge_compatible,
     neoforge_mc_versions, parse_fabric_game_versions, parse_fabric_loader_versions,
-    parse_forge_loader_entries, parse_forge_loader_versions, parse_forge_maven_loader_versions,
-    parse_forge_maven_mc_versions, parse_forge_mc_versions, parse_maven_metadata_release,
+    parse_forge_loader_entries, parse_forge_mc_versions, parse_maven_metadata_release,
     parse_neoforge_versions, parse_paper_builds, parse_paper_fill_v3_builds, parse_paper_versions,
     select_neoforge_compact_entries,
 };
 use msm_infra::loaders::version_cache::{
     CachedLoaderVersion, compare_version_desc, consolidate_all_legacy_loader_caches,
-    consolidated_loader_builds_cache_path, format_loader_version_display, has_official_server_jar,
-    is_official_release_version, mc_versions_cache_path, read_loader_build_entries_stale,
-    read_loader_versions_memory, read_mc_versions_cache, strip_loader_version_label,
-    write_loader_versions_memory, write_mc_versions_cache,
+    format_loader_version_display, has_official_server_jar, is_official_release_version,
+    mc_versions_cache_path, read_loader_build_entries_memory, read_loader_build_entries_stale,
+    read_mc_versions_cache, strip_loader_version_label, unified_loader_builds_cache_path,
+    write_loader_build_entries_memory, write_mc_versions_cache,
 };
 use msm_infra::mods::modrinth::{
     DependencyKind, build_modrinth_search_facets, detect_major_version_jump,
@@ -101,19 +100,32 @@ fn version_cache_helpers_roundtrip_and_filtering() {
     assert_eq!(loaded.len(), 2);
 
     // Fabric 跨 MC 版本通用快取
-    write_loader_versions_memory(
+    let make_entry = |ver: &str| CachedLoaderVersion {
+        version: ver.to_owned(),
+        url: None,
+        stable: true,
+        build: None,
+        sha256: None,
+        minecraft_version: None,
+        java_major: None,
+        channel: None,
+    };
+    write_loader_build_entries_memory(
         &dir,
         LoaderKind::Fabric,
         "1.21.4",
-        &["0.16.9".to_owned(), "0.16.10".to_owned(), " ".to_owned()],
+        &[make_entry("0.16.9"), make_entry("0.16.10")],
     );
-    let fab = read_loader_versions_memory(&dir, LoaderKind::Fabric, "1.20.1")
-        .expect("universal fabric cache hit");
+    let fab: Vec<String> = read_loader_build_entries_memory(&dir, LoaderKind::Fabric, "1.20.1")
+        .expect("universal fabric cache hit")
+        .into_iter()
+        .map(|e| e.version)
+        .collect();
     assert_eq!(fab, vec!["0.16.10", "0.16.9"]);
 
     // Paper 依 MC 版本分開快取
-    write_loader_versions_memory(&dir, LoaderKind::Paper, "1.21.4", &["120".to_owned()]);
-    assert!(read_loader_versions_memory(&dir, LoaderKind::Paper, "1.20.1").is_none());
+    write_loader_build_entries_memory(&dir, LoaderKind::Paper, "1.21.4", &[make_entry("120")]);
+    assert!(read_loader_build_entries_memory(&dir, LoaderKind::Paper, "1.20.1").is_none());
     let stale = read_loader_build_entries_stale(&dir, LoaderKind::Paper, "1.21.4")
         .expect("stale paper cache");
     assert_eq!(stale[0].version, "120");
@@ -149,7 +161,7 @@ fn version_cache_migration_consolidates_legacy_files_and_flattens_fabric() {
     .unwrap();
 
     consolidate_all_legacy_loader_caches(&dir);
-    let unified_path = consolidated_loader_builds_cache_path(&dir, LoaderKind::Paper);
+    let unified_path = unified_loader_builds_cache_path(&dir);
     assert!(unified_path.is_file());
     assert!(!legacy_a.exists());
     assert!(!legacy_b.exists());
@@ -170,11 +182,14 @@ fn version_cache_migration_consolidates_legacy_files_and_flattens_fabric() {
 
 #[test]
 fn network_filter_and_masking_helpers_behave_safely() {
-    for idx in 0..=4 {
-        let mode = NetworkFilterMode::from_index(idx);
-        assert_eq!(mode.to_index(), mode.to_index());
-    }
-    assert_eq!(NetworkFilterMode::from_index(99).to_index(), 0);
+    assert_eq!(NetworkFilterMode::from_index(0), NetworkFilterMode::Auto);
+    assert_eq!(NetworkFilterMode::from_index(1), NetworkFilterMode::VpnOnly);
+    assert_eq!(
+        NetworkFilterMode::from_index(2),
+        NetworkFilterMode::PublicOnly
+    );
+    assert_eq!(NetworkFilterMode::from_index(3), NetworkFilterMode::LanOnly);
+    assert_eq!(NetworkFilterMode::from_index(99), NetworkFilterMode::Auto);
     assert_eq!(mask_ipv4("203.0.113.42"), "•••.•••.•••.42");
     assert_eq!(mask_ipv4("not-an-ip"), "•••.•••.•••.•••");
     assert_eq!(mask_address(" 192.168.1.9 "), "•••.•••.•••.9");
@@ -459,11 +474,8 @@ fn loader_json_and_maven_xml_parsers_cover_all_five_loaders() {
         parse_forge_mc_versions(forge_promos).unwrap(),
         vec!["1.21.4", "1.20.1", "1.19.4", "1.18.2"]
     );
-    assert_eq!(
-        parse_forge_loader_versions(forge_promos, "1.20.1").unwrap(),
-        vec!["47.3.0"]
-    );
     let e_same = parse_forge_loader_entries(forge_promos, "1.20.1").unwrap();
+    assert_eq!(e_same[0].version, "47.3.0");
     assert_eq!(e_same[0].channel.as_deref(), Some("recommended+latest"));
     let e_diff = parse_forge_loader_entries(forge_promos, "1.21.4").unwrap();
     assert_eq!(e_diff.len(), 2);
@@ -492,13 +504,6 @@ fn loader_json_and_maven_xml_parsers_cover_all_five_loaders() {
         parse_maven_metadata_release(maven_xml).as_deref(),
         Some("1.21.4-54.0.10")
     );
-    assert_eq!(
-        parse_forge_maven_mc_versions(maven_xml),
-        vec!["1.21.4", "1.20.1"]
-    );
-    let forge_maven_loaders = parse_forge_maven_loader_versions(maven_xml, "1.21.4");
-    assert_eq!(forge_maven_loaders.len(), 4);
-    assert_eq!(forge_maven_loaders[0], "54.0.5");
 
     // NeoForge
     let neo = parse_neoforge_versions(

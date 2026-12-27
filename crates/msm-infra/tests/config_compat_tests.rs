@@ -111,7 +111,21 @@ fn server_registry_reads_camel_case_json_and_protects_corrupt_file() {
     assert_eq!(found.memory_max_mb(), 4096);
     assert_eq!(found.backup_interval_hours(), 6);
 
-    store.set(&found.with_backup_path("D:\\Backups")).unwrap();
+    let updated = msm_domain::ServerConfig::new(msm_domain::ServerConfigParams {
+        name: found.name().clone(),
+        minecraft_version: found.minecraft_version().clone(),
+        loader_type: found.loader_type(),
+        loader_version: found.loader_version().to_owned(),
+        memory_max_mb: found.memory_max_mb(),
+        memory_min_mb: found.memory_min_mb(),
+        path: found.path().to_owned(),
+        jvm_args: found.jvm_args().to_vec(),
+        backup_path: "D:\\Backups".to_owned(),
+        java_path: found.java_path().to_owned(),
+        backup_interval_hours: found.backup_interval_hours(),
+    })
+    .unwrap();
+    store.set(&updated).unwrap();
     let reloaded = store
         .find(&ServerName::parse("Survival").unwrap())
         .unwrap()

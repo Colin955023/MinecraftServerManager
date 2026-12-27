@@ -368,7 +368,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         let weak_srv_dir = window.as_weak();
         window.on_open_server_dir_requested(move |path_str| {
             if let Some(w) = weak_srv_dir.upgrade() {
-                open_dir_with_toast(&w, Path::new(path_str.as_str()), w.get_sound_enabled());
+                open_dir_with_toast(&w, Path::new(path_str.as_str()));
             }
         });
     }

@@ -1,5 +1,4 @@
 use msm_app::theme::{DEFAULT_ACCENT_HEX, ResolvedTheme, RgbColor, ThemeMode};
-use msm_win32::{WIN10_2004_BUILD, WIN11_22H2_BUILD, WindowVisualCapabilities};
 
 #[test]
 fn theme_mode_roundtrip_and_fallback() {
@@ -34,18 +33,16 @@ fn rgb_hex_parsing_and_normalization() {
 
 #[test]
 fn resolved_theme_handles_win10_win11_and_invalid_accent() {
-    let win11 = WindowVisualCapabilities::from_build_number(WIN11_22H2_BUILD + 100);
-    let resolved_11 = ResolvedTheme::resolve("dark", Some("invalid"), false, &win11);
+    let resolved_11 = ResolvedTheme::resolve("dark", Some("invalid"), false);
     assert!(resolved_11.dark_mode);
     assert_eq!(resolved_11.accent.to_hex(), DEFAULT_ACCENT_HEX);
     assert_eq!(resolved_11.caption_rgb, (0x19, 0x19, 0x19));
 
-    let win10 = WindowVisualCapabilities::from_build_number(WIN10_2004_BUILD);
-    let resolved_10 = ResolvedTheme::resolve("light", Some("#6B4EFF"), true, &win10);
+    let resolved_10 = ResolvedTheme::resolve("light", Some("#6B4EFF"), true);
     assert!(!resolved_10.dark_mode);
     assert_eq!(resolved_10.accent.to_hex(), "#6B4EFF");
     assert_eq!(resolved_10.caption_rgb, (0xEA, 0xEA, 0xEA));
 
-    let resolved_10_dark = ResolvedTheme::resolve("dark", None, false, &win10);
+    let resolved_10_dark = ResolvedTheme::resolve("dark", None, false);
     assert_eq!(resolved_10_dark.caption_rgb, resolved_11.caption_rgb);
 }

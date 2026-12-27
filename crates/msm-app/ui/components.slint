@@ -1,4 +1,4 @@
-import { Button, LineEdit } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 
 export component NavItem inherits Rectangle {
@@ -720,11 +720,18 @@ export component ConfirmDialog inherits Rectangle {
                 color: AppTheme.text-primary;
             }
 
-            Text {
-                text: message;
-                font-size: 13px;
-                color: AppTheme.text-muted;
-                wrap: word-wrap;
+            ScrollView {
+                height: min(msg-text.preferred-height + 4px, 320px);
+
+                VerticalLayout {
+                    msg-text := Text {
+                        width: 364px;
+                        text: message;
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
             }
 
             HorizontalLayout {
@@ -758,14 +765,14 @@ export component ConfirmDialog inherits Rectangle {
                 }
 
                 if secondary-text != "": Rectangle {
-                    width: 96px;
+                    width: max(96px, sec-text.preferred-width + 24px);
                     height: 34px;
                     border-radius: AppTheme.radius-control;
                     border-width: 1px;
                     border-color: AppTheme.border-subtle;
                     background: sec-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-root;
 
-                    Text {
+                    sec-text := Text {
                         text: secondary-text;
                         font-size: 13px;
                         color: AppTheme.text-primary;

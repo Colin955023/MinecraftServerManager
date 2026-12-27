@@ -1,7 +1,5 @@
 //! GitHub Release 官方更新來源信任規則（僅允許不可變官方 Release 的 HTTPS 單一執行檔與 .sha256）。
 
-use url::Url;
-
 use crate::http::TrustedHostPolicy;
 
 /// 專案官方 GitHub 路徑。
@@ -13,6 +11,9 @@ pub const RELEASE_SHA256_NAME: &str = "MinecraftServerManager.exe.sha256";
 /// GitHub API 最新正式版本端點。
 pub const LATEST_RELEASE_API_URL: &str =
     "https://api.github.com/repos/Colin955023/MinecraftServerManager/releases/latest";
+/// 預設官方 Release 清單頁（遠端 `html_url` 未通過信任檢查時的退回位址）。
+pub const DEFAULT_RELEASE_PAGE_URL: &str =
+    "https://github.com/Colin955023/MinecraftServerManager/releases";
 
 const TRUSTED_DOWNLOAD_HOSTS: &[&str] = &["github.com"];
 /// GitHub Release 資產下載與重導向允許的 HTTPS 主機白名單（單一來源）。
@@ -57,12 +58,13 @@ impl GitHubReleaseTrustPolicy {
         matches_expected_tag(url_tag, tag)
     }
 
-    /// 驗證網址是否為本專案 Release 頁面。
+    /// 驗證網址是否為本專案官方 Release 頁面（清單或單一版本頁，禁止 query 與 fragment）。
     pub fn is_trusted_release_page_url(raw_url: &str) -> bool {
-        let Ok(parsed) = Url::parse(raw_url.trim()) else {
+        let Ok(parsed) = TrustedHostPolicy::parse_trusted(raw_url.trim(), TRUSTED_DOWNLOAD_HOSTS)
+        else {
             return false;
         };
-        if TrustedHostPolicy::parse_trusted(parsed.as_str(), TRUSTED_DOWNLOAD_HOSTS).is_err() {
+        if parsed.query().is_some() || parsed.fragment().is_some() {
             return false;
         }
         let releases_path = format!("/{REPOSITORY_PATH}/releases");

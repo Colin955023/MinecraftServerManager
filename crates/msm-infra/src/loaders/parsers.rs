@@ -219,14 +219,6 @@ pub fn parse_forge_mc_versions(json: &str) -> CoreResult<Vec<String>> {
     Ok(versions)
 }
 
-/// 解析 Forge promotions_slim.json 取得指定 Minecraft 版本的推薦與最新載入器版本。
-pub fn parse_forge_loader_versions(json: &str, mc_version: &str) -> CoreResult<Vec<String>> {
-    Ok(parse_forge_loader_entries(json, mc_version)?
-        .into_iter()
-        .map(|e| e.version)
-        .collect())
-}
-
 /// 解析 Forge promotions_slim.json，僅保留 recommended / latest 並標註 `channel`。
 /// 若兩者版本號碼相同，合併為單筆並標記 `channel = "recommended+latest"`。
 pub fn parse_forge_loader_entries(
@@ -400,60 +392,6 @@ fn contains_prerelease_keyword(version: &str) -> bool {
     ["alpha", "beta", "snapshot", "rc", "pre", "prerelease"]
         .iter()
         .any(|kw| lower.contains(kw))
-}
-
-/// 從 Maven maven-metadata.xml 擷取所有 <version>...</version> 項目（保持原序並去重）。
-fn parse_maven_metadata_versions(xml: &str) -> Vec<String> {
-    let mut versions = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut cursor = xml;
-    while let Some(start_idx) = cursor.find("<version>") {
-        let after_open = &cursor[start_idx + "<version>".len()..];
-        let Some(end_idx) = after_open.find("</version>") else {
-            break;
-        };
-        let raw = after_open[..end_idx].trim();
-        if !raw.is_empty() && seen.insert(raw.to_owned()) {
-            versions.push(raw.to_owned());
-        }
-        cursor = &after_open[end_idx + "</version>".len()..];
-    }
-    versions
-}
-
-/// 解析 Forge maven-metadata.xml 取得所有支援的 Minecraft 正式版本（最新在前）。
-pub fn parse_forge_maven_mc_versions(xml: &str) -> Vec<String> {
-    let mut mc_versions = Vec::new();
-    for raw in parse_maven_metadata_versions(xml) {
-        if let Some((mc, loader_ver)) = raw.split_once('-')
-            && !mc.is_empty()
-            && !contains_prerelease_keyword(loader_ver)
-        {
-            mc_versions.push(mc.to_owned());
-        }
-    }
-    mc_versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
-    mc_versions.dedup();
-    mc_versions
-}
-
-/// 解析 Forge maven-metadata.xml 取得指定 Minecraft 版本的穩定載入器版本。
-pub fn parse_forge_maven_loader_versions(xml: &str, mc_version: &str) -> Vec<String> {
-    let target = mc_version.trim();
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for raw in parse_maven_metadata_versions(xml) {
-        if let Some((mc, loader_ver)) = raw.split_once('-')
-            && mc.eq_ignore_ascii_case(target)
-            && !contains_prerelease_keyword(loader_ver)
-            && seen.insert(loader_ver.to_owned())
-        {
-            out.push(loader_ver.to_owned());
-        }
-    }
-    out.sort_unstable_by(|a, b| compare_mc_desc(a, b));
-    out.truncate(4);
-    out
 }
 
 /// 篩選符合指定 Minecraft 版本的 NeoForge 載入器版本（支援 1.20.1 / 47.x、1.20.2+、1.21.x 與 26.x）。

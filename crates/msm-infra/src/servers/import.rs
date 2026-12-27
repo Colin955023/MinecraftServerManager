@@ -36,24 +36,6 @@ pub struct ImportServerResult {
 pub struct ServerImportWorkflow;
 
 impl ServerImportWorkflow {
-    /// 從既有資料夾匯入伺服器並寫入 servers.json（預設複製模式）。
-    pub fn import_from_directory(
-        servers_root: &Path,
-        source_dir: &Path,
-        name: ServerName,
-        minecraft_version: Option<MinecraftVersion>,
-        loader_override: Option<LoaderKind>,
-    ) -> CoreResult<ImportServerResult> {
-        Self::import_from_directory_with_mode(
-            servers_root,
-            source_dir,
-            name,
-            minecraft_version,
-            loader_override,
-            ImportTransferMode::Copy,
-        )
-    }
-
     /// 從既有資料夾匯入伺服器（支援複製或遷移模式；遷移模式將於驗證成功後移除原資料夾）。
     pub fn import_from_directory_with_mode(
         servers_root: &Path,
@@ -163,24 +145,6 @@ impl ServerImportWorkflow {
             );
         }
         import_res
-    }
-
-    /// 從 ZIP 匯入伺服器（預設複製模式；若壓縮檔最外層僅有單一資料夾則自動剝離該層）。
-    pub fn import_from_zip(
-        servers_root: &Path,
-        zip_path: &Path,
-        name: ServerName,
-        minecraft_version: Option<MinecraftVersion>,
-        loader_override: Option<LoaderKind>,
-    ) -> CoreResult<ImportServerResult> {
-        Self::import_from_zip_with_mode(
-            servers_root,
-            zip_path,
-            name,
-            minecraft_version,
-            loader_override,
-            ImportTransferMode::Copy,
-        )
     }
 
     /// 從 ZIP 匯入伺服器（支援複製或遷移模式；遷移模式將於驗證成功後移除原 ZIP 檔）。

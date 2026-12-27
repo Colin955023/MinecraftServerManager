@@ -706,12 +706,6 @@ impl ServerPropertiesMetadata {
             .any(|k| k.eq_ignore_ascii_case(key))
     }
 
-    /// 取得屬性分類名稱（未知鍵歸入「自訂屬性」）。
-    #[must_use]
-    pub fn category_of(key: &str) -> &'static str {
-        Self::find(key).map_or(CUSTOM_PROPERTY_CATEGORY, |m| m.category)
-    }
-
     /// 取得屬性說明文字。
     #[must_use]
     pub fn description_of(key: &str) -> String {

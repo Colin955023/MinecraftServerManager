@@ -1,12 +1,16 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
 use msm_app::server_pages::{
-    CreateServerFormInput, ImportServerFormInput, ImportSourceKind, create_offline_backup,
-    create_server, delete_server, import_server, list_server_backup_entries, list_servers,
+    ImportServerFormInput, ImportSourceKind, create_offline_backup, delete_server,
+    import_server_with_progress, list_server_backup_entries, list_servers_with_size_cache,
     load_properties_text, relocate_servers_root, restore_server_backup, save_properties_text,
     update_server_settings,
 };
+use msm_domain::{LoaderKind, MinecraftVersion, ServerName};
+use msm_infra::SafeScriptValidator;
+use msm_infra::loaders::{CreateServerRequest, ServerCreationWorkflow};
 
 mod common;
 
@@ -22,36 +26,24 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     fs::create_dir_all(&user_data_dir).expect("create userdata");
 
     // 阻擋危險 JVM 參數
-    let blocked = create_server(
-        &servers_root,
-        &CreateServerFormInput {
-            name: "BadServer".to_owned(),
-            minecraft_version: "1.21.4".to_owned(),
-            loader_index: 0,
-            loader_version: String::new(),
-            memory_max_mb_text: "4096".to_owned(),
-            memory_min_mb_text: "1024".to_owned(),
-            jvm_args_text: "-javaagent:evil.jar".to_owned(),
-            java_path: String::new(),
-            backup_path: String::new(),
-            accept_eula: true,
-        },
-    );
+    let blocked = SafeScriptValidator::validate_jvm_args(&["-javaagent:evil.jar".to_owned()]);
     assert!(blocked.is_err());
 
     // 正常建立 Paper 伺服器
-    let created = create_server(
+    let created = ServerCreationWorkflow::initialize_server(
         &servers_root,
-        &CreateServerFormInput {
-            name: "Alpha".to_owned(),
-            minecraft_version: "1.21.4".to_owned(),
-            loader_index: 0,
+        CreateServerRequest {
+            name: ServerName::parse("Alpha").expect("name"),
+            minecraft_version: MinecraftVersion::parse("1.21.4").expect("mc"),
+            loader_type: LoaderKind::Paper,
             loader_version: "100".to_owned(),
-            memory_max_mb_text: "4096".to_owned(),
-            memory_min_mb_text: "2048".to_owned(),
-            jvm_args_text: String::new(),
-            java_path: String::new(),
+            memory_max_mb: 4096,
+            memory_min_mb: Some(2048),
+            jvm_args: Vec::new(),
             backup_path: String::new(),
+            java_path: String::new(),
+            java_major: None,
+            launch_target: "server.jar".to_owned(),
             accept_eula: true,
         },
     )
@@ -59,7 +51,9 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     assert!(created.server_dir.join("eula.txt").is_file());
 
     // 清單查詢
-    let list = list_servers(&user_data_dir, &servers_root).expect("list servers");
+    let empty_cache = HashMap::new();
+    let list =
+        list_servers_with_size_cache(&user_data_dir, &servers_root, &empty_cache).expect("list");
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].name, "Alpha");
     assert_eq!(list[0].loader_display, "Paper");
@@ -130,7 +124,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     let external_src = root_base.join("external_src");
     fs::create_dir_all(&external_src).expect("create external src");
     fs::write(external_src.join("server.jar"), b"fake").expect("write fake jar");
-    let imported = import_server(
+    let imported = import_server_with_progress(
         &servers_root,
         &ImportServerFormInput {
             source_kind: ImportSourceKind::Directory,
@@ -140,6 +134,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
             loader_override_index: 2,
             transfer_mode: msm_infra::servers::ImportTransferMode::Copy,
         },
+        |_, _| {},
     )
     .expect("import directory");
     assert_eq!(imported.server_name, "Imported");
@@ -151,7 +146,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
         relocate_servers_root(&user_data_dir, &servers_root, &chosen_root).expect("relocate root");
     assert_eq!(moved_count, 2);
     assert_eq!(
-        list_servers(&user_data_dir, &new_root)
+        list_servers_with_size_cache(&user_data_dir, &new_root, &empty_cache)
             .expect("list moved")
             .len(),
         2
@@ -166,7 +161,7 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     delete_server(&new_root, "Imported", true).expect("delete imported");
     assert!(!new_root.join("Imported").exists());
     assert_eq!(
-        list_servers(&user_data_dir, &new_root)
+        list_servers_with_size_cache(&user_data_dir, &new_root, &empty_cache)
             .expect("list remaining")
             .len(),
         1
@@ -220,4 +215,20 @@ fn format_init_failure_tail_handles_empty_line_limit_and_utf8_truncation() {
     let truncated = msm_app::server_pages::format_init_failure_tail(&lines, 5, 25);
     assert!(truncated.starts_with("...(已截斷前段)\n"));
     assert!(truncated.contains("錯誤訊息"));
+}
+
+#[test]
+fn parse_memory_pair_validates_bounds_and_formats() {
+    use msm_app::server_pages::parse_memory_pair;
+
+    assert_eq!(
+        parse_memory_pair("4096", "2048").unwrap(),
+        (4096, Some(2048))
+    );
+    assert_eq!(parse_memory_pair(" 4096 ", "  ").unwrap(), (4096, None));
+    assert!(parse_memory_pair("0", "").is_err());
+    assert!(parse_memory_pair("abc", "").is_err());
+    assert!(parse_memory_pair("4096", "0").is_err());
+    assert!(parse_memory_pair("4096", "xyz").is_err());
+    assert!(parse_memory_pair("2048", "4096").is_err());
 }

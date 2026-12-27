@@ -1,6 +1,6 @@
 use msm_domain::{
     LoaderDescriptor, LoaderKind, LoaderLayout, MinecraftVersion, ServerConfig, ServerConfigParams,
-    ServerDefaults, ServerName, is_windows_device_name,
+    ServerName, is_windows_device_name,
 };
 
 #[test]
@@ -61,17 +61,10 @@ fn server_name_enforces_max_length() {
 fn loader_parsing_descriptors_and_layout() {
     assert_eq!(LoaderKind::parse("  Paper "), Some(LoaderKind::Paper));
     assert_eq!(LoaderKind::parse("nope"), None);
-    assert_eq!(
-        LoaderKind::parse_or_default("bad", LoaderKind::Fabric),
-        LoaderKind::Fabric
-    );
 
     assert_eq!(LoaderKind::Paper.content_term(), "外掛");
-    assert_eq!(
-        ServerDefaults::content_dir_for(LoaderKind::Paper),
-        "plugins"
-    );
-    assert_eq!(ServerDefaults::content_dir_for(LoaderKind::Fabric), "mods");
+    assert_eq!(LoaderKind::Paper.descriptor().content_dir_name, "plugins");
+    assert_eq!(LoaderKind::Fabric.descriptor().content_dir_name, "mods");
 
     assert_eq!(LoaderDescriptor::CREATABLE_LOADERS.len(), 5);
     assert_eq!(
@@ -83,7 +76,6 @@ fn loader_parsing_descriptors_and_layout() {
     let forge_layout = LoaderKind::Forge.layout();
     assert!(forge_layout.is_launch_jar_name("forge-1.20.1.jar"));
     assert!(!forge_layout.is_launch_jar_name("forge-1.20.1-installer.jar"));
-    assert!(LoaderLayout::is_shim_jar("forge-1.20.1-shim.jar"));
     assert!(LoaderLayout::is_vanilla_server_jar_name("server.jar"));
     assert!(LoaderLayout::is_vanilla_server_jar_name(
         "minecraft_server.1.21.jar"
