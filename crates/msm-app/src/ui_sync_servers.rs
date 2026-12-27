@@ -66,14 +66,7 @@ pub(crate) fn refresh_server_list(
     }
 
     if !rows.is_empty()
-        && SERVER_SIZE_SCAN_IN_FLIGHT
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Relaxed,
-            )
-            .is_ok()
+        && let Some(size_reset) = BG_TASKS.server_size_scan.try_acquire()
     {
         let paths_to_measure: Vec<(String, PathBuf)> = rows
             .iter()
@@ -81,7 +74,7 @@ pub(crate) fn refresh_server_list(
             .collect();
         let weak_sz = window.as_weak();
         std::thread::spawn(move || {
-            let _reset = AtomicFlagGuard(&SERVER_SIZE_SCAN_IN_FLIGHT);
+            let _reset = size_reset;
             let computed: Vec<(String, String)> = paths_to_measure
                 .into_iter()
                 .map(|(key, dir)| {
@@ -125,13 +118,13 @@ pub(crate) fn refresh_server_list(
 
     // 背景更新 Java 偵測快取與執行中孤兒名稱（避免在 UI 主執行緒呼叫 java.exe -version 或 find_orphans）
     if !root.as_os_str().is_empty()
-        && !SERVER_RUNTIME_REFRESH_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel)
+        && let Some(rt_reset) = BG_TASKS.server_runtime_refresh.try_acquire()
     {
         let user_bg = user_dir.clone();
         let root_bg = root.clone();
         let weak_rt = window.as_weak();
         std::thread::spawn(move || {
-            let _reset = AtomicFlagGuard(&SERVER_RUNTIME_REFRESH_IN_FLIGHT);
+            let _reset = rt_reset;
             let cache_dir = user_bg.join("Cache").join("versions");
             let javas = msm_infra::JavaRuntimeDetector::with_system_defaults(cache_dir)
                 .detect_all()
@@ -312,16 +305,14 @@ fn refresh_edit_jvm_preview(
         g.set(next);
         next
     });
-    if EDIT_JVM_PREVIEW_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        EDIT_JVM_PREVIEW_PENDING.store(true, std::sync::atomic::Ordering::Release);
+    let Some(edit_reset) = BG_TASKS.edit_jvm_preview.try_start_or_pend() else {
         return;
-    }
-    EDIT_JVM_PREVIEW_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    };
     let weak_edit_preview = window.as_weak();
     let weak_rerun = window.as_weak();
     let user_rerun = user_dir.clone();
     std::thread::spawn(move || {
-        let _reset = AtomicFlagGuard(&EDIT_JVM_PREVIEW_IN_FLIGHT);
+        let _reset = edit_reset;
         let (_, edit_preview) =
             preview_java_and_recommended_jvm(&user_dir, &mc_ver, &java_path, mem_max, 0);
         let _ = slint::invoke_from_event_loop(move || {
@@ -332,8 +323,7 @@ fn refresh_edit_jvm_preview(
             {
                 w.set_edit_recommended_jvm_preview(edit_preview.into());
             }
-            drop(_reset);
-            if EDIT_JVM_PREVIEW_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+            if _reset.finish_and_take_pending()
                 && let Some(w) = weak_rerun.upgrade()
             {
                 let latest_name = w.get_selected_server_name().to_string();
@@ -370,11 +360,9 @@ pub(crate) fn refresh_backups_for(
     let root_bg = root.to_path_buf();
     let user_bg = user_dir.to_path_buf();
     let server_bg = server_name.to_owned();
-    if BACKUP_LIST_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        BACKUP_LIST_PENDING.store(true, std::sync::atomic::Ordering::Release);
+    let Some(backup_reset) = BG_TASKS.backup_list.try_start_or_pend() else {
         return;
-    }
-    BACKUP_LIST_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    };
     let backup_gen = BACKUP_LIST_GEN.with(|g| {
         let next = g.get().wrapping_add(1);
         g.set(next);
@@ -384,10 +372,11 @@ pub(crate) fn refresh_backups_for(
     let root_rerun = root.to_path_buf();
     let user_rerun = user_dir.to_path_buf();
     std::thread::spawn(move || {
+        let _reset = backup_reset;
         let entries_res =
             msm_app::server_pages::list_server_backup_entries(&root_bg, &user_bg, &server_bg);
         let _ = slint::invoke_from_event_loop(move || {
-            let _reset = AtomicFlagGuard(&BACKUP_LIST_IN_FLIGHT);
+            let _reset = _reset;
             if BACKUP_LIST_GEN.with(|g| g.get()) == backup_gen
                 && let Some(w) = weak.upgrade()
                 && w.get_selected_server_name().as_str() == server_bg
@@ -416,8 +405,7 @@ pub(crate) fn refresh_backups_for(
                 w.set_backup_sizes(to_string_model(&sizes));
                 w.set_backup_created_times(to_string_model(&created_times));
             }
-            drop(_reset);
-            if BACKUP_LIST_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+            if _reset.finish_and_take_pending()
                 && let Some(w) = weak_rerun.upgrade()
             {
                 let latest = w.get_selected_server_name().to_string();

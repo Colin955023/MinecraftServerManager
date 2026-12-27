@@ -299,7 +299,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 );
                 return;
             }
-            if MODS_QUEUE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            let Some(queue_reset) = BG_TASKS.mods_queue.try_acquire() else {
                 show_toast(
                     &w,
                     "佇列執行中",
@@ -307,7 +307,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     ToastSeverity::Warning,
                 );
                 return;
-            }
+            };
             let root = state_run.borrow().servers_root_path();
             let pending = q_run.borrow().snapshot_full_pending_items();
             let state_done = state_run.clone();
@@ -318,9 +318,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             spawn_ui_task(
                 &w,
                 &format!("正在為「{srv_label}」執行{queue_term}安裝佇列..."),
-                move || msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending),
+                move || {
+                    let _reset = queue_reset;
+                    msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending)
+                },
                 move |w, res| {
-                    let _reset = AtomicFlagGuard(&MODS_QUEUE_IN_FLIGHT);
                     match res {
                     Ok((count, outcomes)) => {
                         q_done.borrow_mut().apply_item_outcomes(&outcomes);
@@ -1362,13 +1364,11 @@ fn trigger_queue_compat_check(
         let root_bg = root.clone();
         let srv_bg = srv.clone();
         let pending_bg = pending.clone();
-        if QUEUE_COMPAT_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            QUEUE_COMPAT_PENDING.store(true, std::sync::atomic::Ordering::Release);
+        let Some(compat_reset) = BG_TASKS.queue_compat.try_start_or_pend() else {
             return;
-        }
-        QUEUE_COMPAT_PENDING.store(false, std::sync::atomic::Ordering::Release);
+        };
         std::thread::spawn(move || {
-            let _reset = AtomicFlagGuard(&QUEUE_COMPAT_IN_FLIGHT);
+            let _reset = compat_reset;
             let res = if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
                 None
             } else {
@@ -1380,10 +1380,11 @@ fn trigger_queue_compat_check(
                 ))
             };
             let _ = slint::invoke_from_event_loop(move || {
+                let _reset = _reset;
                 if let Some(result) = res {
                     apply_queue_compat_result(my_gen, &srv_bg, result);
                 }
-                if QUEUE_COMPAT_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                if _reset.finish_and_take_pending() {
                     QUEUE_COMPAT_UI_CTX.with(|slot| {
                         if let Some(ctx) = slot.borrow().clone()
                             && let Some(w) = ctx.weak.upgrade()

@@ -7,7 +7,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 pub struct PropertiesDocumentCodec;
 
 impl PropertiesDocumentCodec {
-    /// 解析 .properties 文字為鍵值對（鍵不分大小寫比對時保留最後出現鍵值）。
+    /// 解析 .properties 文字為鍵值對（鍵區分大小寫，重複鍵保留最後出現值）。
     pub fn parse(content: &str) -> BTreeMap<String, String> {
         let mut result = BTreeMap::new();
         let mut logical_line = String::new();

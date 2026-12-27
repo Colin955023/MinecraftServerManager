@@ -119,19 +119,15 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
             MODS_SCAN_UI_CTX.with(|slot| {
                 *slot.borrow_mut() = Some((state.clone(), queue.clone(), keyword.clone()));
             });
-            if MODS_SCAN_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-                MODS_SCAN_PENDING.store(true, std::sync::atomic::Ordering::Release);
-            } else {
-                MODS_SCAN_PENDING.store(false, std::sync::atomic::Ordering::Release);
+            if let Some(scan_reset) = BG_TASKS.mods_scan.try_start_or_pend() {
                 let weak_scan = window.as_weak();
                 let root_scan = root;
                 let name_scan = name;
                 std::thread::spawn(move || {
-                    let _reset = AtomicFlagGuard(&MODS_SCAN_IN_FLIGHT);
+                    let _reset = scan_reset;
                     let scan_res = scan_server_mods(&root_scan, &name_scan, "");
                     let _ = slint::invoke_from_event_loop(move || {
-                        let rerun =
-                            MODS_SCAN_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel);
+                        let rerun = _reset.finish_and_take_pending();
                         let Some(w) = weak_scan.upgrade() else {
                             return;
                         };

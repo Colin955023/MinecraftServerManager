@@ -170,10 +170,7 @@ pub(crate) fn sync_monitor_ui_delta(
 
     if reload_disk_metadata && let Some(dir) = server_dir_opt {
         MONITOR_META_UI_REF.with(|slot| *slot.borrow_mut() = Some(monitor.clone()));
-        if MONITOR_META_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            MONITOR_META_PENDING.store(true, std::sync::atomic::Ordering::Release);
-        } else {
-            MONITOR_META_PENDING.store(false, std::sync::atomic::Ordering::Release);
+        if let Some(meta_reset) = BG_TASKS.monitor_meta.try_start_or_pend() {
             let meta_gen = MONITOR_META_GEN.with(|g| {
                 let next = g.get().wrapping_add(1);
                 g.set(next);
@@ -182,7 +179,7 @@ pub(crate) fn sync_monitor_ui_delta(
             let current_crash = window.get_monitor_selected_crash_file().to_string();
             let weak_meta = window.as_weak();
             std::thread::spawn(move || {
-                let _reset = AtomicFlagGuard(&MONITOR_META_IN_FLIGHT);
+                let _reset = meta_reset;
                 let summary = load_player_lists_summary(&dir);
                 let reports = list_crash_reports(&dir);
                 let crash_update = if let Some(first) = reports.first() {
@@ -238,7 +235,7 @@ pub(crate) fn sync_monitor_ui_delta(
                             None => {}
                         }
                     }
-                    if MONITOR_META_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+                    if _reset.finish_and_take_pending()
                         && let Some(monitor_rerun) =
                             MONITOR_META_UI_REF.with(|slot| slot.borrow().clone())
                     {
@@ -251,11 +248,9 @@ pub(crate) fn sync_monitor_ui_delta(
 }
 
 pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Path) {
-    if NETWORK_PROBE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        NETWORK_PROBE_PENDING.store(true, std::sync::atomic::Ordering::Release);
+    let Some(probe_reset) = BG_TASKS.network_probe.try_start_or_pend() else {
         return;
-    }
-    NETWORK_PROBE_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    };
     let (configured_ip, port) = read_server_bind_endpoint(server_dir);
     let filter = NetworkFilterMode::from_index(window.get_monitor_network_filter_index());
     window.set_monitor_network_source_label(if configured_ip.is_some() {
@@ -269,13 +264,13 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
     let weak = window.as_weak();
     let dir_retry = server_dir.to_path_buf();
     std::thread::spawn(move || {
+        let _reset = probe_reset;
         let status = NetworkProbeService::probe_with_options_blocking(
             configured_ip.as_deref(),
             port,
             filter,
         );
-        NETWORK_PROBE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
-        let should_retry = NETWORK_PROBE_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel);
+        let should_retry = _reset.finish_and_take_pending();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(w) = weak.upgrade() else {
                 return;

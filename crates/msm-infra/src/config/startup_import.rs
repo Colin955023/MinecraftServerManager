@@ -256,23 +256,24 @@ pub fn verify_and_cleanup_startup_scripts(
             "新 start_server.bat 缺少預期啟動目標 {expected_target_token}，已保留原始啟動腳本"
         )));
     }
-    if expected_min_mb > 0 && !content.contains(&format!("-Xms{expected_min_mb}M")) {
+    let mut script_tokens: HashSet<String> = HashSet::new();
+    for line in preprocess_script(content, ScriptKind::Batch) {
+        for tok in split_command_tokens(&line) {
+            script_tokens.insert(tok);
+        }
+    }
+    if expected_min_mb > 0 && !script_tokens.contains(&format!("-Xms{expected_min_mb}M")) {
         return Err(CoreError::validation(format!(
             "新 start_server.bat 缺少預期最小記憶體 -Xms{expected_min_mb}M，已保留原始啟動腳本"
         )));
     }
-    if expected_max_mb > 0 && !content.contains(&format!("-Xmx{expected_max_mb}M")) {
+    if expected_max_mb > 0 && !script_tokens.contains(&format!("-Xmx{expected_max_mb}M")) {
         return Err(CoreError::validation(format!(
             "新 start_server.bat 缺少預期最大記憶體 -Xmx{expected_max_mb}M，已保留原始啟動腳本"
         )));
     }
     for arg in expected_jvm_args {
-        let needle = if arg.contains([' ', '\t']) {
-            format!("\"{arg}\"")
-        } else {
-            arg.clone()
-        };
-        if !content.contains(&needle) {
+        if !script_tokens.contains(arg) {
             return Err(CoreError::validation(format!(
                 "新 start_server.bat 缺少預期 JVM 參數 {arg}，已保留原始啟動腳本"
             )));

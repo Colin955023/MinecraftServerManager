@@ -272,14 +272,9 @@ impl ServerBackupService {
                 "未指定備份資料夾路徑。備份必須位於伺服器目錄以外之外部資料夾。",
             ));
         }
-        if Path::new(backup_file_name)
-            .file_name()
-            .and_then(|s| s.to_str())
-            != Some(backup_file_name)
-        {
-            return Err(CoreError::backup("備份檔名不可包含路徑分隔字元"));
-        }
-        if !is_backup_file_for_server(server_name, backup_file_name) {
+        let backup_file_name = SafeFileSystem::sanitize_single_file_name(backup_file_name)
+            .map_err(|_| CoreError::backup("備份檔名不可包含路徑分隔字元"))?;
+        if !is_backup_file_for_server(server_name, &backup_file_name) {
             return Err(CoreError::backup(format!(
                 "拒絕還原非該伺服器之備份檔：{backup_file_name}"
             )));
@@ -287,32 +282,33 @@ impl ServerBackupService {
 
         let stable_root = SafeFileSystem::resolve_stable_directory(&self.servers_root, true)?;
         let stable_backup = SafeFileSystem::resolve_stable_directory(backup_dir, false)?;
-        let backup_path = stable_backup.join(backup_file_name);
+        let backup_path = stable_backup.join(&backup_file_name);
         if !backup_path.is_file() {
             return Err(CoreError::backup(format!(
                 "找不到備份檔：{backup_file_name}"
             )));
         }
 
+        let server_existed = server_dir.is_dir();
+        let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
+        let work_parent = stable_server.parent().unwrap_or(&stable_root);
+
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let staging_dir = stable_root.join(format!(
+        let staging_dir = work_parent.join(format!(
             "{}restore-staging-{nonce}",
             ServerDefaults::INTERNAL_PREFIX
         ));
-        let rollback_dir = stable_root.join(format!(
+        let rollback_dir = work_parent.join(format!(
             "{}restore-rollback-{nonce}",
             ServerDefaults::INTERNAL_PREFIX
         ));
-        let preserved_dir = stable_root.join(format!(
+        let preserved_dir = work_parent.join(format!(
             "{}restore-logs-{nonce}",
             ServerDefaults::INTERNAL_PREFIX
         ));
-
-        let server_existed = server_dir.is_dir();
-        let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
         let mut snapshot_started = false;
         let mut staging_move_started = false;
         let mut has_preserved = false;
