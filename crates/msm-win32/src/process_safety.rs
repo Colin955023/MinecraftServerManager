@@ -27,17 +27,12 @@ pub struct MitigationReport {
 
 /// Job Object RAII 包裝：設定 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE，避免子行程成為孤兒。
 pub struct JobObject {
-    handle: windows_sys::Win32::Foundation::HANDLE,
+    handle: crate::fs_handle::OwnedHandle,
 }
-
-// Safety: Win32 Job Object 控制代碼為核心物件，可安全跨執行緒傳遞並在 Drop 時關閉。
-unsafe impl Send for JobObject {}
-unsafe impl Sync for JobObject {}
 
 impl JobObject {
     /// 建立隨主行程關閉自動終止子行程的 Job Object。
     pub fn new_kill_on_close() -> io::Result<Self> {
-        use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -46,24 +41,23 @@ impl JobObject {
 
         // Safety: 建立匿名 Job Object 並設定延伸限制資訊。
         unsafe {
-            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if handle.is_null() {
+            let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if raw.is_null() {
                 return Err(io::Error::last_os_error());
             }
+            let handle = crate::fs_handle::OwnedHandle::new(raw);
 
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
 
             let ok = SetInformationJobObject(
-                handle,
+                handle.as_raw(),
                 JobObjectExtendedLimitInformation,
                 (&raw const info).cast(),
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             );
             if ok == 0 {
-                let err = io::Error::last_os_error();
-                CloseHandle(handle);
-                return Err(err);
+                return Err(io::Error::last_os_error());
             }
 
             Ok(Self { handle })
@@ -72,41 +66,24 @@ impl JobObject {
 
     /// 將指定 PID 加入此 Job Object。
     pub fn assign_pid(&self, pid: u32) -> io::Result<()> {
-        use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
         };
 
-        // Safety: 開啟目標行程控制代碼，指派完成後立即關閉該行程控制代碼。
+        // Safety: 開啟目標行程控制代碼，指派完成後交由 OwnedHandle 自動關閉。
         unsafe {
-            let proc_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
-            if proc_handle.is_null() {
+            let raw_proc = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if raw_proc.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            let ok = AssignProcessToJobObject(self.handle, proc_handle);
-            let err = if ok == 0 {
-                Some(io::Error::last_os_error())
+            let proc_handle = crate::fs_handle::OwnedHandle::new(raw_proc);
+            let ok = AssignProcessToJobObject(self.handle.as_raw(), proc_handle.as_raw());
+            if ok == 0 {
+                Err(io::Error::last_os_error())
             } else {
-                None
-            };
-            CloseHandle(proc_handle);
-            match err {
-                Some(e) => Err(e),
-                None => Ok(()),
+                Ok(())
             }
-        }
-    }
-}
-
-impl Drop for JobObject {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            // Safety: self 獨佔持有有效 Job Object handle。
-            unsafe {
-                windows_sys::Win32::Foundation::CloseHandle(self.handle);
-            }
-            self.handle = std::ptr::null_mut();
         }
     }
 }

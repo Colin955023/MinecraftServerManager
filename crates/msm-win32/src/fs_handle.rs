@@ -4,6 +4,37 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Win32 核心物件控制代碼 RAII 包裝，離開作用域自動呼叫 `CloseHandle`。
+pub(crate) struct OwnedHandle(windows_sys::Win32::Foundation::HANDLE);
+
+// Safety: Win32 核心物件（Job Object、Named Mutex、Pipe 等）可安全跨執行緒傳遞並在 Drop 時關閉。
+unsafe impl Send for OwnedHandle {}
+unsafe impl Sync for OwnedHandle {}
+
+impl OwnedHandle {
+    #[inline]
+    pub(crate) const fn new(handle: windows_sys::Win32::Foundation::HANDLE) -> Self {
+        Self(handle)
+    }
+
+    #[inline]
+    pub(crate) const fn as_raw(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        self.0
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() && self.0 != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            // Safety: self 獨佔持有有效核心物件 handle。
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+            self.0 = std::ptr::null_mut();
+        }
+    }
+}
+
 /// Windows `FILE_ATTRIBUTE_REPARSE_POINT`（0x0400）統一常數來源。
 pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 =
     windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;

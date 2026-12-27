@@ -4,11 +4,6 @@ use msm_core::{JavaDetectorPort, ServerRegistryPort};
 
 use crate::*;
 
-thread_local! {
-    static EDIT_JVM_PREVIEW_UI_STATE: RefCell<Option<Rc<RefCell<AppShellState>>>> =
-        const { RefCell::new(None) };
-}
-
 pub(crate) fn refresh_server_list(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -267,49 +262,14 @@ pub(crate) fn refresh_server_list(
         };
         apply_visual_properties_to_ui(window, &props);
         window.set_properties_text(props.into());
-        let edit_user_dir = user_dir.clone();
-        let edit_mc_ver = row.minecraft_version.clone();
-        let edit_java_path = row.java_path.clone();
-        let edit_mem_max = row.memory_max_mb;
-        let edit_server_name = row.name.clone();
-        let edit_gen = EDIT_JVM_PREVIEW_GEN.with(|g| {
-            let next = g.get().wrapping_add(1);
-            g.set(next);
-            next
-        });
-        let weak_edit_preview = window.as_weak();
-        EDIT_JVM_PREVIEW_UI_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
-        if EDIT_JVM_PREVIEW_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            EDIT_JVM_PREVIEW_PENDING.store(true, std::sync::atomic::Ordering::Release);
-        } else {
-            EDIT_JVM_PREVIEW_PENDING.store(false, std::sync::atomic::Ordering::Release);
-            let weak_rerun = window.as_weak();
-            std::thread::spawn(move || {
-                let _reset = AtomicFlagGuard(&EDIT_JVM_PREVIEW_IN_FLIGHT);
-                let (_, edit_preview) = preview_java_and_recommended_jvm(
-                    &edit_user_dir,
-                    &edit_mc_ver,
-                    &edit_java_path,
-                    edit_mem_max,
-                    0,
-                );
-                let _ = slint::invoke_from_event_loop(move || {
-                    if EDIT_JVM_PREVIEW_GEN.with(|g| g.get()) == edit_gen
-                        && let Some(w) = weak_edit_preview.upgrade()
-                        && w.get_selected_server_name().as_str() == edit_server_name
-                    {
-                        w.set_edit_recommended_jvm_preview(edit_preview.into());
-                    }
-                    if EDIT_JVM_PREVIEW_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
-                        && let Some(w) = weak_rerun.upgrade()
-                        && let Some(edit_state_rerun) =
-                            EDIT_JVM_PREVIEW_UI_STATE.with(|slot| slot.borrow().clone())
-                    {
-                        refresh_server_list(&w, &edit_state_rerun, None);
-                    }
-                });
-            });
-        }
+        refresh_edit_jvm_preview(
+            window,
+            user_dir.clone(),
+            row.name.clone(),
+            row.minecraft_version.clone(),
+            row.java_path.clone(),
+            row.memory_max_mb,
+        );
         let interval_hours = row.backup_interval_hours;
         let interval_idx = match interval_hours {
             1 => 1,
@@ -337,6 +297,67 @@ pub(crate) fn refresh_server_list(
         window.set_selected_backup_file("".into());
         None
     }
+}
+
+fn refresh_edit_jvm_preview(
+    window: &MainWindow,
+    user_dir: PathBuf,
+    server_name: String,
+    mc_ver: String,
+    java_path: String,
+    mem_max: u32,
+) {
+    let edit_gen = EDIT_JVM_PREVIEW_GEN.with(|g| {
+        let next = g.get().wrapping_add(1);
+        g.set(next);
+        next
+    });
+    if EDIT_JVM_PREVIEW_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        EDIT_JVM_PREVIEW_PENDING.store(true, std::sync::atomic::Ordering::Release);
+        return;
+    }
+    EDIT_JVM_PREVIEW_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    let weak_edit_preview = window.as_weak();
+    let weak_rerun = window.as_weak();
+    let user_rerun = user_dir.clone();
+    std::thread::spawn(move || {
+        let _reset = AtomicFlagGuard(&EDIT_JVM_PREVIEW_IN_FLIGHT);
+        let (_, edit_preview) =
+            preview_java_and_recommended_jvm(&user_dir, &mc_ver, &java_path, mem_max, 0);
+        let _ = slint::invoke_from_event_loop(move || {
+            let _reset = _reset;
+            if EDIT_JVM_PREVIEW_GEN.with(|g| g.get()) == edit_gen
+                && let Some(w) = weak_edit_preview.upgrade()
+                && w.get_selected_server_name().as_str() == server_name
+            {
+                w.set_edit_recommended_jvm_preview(edit_preview.into());
+            }
+            drop(_reset);
+            if EDIT_JVM_PREVIEW_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+                && let Some(w) = weak_rerun.upgrade()
+            {
+                let latest_name = w.get_selected_server_name().to_string();
+                let latest_java = w.get_edit_java_path().to_string();
+                let latest_mem = w.get_edit_memory_max().parse::<u32>().unwrap_or(0);
+                let latest_mc = w
+                    .get_server_items()
+                    .iter()
+                    .find(|i| i.name.as_str() == latest_name)
+                    .map(|i| i.mc_version.to_string())
+                    .unwrap_or_default();
+                if !latest_name.is_empty() && !latest_mc.is_empty() {
+                    refresh_edit_jvm_preview(
+                        &w,
+                        user_rerun,
+                        latest_name,
+                        latest_mc,
+                        latest_java,
+                        latest_mem,
+                    );
+                }
+            }
+        });
+    });
 }
 
 pub(crate) fn refresh_backups_for(
