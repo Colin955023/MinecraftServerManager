@@ -95,7 +95,7 @@ export component ModsPage inherits VerticalLayout {
     callback filter-changed(string);
     callback status-filter-changed(int);
     callback toggle-mod-requested(string);
-    callback delete-mod-requested(string);
+    callback delete-selected-mods-requested();
     callback export-requested(int); // 0=TXT, 1=JSON, 2=HTML, 3=XLSX
     callback enqueue-jar-requested(string);
     callback browse-jar-requested();
@@ -181,6 +181,14 @@ export component ModsPage inherits VerticalLayout {
                     : "檢查更新 (Modrinth)";
                 enabled: target-server != "" && selected-mod-count > 0;
                 clicked => { root.check-updates-requested(); }
+            }
+
+            DangerButton {
+                text: selected-mod-count > 0
+                    ? "刪除 (已勾選 \{selected-mod-count})"
+                    : "刪除已選";
+                enabled: target-server != "" && selected-mod-count > 0;
+                clicked => { root.delete-selected-mods-requested(); }
             }
         }
     }
@@ -450,13 +458,6 @@ export component ModsPage inherits VerticalLayout {
                                     text: item.enabled ? "停用" : "啟用";
                                     clicked => {
                                         root.toggle-mod-requested(item.file-name);
-                                    }
-                                }
-
-                                DangerButton {
-                                    text: "刪除";
-                                    clicked => {
-                                        root.delete-mod-requested(item.file-name);
                                     }
                                 }
                             }

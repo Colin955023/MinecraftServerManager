@@ -197,3 +197,27 @@ fn format_system_time_ymd_hm_matches_expected_pattern() {
         "sample date out of range (UNIX_TO_FILETIME_SECS regression?): {sample_text}"
     );
 }
+
+#[test]
+fn format_init_failure_tail_handles_empty_line_limit_and_utf8_truncation() {
+    use std::collections::VecDeque;
+
+    let empty = VecDeque::new();
+    assert_eq!(
+        msm_app::server_pages::format_init_failure_tail(&empty, 30, 4096),
+        "（無主控台輸出）"
+    );
+
+    let mut lines = VecDeque::new();
+    for i in 1..=5 {
+        lines.push_back(format!("第 {i} 行錯誤訊息"));
+    }
+    let limited = msm_app::server_pages::format_init_failure_tail(&lines, 2, 4096);
+    assert!(!limited.contains("第 3 行"));
+    assert!(limited.contains("第 4 行錯誤訊息"));
+    assert!(limited.contains("第 5 行錯誤訊息"));
+
+    let truncated = msm_app::server_pages::format_init_failure_tail(&lines, 5, 25);
+    assert!(truncated.starts_with("...(已截斷前段)\n"));
+    assert!(truncated.contains("錯誤訊息"));
+}

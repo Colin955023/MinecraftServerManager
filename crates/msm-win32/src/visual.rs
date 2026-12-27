@@ -509,16 +509,14 @@ pub fn toggle_maximize_window(hwnd: isize) -> bool {
     !currently_max
 }
 
-/// 傳送 WM_CLOSE 請求視窗正常關閉。
-pub fn close_window(hwnd: isize) {
+/// 傳送 WM_CLOSE 請求視窗正常關閉；回傳是否成功排入訊息佇列。
+pub fn close_window(hwnd: isize) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
     if hwnd == 0 {
-        return;
+        return false;
     }
     // Safety: 呼叫端傳入有效頂層視窗控制代碼。
-    unsafe {
-        let _ = PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0);
-    }
+    unsafe { PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0) != 0 }
 }

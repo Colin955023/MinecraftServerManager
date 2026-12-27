@@ -94,3 +94,25 @@ fn logger_cleans_up_excess_log_files() {
         "authorization:***; next=ok"
     );
 }
+
+#[test]
+fn logger_reopens_file_after_cleanup_close() {
+    let dir = TempTestDir::new("reopen");
+    let log_dir = dir.path().join("Logs");
+    let logger = AppLogger::open(&log_dir).expect("open");
+    let marker = log_dir.join("session.marker");
+    assert!(marker.exists());
+
+    logger.close_for_cleanup();
+    assert!(!marker.exists());
+    logger.write_line("INFO", "test", "while_closed");
+
+    logger.reopen_if_closed().expect("reopen");
+    assert!(marker.exists());
+    logger.write_line("INFO", "test", "after_reopen");
+
+    let content = fs::read_to_string(logger.log_path()).expect("read log");
+    assert!(!content.contains("while_closed"));
+    assert!(content.contains("after_reopen"));
+    logger.finish_clean();
+}

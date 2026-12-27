@@ -13,6 +13,45 @@ use crate::theme::{RgbColor, ThemeMode};
 /// Windows 單一執行個體 Named Mutex 名稱。
 pub const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\MinecraftServerManager_SingleInstance_Mutex";
 
+/// 關閉視窗請求的決策結果（供主視窗標題列關閉與系統 `WM_CLOSE` 共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseRequestDecision {
+    AllowClose,
+    BlockShutdownInFlight,
+    BlockInitVerification,
+    PromptTrialClose,
+    PromptRunningServers,
+}
+
+/// 依據目前關窗與背景狀態決定應直接放行關閉、阻擋或顯示確認對話框。
+///
+/// 當使用者已完成停服／試用清理／重啟確認並由程式主動發送 `WM_CLOSE` 時，
+/// 必須傳入 `close_confirmed = true`，避免 `on_close_requested` 再次進入確認迴圈。
+pub fn decide_close_request(
+    close_confirmed: bool,
+    shutdown_in_flight: bool,
+    has_active_init_verification: bool,
+    is_trial_mode: bool,
+    has_running_servers: bool,
+) -> CloseRequestDecision {
+    if close_confirmed {
+        return CloseRequestDecision::AllowClose;
+    }
+    if shutdown_in_flight {
+        return CloseRequestDecision::BlockShutdownInFlight;
+    }
+    if has_active_init_verification {
+        return CloseRequestDecision::BlockInitVerification;
+    }
+    if is_trial_mode {
+        return CloseRequestDecision::PromptTrialClose;
+    }
+    if has_running_servers {
+        return CloseRequestDecision::PromptRunningServers;
+    }
+    CloseRequestDecision::AllowClose
+}
+
 /// 主視窗導覽頁面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavPage {

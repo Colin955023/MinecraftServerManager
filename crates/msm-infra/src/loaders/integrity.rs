@@ -32,15 +32,19 @@ impl ServerIntegrityService {
             };
         }
 
-        let launch_target = detect_launch_target(server_dir, loader);
+        let desc = loader.descriptor();
+        // 僅掃描一次 win_args.txt 並於啟動目標偵測與嚴格結構檢查間共用，避免重複遞迴走訪 libraries/。
+        let win_args_rel = if desc.uses_win_args_library {
+            find_win_args_file(server_dir, loader)
+        } else {
+            None
+        };
+        let launch_target =
+            detect_launch_target_with_win_args(server_dir, loader, win_args_rel.as_deref());
         if launch_target.is_none() {
-            missing_items.push(format!(
-                "找不到 {} 的核心啟動檔或引數檔",
-                loader.descriptor().display_name
-            ));
+            missing_items.push(format!("找不到 {} 的核心啟動檔或引數檔", desc.display_name));
         }
 
-        let desc = loader.descriptor();
         if !desc.layout.library_segments.is_empty() {
             let lib_dir = desc.layout.library_segments.iter().fold(
                 server_dir.join(ServerDefaults::LIBRARIES_DIR),
@@ -66,8 +70,8 @@ impl ServerIntegrityService {
                 missing_items.push("缺少 libraries/net/minecraft/server".to_owned());
             }
 
-            if let Some(argfile_rel) = find_win_args_file(server_dir, loader) {
-                let argfile_path = server_dir.join(&argfile_rel);
+            if let Some(argfile_rel) = win_args_rel.as_deref() {
+                let argfile_path = server_dir.join(argfile_rel);
                 match crate::fs::SafeFileSystem::read_bytes_bounded(&argfile_path, 4 * 1024 * 1024)
                     .map(|b| String::from_utf8_lossy(&b).into_owned())
                 {
@@ -223,8 +227,21 @@ pub fn is_eula_accepted(server_dir: &Path) -> bool {
 
 /// 偵測伺服器目錄內的啟動目標（JAR 檔名或 @libraries/.../win_args.txt）。
 pub fn detect_launch_target(server_dir: &Path, loader: LoaderKind) -> Option<String> {
+    let win_args_rel = if loader.descriptor().uses_win_args_library {
+        find_win_args_file(server_dir, loader)
+    } else {
+        None
+    };
+    detect_launch_target_with_win_args(server_dir, loader, win_args_rel.as_deref())
+}
+
+fn detect_launch_target_with_win_args(
+    server_dir: &Path,
+    loader: LoaderKind,
+    win_args_rel: Option<&str>,
+) -> Option<String> {
     if loader.descriptor().uses_win_args_library
-        && let Some(argfile) = find_win_args_file(server_dir, loader)
+        && let Some(argfile) = win_args_rel
     {
         return Some(format!("@{argfile}"));
     }

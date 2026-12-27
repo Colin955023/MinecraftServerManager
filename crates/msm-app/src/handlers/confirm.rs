@@ -68,7 +68,7 @@ fn spawn_graceful_shutdown(
     let mon_restore = monitor.clone();
     let bg_restore = bg.clone();
     let confirm_restore = confirm_slot.clone();
-    SHUTDOWN_IN_FLIGHT.with(|f| f.set(true));
+    let shutdown_guard = ShutdownFlightGuard::acquire();
     spawn_ui_task(
         w,
         "正在安全停止執行中的伺服器（最多等待 30 秒）...",
@@ -81,11 +81,9 @@ fn spawn_graceful_shutdown(
             )
         },
         move |win, still_running| {
-            SHUTDOWN_IN_FLIGHT.with(|f| f.set(false));
+            drop(shutdown_guard);
             if still_running.is_empty() {
-                if let Some(hwnd) = window_hwnd(&win) {
-                    close_window(hwnd);
-                }
+                request_confirmed_close(&win, false);
                 return;
             }
             let names: Vec<String> = still_running
@@ -207,25 +205,63 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                 },
 
-                PendingConfirmAction::DeleteMod { dir, file_name } => {
-                    match delete_server_mod(&dir, &file_name) {
-                        Ok(()) => {
-                            refresh_mods_ui(&w, &state_ok, &q_ok, &kw_ok, None);
+                PendingConfirmAction::DeleteMods { dir, file_names } => {
+                    let term = dir
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| s.eq_ignore_ascii_case("plugins"))
+                        .map(|_| "外掛")
+                        .unwrap_or("模組");
+                    let mut deleted: Vec<String> = Vec::new();
+                    let mut failures: Vec<String> = Vec::new();
+                    for file_name in &file_names {
+                        match delete_server_mod(&dir, file_name) {
+                            Ok(()) => deleted.push(file_name.clone()),
+                            Err(err) => {
+                                AppLogger::warn_with_detail(
+                                    "mods",
+                                    format!("刪除{term}失敗 ({file_name})"),
+                                    &err,
+                                );
+                                failures.push(format!("{file_name}：{err}"));
+                            }
                         }
-                        Err(err) => {
-                            let term = dir
-                                .file_name()
-                                .and_then(|s| s.to_str())
-                                .filter(|s| s.eq_ignore_ascii_case("plugins"))
-                                .map(|_| "外掛")
-                                .unwrap_or("模組");
-                            show_toast(
-                                &w,
-                                &format!("刪除{term}失敗"),
-                                &err.to_string(),
-                                ToastSeverity::Error,
-                            );
-                        }
+                    }
+                    if !deleted.is_empty() {
+                        SELECTED_MOD_FILES.with(|slot| {
+                            let mut sel = slot.borrow_mut();
+                            for name in &deleted {
+                                sel.1.remove(&name.to_ascii_lowercase());
+                            }
+                        });
+                        refresh_mods_ui(&w, &state_ok, &q_ok, &kw_ok, None);
+                    }
+                    if failures.is_empty() {
+                        let msg = if deleted.len() == 1 {
+                            format!("已刪除{term}「{}」", deleted[0])
+                        } else {
+                            format!("已刪除 {} 個{term}", deleted.len())
+                        };
+                        show_toast(&w, &format!("刪除{term}完成"), &msg, ToastSeverity::Success);
+                    } else if deleted.is_empty() {
+                        show_toast(
+                            &w,
+                            &format!("刪除{term}失敗"),
+                            &failures.join("；"),
+                            ToastSeverity::Error,
+                        );
+                    } else {
+                        show_toast(
+                            &w,
+                            &format!("部分{term}刪除失敗"),
+                            &format!(
+                                "已刪除 {} 個{term}，{} 個失敗：{}",
+                                deleted.len(),
+                                failures.len(),
+                                failures.join("；")
+                            ),
+                            ToastSeverity::Warning,
+                        );
                     }
                 }
                 PendingConfirmAction::RestoreBackup {
@@ -402,6 +438,16 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         );
                         return;
                     }
+                    if msm_app::server_pages::has_active_init_verification() {
+                        w.set_ui_scale_index(previous_index);
+                        show_toast(
+                            &w,
+                            "無法立即重新啟動",
+                            "伺服器正在進行初次啟動驗證，請等待完成後再調整介面縮放倍率。",
+                            ToastSeverity::Warning,
+                        );
+                        return;
+                    }
                     if let Err(err) = state_ok.borrow_mut().set_ui_scale(percent) {
                         w.set_ui_scale_index(previous_index);
                         show_toast(
@@ -428,21 +474,22 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     });
                     let weak_restart = w.as_weak();
                     let state_restart = state_ok.clone();
+                    let shutdown_guard = ShutdownFlightGuard::acquire();
                     Timer::single_shot(Duration::from_millis(120), move || {
+                        let _shutdown_guard = shutdown_guard;
                         let Some(win) = weak_restart.upgrade() else {
                             return;
                         };
                         match Command::new(exe).env_remove("SLINT_SCALE_FACTOR").spawn() {
                             Ok(_) => {
-                                if let Some(hwnd) = window_hwnd(&win) {
-                                    close_window(hwnd);
-                                } else {
-                                    let _ = slint::quit_event_loop();
-                                }
+                                request_confirmed_close(&win, false);
                             }
                             Err(err) => {
                                 let user_dir = state_restart.borrow().user_data_dir().clone();
-                                let _ = AppLogger::init_global(&user_dir);
+                                let log_reopen_err = AppLogger::init_global(&user_dir.join("Logs"))
+                                    .err()
+                                    .map(|e| format!("（日誌重開失敗：{e}）"))
+                                    .unwrap_or_default();
                                 if let Ok(Some(guard)) =
                                     SingleInstanceGuard::try_acquire(SINGLE_INSTANCE_MUTEX_NAME)
                                 {
@@ -454,7 +501,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 show_toast(
                                     &win,
                                     "無法自動重新啟動",
-                                    &format!("設定已儲存，請手動重新啟動程式：{err}"),
+                                    &format!("設定已儲存，請手動重新啟動程式：{err}{log_reopen_err}"),
                                     ToastSeverity::Warning,
                                 );
                             }
@@ -549,7 +596,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     };
                     let mon_restore = monitor_ok.clone();
                     let bg_restore = bg_mon_ok.clone();
-                    SHUTDOWN_IN_FLIGHT.with(|f| f.set(true));
+                    let shutdown_guard = ShutdownFlightGuard::acquire();
                     spawn_ui_task(
                         &w,
                         "正在停止試用伺服器並清除資料...",
@@ -569,7 +616,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             still_running
                         },
                         move |win, still_running| {
-                            SHUTDOWN_IN_FLIGHT.with(|f| f.set(false));
+                            drop(shutdown_guard);
                             if !still_running.is_empty() {
                                 restore_and_toast_stop_failure(
                                     &win,
@@ -581,10 +628,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 );
                                 return;
                             }
-                            SKIP_SAVE_ON_CLOSE.with(|f| f.set(true));
-                            if let Some(hwnd) = window_hwnd(&win) {
-                                close_window(hwnd);
-                            }
+                            request_confirmed_close(&win, true);
                         },
                     );
                 }
@@ -597,7 +641,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     let mut to_stop = collect_running_sessions(&monitor_ok, &bg_mon_ok);
                     let monitor_restore = monitor_ok.clone();
                     let bg_restore = bg_mon_ok.clone();
-                    SHUTDOWN_IN_FLIGHT.with(|f| f.set(true));
+                    let shutdown_guard = ShutdownFlightGuard::acquire();
                     spawn_ui_task(
                         &w,
                         "正在強制結束尚未退出的伺服器...",
@@ -620,7 +664,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         failed
                         },
                         move |win, failed| {
-                            SHUTDOWN_IN_FLIGHT.with(|f| f.set(false));
+                            drop(shutdown_guard);
                             if !failed.is_empty() {
                                 restore_and_toast_stop_failure(
                                     &win,
@@ -632,9 +676,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 );
                                 return;
                             }
-                            if let Some(hwnd) = window_hwnd(&win) {
-                                close_window(hwnd);
-                            }
+                            request_confirmed_close(&win, false);
                         },
                     );
                 }
@@ -658,6 +700,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     let user_dir = state_sec.borrow().user_data_dir().clone();
                     let monitor_restore = monitor_sec.clone();
                     let bg_restore = bg_sec.clone();
+                    let shutdown_guard = ShutdownFlightGuard::acquire();
                     spawn_ui_task(
                         &w,
                         "正在安全停止試用伺服器並保留資料...",
@@ -670,6 +713,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             )
                         },
                         move |win, still_running| {
+                            drop(shutdown_guard);
                             if !still_running.is_empty() {
                                 restore_and_toast_stop_failure(
                                     &win,
@@ -681,9 +725,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 );
                                 return;
                             }
-                            if let Some(hwnd) = window_hwnd(&win) {
-                                close_window(hwnd);
-                            }
+                            request_confirmed_close(&win, false);
                         },
                     );
                 }

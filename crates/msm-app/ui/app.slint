@@ -320,7 +320,7 @@ export component MainWindow inherits Window {
     callback mods-filter-changed(string);
     callback mods-status-filter-changed(int);
     callback mods-toggle-requested(string);
-    callback mods-delete-requested(string);
+    callback mods-delete-selected-requested();
     callback mods-export-requested(int);
     callback mods-enqueue-jar-requested(string);
     callback mods-run-queue-requested();
@@ -397,6 +397,7 @@ export component MainWindow inherits Window {
                 if ev.text == Key.Escape {
                     if root.confirm-visible {
                         root.confirm-visible = false;
+                        root.confirm-secondary-text = "";
                         root.confirm-cancelled();
                         return accept;
                     }
@@ -784,7 +785,7 @@ export component MainWindow inherits Window {
                                 filter-changed(kw) => { root.mods-filter-changed(kw); }
                                 status-filter-changed(idx) => { root.mods-status-filter-changed(idx); }
                                 toggle-mod-requested(file) => { root.mods-toggle-requested(file); }
-                                delete-mod-requested(file) => { root.mods-delete-requested(file); }
+                                delete-selected-mods-requested => { root.mods-delete-selected-requested(); }
                                 export-requested(fmt) => { root.mods-export-requested(fmt); }
                                 enqueue-jar-requested(path) => { root.mods-enqueue-jar-requested(path); }
                                 browse-jar-requested => { root.browse-mod-jar-requested(); }

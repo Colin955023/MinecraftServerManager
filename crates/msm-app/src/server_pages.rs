@@ -1,7 +1,7 @@
 //! 建立伺服器、匯入伺服器與管理伺服器的純業務流程控制器。
 
 use msm_infra::logging::AppLogger;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -122,6 +122,9 @@ pub struct ServerSummaryRow {
     pub integrity_summary: String,
     pub java_ready: bool,
     pub java_status_label: String,
+    pub backup_interval_hours: u32,
+    pub required_java_major: Option<u32>,
+    pub has_exact_64bit_java: bool,
     pub size_label: String,
 }
 
@@ -324,6 +327,11 @@ fn list_servers_internal(
                 user_data_dir,
                 cfg.minecraft_version().as_str(),
             );
+            let has_exact_64bit_java = required_java.is_some_and(|req| {
+                detected_javas.iter().any(|rt| {
+                    rt.major_version == req && rt.is_64_bit && Path::new(&rt.path).is_file()
+                })
+            });
             let custom_java = cfg.java_path().trim();
             let (java_ready, java_status_label) = if !custom_java.is_empty() {
                 if Path::new(custom_java).is_file() {
@@ -369,6 +377,9 @@ fn list_servers_internal(
                 integrity_summary,
                 java_ready,
                 java_status_label,
+                backup_interval_hours: cfg.backup_interval_hours(),
+                required_java_major: required_java,
+                has_exact_64bit_java,
                 size_label: match size_cache {
                     Some(cache) => cache
                         .get(&cfg.path().to_ascii_lowercase())
@@ -927,6 +938,21 @@ pub fn import_server_online_with_progress<F>(
 where
     F: Fn(i32, &str) + Send + Sync,
 {
+    import_server_online_with_events(servers_root, user_data_dir, input, on_progress, |_| {})
+}
+
+/// 完整線上匯入伺服器，並透過 `on_progress` 與 `on_boot_event` 即時回報進度與初次啟動主控台輸出。
+pub fn import_server_online_with_events<F, E>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    input: &ImportServerFormInput,
+    on_progress: F,
+    mut on_boot_event: E,
+) -> CoreResult<ImportServerOutcome>
+where
+    F: Fn(i32, &str) + Send + Sync,
+    E: FnMut(InitBootEvent) + Send + Sync,
+{
     if input.source_kind != ImportSourceKind::Mrpack {
         return import_server_with_progress(servers_root, input, on_progress);
     }
@@ -1035,12 +1061,13 @@ where
         on_progress(96, "正在執行 .mrpack 初始化啟動驗證...");
         let eula_accepted = msm_infra::loaders::is_eula_accepted(&imported.server_dir);
         if eula_accepted {
-            match verify_server_initial_boot(
+            match verify_server_initial_boot_with_events(
                 servers_root,
                 user_data_dir,
                 imported.config.name().as_str(),
                 &imported.server_dir,
                 |msg| on_progress(98, msg),
+                &mut on_boot_event,
             ) {
                 Ok(report) => {
                     if !report.verified_ready {
@@ -1366,6 +1393,64 @@ pub fn has_exact_java_runtime(user_data_dir: &Path, required_major: u32) -> bool
     })
 }
 
+/// 初始化啟動驗證期間推送給 UI 的事件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitBootEvent {
+    /// 已進入初次啟動驗證階段（UI 可自動切換至監控頁並鎖定操作）。
+    Started {
+        server_name: String,
+        server_dir: PathBuf,
+    },
+    /// 階段提示訊息更新。
+    Stage(String),
+    /// 新收到的主控台輸出行（stdout / stderr）。
+    ConsoleLines(Vec<String>),
+    /// 驗證結束（已就緒並停止、逾時已終止或提前結束）。
+    Finished {
+        verified_ready: bool,
+        summary: String,
+    },
+}
+
+const INIT_LOG_TAIL_RING_CAP: usize = 60;
+const INIT_LOG_TAIL_FORMAT_LINES: usize = 30;
+const INIT_LOG_TAIL_MAX_BYTES: usize = 4096;
+
+/// 將初始化失敗時的尾端主控台輸出整理為 UTF-8 安全的精簡診斷文字。
+pub fn format_init_failure_tail(
+    lines: &VecDeque<String>,
+    max_lines: usize,
+    max_bytes: usize,
+) -> String {
+    if lines.is_empty() || max_lines == 0 || max_bytes == 0 {
+        return "（無主控台輸出）".to_owned();
+    }
+    let skip = lines.len().saturating_sub(max_lines);
+    let mut joined = lines
+        .iter()
+        .skip(skip)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if joined.len() > max_bytes {
+        let mut start = joined.len() - max_bytes;
+        while start < joined.len() && !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        joined = format!("...(已截斷前段)\n{}", &joined[start..]);
+    }
+    joined
+}
+
+fn push_init_tail(tail: &mut VecDeque<String>, lines: &[String]) {
+    for line in lines {
+        if tail.len() >= INIT_LOG_TAIL_RING_CAP {
+            tail.pop_front();
+        }
+        tail.push_back(line.clone());
+    }
+}
+
 /// 匯入伺服器同意 EULA 後補跑初始化：若缺少核心結構先安裝載入器並寫入啟動腳本，再執行啟動就緒驗證。
 pub fn finalize_imported_server_init<F>(
     servers_root: &Path,
@@ -1376,6 +1461,29 @@ pub fn finalize_imported_server_init<F>(
 ) -> CoreResult<InitialBootVerification>
 where
     F: Fn(i32, &str) + Send + Sync,
+{
+    finalize_imported_server_init_with_events(
+        servers_root,
+        user_data_dir,
+        server_name,
+        server_dir,
+        on_progress,
+        |_| {},
+    )
+}
+
+/// 匯入伺服器同意 EULA 後補跑初始化並透過 `on_boot_event` 即時串流初次啟動主控台輸出。
+pub fn finalize_imported_server_init_with_events<F, E>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    server_name: &str,
+    server_dir: &Path,
+    on_progress: F,
+    mut on_boot_event: E,
+) -> CoreResult<InitialBootVerification>
+where
+    F: Fn(i32, &str) + Send + Sync,
+    E: FnMut(InitBootEvent) + Send + Sync,
 {
     let store = ServerRegistryStore::new(servers_root);
     let cfg = store
@@ -1442,7 +1550,7 @@ where
     }
 
     on_progress(80, "正在執行初次啟動驗證...");
-    verify_server_initial_boot(
+    verify_server_initial_boot_with_events(
         servers_root,
         user_data_dir,
         server_name,
@@ -1450,6 +1558,7 @@ where
         |msg| {
             on_progress(92, msg);
         },
+        &mut on_boot_event,
     )
 }
 
@@ -1482,24 +1591,70 @@ pub fn verify_server_initial_boot<F>(
     user_data_dir: &Path,
     server_name: &str,
     server_dir: &Path,
-    mut on_stage: F,
+    on_stage: F,
 ) -> CoreResult<InitialBootVerification>
 where
     F: FnMut(&str) + Send + Sync,
 {
+    verify_server_initial_boot_with_events(
+        servers_root,
+        user_data_dir,
+        server_name,
+        server_dir,
+        on_stage,
+        |_| {},
+    )
+}
+
+/// 執行伺服器初次啟動初始化驗證，即時推送主控台輸出事件並於失敗／逾時記錄尾端診斷輸出。
+pub fn verify_server_initial_boot_with_events<F, E>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    server_name: &str,
+    server_dir: &Path,
+    mut on_stage: F,
+    mut on_boot_event: E,
+) -> CoreResult<InitialBootVerification>
+where
+    F: FnMut(&str) + Send + Sync,
+    E: FnMut(InitBootEvent) + Send + Sync,
+{
     let _init_guard = InitVerificationGuard::acquire();
-    on_stage("正在檢查通訊埠並初次啟動伺服器以初始化檔案...");
+    let stage_msg = "正在檢查通訊埠並初次啟動伺服器以初始化檔案...";
+    on_stage(stage_msg);
     crate::monitor_view::ServerMonitorSession::check_port_available(server_dir)?;
+    on_boot_event(InitBootEvent::Started {
+        server_name: server_name.to_owned(),
+        server_dir: server_dir.to_path_buf(),
+    });
+    on_boot_event(InitBootEvent::Stage(stage_msg.to_owned()));
+
     let mut session = crate::monitor_view::ServerMonitorSession::new(
         server_name.to_owned(),
         server_dir.to_path_buf(),
     );
-    session.start_server(servers_root, user_data_dir)?;
+    if let Err(err) = session.start_server(servers_root, user_data_dir) {
+        AppLogger::warn_with_detail(
+            "init",
+            format!("初始化啟動伺服器失敗（{server_name}）"),
+            &err,
+        );
+        on_boot_event(InitBootEvent::Finished {
+            verified_ready: false,
+            summary: format!("啟動失敗：{err}"),
+        });
+        return Err(err);
+    }
 
+    let mut tail_lines: VecDeque<String> = VecDeque::with_capacity(INIT_LOG_TAIL_RING_CAP);
     let boot_deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
     let mut ready_detected = false;
     while std::time::Instant::now() < boot_deadline {
-        let _ = session.poll_process(user_data_dir);
+        let delta = session.poll_process_detailed(user_data_dir);
+        if !delta.raw_output_lines.is_empty() {
+            push_init_tail(&mut tail_lines, &delta.raw_output_lines);
+            on_boot_event(InitBootEvent::ConsoleLines(delta.raw_output_lines));
+        }
         if session.is_ready() {
             ready_detected = true;
             break;
@@ -1511,57 +1666,155 @@ where
     }
 
     if ready_detected {
-        on_stage("伺服器已就緒，正在平順停止以完成初始化...");
-        let mut sessions = vec![session];
-        let still_running = crate::monitor_view::stop_all_sessions(
-            &mut sessions,
-            user_data_dir,
-            std::time::Duration::from_secs(30),
-            true,
-        );
-        if !still_running.is_empty() {
+        let stop_msg = "伺服器已就緒，正在平順停止以完成初始化...";
+        on_stage(stop_msg);
+        on_boot_event(InitBootEvent::Stage(stop_msg.to_owned()));
+        if let Err(err) = session.stop_server() {
+            AppLogger::warn_with_detail(
+                "init",
+                format!("初始化驗證送出 stop 指令失敗（{server_name}）"),
+                &err,
+            );
+        }
+        let stop_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while session.is_running() && std::time::Instant::now() < stop_deadline {
+            let delta = session.poll_process_detailed(user_data_dir);
+            if !delta.raw_output_lines.is_empty() {
+                push_init_tail(&mut tail_lines, &delta.raw_output_lines);
+                on_boot_event(InitBootEvent::ConsoleLines(delta.raw_output_lines));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        if session.is_running() {
+            let pre_kill_delta = session.poll_process_detailed(user_data_dir);
+            if !pre_kill_delta.raw_output_lines.is_empty() {
+                push_init_tail(&mut tail_lines, &pre_kill_delta.raw_output_lines);
+                on_boot_event(InitBootEvent::ConsoleLines(pre_kill_delta.raw_output_lines));
+            }
+            let kill_res = session.force_kill(user_data_dir);
+            let final_delta = session.poll_process_detailed(user_data_dir);
+            if !final_delta.raw_output_lines.is_empty() {
+                push_init_tail(&mut tail_lines, &final_delta.raw_output_lines);
+                on_boot_event(InitBootEvent::ConsoleLines(final_delta.raw_output_lines));
+            }
+            if let Err(err) = kill_res {
+                let tail = format_init_failure_tail(
+                    &tail_lines,
+                    INIT_LOG_TAIL_FORMAT_LINES,
+                    INIT_LOG_TAIL_MAX_BYTES,
+                );
+                AppLogger::error_with_detail(
+                    "init",
+                    format!(
+                        "初始化驗證就緒後強制終止伺服器失敗（{server_name}）｜最後輸出：\n{tail}"
+                    ),
+                    &err,
+                );
+            }
+        }
+        if session.is_running() {
+            let tail = format_init_failure_tail(
+                &tail_lines,
+                INIT_LOG_TAIL_FORMAT_LINES,
+                INIT_LOG_TAIL_MAX_BYTES,
+            );
             AppLogger::error(
                 "init",
                 format!(
-                    "初始化驗證後仍有 {} 個伺服器行程無法終止（{server_name}），請至監控頁或工作管理員手動確認",
-                    still_running.len()
+                    "初始化驗證後仍有伺服器行程無法終止（{server_name}），請至監控頁或工作管理員手動確認｜最後輸出：\n{tail}"
                 ),
             );
+            let summary =
+                "伺服器已就緒，但初始化結束後未能確認停止行程，請檢查監控視窗或手動結束 Java 行程"
+                    .to_owned();
+            on_boot_event(InitBootEvent::Finished {
+                verified_ready: false,
+                summary: summary.clone(),
+            });
             return Ok(InitialBootVerification {
                 verified_ready: false,
-                summary: "伺服器已就緒，但初始化結束後未能確認停止行程，請檢查監控視窗或手動結束 Java 行程"
-                    .to_owned(),
+                summary,
             });
         }
+        let summary = "已完成初次啟動初始化並驗證伺服器可正常啟動".to_owned();
+        on_boot_event(InitBootEvent::Finished {
+            verified_ready: true,
+            summary: summary.clone(),
+        });
         return Ok(InitialBootVerification {
             verified_ready: true,
-            summary: "已完成初次啟動初始化並驗證伺服器可正常啟動".to_owned(),
+            summary,
         });
     }
 
     if session.is_running() {
-        let summary = match session.force_kill(user_data_dir) {
-            Ok(()) => "初次啟動初始化逾時（超過 180 秒尚未就緒），請於監控視窗檢查日誌".to_owned(),
+        let pre_kill_delta = session.poll_process_detailed(user_data_dir);
+        if !pre_kill_delta.raw_output_lines.is_empty() {
+            push_init_tail(&mut tail_lines, &pre_kill_delta.raw_output_lines);
+            on_boot_event(InitBootEvent::ConsoleLines(pre_kill_delta.raw_output_lines));
+        }
+        let kill_res = session.force_kill(user_data_dir);
+        let final_delta = session.poll_process_detailed(user_data_dir);
+        if !final_delta.raw_output_lines.is_empty() {
+            push_init_tail(&mut tail_lines, &final_delta.raw_output_lines);
+            on_boot_event(InitBootEvent::ConsoleLines(final_delta.raw_output_lines));
+        }
+        let tail = format_init_failure_tail(
+            &tail_lines,
+            INIT_LOG_TAIL_FORMAT_LINES,
+            INIT_LOG_TAIL_MAX_BYTES,
+        );
+        let summary = match kill_res {
+            Ok(()) => {
+                AppLogger::warn(
+                    "init",
+                    format!(
+                        "初始化啟動逾時（{server_name}，超過 180 秒尚未就緒，已強制終止）｜最後輸出：\n{tail}"
+                    ),
+                );
+                "初次啟動初始化逾時（超過 180 秒尚未就緒），請於監控視窗檢查日誌".to_owned()
+            }
             Err(err) => {
                 AppLogger::error_with_detail(
                     "init",
-                    format!("初次啟動逾時後強制停止伺服器失敗（{server_name}）"),
+                    format!(
+                        "初次啟動逾時後強制停止伺服器失敗（{server_name}）｜最後輸出：\n{tail}"
+                    ),
                     &err,
                 );
                 "初次啟動初始化逾時（超過 180 秒尚未就緒），且無法確認停止行程，請手動結束 Java 行程"
                     .to_owned()
             }
         };
+        on_boot_event(InitBootEvent::Finished {
+            verified_ready: false,
+            summary: summary.clone(),
+        });
         return Ok(InitialBootVerification {
             verified_ready: false,
             summary,
         });
     }
 
+    let tail = format_init_failure_tail(
+        &tail_lines,
+        INIT_LOG_TAIL_FORMAT_LINES,
+        INIT_LOG_TAIL_MAX_BYTES,
+    );
+    AppLogger::warn(
+        "init",
+        format!("初始化啟動提前結束（{server_name}，已保留伺服器檔案供檢查）｜最後輸出：\n{tail}"),
+    );
+    let summary =
+        "伺服器結構已建立，但初次啟動提前結束；請檢視監控主控台或 logs/latest.log 錯誤訊息"
+            .to_owned();
+    on_boot_event(InitBootEvent::Finished {
+        verified_ready: false,
+        summary: summary.clone(),
+    });
     Ok(InitialBootVerification {
         verified_ready: false,
-        summary: "伺服器結構已建立，但初次啟動提前結束；請開啟監控視窗檢視主控台錯誤訊息"
-            .to_owned(),
+        summary,
     })
 }
 
@@ -1570,10 +1823,31 @@ pub fn create_server_online_and_verify<F>(
     servers_root: &Path,
     user_data_dir: &Path,
     input: &CreateServerFormInput,
-    mut on_stage: F,
+    on_stage: F,
 ) -> CoreResult<(CreateServerResult, InitialBootVerification)>
 where
     F: FnMut(&str) + Send + Sync,
+{
+    create_server_online_and_verify_with_events(
+        servers_root,
+        user_data_dir,
+        input,
+        on_stage,
+        |_| {},
+    )
+}
+
+/// 完整線上建立伺服器並執行初次啟動初始化驗證，即時推送主控台輸出事件。
+pub fn create_server_online_and_verify_with_events<F, E>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    input: &CreateServerFormInput,
+    mut on_stage: F,
+    mut on_boot_event: E,
+) -> CoreResult<(CreateServerResult, InitialBootVerification)>
+where
+    F: FnMut(&str) + Send + Sync,
+    E: FnMut(InitBootEvent) + Send + Sync,
 {
     let accept_eula = input.accept_eula;
     on_stage("步驟 1/3：正在驗證 Java 並下載安裝載入器核心...");
@@ -1596,7 +1870,7 @@ where
     }
 
     on_stage("步驟 2/3：正在初次啟動伺服器以初始化檔案並確認可正常啟動...");
-    let report = verify_server_initial_boot(
+    let report = verify_server_initial_boot_with_events(
         servers_root,
         user_data_dir,
         created.config.name().as_str(),
@@ -1608,6 +1882,7 @@ where
                 on_stage(&format!("步驟 2/3：{stage}"));
             }
         },
+        &mut on_boot_event,
     )?;
     Ok((created, report))
 }

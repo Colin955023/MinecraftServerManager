@@ -124,6 +124,10 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
             let target_name = target.name.clone();
             let content_dir_str = target.content_dir.display().to_string();
             let server_key = target.name.to_ascii_lowercase();
+            let all_existing_keys: std::collections::HashSet<String> = all_mods
+                .iter()
+                .map(|m| m.file_name.to_ascii_lowercase())
+                .collect();
             let filtered_mods: Vec<_> = all_mods
                 .iter()
                 .filter(|m| {
@@ -133,21 +137,18 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
                         || m.file_name.to_ascii_lowercase().contains(&kw_lower)
                 })
                 .collect();
-            let all_file_keys: std::collections::HashSet<String> = filtered_mods
-                .iter()
-                .map(|m| m.file_name.to_ascii_lowercase())
-                .collect();
-            let selected_snapshot: std::collections::HashSet<String> =
-                SELECTED_MOD_FILES.with(|sel_slot| {
-                    let mut sel_guard = sel_slot.borrow_mut();
-                    if sel_guard.0 != server_key {
-                        sel_guard.0 = server_key.clone();
-                        sel_guard.1.clear();
-                    } else if kw.trim().is_empty() {
-                        sel_guard.1.retain(|item_k| all_file_keys.contains(item_k));
-                    }
-                    sel_guard.1.clone()
-                });
+            let (selected_snapshot, total_selected_count) = SELECTED_MOD_FILES.with(|sel_slot| {
+                let mut sel_guard = sel_slot.borrow_mut();
+                if sel_guard.0 != server_key {
+                    sel_guard.0 = server_key.clone();
+                    sel_guard.1.clear();
+                } else {
+                    sel_guard
+                        .1
+                        .retain(|item_k| all_existing_keys.contains(item_k));
+                }
+                (sel_guard.1.clone(), sel_guard.1.len() as i32)
+            });
             let ui_mods: Vec<UiModItem> = filtered_mods
                 .into_iter()
                 .filter(|m| match status_filter {
@@ -171,13 +172,12 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
                     }
                 })
                 .collect();
-            Some((target_name, content_dir_str, ui_mods))
+            Some((target_name, content_dir_str, ui_mods, total_selected_count))
         });
-        if let Some((target_name, content_dir_str, ui_mods)) = ui_result {
+        if let Some((target_name, content_dir_str, ui_mods, total_selected_count)) = ui_result {
             window.set_mods_target_server(target_name.into());
             window.set_mods_content_dir(content_dir_str.into());
-            let selected_count = ui_mods.iter().filter(|m| m.selected).count() as i32;
-            window.set_mods_selected_count(selected_count);
+            window.set_mods_selected_count(total_selected_count);
             let existing = MODS_ITEMS_MODEL.with(|slot| slot.borrow().clone());
             if let Some(model) = existing {
                 if model.row_count() == ui_mods.len() {

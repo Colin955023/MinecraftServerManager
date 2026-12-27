@@ -86,9 +86,10 @@ impl AppLogger {
         Ok(logger)
     }
 
-    /// 初始化全域日誌記錄器；若已初始化則回傳既有日誌路徑。
+    /// 初始化全域日誌記錄器；若已初始化且先前的檔案控制代碼已關閉，則重新開啟既有日誌檔。
     pub fn init_global(log_dir: &Path) -> std::io::Result<PathBuf> {
         if let Some(existing) = GLOBAL_LOGGER.get() {
+            existing.reopen_if_closed()?;
             return Ok(existing.log_path());
         }
         let logger = Self::open(log_dir)?;
@@ -167,15 +168,43 @@ impl AppLogger {
         }
     }
 
-    /// 釋放全域日誌檔案控制代碼並移除 session.marker（供試用模式清理資料夾前呼叫）。
-    pub fn close_global_for_cleanup() {
-        if let Some(logger) = GLOBAL_LOGGER.get()
-            && let Ok(mut guard) = logger.inner.lock()
-        {
+    /// 釋放本實例的日誌檔案控制代碼並移除 session.marker。
+    pub fn close_for_cleanup(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
             guard.file = None;
             if guard.marker_path.exists() {
                 let _ = fs::remove_file(&guard.marker_path);
             }
+        }
+    }
+
+    /// 若先前已釋放檔案控制代碼，則重新開啟既有日誌檔並補寫 session.marker。
+    pub fn reopen_if_closed(&self) -> std::io::Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| std::io::Error::other("日誌鎖異常"))?;
+        if guard.file.is_some() {
+            return Ok(());
+        }
+        if let Some(parent) = guard.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&guard.path)?;
+        let stamp = format_local_now(true);
+        let pid = std::process::id();
+        let _ = fs::write(&guard.marker_path, format!("pid={pid}\nstarted={stamp}\n"));
+        guard.file = Some(file);
+        Ok(())
+    }
+
+    /// 釋放全域日誌檔案控制代碼並移除 session.marker（供試用模式清理資料夾前呼叫）。
+    pub fn close_global_for_cleanup() {
+        if let Some(logger) = GLOBAL_LOGGER.get() {
+            logger.close_for_cleanup();
         }
     }
 

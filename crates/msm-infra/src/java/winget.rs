@@ -185,7 +185,7 @@ impl JavaWingetInstaller {
         self.run_winget("install", package_id)
     }
 
-    /// 透過 winget uninstall 解除安裝指定的 Java 套件。
+    /// 透過 winget uninstall 在可見終端機視窗解除安裝指定的 Java 套件。
     pub fn uninstall_package(&self, package_id: &str) -> CoreResult<()> {
         if !JavaWingetPackageCatalog::is_valid_package_id(package_id) {
             return Err(CoreError::validation(format!(
@@ -193,27 +193,23 @@ impl JavaWingetInstaller {
             )));
         }
         let winget_exe = Self::resolve_winget_exe()?;
-        let spec = ProcessLaunchSpec {
-            program: winget_exe,
-            args: vec![
-                "uninstall".to_owned(),
-                "--id".to_owned(),
-                package_id.to_owned(),
-                "--exact".to_owned(),
-                "--source".to_owned(),
-                "winget".to_owned(),
-                "--accept-source-agreements".to_owned(),
-            ],
-            working_dir: PathBuf::new(),
-            env_overrides: BTreeMap::new(),
-            no_window: true,
-        };
-        let proc = self.runner.spawn_managed(&spec)?;
-        let (code, output) =
-            proc.wait_with_collected_output_timeout(std::time::Duration::from_secs(300))?;
+        let args = vec![
+            "uninstall".to_owned(),
+            "--id".to_owned(),
+            package_id.to_owned(),
+            "--exact".to_owned(),
+            "--source".to_owned(),
+            "winget".to_owned(),
+            "--accept-source-agreements".to_owned(),
+        ];
+        let code = self.runner.run_in_new_console_timeout(
+            &winget_exe,
+            &args,
+            std::time::Duration::from_secs(300),
+        )?;
         if code != 0 {
             return Err(CoreError::java(format!(
-                "winget uninstall 失敗（exit={code}）：{output}"
+                "winget uninstall 失敗（exit={code}），詳細輸出已於終端機視窗顯示"
             )));
         }
         Ok(())
@@ -226,31 +222,27 @@ impl JavaWingetInstaller {
             )));
         }
         let winget_exe = Self::resolve_winget_exe()?;
-        let spec = ProcessLaunchSpec {
-            program: winget_exe,
-            args: vec![
-                subcommand.to_owned(),
-                "--id".to_owned(),
-                package_id.to_owned(),
-                "--exact".to_owned(),
-                "--source".to_owned(),
-                "winget".to_owned(),
-                "--accept-source-agreements".to_owned(),
-                "--accept-package-agreements".to_owned(),
-            ],
-            working_dir: PathBuf::new(),
-            env_overrides: BTreeMap::new(),
-            no_window: true,
-        };
-        let proc = self.runner.spawn_managed(&spec)?;
-        let (code, output) =
-            proc.wait_with_collected_output_timeout(std::time::Duration::from_secs(600))?;
+        let args = vec![
+            subcommand.to_owned(),
+            "--id".to_owned(),
+            package_id.to_owned(),
+            "--exact".to_owned(),
+            "--source".to_owned(),
+            "winget".to_owned(),
+            "--accept-source-agreements".to_owned(),
+            "--accept-package-agreements".to_owned(),
+        ];
+        let code = self.runner.run_in_new_console_timeout(
+            &winget_exe,
+            &args,
+            std::time::Duration::from_secs(600),
+        )?;
         if code != 0 {
-            if is_no_applicable_upgrade_result(subcommand, code, &output) {
+            if is_no_applicable_upgrade_result(subcommand, code, "") {
                 return Ok(());
             }
             return Err(CoreError::java(format!(
-                "winget {subcommand} 失敗（exit={code}）：{output}"
+                "winget {subcommand} 失敗（exit={code}），詳細輸出已於終端機視窗顯示"
             )));
         }
         Ok(())

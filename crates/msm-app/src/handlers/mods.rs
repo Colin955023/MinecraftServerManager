@@ -103,12 +103,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             }
         });
     }
-    // 刪除模組／外掛（先顯示確認對話框）
+    // 刪除已勾選的單個／多個模組或外掛（先顯示確認對話框）
     {
         let state_mdel = state.clone();
         let confirm_mdel = pending_confirm.clone();
         let weak_mdel = window.as_weak();
-        window.on_mods_delete_requested(move |file_name| {
+        window.on_mods_delete_selected_requested(move || {
             let Some(w) = weak_mdel.upgrade() else {
                 return;
             };
@@ -124,10 +124,65 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 .flatten()
                 .map(|c| c.loader_type().content_term())
                 .unwrap_or("模組");
-            let msg = format!("確定要永久刪除{term}「{file_name}」嗎？");
-            *confirm_mdel.borrow_mut() = Some(PendingConfirmAction::DeleteMod {
+            let selected_keys: Vec<String> =
+                SELECTED_MOD_FILES.with(|slot| slot.borrow().1.iter().cloned().collect());
+            if selected_keys.is_empty() {
+                show_toast(
+                    &w,
+                    &format!("未勾選{term}"),
+                    &format!("請先勾選至少一個要刪除的{term}。"),
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            let server_key = srv.to_ascii_lowercase();
+            let mut original_names: HashMap<String, String> = HashMap::new();
+            MODS_LIST_CACHE.with(|slot| {
+                if let Some((k, _, all_mods)) = slot.borrow().as_ref()
+                    && k == &server_key
+                {
+                    for m in all_mods {
+                        original_names
+                            .insert(m.file_name.to_ascii_lowercase(), m.file_name.clone());
+                    }
+                }
+            });
+            if original_names.is_empty() {
+                let visible_model = w.get_mods_items();
+                for i in 0..visible_model.row_count() {
+                    if let Some(row) = visible_model.row_data(i) {
+                        let name = row.file_name.to_string();
+                        original_names.insert(name.to_ascii_lowercase(), name);
+                    }
+                }
+            }
+            let mut file_names: Vec<String> = selected_keys
+                .into_iter()
+                .map(|key| original_names.get(&key).cloned().unwrap_or(key))
+                .collect();
+            file_names.sort_unstable();
+            let msg = if file_names.len() == 1 {
+                format!("確定要永久刪除{term}「{}」嗎？", file_names[0])
+            } else {
+                let preview = file_names
+                    .iter()
+                    .take(5)
+                    .map(|n| format!("• {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let suffix = if file_names.len() > 5 {
+                    format!("\n… 等 {} 項", file_names.len())
+                } else {
+                    String::new()
+                };
+                format!(
+                    "確定要永久刪除已勾選的 {} 個{term}嗎？\n\n{preview}{suffix}",
+                    file_names.len()
+                )
+            };
+            *confirm_mdel.borrow_mut() = Some(PendingConfirmAction::DeleteMods {
                 dir: PathBuf::from(dir),
-                file_name: file_name.to_string(),
+                file_names,
             });
             show_confirm(&w, &format!("刪除{term}確認"), &msg, "確認刪除", true);
         });
@@ -626,35 +681,29 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let key = file_name.to_string().to_ascii_lowercase();
-            SELECTED_MOD_FILES.with(|slot| {
+            let updated_count = SELECTED_MOD_FILES.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 if checked {
                     guard.1.insert(key.clone());
                 } else {
                     guard.1.remove(&key);
                 }
+                guard.1.len() as i32
             });
-            let updated_count = MODS_ITEMS_MODEL.with(|m_slot| {
+            MODS_ITEMS_MODEL.with(|m_slot| {
                 let guard = m_slot.borrow();
                 let Some(model) = guard.as_ref() else {
-                    return 0i32;
+                    return;
                 };
-                let mut count = 0i32;
                 for i in 0..model.row_count() {
-                    if let Some(mut row) = model.row_data(i) {
-                        if row.file_name.eq_ignore_ascii_case(file_name.as_str()) {
-                            row.selected = checked;
-                            let is_sel = row.selected;
-                            model.set_row_data(i, row);
-                            if is_sel {
-                                count += 1;
-                            }
-                        } else if row.selected {
-                            count += 1;
-                        }
+                    if let Some(mut row) = model.row_data(i)
+                        && row.file_name.eq_ignore_ascii_case(file_name.as_str())
+                    {
+                        row.selected = checked;
+                        model.set_row_data(i, row);
+                        break;
                     }
                 }
-                count
             });
             w.set_mods_selected_count(updated_count);
         });

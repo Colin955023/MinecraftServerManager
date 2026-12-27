@@ -6,7 +6,7 @@ pub(crate) fn refresh_server_list(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
     preferred_selection: Option<&str>,
-) {
+) -> Option<msm_app::server_pages::ServerSummaryRow> {
     let (user_dir, root) = {
         let borrowed = state.borrow();
         (
@@ -198,12 +198,7 @@ pub(crate) fn refresh_server_list(
                 }
             });
         });
-        let interval_hours = ServerRegistryStore::new(&root)
-            .find_by_str(&row.name)
-            .ok()
-            .flatten()
-            .map(|c| c.backup_interval_hours())
-            .unwrap_or(0);
+        let interval_hours = row.backup_interval_hours;
         let interval_idx = match interval_hours {
             1 => 1,
             3 => 2,
@@ -217,6 +212,7 @@ pub(crate) fn refresh_server_list(
             format_backup_schedule_status(interval_hours).into(),
         );
         refresh_backups_for(window, &root, &user_dir, &row.name);
+        Some(row.clone())
     } else {
         window.set_selected_server_name("".into());
         window.set_selected_server_path("".into());
@@ -226,6 +222,7 @@ pub(crate) fn refresh_server_list(
         window.set_backup_sizes(to_empty_model::<SharedString>());
         window.set_backup_created_times(to_empty_model::<SharedString>());
         window.set_selected_backup_file("".into());
+        None
     }
 }
 

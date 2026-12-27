@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -13,6 +14,7 @@ use msm_win32::JobObject;
 use std::os::windows::process::CommandExt;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 const MAX_CAPTURED_LINES: usize = 4096;
 const MAX_SINGLE_LINE_BYTES: usize = 64 * 1024;
 const DEFAULT_COLLECT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -254,6 +256,49 @@ pub struct ProcessRunner;
 impl ProcessRunner {
     pub fn new() -> Self {
         Self
+    }
+
+    /// 在獨立可見的終端機視窗執行子行程（不重導向 stdio，讓 CLI 進度條與狀態直接顯示），
+    /// 並於指定逾時內等待結束；逾時則強制終止並回傳錯誤。
+    ///
+    /// 刻意不綁定 `KILL_ON_JOB_CLOSE`，避免管理員關閉時意外中斷 OS 套件安裝交易。
+    pub fn run_in_new_console_timeout(
+        &self,
+        program: &Path,
+        args: &[String],
+        timeout: Duration,
+    ) -> CoreResult<i32> {
+        let mut child = Command::new(program)
+            .args(args)
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+            .map_err(|e| {
+                CoreError::process(format!("於終端機視窗啟動 {} 失敗：{e}", program.display()))
+            })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status.code().unwrap_or(-1)),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(CoreError::process(format!(
+                            "等待 {} 結束逾時（超過 {} 秒），已強制終止",
+                            program.display(),
+                            timeout.as_secs()
+                        )));
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => {
+                    return Err(CoreError::process(format!(
+                        "檢查 {} 執行狀態失敗：{e}",
+                        program.display()
+                    )));
+                }
+            }
+        }
     }
 
     /// 依規格啟動受管子行程並回傳具名 ManagedProcess。

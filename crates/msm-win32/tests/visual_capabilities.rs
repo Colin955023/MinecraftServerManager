@@ -1,4 +1,4 @@
-use msm_win32::{WindowVisualCapabilities, WindowsVersion, rgb_to_colorref};
+use msm_win32::{WindowVisualCapabilities, WindowsVersion, close_window, rgb_to_colorref};
 
 #[test]
 fn rgb_to_colorref_packs_bgr_order() {
@@ -53,4 +53,9 @@ fn detect_current_returns_supported_windows_build() {
     let caps = WindowVisualCapabilities::detect_current();
     assert_eq!(caps.build_number, ver.build);
     assert!(caps.supports_dark_titlebar);
+}
+
+#[test]
+fn close_window_returns_false_for_null_hwnd() {
+    assert!(!close_window(0));
 }

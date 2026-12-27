@@ -41,14 +41,15 @@ use msm_app::monitor_view::{
 };
 use msm_app::server_pages::{
     AdvancedPropertyEntry, CreateServerFormInput, ImportServerFormInput, ImportSourceKind,
-    ServerPropertiesForm, apply_advanced_property_entries_to_raw, auto_detect_java_for_mc,
-    build_advanced_property_entries, combine_recommended_and_custom_jvm_args, create_live_backup,
-    create_offline_backup, create_server_online_and_verify, default_server_name_for, delete_server,
+    InitBootEvent, ServerPropertiesForm, apply_advanced_property_entries_to_raw,
+    auto_detect_java_for_mc, build_advanced_property_entries,
+    combine_recommended_and_custom_jvm_args, create_live_backup, create_offline_backup,
+    create_server_online_and_verify_with_events, default_server_name_for, delete_server,
     delete_server_backup, delete_server_backups_for, fetch_loader_versions_for_mc_cached,
-    fetch_mc_versions_for_loader_cached, get_server_backup_files_if_any,
-    import_server_online_with_progress, list_servers_with_size_cache, load_properties_text,
-    loader_from_index, preview_java_and_recommended_jvm, prewarm_version_caches,
-    relocate_servers_root, restore_server_backup, save_properties_text,
+    fetch_mc_versions_for_loader_cached, finalize_imported_server_init_with_events,
+    get_server_backup_files_if_any, import_server_online_with_events, list_servers_with_size_cache,
+    load_properties_text, loader_from_index, preview_java_and_recommended_jvm,
+    prewarm_version_caches, relocate_servers_root, restore_server_backup, save_properties_text,
     try_read_cached_loader_versions, try_read_cached_mc_versions, update_server_settings,
     upgrade_server_core,
 };
@@ -151,7 +152,8 @@ thread_local! {
     static PLAYER_REFRESH_TIMER_1500: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static INSTANCE_GUARD: RefCell<Option<SingleInstanceGuard>> = const { RefCell::new(None) };
     static SKIP_SAVE_ON_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static SHUTDOWN_IN_FLIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SHUTDOWN_IN_FLIGHT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CLOSE_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WINDOW_PLACEMENT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
         const { RefCell::new((String::new(), Vec::new())) };
@@ -176,9 +178,9 @@ enum PendingConfirmAction {
         server_name: String,
         backup_dir: PathBuf,
     },
-    DeleteMod {
+    DeleteMods {
         dir: PathBuf,
-        file_name: String,
+        file_names: Vec<String>,
     },
     RestoreBackup {
         server_name: String,
@@ -663,6 +665,7 @@ fn run_gui(
                         .into(),
                 );
                 w.set_confirm_ok_text("開始試用".into());
+                w.set_confirm_secondary_text("".into());
                 w.set_confirm_cancel_text("取消".into());
                 w.set_confirm_danger(false);
                 w.set_confirm_visible(true);
@@ -1171,7 +1174,7 @@ fn run_gui(
         let monitor_close = monitor.clone();
         let bg_mon_close = background_monitors.clone();
         let confirm_close = pending_confirm.clone();
-        let _bounds_close = restored_bounds.clone();
+        let bounds_close = restored_bounds.clone();
         window.on_titlebar_close_requested(move || {
             if let Some(w) = weak_close.upgrade() {
                 if !handle_close_request(
@@ -1183,8 +1186,14 @@ fn run_gui(
                 ) {
                     return;
                 }
-                if let Some(hwnd) = window_hwnd(&w) {
-                    close_window(hwnd);
+                if !window_hwnd(&w).is_some_and(close_window) {
+                    if !SKIP_SAVE_ON_CLOSE.with(std::cell::Cell::get)
+                        && let Some(hwnd) = window_hwnd(&w)
+                    {
+                        save_main_window_placement(hwnd, &state_close, &bounds_close);
+                    }
+                    let _ = w.hide();
+                    let _ = slint::quit_event_loop();
                 }
             }
         });
@@ -1224,38 +1233,6 @@ fn run_gui(
         bg_mon: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
         confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
     ) -> bool {
-        if SHUTDOWN_IN_FLIGHT.with(std::cell::Cell::get) {
-            show_toast(
-                w,
-                "正在安全關閉中",
-                "伺服器正在存檔與安全停止中，請稍候完成，避免強制終止導致資料損毀。",
-                ToastSeverity::Warning,
-            );
-            return false;
-        }
-        if msm_app::server_pages::has_active_init_verification() {
-            show_toast(
-                w,
-                "正在初始化伺服器",
-                "伺服器正在進行初次啟動驗證，請等待完成後再關閉程式，避免留下半套檔案。",
-                ToastSeverity::Warning,
-            );
-            return false;
-        }
-        if state.borrow().is_trial_mode() {
-            *confirm_slot.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
-            w.set_confirm_title("結束試用模式".into());
-            w.set_confirm_message(
-            "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
-                .into(),
-        );
-            w.set_confirm_ok_text("清除並關閉".into());
-            w.set_confirm_secondary_text("保留並關閉".into());
-            w.set_confirm_cancel_text("取消".into());
-            w.set_confirm_danger(true);
-            w.set_confirm_visible(true);
-            return false;
-        }
         let is_running = monitor
             .borrow()
             .as_ref()
@@ -1264,18 +1241,59 @@ fn run_gui(
                 .borrow()
                 .values()
                 .any(ServerMonitorSession::is_running);
-        if is_running {
-            *confirm_slot.borrow_mut() = Some(PendingConfirmAction::ShutdownWithRunningServers);
-            w.set_confirm_title("尚有伺服器執行中".into());
-            w.set_confirm_message(
-            "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
-        );
-            w.set_confirm_ok_text("停服並關閉".into());
-            w.set_confirm_danger(true);
-            w.set_confirm_visible(true);
-            return false;
+        match msm_app::app_shell::decide_close_request(
+            CLOSE_CONFIRMED.with(std::cell::Cell::get),
+            is_shutdown_in_flight(),
+            msm_app::server_pages::has_active_init_verification(),
+            state.borrow().is_trial_mode(),
+            is_running,
+        ) {
+            msm_app::app_shell::CloseRequestDecision::AllowClose => true,
+            msm_app::app_shell::CloseRequestDecision::BlockShutdownInFlight => {
+                show_toast(
+                    w,
+                    "正在安全關閉中",
+                    "伺服器正在存檔與安全停止中，請稍候完成，避免強制終止導致資料損毀。",
+                    ToastSeverity::Warning,
+                );
+                false
+            }
+            msm_app::app_shell::CloseRequestDecision::BlockInitVerification => {
+                show_toast(
+                    w,
+                    "正在初始化伺服器",
+                    "伺服器正在進行初次啟動驗證，請等待完成後再關閉程式，避免留下半套檔案。",
+                    ToastSeverity::Warning,
+                );
+                false
+            }
+            msm_app::app_shell::CloseRequestDecision::PromptTrialClose => {
+                *confirm_slot.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
+                w.set_confirm_title("結束試用模式".into());
+                w.set_confirm_message(
+                    "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
+                        .into(),
+                );
+                w.set_confirm_ok_text("清除並關閉".into());
+                w.set_confirm_secondary_text("保留並關閉".into());
+                w.set_confirm_cancel_text("取消".into());
+                w.set_confirm_danger(true);
+                w.set_confirm_visible(true);
+                false
+            }
+            msm_app::app_shell::CloseRequestDecision::PromptRunningServers => {
+                *confirm_slot.borrow_mut() = Some(PendingConfirmAction::ShutdownWithRunningServers);
+                w.set_confirm_title("尚有伺服器執行中".into());
+                w.set_confirm_message(
+                    "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
+                );
+                w.set_confirm_ok_text("停服並關閉".into());
+                w.set_confirm_secondary_text("".into());
+                w.set_confirm_danger(true);
+                w.set_confirm_visible(true);
+                false
+            }
         }
-        true
     }
 
     window.on_dismiss_toast(|| {
@@ -1680,6 +1698,7 @@ fn show_confirm(window: &MainWindow, title: &str, message: &str, ok_text: &str, 
     window.set_confirm_title(title.into());
     window.set_confirm_message(message.into());
     window.set_confirm_ok_text(ok_text.into());
+    window.set_confirm_secondary_text("".into());
     window.set_confirm_cancel_text("取消".into());
     window.set_confirm_danger(danger);
     window.set_confirm_visible(true);
@@ -1743,6 +1762,7 @@ fn apply_win32_window_style(
 
 thread_local! {
     static TOAST_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static TOAST_SOUND_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static SOUND_ENABLED_FLAG: Cell<bool> = const { Cell::new(true) };
     static SELECTED_MOD_FILES: RefCell<(String, std::collections::HashSet<String>)> =
         RefCell::new((String::new(), std::collections::HashSet::new()));
@@ -1753,6 +1773,42 @@ thread_local! {
 
 fn set_global_sound_enabled(enabled: bool) {
     SOUND_ENABLED_FLAG.with(|flag| flag.set(enabled));
+}
+
+fn is_shutdown_in_flight() -> bool {
+    SHUTDOWN_IN_FLIGHT_COUNT.with(std::cell::Cell::get) > 0
+}
+
+/// 追蹤停服／試用清理／重啟進行中狀態的 RAII 守衛；綁定於 UI 執行緒（`!Send`），
+/// 確保背景任務 panic（unwind）或回呼提早捨棄時仍會正確釋放關窗防護旗標。
+struct ShutdownFlightGuard {
+    _not_send: std::marker::PhantomData<Rc<()>>,
+}
+
+impl ShutdownFlightGuard {
+    fn acquire() -> Self {
+        SHUTDOWN_IN_FLIGHT_COUNT.with(|c| c.set(c.get().saturating_add(1)));
+        Self {
+            _not_send: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for ShutdownFlightGuard {
+    fn drop(&mut self) {
+        SHUTDOWN_IN_FLIGHT_COUNT.with(|c| c.set(c.get().saturating_sub(1)));
+    }
+}
+
+fn request_confirmed_close(window: &MainWindow, skip_save: bool) {
+    if skip_save {
+        SKIP_SAVE_ON_CLOSE.with(|f| f.set(true));
+    }
+    CLOSE_CONFIRMED.with(|f| f.set(true));
+    if !window_hwnd(window).is_some_and(close_window) {
+        let _ = window.hide();
+        let _ = slint::quit_event_loop();
+    }
 }
 
 fn window_hwnd(window: &MainWindow) -> Option<isize> {
@@ -1785,12 +1841,19 @@ fn show_toast(window: &MainWindow, title: &str, message: &str, severity: ToastSe
         }
     };
     let sound_on = window.get_sound_enabled();
-    let _ = play_system_sound(sound_kind, sound_on);
-
     window.set_toast_title(title.into());
     window.set_toast_message(message.into());
     window.set_toast_severity(severity.as_index());
     window.set_toast_visible(true);
+
+    // 延後至下一輪事件迴圈播放系統音效，確保 Toast 橫幅已繪製後才響起，避免同步對話框或重繪造成先響後跳。
+    let sound_timer = Timer::default();
+    sound_timer.start(TimerMode::SingleShot, Duration::ZERO, move || {
+        let _ = play_system_sound(sound_kind, sound_on);
+    });
+    TOAST_SOUND_TIMER.with(|slot| {
+        *slot.borrow_mut() = Some(sound_timer);
+    });
 
     let weak = window.as_weak();
     let timer = Timer::default();

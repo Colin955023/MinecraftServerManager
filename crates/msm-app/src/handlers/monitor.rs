@@ -90,6 +90,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             let Some(w) = weak_start.upgrade() else {
                 return;
             };
+            if msm_app::server_pages::has_active_init_verification() {
+                show_toast(
+                    &w,
+                    "正在進行初始化驗證",
+                    "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let (root, user_dir, _sound_on, auto_backup, retention) = {
                 let borrowed = state_start.borrow();
                 (
@@ -404,6 +413,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             let Some(w) = weak_stop.upgrade() else {
                 return;
             };
+            if msm_app::server_pages::has_active_init_verification() {
+                show_toast(
+                    &w,
+                    "正在進行初始化驗證",
+                    "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let result = {
                 let mut guard = monitor_stop.borrow_mut();
                 match guard.as_mut() {
@@ -431,6 +449,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             let Some(w) = weak_kill.upgrade() else {
                 return;
             };
+            if msm_app::server_pages::has_active_init_verification() {
+                show_toast(
+                    &w,
+                    "正在進行初始化驗證",
+                    "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let srv_name = monitor_kill
                 .borrow()
                 .as_ref()
