@@ -445,7 +445,9 @@ impl ServerInspector {
                 continue;
             };
             use std::os::windows::fs::MetadataExt;
-            if (meta.file_attributes() & 0x0400) != 0 || !meta.is_dir() {
+            if (meta.file_attributes() & msm_win32::FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                || !meta.is_dir()
+            {
                 continue;
             }
             let Some(folder_name) = path.file_name().and_then(|s| s.to_str()) else {

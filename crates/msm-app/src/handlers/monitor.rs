@@ -860,6 +860,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         .borrow()
                         .as_ref()
                         .map(|s| s.server_name().to_ascii_lowercase());
+                    let shutting_down = is_shutdown_in_flight();
                     let mut idx = 0;
                     while idx < pending.len() {
                         let srv_name = pending[idx].server_name.clone();
@@ -867,6 +868,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         let still_running =
                             is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name);
                         if !still_running {
+                            if shutting_down {
+                                idx += 1;
+                                continue;
+                            }
                             let mut removed = pending.remove(idx);
                             ACTIVE_LIVE_BACKUPS.with(|s| {
                                 s.borrow_mut().remove(&srv_key);

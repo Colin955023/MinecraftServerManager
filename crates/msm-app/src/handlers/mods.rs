@@ -319,10 +319,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 &w,
                 &format!("正在為「{srv_label}」執行{queue_term}安裝佇列..."),
                 move || {
-                    let _reset = queue_reset;
-                    msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending)
+                    let res =
+                        msm_app::mods_page::process_mixed_queue_snapshot(&root, &srv, &pending);
+                    (res, queue_reset)
                 },
-                move |w, res| {
+                move |w, (res, _queue_reset)| {
                     match res {
                     Ok((count, outcomes)) => {
                         q_done.borrow_mut().apply_item_outcomes(&outcomes);

@@ -140,9 +140,11 @@ pub fn parse_paper_builds(json: &str) -> CoreResult<Vec<String>> {
         .ok_or_else(|| CoreError::http("Paper 回應缺少 builds 陣列"))?
         .iter()
         .filter_map(|v| {
-            v.as_u64()
-                .map(|n| n.to_string())
-                .or_else(|| v.as_str().map(str::to_owned))
+            v.as_u64().map(|n| n.to_string()).or_else(|| {
+                v.as_str()
+                    .filter(|s| is_safe_version_token(s))
+                    .map(str::to_owned)
+            })
         })
         .collect();
     builds.reverse();

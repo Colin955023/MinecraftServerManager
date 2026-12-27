@@ -890,9 +890,10 @@ pub fn list_modrinth_project_versions_with_deps(
     let target = resolve_mod_target(servers_root, server_name)?;
     let loader_slug = target.loader_display.to_ascii_lowercase();
     let client = ModrinthClient::new()?;
-    let mut versions = client.get_project_versions(project_id, &loader_slug, &target.mc_version)?;
+    let mut versions =
+        client.get_project_versions_shared(project_id, &loader_slug, &target.mc_version)?;
     if versions.is_empty() && loader_slug == "quilt" {
-        versions = client.get_project_versions(project_id, "fabric", &target.mc_version)?;
+        versions = client.get_project_versions_shared(project_id, "fabric", &target.mc_version)?;
     }
     let client = Some(client);
     let local_items = match LocalModScanner::scan_directory(&target.content_dir) {
@@ -929,7 +930,7 @@ pub fn list_modrinth_project_versions_with_deps(
     };
 
     Ok(versions
-        .into_iter()
+        .iter()
         .zip(plans)
         .map(|(ver, plan)| {
             let mut parts: Vec<String> = Vec::new();
@@ -964,7 +965,7 @@ pub fn list_modrinth_project_versions_with_deps(
                 parts.push(format!("⚠ 與本機模組衝突：{}", conflict_names.join("、")));
             }
             ModrinthVersionWithDeps {
-                version: ver,
+                version: ver.clone(),
                 dependency_summary: parts.join(" ｜ "),
                 has_conflict,
             }
@@ -1233,7 +1234,7 @@ where
                             break;
                         }
                         let dep_id = &pending_deps[i];
-                        match shared_client.get_project_versions(
+                        match shared_client.get_project_versions_shared(
                             dep_id,
                             &loader_slug,
                             &target.mc_version,
