@@ -79,7 +79,7 @@ pub(super) fn load_and_migrate_unified_builds(cache_dir: &Path) -> UnifiedLoader
     let mut unified = if target_path.is_file() {
         match SafeFileSystem::read_bytes_bounded(&target_path, MAX_CACHE_BYTES) {
             Ok(raw) => {
-                let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+                let content = SafeFileSystem::strip_utf8_bom(&raw);
                 serde_json::from_slice::<UnifiedLoaderBuildsFile>(content).unwrap_or_else(|err| {
                     AppLogger::warn(
                         "version_cache",
@@ -157,7 +157,7 @@ pub(super) fn load_and_migrate_unified_builds(cache_dir: &Path) -> UnifiedLoader
                 if let Some(loader) = loader_from_slug(slug) {
                     match SafeFileSystem::read_bytes_bounded(&path, MAX_CACHE_BYTES) {
                         Ok(raw) => {
-                            let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+                            let content = SafeFileSystem::strip_utf8_bom(&raw);
                             match serde_json::from_slice::<LegacySingleLoaderBuildsFile>(content) {
                                 Ok(legacy) => {
                                     for (mc_key, bucket) in legacy.by_mc_version {

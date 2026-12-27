@@ -264,7 +264,6 @@ pub fn remove_player_from_list(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrashReportItem {
     pub file_name: String,
-    pub size_bytes: u64,
     pub size_label: String,
 }
 
@@ -291,13 +290,11 @@ pub fn list_crash_reports(server_dir: &Path) -> Vec<CrashReportItem> {
             continue;
         };
         let modified = meta.modified().ok();
-        let size_bytes = meta.len();
-        let size_label = msm_infra::servers::format_size_bytes(size_bytes);
+        let size_label = msm_infra::servers::format_size_bytes(meta.len());
         items.push((
             modified,
             CrashReportItem {
                 file_name: name.to_owned(),
-                size_bytes,
                 size_label,
             },
         ));
@@ -862,11 +859,6 @@ impl ServerMonitorSession {
         Ok(port)
     }
 
-    /// 輪詢輸出串流、資源使用率與行程結束狀態。回傳 true 代表狀態或畫面有更新。
-    pub fn poll_process(&mut self, user_data_dir: &Path) -> bool {
-        self.poll_process_detailed(user_data_dir).any_changed()
-    }
-
     /// 輪詢背景子行程並回傳細粒度變動旗標與增量主控台列。
     pub fn poll_process_detailed(&mut self, user_data_dir: &Path) -> MonitorPollDelta {
         let mut delta = MonitorPollDelta::default();
@@ -1080,7 +1072,7 @@ pub fn stop_all_sessions(
     while sessions.iter().any(ServerMonitorSession::is_running) && Instant::now() < deadline {
         for s in sessions.iter_mut() {
             if s.is_running() {
-                let _ = s.poll_process(user_data_dir);
+                let _ = s.poll_process_detailed(user_data_dir);
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(150));
@@ -1272,9 +1264,4 @@ pub fn read_server_bind_endpoint(server_dir: &Path) -> (Option<String>, u16) {
         .filter(|&p| p > 0)
         .unwrap_or(25565);
     (server_ip, port)
-}
-
-/// 讀取指定伺服器 server.properties 的 server-port（未設定或無效時預設 25565）。
-pub fn read_server_port(server_dir: &Path) -> u16 {
-    read_server_bind_endpoint(server_dir).1
 }

@@ -284,19 +284,6 @@ impl LoaderCatalogClient {
         }
     }
 
-    /// 取得指定載入器與 Minecraft 版本對應的載入器版本清單（最新在前）。
-    pub fn fetch_loader_versions(
-        &self,
-        loader: LoaderKind,
-        mc_version: &str,
-    ) -> CoreResult<Vec<String>> {
-        Ok(self
-            .fetch_loader_build_entries(loader, mc_version)?
-            .into_iter()
-            .map(|e| e.version)
-            .collect())
-    }
-
     /// 取得指定載入器與 Minecraft 版本對應的快取條目（含 Forge recommended/latest 與 NeoForge stable/prerelease 標註）。
     pub fn fetch_loader_build_entries(
         &self,

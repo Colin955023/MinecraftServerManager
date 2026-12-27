@@ -110,7 +110,7 @@ impl RunningServerRegistry {
                 return Err(err);
             }
         };
-        let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+        let content = SafeFileSystem::strip_utf8_bom(&raw);
         match serde_json::from_slice::<Vec<TrackedServerProcessPayload>>(content) {
             Ok(items) => Ok(items.into_iter().map(Into::into).collect()),
             Err(err) => {
@@ -220,14 +220,42 @@ impl RunningServerRegistryPort for RunningServerRegistry {
             .lock()
             .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
         let key = server_name.to_ascii_lowercase();
-        let Some(entry) = guard.session.get_mut(&key) else {
+        if let Some(entry) = guard.session.get_mut(&key) {
+            if entry.live_backup_active == active {
+                return Ok(());
+            }
+            entry.live_backup_active = active;
+            return self.persist_merged(&guard.session, &guard.removed, None);
+        }
+        // 支援跨獨立實例在檔案鎖保護下直接更新磁碟紀錄（不加入 guard.session，避免干擾 find_orphans 或復活已移除紀錄）
+        if guard.removed.contains(&key) {
+            return Ok(());
+        }
+        let _file_guard = RUNNING_REGISTRY_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut merged: BTreeMap<String, TrackedServerProcess> = BTreeMap::new();
+        for entry in self.read_file_checked()? {
+            let entry_key = entry.server_name.to_ascii_lowercase();
+            if guard.removed.contains(&entry_key) {
+                continue;
+            }
+            merged.insert(entry_key, entry);
+        }
+        for (k, v) in &guard.session {
+            merged.insert(k.clone(), v.clone());
+        }
+        let Some(entry) = merged.get_mut(&key) else {
             return Ok(());
         };
         if entry.live_backup_active == active {
             return Ok(());
         }
         entry.live_backup_active = active;
-        self.persist_merged(&guard.session, &guard.removed, None)
+        let payloads: Vec<TrackedServerProcessPayload> = merged.values().map(Into::into).collect();
+        let json = serde_json::to_vec(&payloads)
+            .map_err(|e| CoreError::config(format!("序列化行程登記檔失敗：{e}")))?;
+        SafeFileSystem::write_atomic(&self.file_path, &json)
     }
 
     fn remove(&self, server_name: &str) -> CoreResult<()> {

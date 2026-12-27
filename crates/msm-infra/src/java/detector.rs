@@ -184,7 +184,7 @@ impl JavaRuntimeDetector {
             return None;
         }
         let raw = SafeFileSystem::read_bytes_bounded(&cache_path, 4 * 1024 * 1024).ok()?;
-        let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+        let content = SafeFileSystem::strip_utf8_bom(&raw);
         let payload: JavaCachePayload = serde_json::from_slice(content).ok()?;
         if payload.source_fingerprint.as_deref() != Some(expected_fingerprint)
             || payload.candidates.is_empty()

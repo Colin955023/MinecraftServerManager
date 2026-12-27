@@ -171,13 +171,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let selected = w.get_selected_server_name().to_string();
-            let (root, user_dir, retention, _sound_on) = {
+            let (root, user_dir, retention) = {
                 let b = state_ux.borrow();
                 (
                     b.servers_root_path(),
                     b.user_data_dir().clone(),
                     b.settings().backup_retention_count,
-                    b.sound_effects_enabled(),
                 )
             };
             let mc_s = target_mc.to_string();
@@ -291,12 +290,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 );
                 return;
             }
-            let (user_dir, old_root, _sound_on) = {
+            let (user_dir, old_root) = {
                 let borrowed = state_reloc.borrow();
                 (
                     borrowed.user_data_dir().clone(),
                     borrowed.servers_root_path(),
-                    borrowed.sound_effects_enabled(),
                 )
             };
             let new_root_buf = PathBuf::from(new_trimmed);
@@ -417,12 +415,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let selected = w.get_selected_server_name().to_string();
-            let (root, user_dir, _sound_on) = {
+            let (root, user_dir) = {
                 let borrowed = state_save.borrow();
                 (
                     borrowed.servers_root_path(),
                     borrowed.user_data_dir().clone(),
-                    borrowed.sound_effects_enabled(),
                 )
             };
             let (mc_ver, loader_kind) = ServerRegistryStore::new(&root)
@@ -642,13 +639,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let selected = w.get_selected_server_name().to_string();
-            let (root, user_dir, retention, _sound_on) = {
+            let (root, user_dir, retention) = {
                 let borrowed = state_bak.borrow();
                 (
                     borrowed.servers_root_path(),
                     borrowed.user_data_dir().clone(),
                     borrowed.settings().backup_retention_count,
-                    borrowed.sound_effects_enabled(),
                 )
             };
             let existing_backup_path = ServerRegistryStore::new(&root)
@@ -732,6 +728,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     );
                     return;
                 }
+                set_live_backup_active_logged(&job.user_dir, &job.server_name, true);
                 w.set_busy_message(
                     format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...").into(),
                 );
@@ -746,8 +743,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 &w,
                 &busy,
                 move || {
-                    create_offline_backup(&root, &user_dir, &selected, retention)
-                        .map(|r| (selected, r))
+                    create_backup_with_mode(
+                        &root,
+                        &user_dir,
+                        &selected,
+                        retention,
+                        msm_core::BackupMode::Offline,
+                    )
+                    .map(|r| (selected, r))
                 },
                 move |w, res| match res {
                     Ok((srv, result)) => {
@@ -959,10 +962,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_scan.upgrade() else {
                 return;
             };
-            let (root, _sound_on) = {
-                let b = state_scan.borrow();
-                (b.servers_root_path(), b.sound_effects_enabled())
-            };
+            let root = state_scan.borrow().servers_root_path();
             match scan_servers_directory(&root) {
                 Ok(report) => {
                     let newly_first = report.newly_added.first().cloned();
@@ -993,10 +993,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_rd.upgrade() else {
                 return;
             };
-            let (root, _sound_on) = {
-                let b = state_rd.borrow();
-                (b.servers_root_path(), b.sound_effects_enabled())
-            };
+            let root = state_rd.borrow().servers_root_path();
             match redetect_single_server(&root, name.as_str()) {
                 Ok(updated) => {
                     refresh_server_list(&w, &state_rd, Some(updated.name().as_str()));

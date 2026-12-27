@@ -133,7 +133,7 @@ fn read_list<T: DeserializeOwned>(
     if raw.is_empty() {
         return Ok(Vec::new());
     }
-    let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+    let content = SafeFileSystem::strip_utf8_bom(&raw);
     match serde_json::from_slice::<Vec<T>>(content) {
         Ok(items) => Ok(items),
         Err(err) => {

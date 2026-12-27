@@ -28,13 +28,14 @@ fn imports_directory_and_nested_zip_and_relocates_root() {
     .unwrap();
 
     let servers_root = root.join("servers_a");
-    let imported = ServerImportWorkflow::import_from_directory_with_mode(
+    let imported = ServerImportWorkflow::import_from_directory_with_progress(
         &servers_root,
         &src_dir,
         ServerName::parse("Alpha").unwrap(),
         Some(MinecraftVersion::parse("1.21.4").unwrap()),
         None,
         msm_infra::servers::ImportTransferMode::Copy,
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(imported.config.loader_type(), LoaderKind::Paper);
@@ -52,13 +53,14 @@ fn imports_directory_and_nested_zip_and_relocates_root() {
         w.write_all(b"fabric").unwrap();
         w.finish().unwrap();
     }
-    let imported_zip = ServerImportWorkflow::import_from_zip_with_mode(
+    let imported_zip = ServerImportWorkflow::import_from_zip_with_progress(
         &servers_root,
         &zip_path,
         ServerName::parse("Beta").unwrap(),
         Some(MinecraftVersion::parse("1.21.4").unwrap()),
         None,
         msm_infra::servers::ImportTransferMode::Copy,
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(imported_zip.config.loader_type(), LoaderKind::Fabric);

@@ -388,24 +388,6 @@ fn obtain_cached_installer(
 pub struct LoaderInstallerService;
 
 impl LoaderInstallerService {
-    /// 下載並安裝指定載入器核心至 server_dir，回傳真實可用的 launch_target。
-    pub fn install_loader(
-        server_dir: &Path,
-        loader: LoaderKind,
-        mc_version: &str,
-        loader_version: &str,
-        java_exe: &Path,
-    ) -> CoreResult<String> {
-        Self::install_loader_with_progress(
-            server_dir,
-            loader,
-            mc_version,
-            loader_version,
-            java_exe,
-            |_, _| {},
-        )
-    }
-
     /// 下載並安裝指定載入器核心，並透過 `on_progress(percent, message)` 回報安裝進度。
     pub fn install_loader_with_progress<F>(
         server_dir: &Path,
@@ -427,9 +409,10 @@ impl LoaderInstallerService {
         let effective_loader_ver =
             if loader != LoaderKind::Paper && loader_version.trim().is_empty() {
                 catalog
-                    .fetch_loader_versions(loader, mc)?
+                    .fetch_loader_build_entries(loader, mc)?
                     .into_iter()
                     .next()
+                    .map(|e| e.version)
                     .ok_or_else(|| {
                         CoreError::http(format!(
                             "找不到 {} 對應 Minecraft {mc} 的可用載入器版本",

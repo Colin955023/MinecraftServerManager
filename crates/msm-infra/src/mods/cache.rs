@@ -48,7 +48,7 @@ impl ModIndexPersistence {
         let index_path = cache_dir.join("mod_index.json");
         let entries = if index_path.exists() {
             let raw = SafeFileSystem::read_bytes_bounded(&index_path, 8 * 1024 * 1024)?;
-            let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+            let content = SafeFileSystem::strip_utf8_bom(&raw);
             serde_json::from_slice(content).unwrap_or_else(|err| {
                 crate::AppLogger::warn(
                     "mods",

@@ -89,10 +89,17 @@ struct IFileDialogVtbl {
 }
 
 #[inline]
+pub(crate) fn os_to_wide_null(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    text.as_ref()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+#[inline]
 pub fn to_wide_null(text: &str) -> Vec<u16> {
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    wide.push(0);
-    wide
+    os_to_wide_null(text)
 }
 
 /// 將 (顯示名稱, 副檔名模式) 陣列編碼為 UTF-16 null 結尾緩衝區。

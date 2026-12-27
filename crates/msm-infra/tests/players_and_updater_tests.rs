@@ -106,18 +106,18 @@ fn github_updater_enforces_immutable_trust_sha256_and_pe_validation() {
     }
   ]
 }"#;
-    let info = AppUpdateService::check_release_json("2.3.3", release_json, true)
+    let info = AppUpdateService::check_release_json("2.3.3", release_json)
         .unwrap()
         .expect("應偵測到可用新版本");
     assert_eq!(info.tag_name, "v3.0.0");
     assert!(
-        AppUpdateService::check_release_json("3.0.0", release_json, true)
+        AppUpdateService::check_release_json("3.0.0", release_json)
             .unwrap()
             .is_none()
     );
 
     let mutable_json = release_json.replace("\"immutable\": true", "\"immutable\": false");
-    assert!(AppUpdateService::check_release_json("2.3.3", &mutable_json, true).is_err());
+    assert!(AppUpdateService::check_release_json("2.3.3", &mutable_json).is_err());
 
     let sha = AppUpdateService::parse_sha256_text(&format!(
         "{}  MinecraftServerManager.exe\n",
@@ -226,7 +226,7 @@ fn release_page_trust_policy_and_null_release_fields_are_handled_safely() {
     }
   ]
 }"#;
-    let info = AppUpdateService::check_release_json("3.0.0", null_fields_json, true)
+    let info = AppUpdateService::check_release_json("3.0.0", null_fields_json)
         .expect("null body/html_url should deserialize")
         .expect("update should be available");
     assert_eq!(info.release_notes, "（無更新紀錄）");

@@ -6,16 +6,11 @@ use std::path::{Path, PathBuf};
 
 /// 判斷路徑是否為 Reparse Point（符號連結／Junction）；讀取失敗一律回傳錯誤（Fail-closed）。
 pub fn is_reparse_point(path: &Path) -> io::Result<bool> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
     };
 
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::dialogs::os_to_wide_null(path);
 
     // Safety: wide 為以 null 結尾之有效 UTF-16 路徑。
     let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
@@ -59,7 +54,6 @@ pub fn final_path_by_handle(file: &File) -> io::Result<PathBuf> {
 
 /// 以 FILE_FLAG_OPEN_REPARSE_POINT 開檔，並立即於同一 Handle 驗證非 Reparse Point（防 TOCTOU）。
 pub fn open_file_no_reparse(path: &Path, write: bool, create: bool) -> io::Result<File> {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
@@ -70,11 +64,7 @@ pub fn open_file_no_reparse(path: &Path, write: bool, create: bool) -> io::Resul
         GetFileInformationByHandle, OPEN_ALWAYS, OPEN_EXISTING,
     };
 
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::dialogs::os_to_wide_null(path);
     let access = if write {
         GENERIC_READ | GENERIC_WRITE
     } else {
@@ -135,7 +125,6 @@ fn replace_file_atomic_inner(
     replacement: &Path,
     backup: Option<&Path>,
 ) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
         ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GetLastError,
     };
@@ -144,22 +133,9 @@ fn replace_file_atomic_inner(
         REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
     };
 
-    let target_w: Vec<u16> = target
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let replacement_w: Vec<u16> = replacement
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let backup_w: Option<Vec<u16>> = backup.map(|p| {
-        p.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    });
+    let target_w = crate::dialogs::os_to_wide_null(target);
+    let replacement_w = crate::dialogs::os_to_wide_null(replacement);
+    let backup_w = backup.map(crate::dialogs::os_to_wide_null);
     let backup_ptr = backup_w.as_ref().map_or(std::ptr::null(), Vec::as_ptr);
 
     // Safety: 所有傳入路徑皆為有效 UTF-16 null-terminated 字串。
@@ -204,14 +180,9 @@ pub fn strip_extended_length_prefix(path: &str) -> String {
 
 /// 查詢指定目錄所在磁碟區的可用空間（位元組）。
 pub fn get_disk_free_space_bytes(dir: &Path) -> io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
-    let wide: Vec<u16> = dir
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::dialogs::os_to_wide_null(dir);
     let mut free_bytes_available: u64 = 0;
     // Safety: wide 為有效 UTF-16 null-terminated 路徑，free_bytes_available 為有效輸出指標。
     let ok = unsafe {
@@ -230,16 +201,11 @@ pub fn get_disk_free_space_bytes(dir: &Path) -> io::Result<u64> {
 
 /// 清除檔案或目錄的唯讀屬性（失敗時忽略，避免備份還原遭唯讀屬性阻擋）。
 pub fn clear_readonly_attribute(path: &Path) {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_READONLY, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
     };
 
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::dialogs::os_to_wide_null(path);
     // Safety: wide 為有效 UTF-16 null-terminated 路徑。
     unsafe {
         let attrs = GetFileAttributesW(wide.as_ptr());
@@ -251,16 +217,11 @@ pub fn clear_readonly_attribute(path: &Path) {
 
 /// 設定檔案或目錄的 Windows 隱藏屬性（保留既有屬性，回傳是否成功）。
 pub fn set_hidden_attribute(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_HIDDEN, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
     };
 
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::dialogs::os_to_wide_null(path);
     // Safety: wide 為有效 UTF-16 null-terminated 路徑。
     unsafe {
         let attrs = GetFileAttributesW(wide.as_ptr());

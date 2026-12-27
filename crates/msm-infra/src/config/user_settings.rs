@@ -177,7 +177,7 @@ impl SettingsManager {
                 );
             }
         };
-        let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+        let content = SafeFileSystem::strip_utf8_bom(&raw);
         match serde_json::from_slice::<UserSettings>(content) {
             Ok(mut settings) => {
                 settings.backup_retention_count = settings.backup_retention_count.clamp(

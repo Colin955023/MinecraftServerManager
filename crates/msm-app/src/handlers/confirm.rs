@@ -124,7 +124,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     let mods_queue = ctx.mods_queue;
     let mods_keyword = ctx.mods_keyword;
     let pending_confirm = ctx.pending_confirm;
-    let _restored_bounds = ctx.restored_bounds;
     let caps = ctx.caps;
     // 確認對話框回呼
     {
@@ -143,13 +142,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(action) = action else {
                 return;
             };
-            let (root, _sound_on) = {
-                let borrowed = state_ok.borrow();
-                (
-                    borrowed.servers_root_path(),
-                    borrowed.sound_effects_enabled(),
-                )
-            };
+            let root = state_ok.borrow().servers_root_path();
             match action {
                 PendingConfirmAction::DeleteServer { name, delete_files } => {
                     let backup_info = get_server_backup_files_if_any(&root, &name);
@@ -682,6 +675,63 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 PendingConfirmAction::PromptAppUpdate { .. } => {
                     w.invoke_apply_update_requested();
+                }
+                PendingConfirmAction::TerminateOrphanServers { orphans } => {
+                    let user_dir = state_ok.borrow().user_data_dir().clone();
+                    let state_done = state_ok.clone();
+                    spawn_ui_task(
+                        &w,
+                        "正在強制終止遺留的伺服器行程...",
+                        move || {
+                            let registry = msm_infra::RunningServerRegistry::with_win32(&user_dir);
+                            let mut failed = Vec::new();
+                            for orphan in orphans {
+                                match registry.terminate(&orphan) {
+                                    Ok(true) => {}
+                                    Ok(false) => failed.push(format!(
+                                        "• {}（PID {}）",
+                                        orphan.server_name, orphan.pid
+                                    )),
+                                    Err(err) => {
+                                        AppLogger::warn_with_detail(
+                                            "startup",
+                                            format!(
+                                                "終止遺留伺服器行程失敗：{} (PID {})",
+                                                orphan.server_name, orphan.pid
+                                            ),
+                                            &err,
+                                        );
+                                        failed.push(format!(
+                                            "• {}（PID {}）：{err}",
+                                            orphan.server_name, orphan.pid
+                                        ));
+                                    }
+                                }
+                            }
+                            failed
+                        },
+                        move |win, failed| {
+                            refresh_server_list(&win, &state_done, None);
+                            if failed.is_empty() {
+                                show_toast(
+                                    &win,
+                                    "已終止遺留的伺服器行程",
+                                    "所有偵測到的殘留行程皆已結束。",
+                                    ToastSeverity::Success,
+                                );
+                            } else {
+                                show_toast(
+                                    &win,
+                                    "終止遺留行程失敗",
+                                    &format!(
+                                        "下列伺服器行程無法終止，請至工作管理員手動結束：\n{}",
+                                        failed.join("\n")
+                                    ),
+                                    ToastSeverity::Error,
+                                );
+                            }
+                        },
+                    );
                 }
             }
         });

@@ -14,14 +14,10 @@ unsafe impl Sync for SingleInstanceGuard {}
 impl SingleInstanceGuard {
     /// 嘗試取得單一執行個體鎖；若已被其他執行個體持有，回傳 Ok(None)。
     pub fn try_acquire(mutex_name: &str) -> io::Result<Option<Self>> {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
         use windows_sys::Win32::System::Threading::CreateMutexW;
 
-        let wide: Vec<u16> = std::ffi::OsStr::new(mutex_name)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+        let wide = crate::dialogs::os_to_wide_null(mutex_name);
 
         // Safety: wide 為以 null 結尾之有效 UTF-16 名稱，建立後立即檢查 ERROR_ALREADY_EXISTS。
         unsafe {
@@ -71,16 +67,12 @@ fn scoped_pipe_name(pipe_name: &str) -> String {
 
 /// 喚醒既有的單一執行個體視窗（透過 Named Pipe 傳送喚醒訊號）。
 pub fn notify_existing_instance(pipe_name: &str) -> bool {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING, WriteFile};
     use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
     let scoped = scoped_pipe_name(pipe_name);
-    let wide: Vec<u16> = std::ffi::OsStr::new(&scoped)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::dialogs::os_to_wide_null(&scoped);
     // Safety: 透過 Named Pipe 連線既有執行個體並寫入單一喚醒位元組。
     unsafe {
         let _ = WaitNamedPipeW(wide.as_ptr(), 500);
@@ -116,7 +108,6 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
     if let Err(err) = std::thread::Builder::new()
         .name("msm-wakeup-pipe".to_owned())
         .spawn(move || {
-            use std::os::windows::ffi::OsStrExt;
             use windows_sys::Win32::Foundation::{
                 CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE,
             };
@@ -130,10 +121,7 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
 
             let scoped_pipe = scoped_pipe_name(&pipe);
 
-            let wide: Vec<u16> = std::ffi::OsStr::new(&scoped_pipe)
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
+            let wide = crate::dialogs::os_to_wide_null(&scoped_pipe);
 
             let mut fail_count: u32 = 0;
             loop {

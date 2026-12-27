@@ -13,8 +13,6 @@ use crate::fs::SafeFileSystem;
 use crate::mods::scanner::InstalledModInfo;
 use crate::servers::format_size_bytes;
 
-const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
-
 /// 支援的匯出格式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModListExportFormat {
@@ -93,8 +91,8 @@ impl ModListExporter {
         match format {
             ModListExportFormat::Txt => {
                 let text = render_txt(&rows, term);
-                let mut bytes = Vec::with_capacity(UTF8_BOM.len() + text.len());
-                bytes.extend_from_slice(UTF8_BOM);
+                let mut bytes = Vec::with_capacity(SafeFileSystem::UTF8_BOM.len() + text.len());
+                bytes.extend_from_slice(SafeFileSystem::UTF8_BOM);
                 bytes.extend_from_slice(text.as_bytes());
                 SafeFileSystem::write_atomic(output_path, &bytes)
             }
@@ -105,8 +103,8 @@ impl ModListExporter {
             }
             ModListExportFormat::Html => {
                 let html = render_html(&rows, term);
-                let mut bytes = Vec::with_capacity(UTF8_BOM.len() + html.len());
-                bytes.extend_from_slice(UTF8_BOM);
+                let mut bytes = Vec::with_capacity(SafeFileSystem::UTF8_BOM.len() + html.len());
+                bytes.extend_from_slice(SafeFileSystem::UTF8_BOM);
                 bytes.extend_from_slice(html.as_bytes());
                 SafeFileSystem::write_atomic(output_path, &bytes)
             }

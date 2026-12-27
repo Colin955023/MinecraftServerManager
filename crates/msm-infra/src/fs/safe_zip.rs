@@ -468,40 +468,6 @@ impl BoundedZipWriter {
         })
     }
 
-    /// 寫入位元組成員（測試或小資料用）。
-    pub fn write_bytes(&mut self, member_name: &str, data: &[u8]) -> CoreResult<()> {
-        let sanitized = SafeFileSystem::sanitize_relative_path(member_name, false)
-            .map_err(|_| CoreError::archive(format!("不安全的壓縮成員名稱：{member_name}")))?;
-        self.check_member_limit(data.len() as u64)?;
-        self.collisions.add(&sanitized, false, member_name)?;
-        let normalized_name = sanitized.to_string_lossy().replace('\\', "/");
-        let method = if SafeZipArchive::is_already_compressed_extension(&normalized_name) {
-            CompressionMethod::Stored
-        } else {
-            CompressionMethod::Deflated
-        };
-        let options = if method == CompressionMethod::Deflated {
-            SimpleFileOptions::default()
-                .compression_method(method)
-                .compression_level(Some(1))
-        } else {
-            SimpleFileOptions::default().compression_method(method)
-        };
-        let writer = self
-            .writer
-            .as_mut()
-            .ok_or_else(|| CoreError::archive("壓縮寫入器已關閉"))?;
-        writer
-            .start_file(&normalized_name, options)
-            .map_err(|e| CoreError::archive(format!("建立壓縮成員失敗：{e}")))?;
-        writer
-            .write_all(data)
-            .map_err(|e| CoreError::archive(format!("寫入壓縮成員失敗：{e}")))?;
-        self.entry_count += 1;
-        self.total_bytes = self.total_bytes.saturating_add(data.len() as u64);
-        Ok(())
-    }
-
     /// 串流寫入本機檔案；skip_locked 為 true 且遭遇短暫鎖定或已刪除時回傳 Ok(None)。
     pub fn write_file(
         &mut self,

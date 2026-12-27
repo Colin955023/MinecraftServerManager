@@ -403,7 +403,7 @@ impl ServerRegistryStore {
         }
 
         let raw = SafeFileSystem::read_bytes_bounded(&self.file_path, 16 * 1024 * 1024)?;
-        let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+        let content = SafeFileSystem::strip_utf8_bom(&raw);
         match serde_json::from_slice::<OrderedRegistryMap>(content) {
             Ok(parsed) => {
                 cache.map = parsed;

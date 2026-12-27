@@ -99,12 +99,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 );
                 return;
             }
-            let (root, user_dir, _sound_on, auto_backup, retention) = {
+            let (root, user_dir, auto_backup, retention) = {
                 let borrowed = state_start.borrow();
                 (
                     borrowed.servers_root_path(),
                     borrowed.user_data_dir().clone(),
-                    borrowed.sound_effects_enabled(),
                     borrowed.settings().auto_backup_before_start,
                     borrowed.settings().backup_retention_count,
                 )
@@ -210,64 +209,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             };
 
             if !auto_backup {
-                let root_bg = root;
-                let user_bg = user_dir.clone();
-                let srv_bg = srv_name.clone();
-                let monitor_bg = monitor_start.clone();
-                let bg_mon_bg = bg_mon_start.clone();
-                let state_bg = state_start.clone();
-                spawn_ui_task(
+                spawn_start_server_task(
                     &w,
-                    &format!("正在準備啟動 {srv_name}..."),
-                    move || {
-                        ServerMonitorSession::prepare_start_server(&root_bg, &user_bg, &srv_bg)
-                    },
-                    move |w, prep_res| {
-                        let result = prep_res.and_then(|prepared| {
-                            ServerMonitorSession::check_port_available(&prepared.server_dir)?;
-                            let mut guard = monitor_bg.borrow_mut();
-                            if let Some(session) = guard.as_mut()
-                                && session.server_name().eq_ignore_ascii_case(&srv_name)
-                            {
-                                session
-                                    .spawn_prepared_server(prepared, &user_dir)
-                                    .map(|pid| (pid, session.take_warnings()))
-                            } else {
-                                drop(guard);
-                                let mut bg_session = ServerMonitorSession::new(
-                                    srv_name.clone(),
-                                    prepared.server_dir.clone(),
-                                );
-                                let pid = bg_session.spawn_prepared_server(prepared, &user_dir)?;
-                                let warns = bg_session.take_warnings();
-                                bg_mon_bg
-                                    .borrow_mut()
-                                    .insert(srv_name.to_ascii_lowercase(), bg_session);
-                                Ok((pid, warns))
-                            }
-                        });
-                        match result {
-                            Ok((pid, warnings)) => {
-                                AppLogger::info(
-                                    "server",
-                                    format!("已送出啟動伺服器指令：{srv_name} (PID={pid})"),
-                                );
-                                sync_monitor_ui(&w, &monitor_bg, true);
-                                refresh_server_list(&w, &state_bg, None);
-                                for warn_msg in warnings {
-                                    show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
-                                }
-                            }
-                            Err(err) => {
-                                show_toast(
-                                    &w,
-                                    "啟動伺服器失敗",
-                                    &err.to_string(),
-                                    ToastSeverity::Error,
-                                );
-                            }
-                        }
-                    },
+                    root,
+                    user_dir,
+                    srv_name,
+                    monitor_start.clone(),
+                    bg_mon_start.clone(),
+                    state_start.clone(),
+                    "已送出啟動伺服器指令",
                 );
                 return;
             }
@@ -310,7 +260,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             spawn_ui_task(
                 &w,
                 &busy,
-                move || create_offline_backup(&root_bg, &user_bg, &srv_bg, retention),
+                move || {
+                    create_backup_with_mode(
+                        &root_bg,
+                        &user_bg,
+                        &srv_bg,
+                        retention,
+                        msm_core::BackupMode::Offline,
+                    )
+                },
                 move |w, backup_res| {
                     if let Err(err) = backup_res {
                         AppLogger::warn(
@@ -331,74 +289,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         refresh_backups_for(&w, &root, &user_dir, &srv_name);
                     }
                     // 備份期間可能有其他伺服器佔用相同通訊埠，於背景重新準備啟動規格與 Java 解析
-                    let root_prep = root.clone();
-                    let user_prep = user_dir.clone();
-                    let srv_prep = srv_name.clone();
-                    let monitor_spawn = monitor_done.clone();
-                    let bg_mon_spawn = bg_mon_done.clone();
-                    let state_spawn = state_done.clone();
-                    spawn_ui_task(
+                    spawn_start_server_task(
                         &w,
-                        &format!("正在準備啟動 {srv_name}..."),
-                        move || {
-                            ServerMonitorSession::prepare_start_server(
-                                &root_prep, &user_prep, &srv_prep,
-                            )
-                        },
-                        move |w, prep_res| {
-                            let start_res = prep_res.and_then(|prepared| {
-                                ServerMonitorSession::check_port_available(&prepared.server_dir)?;
-                                let mut guard = monitor_spawn.borrow_mut();
-                                if let Some(session) = guard.as_mut()
-                                    && session.server_name().eq_ignore_ascii_case(&srv_name)
-                                {
-                                    session
-                                        .spawn_prepared_server(prepared, &user_dir)
-                                        .map(|pid| (pid, session.take_warnings()))
-                                } else {
-                                    drop(guard);
-                                    let mut bg_session = ServerMonitorSession::new(
-                                        srv_name.clone(),
-                                        prepared.server_dir.clone(),
-                                    );
-                                    let pid =
-                                        bg_session.spawn_prepared_server(prepared, &user_dir)?;
-                                    let warns = bg_session.take_warnings();
-                                    bg_mon_spawn
-                                        .borrow_mut()
-                                        .insert(srv_name.to_ascii_lowercase(), bg_session);
-                                    Ok((pid, warns))
-                                }
-                            });
-                            match start_res {
-                                Ok((pid, warnings)) => {
-                                    AppLogger::info(
-                                        "server",
-                                        format!(
-                                            "啟動前備份完成並已送出啟動指令：{srv_name} (PID={pid})"
-                                        ),
-                                    );
-                                    sync_monitor_ui(&w, &monitor_spawn, true);
-                                    refresh_server_list(&w, &state_spawn, None);
-                                    for warn_msg in warnings {
-                                        show_toast(
-                                            &w,
-                                            "登記表警告",
-                                            &warn_msg,
-                                            ToastSeverity::Warning,
-                                        );
-                                    }
-                                }
-                                Err(err) => {
-                                    show_toast(
-                                        &w,
-                                        "啟動伺服器失敗",
-                                        &err.to_string(),
-                                        ToastSeverity::Error,
-                                    );
-                                }
-                            }
-                        },
+                        root.clone(),
+                        user_dir.clone(),
+                        srv_name.clone(),
+                        monitor_done.clone(),
+                        bg_mon_done.clone(),
+                        state_done,
+                        "啟動前備份完成並已送出啟動指令",
                     );
                 },
             );
@@ -699,33 +598,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             };
             match res {
                 Ok(()) => {
-                    sync_monitor_ui(&w, &monitor_ap, true);
-                    let w_600 = w.as_weak();
-                    let m_600 = monitor_ap.clone();
-                    let t600 = Timer::default();
-                    t600.start(
-                        TimerMode::SingleShot,
-                        Duration::from_millis(600),
-                        move || {
-                            if let Some(win) = w_600.upgrade() {
-                                sync_monitor_ui(&win, &m_600, true);
-                            }
-                        },
-                    );
-                    PLAYER_REFRESH_TIMER_600.with(|slot| *slot.borrow_mut() = Some(t600));
-                    let w_1500 = w.as_weak();
-                    let m_1500 = monitor_ap.clone();
-                    let t1500 = Timer::default();
-                    t1500.start(
-                        TimerMode::SingleShot,
-                        Duration::from_millis(1500),
-                        move || {
-                            if let Some(win) = w_1500.upgrade() {
-                                sync_monitor_ui(&win, &m_1500, true);
-                            }
-                        },
-                    );
-                    PLAYER_REFRESH_TIMER_1500.with(|slot| *slot.borrow_mut() = Some(t1500));
+                    schedule_player_list_refresh(&w, &monitor_ap);
                 }
                 Err(err) => {
                     show_toast(&w, "新增玩家失敗", &err.to_string(), ToastSeverity::Warning);
@@ -775,33 +648,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             };
             match res {
                 Ok(()) => {
-                    sync_monitor_ui(&w, &monitor_rp, true);
-                    let w_600 = w.as_weak();
-                    let m_600 = monitor_rp.clone();
-                    let t600 = Timer::default();
-                    t600.start(
-                        TimerMode::SingleShot,
-                        Duration::from_millis(600),
-                        move || {
-                            if let Some(win) = w_600.upgrade() {
-                                sync_monitor_ui(&win, &m_600, true);
-                            }
-                        },
-                    );
-                    PLAYER_REFRESH_TIMER_600.with(|slot| *slot.borrow_mut() = Some(t600));
-                    let w_1500 = w.as_weak();
-                    let m_1500 = monitor_rp.clone();
-                    let t1500 = Timer::default();
-                    t1500.start(
-                        TimerMode::SingleShot,
-                        Duration::from_millis(1500),
-                        move || {
-                            if let Some(win) = w_1500.upgrade() {
-                                sync_monitor_ui(&win, &m_1500, true);
-                            }
-                        },
-                    );
-                    PLAYER_REFRESH_TIMER_1500.with(|slot| *slot.borrow_mut() = Some(t1500));
+                    schedule_player_list_refresh(&w, &monitor_rp);
                 }
                 Err(err) => {
                     show_toast(&w, "移除玩家失敗", &err.to_string(), ToastSeverity::Warning);
@@ -972,7 +819,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     && now_fg_ready
                     && let Some((srv_name, srv_dir)) = ready_info
                 {
-                    let port = read_server_port(&srv_dir);
+                    let port = read_server_bind_endpoint(&srv_dir).1;
                     show_toast(
                         &w,
                         &format!("伺服器啟動成功 — {srv_name}"),
@@ -1085,12 +932,17 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 for act in tick_actions {
                     match act {
                         LiveBackupTickAction::SendCmd { server_name, cmd } => {
-                            if !send_command_to_running_session(
+                            if send_command_to_running_session(
                                 &monitor_poll,
                                 &bg_mon_poll,
                                 &server_name,
                                 cmd,
                             ) {
+                                if cmd == "save-on" {
+                                    let user_dir = state_poll.borrow().user_data_dir().clone();
+                                    set_live_backup_active_logged(&user_dir, &server_name, false);
+                                }
+                            } else {
                                 if cmd == "save-on" {
                                     PENDING_SAVE_ON_RETRY.with(|slot| {
                                         let mut list = slot.borrow_mut();
@@ -1139,6 +991,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                         &srv_name,
                         "save-on",
                     ) {
+                        let user_dir = state_poll.borrow().user_data_dir().clone();
+                        set_live_backup_active_logged(&user_dir, &srv_name, false);
                         AppLogger::info(
                             "backup",
                             format!("已自動重試並成功送出 save-on 至伺服器：{srv_name}"),
@@ -1181,12 +1035,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     } else {
                         format!("正在建立 {selected} 即時熱備份（已暫停自動存檔）...")
                     };
+                    let user_dir_resume = user_bg.clone();
                     spawn_ui_task(
                         &w,
                         &busy_label,
                         move || {
-                            create_live_backup(&root_bg, &user_bg, &selected, retention)
-                                .map(|r| (selected, r))
+                            create_backup_with_mode(
+                                &root_bg,
+                                &user_bg,
+                                &selected,
+                                retention,
+                                msm_core::BackupMode::Live,
+                            )
+                            .map(|r| (selected, r))
                         },
                         move |w, res| {
                             if let Some(key_done) = sched_key {
@@ -1201,6 +1062,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                     resume_cmd,
                                 ) {
                                     coordinator.finish_resume();
+                                    set_live_backup_active_logged(
+                                        &user_dir_resume,
+                                        &selected_for_resume,
+                                        false,
+                                    );
                                 } else {
                                     save_on_failed = true;
                                     coordinator.abort_keeping_recovery_flag();
@@ -1374,6 +1240,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     in_flight.borrow_mut().remove(&key);
                     continue;
                 }
+                set_live_backup_active_logged(&job.user_dir, &job.server_name, true);
                 PENDING_LIVE_BACKUPS.with(|slot| {
                     slot.borrow_mut().push(job);
                 });
@@ -1382,4 +1249,94 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
     }
 
     vec![poll_timer, scheduled_backup_timer]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_start_server_task(
+    w: &MainWindow,
+    root: PathBuf,
+    user_dir: PathBuf,
+    srv_name: String,
+    monitor: Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg_mon: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    state: Rc<RefCell<AppShellState>>,
+    log_prefix: &'static str,
+) {
+    let root_bg = root;
+    let user_bg = user_dir.clone();
+    let srv_bg = srv_name.clone();
+    spawn_ui_task(
+        w,
+        &format!("正在準備啟動 {srv_name}..."),
+        move || ServerMonitorSession::prepare_start_server(&root_bg, &user_bg, &srv_bg),
+        move |w, prep_res| {
+            let result = prep_res.and_then(|prepared| {
+                ServerMonitorSession::check_port_available(&prepared.server_dir)?;
+                let mut guard = monitor.borrow_mut();
+                if let Some(session) = guard.as_mut()
+                    && session.server_name().eq_ignore_ascii_case(&srv_name)
+                {
+                    session
+                        .spawn_prepared_server(prepared, &user_dir)
+                        .map(|pid| (pid, session.take_warnings()))
+                } else {
+                    drop(guard);
+                    let mut bg_session =
+                        ServerMonitorSession::new(srv_name.clone(), prepared.server_dir.clone());
+                    let pid = bg_session.spawn_prepared_server(prepared, &user_dir)?;
+                    let warns = bg_session.take_warnings();
+                    bg_mon
+                        .borrow_mut()
+                        .insert(srv_name.to_ascii_lowercase(), bg_session);
+                    Ok((pid, warns))
+                }
+            });
+            match result {
+                Ok((pid, warnings)) => {
+                    AppLogger::info("server", format!("{log_prefix}：{srv_name} (PID={pid})"));
+                    sync_monitor_ui(&w, &monitor, true);
+                    refresh_server_list(&w, &state, None);
+                    for warn_msg in warnings {
+                        show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                    }
+                }
+                Err(err) => {
+                    show_toast(&w, "啟動伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        },
+    );
+}
+
+fn schedule_player_list_refresh(
+    w: &MainWindow,
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+) {
+    sync_monitor_ui(w, monitor, true);
+    let w_600 = w.as_weak();
+    let m_600 = monitor.clone();
+    let t600 = Timer::default();
+    t600.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(600),
+        move || {
+            if let Some(win) = w_600.upgrade() {
+                sync_monitor_ui(&win, &m_600, true);
+            }
+        },
+    );
+    PLAYER_REFRESH_TIMER_600.with(|slot| *slot.borrow_mut() = Some(t600));
+    let w_1500 = w.as_weak();
+    let m_1500 = monitor.clone();
+    let t1500 = Timer::default();
+    t1500.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(1500),
+        move || {
+            if let Some(win) = w_1500.upgrade() {
+                sync_monitor_ui(&win, &m_1500, true);
+            }
+        },
+    );
+    PLAYER_REFRESH_TIMER_1500.with(|slot| *slot.borrow_mut() = Some(t1500));
 }

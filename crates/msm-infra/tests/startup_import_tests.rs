@@ -195,13 +195,14 @@ fn import_consolidates_startup_script_without_bak_and_keeps_unrelated_scripts() 
     )
     .expect("write start_pack.bat");
 
-    let res = ServerImportWorkflow::import_from_directory_with_mode(
+    let res = ServerImportWorkflow::import_from_directory_with_progress(
         &root,
         &src,
         ServerName::parse("ImportedPack").expect("valid name"),
         None,
         None,
         msm_infra::servers::ImportTransferMode::Copy,
+        |_, _| {},
     )
     .expect("import server");
 
@@ -250,13 +251,14 @@ fn detects_shell_exec_dynamic_java_and_wrapper_scripts_and_backs_up_existing_bat
     assert!(names.contains(&"start.bat"));
     assert!(!names.contains(&"backup_world.bat"));
 
-    let res = ServerImportWorkflow::import_from_directory_with_mode(
+    let res = ServerImportWorkflow::import_from_directory_with_progress(
         &root,
         &src,
         ServerName::parse("WrappedSrv").unwrap(),
         None,
         None,
         msm_infra::servers::ImportTransferMode::Copy,
+        |_, _| {},
     )
     .unwrap();
     assert!(res.server_dir.join("start_server.bat").is_file());

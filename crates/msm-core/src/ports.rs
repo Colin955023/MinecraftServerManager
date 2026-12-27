@@ -126,13 +126,7 @@ pub trait ManagedProcessPort: Send {
     fn pid(&self) -> u32;
     fn write_stdin_line(&self, line: &str) -> CoreResult<()>;
     fn try_wait(&self) -> CoreResult<Option<i32>>;
-    fn wait(&self) -> CoreResult<i32>;
     fn kill(&self) -> CoreResult<()>;
-}
-
-/// 行程執行器抽象介面。
-pub trait ProcessRunnerPort: Send + Sync {
-    fn spawn(&self, spec: &ProcessLaunchSpec) -> CoreResult<Box<dyn ManagedProcessPort>>;
 }
 
 /// Java 偵測器抽象介面。

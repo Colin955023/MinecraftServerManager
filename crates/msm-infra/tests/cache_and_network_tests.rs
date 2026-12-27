@@ -755,9 +755,19 @@ fn running_server_registry_tracks_orphans_and_termination() {
         .collect();
     fs::write(&reg_path, serde_json::to_vec(&payload).unwrap()).unwrap();
 
-    // 以全新登記實例掃描孤兒行程
+    // 以全新登記實例跨實例切換 live_backup_active，並掃描孤兒行程
     let fresh_reg = RunningServerRegistry::new(&dir, inspector.clone());
+    fresh_reg
+        .set_live_backup_active("AliveOrphan", true)
+        .unwrap();
     let orphans = fresh_reg.find_orphans().unwrap();
+    assert!(
+        orphans
+            .iter()
+            .find(|o| o.server_name == "AliveOrphan")
+            .unwrap()
+            .live_backup_active
+    );
     let names: Vec<_> = orphans.iter().map(|o| o.server_name.as_str()).collect();
     assert!(names.contains(&"Alpha"));
     assert!(names.contains(&"AliveOrphan"));

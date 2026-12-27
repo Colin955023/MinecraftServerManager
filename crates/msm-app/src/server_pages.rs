@@ -29,9 +29,9 @@ use msm_infra::{
 };
 
 pub use crate::server_pages_backup::{
-    BackupListEntry, create_live_backup, create_offline_backup, delete_server_backup,
-    delete_server_backups_for, get_server_backup_files_if_any, list_server_backup_entries,
-    require_configured_backup_dir, restore_server_backup, save_server_backup_path,
+    BackupListEntry, create_backup_with_mode, delete_server_backup, delete_server_backups_for,
+    get_server_backup_files_if_any, list_server_backup_entries, require_configured_backup_dir,
+    restore_server_backup, save_server_backup_path,
 };
 pub use crate::server_pages_properties::{
     AdvancedPropertyEntry, ServerPropertiesForm, apply_advanced_property_entries_to_raw,
@@ -99,7 +99,6 @@ pub struct ImportServerOutcome {
     pub loader_display: String,
     pub minecraft_version: String,
     pub pending_mrpack_files: usize,
-    pub source_removed: bool,
     pub transfer_note: Option<String>,
 }
 
@@ -167,7 +166,6 @@ where
                     .to_owned(),
                 minecraft_version: imported.config.minecraft_version().as_str().to_owned(),
                 pending_mrpack_files: manifest.files.len(),
-                source_removed: imported.source_removed,
                 transfer_note: imported.transfer_note,
             })
         }
@@ -215,7 +213,6 @@ where
                     .to_owned(),
                 minecraft_version: imported.config.minecraft_version().as_str().to_owned(),
                 pending_mrpack_files: 0,
-                source_removed: imported.source_removed,
                 transfer_note: imported.transfer_note,
             })
         }
@@ -227,14 +224,6 @@ pub fn list_servers_with_size_cache(
     user_data_dir: &Path,
     servers_root: &Path,
     size_cache: &HashMap<String, String>,
-) -> CoreResult<Vec<ServerSummaryRow>> {
-    list_servers_internal(user_data_dir, servers_root, Some(size_cache))
-}
-
-fn list_servers_internal(
-    user_data_dir: &Path,
-    servers_root: &Path,
-    size_cache: Option<&HashMap<String, String>>,
 ) -> CoreResult<Vec<ServerSummaryRow>> {
     let store = ServerRegistryStore::new(servers_root);
     let configs = store.get_all()?;
@@ -321,15 +310,10 @@ fn list_servers_internal(
                 backup_interval_hours: cfg.backup_interval_hours(),
                 required_java_major: required_java,
                 has_exact_64bit_java,
-                size_label: match size_cache {
-                    Some(cache) => cache
-                        .get(&cfg.path().to_ascii_lowercase())
-                        .cloned()
-                        .unwrap_or_else(|| "計算中...".to_owned()),
-                    None => msm_infra::servers::format_size_bytes(
-                        msm_infra::servers::calculate_directory_size_bytes(server_dir),
-                    ),
-                },
+                size_label: size_cache
+                    .get(&cfg.path().to_ascii_lowercase())
+                    .cloned()
+                    .unwrap_or_else(|| "計算中...".to_owned()),
             }
         })
         .collect();
@@ -1006,7 +990,7 @@ where
         }
     }
 
-    let (source_removed, transfer_note) = if input.transfer_mode == ImportTransferMode::Move {
+    let (_, transfer_note) = if input.transfer_mode == ImportTransferMode::Move {
         ServerImportWorkflow::remove_source_after_move(
             Path::new(source_raw),
             &imported.server_dir,
@@ -1028,7 +1012,6 @@ where
         loader_display: manifest.loader_type.descriptor().display_name.to_owned(),
         minecraft_version: manifest.minecraft_version.as_str().to_owned(),
         pending_mrpack_files: manifest.files.len().saturating_sub(downloaded_count),
-        source_removed,
         transfer_note: final_note,
     })
 }

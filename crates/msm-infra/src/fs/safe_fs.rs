@@ -14,8 +14,6 @@ use msm_win32::fs_handle::{
     strip_extended_length_prefix,
 };
 
-/// 預設目錄樹總大小上限（128 GiB）。
-pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 /// Windows 暫存檔名序號。
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -337,6 +335,14 @@ impl SafeFileSystem {
                 Err(err) => return Err(err),
             }
         }
+    }
+
+    /// UTF-8 BOM 位元組序列。
+    pub const UTF8_BOM: &'static [u8] = &[0xEF, 0xBB, 0xBF];
+
+    /// 去除選填的 UTF-8 BOM 前綴。
+    pub fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+        bytes.strip_prefix(Self::UTF8_BOM).unwrap_or(bytes)
     }
 
     /// 盡力刪除檔案；失敗時忽略（僅供清理暫存檔）。

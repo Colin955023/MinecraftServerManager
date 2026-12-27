@@ -135,39 +135,8 @@ pub fn save_server_backup_path(
     Ok(validated)
 }
 
-/// 為指定伺服器建立離線備份並依保留數量輪替。
-pub fn create_offline_backup(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    server_name: &str,
-    retention_count: u32,
-) -> CoreResult<BackupResult> {
-    create_backup_with_mode(
-        servers_root,
-        user_data_dir,
-        server_name,
-        retention_count,
-        BackupMode::Offline,
-    )
-}
-
-/// 為執行中伺服器建立即時熱備份（搭配 save-off／save-all flush／save-on，略過鎖定中檔案）。
-pub fn create_live_backup(
-    servers_root: &Path,
-    user_data_dir: &Path,
-    server_name: &str,
-    retention_count: u32,
-) -> CoreResult<BackupResult> {
-    create_backup_with_mode(
-        servers_root,
-        user_data_dir,
-        server_name,
-        retention_count,
-        BackupMode::Live,
-    )
-}
-
-fn create_backup_with_mode(
+/// 為指定伺服器建立離線或即時熱備份並依保留數量輪替。
+pub fn create_backup_with_mode(
     servers_root: &Path,
     user_data_dir: &Path,
     server_name: &str,

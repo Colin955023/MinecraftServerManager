@@ -141,7 +141,7 @@ impl MinecraftJavaRequirementService {
         }
 
         let raw = SafeFileSystem::read_bytes_bounded(&self.cache_path, 4 * 1024 * 1024)?;
-        let content = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+        let content = SafeFileSystem::strip_utf8_bom(&raw);
         let parsed: BTreeMap<String, u32> =
             if let Ok(flat) = serde_json::from_slice::<BTreeMap<String, u32>>(content) {
                 flat

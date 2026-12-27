@@ -77,6 +77,25 @@ fn classifies_minecraft_save_output_lines() {
         LiveBackupCoordinator::classify_output_line("Player joined the game"),
         SaveOutputSignal::None
     );
+    // 過濾玩家聊天行，防止偽造存檔完成或未知指令訊號
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: <Steve> Saved the game"),
+        SaveOutputSignal::None
+    );
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line(
+            "[12:00:01 INFO]: [Not Secure] <Steve> Unknown command"
+        ),
+        SaveOutputSignal::None
+    );
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: Steve> Saved the world"),
+        SaveOutputSignal::None
+    );
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: <Steve>Saved the game"),
+        SaveOutputSignal::None
+    );
 }
 
 #[test]

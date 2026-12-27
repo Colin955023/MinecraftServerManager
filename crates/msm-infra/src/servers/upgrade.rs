@@ -71,7 +71,6 @@ pub trait UpgradeHooks {
 #[derive(Debug, Clone)]
 pub struct UpgradeOutcome {
     pub updated_config: ServerConfig,
-    pub backup_path: PathBuf,
 }
 
 /// 核心一鍵升級協調器。
@@ -115,7 +114,6 @@ impl ServerUpgradeWorkflow {
         match hooks.verify_server_boots(Path::new(current.path())) {
             Ok(true) => Ok(UpgradeOutcome {
                 updated_config: updated,
-                backup_path,
             }),
             Ok(false) => {
                 let rollback_note = rollback_upgrade(hooks, &registry, current, &backup_path);
@@ -204,12 +202,13 @@ impl UpgradeHooks for RealUpgradeHooks {
         target_loader_ver: &str,
     ) -> CoreResult<()> {
         let server_dir = PathBuf::from(config.path());
-        let launch_target = crate::loaders::LoaderInstallerService::install_loader(
+        let launch_target = crate::loaders::LoaderInstallerService::install_loader_with_progress(
             &server_dir,
             config.loader_type(),
             target_mc.as_str(),
             target_loader_ver,
             &self.java_exe,
+            |_, _| {},
         )?;
         let eff_min = msm_core::resolve_effective_min_memory_mb(
             config.memory_min_mb(),

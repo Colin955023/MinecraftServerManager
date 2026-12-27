@@ -621,12 +621,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_create.upgrade() else {
                 return;
             };
-            let (root, user_dir, _sound_on) = {
+            let (root, user_dir) = {
                 let borrowed = state_create.borrow();
                 (
                     borrowed.servers_root_path(),
                     borrowed.user_data_dir().clone(),
-                    borrowed.sound_effects_enabled(),
                 )
             };
             let loader_idx = w.get_create_loader_index();
@@ -898,12 +897,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_import.upgrade() else {
                 return;
             };
-            let (root, user_dir, _sound_on) = {
+            let (root, user_dir) = {
                 let borrowed = state_import.borrow();
                 (
                     borrowed.servers_root_path(),
                     borrowed.user_data_dir().clone(),
-                    borrowed.sound_effects_enabled(),
                 )
             };
             let raw_source = w.get_import_source_path().to_string();

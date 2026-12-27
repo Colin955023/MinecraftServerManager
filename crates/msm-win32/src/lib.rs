@@ -37,10 +37,10 @@ pub use time_format::{
 };
 pub use version::WindowsVersion;
 pub use visual::{
-    WIN10_2004_BUILD, WIN11_21H2_BUILD, WIN11_22H2_BUILD, WindowResizeEdge,
-    WindowVisualCapabilities, apply_window_icon_from_resource, apply_window_visual_style,
-    begin_window_drag, begin_window_resize, close_window, is_system_dark_mode, is_window_maximized,
-    load_icon_rgba_from_resource, minimize_window, rgb_to_colorref, toggle_maximize_window,
+    WindowResizeEdge, WindowVisualCapabilities, apply_window_icon_from_resource,
+    apply_window_visual_style, begin_window_drag, begin_window_resize, close_window,
+    is_system_dark_mode, is_window_maximized, load_icon_rgba_from_resource, minimize_window,
+    rgb_to_colorref, toggle_maximize_window,
 };
 pub use window_layout::{
     DisplayMetrics, RectPx, apply_window_bounds, apply_window_placement, center_within,

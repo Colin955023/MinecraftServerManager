@@ -120,8 +120,11 @@ impl LiveBackupCoordinator {
         self.state = LiveBackupState::Idle;
     }
 
-    /// 解析伺服器主控台輸出行並回傳存檔狀態訊號。
+    /// 解析伺服器主控台輸出行並回傳存檔狀態訊號（過濾玩家聊天內容防止偽造）。
     pub fn classify_output_line(line: &str) -> SaveOutputSignal {
+        if is_chat_line(line) {
+            return SaveOutputSignal::None;
+        }
         let lower = line.to_ascii_lowercase();
         if lower.contains("automatic saving is now disabled") {
             SaveOutputSignal::AutoSaveDisabled
@@ -137,6 +140,22 @@ impl LiveBackupCoordinator {
             SaveOutputSignal::None
         }
     }
+}
+
+/// 過濾玩家聊天輸出（例如 `<玩家> ...` 或 `玩家> ...`），避免誤判存檔完成或未知指令。
+fn is_chat_line(line: &str) -> bool {
+    let message = match line.find("]: ") {
+        Some(idx) => &line[idx + 3..],
+        None => line,
+    }
+    .trim_start();
+    if message.is_empty() {
+        return false;
+    }
+    if message.contains("> ") {
+        return true;
+    }
+    message.starts_with('<') && message.find('>').is_some_and(|i| i > 0)
 }
 
 /// 排程備份規則計算。

@@ -37,13 +37,13 @@ use msm_app::mods_page::{
 use msm_app::monitor_view::{
     MonitorPollDelta, PlayerListKind, ServerMonitorSession, add_player_to_list,
     build_player_roster, delete_crash_report, list_crash_reports, load_player_lists_summary,
-    read_crash_report, read_server_bind_endpoint, read_server_port, remove_player_from_list,
+    read_crash_report, read_server_bind_endpoint, remove_player_from_list,
 };
 use msm_app::server_pages::{
     AdvancedPropertyEntry, CreateServerFormInput, ImportServerFormInput, ImportSourceKind,
     InitBootEvent, ServerPropertiesForm, apply_advanced_property_entries_to_raw,
     auto_detect_java_for_mc, build_advanced_property_entries,
-    combine_recommended_and_custom_jvm_args, create_live_backup, create_offline_backup,
+    combine_recommended_and_custom_jvm_args, create_backup_with_mode,
     create_server_online_and_verify_with_events, default_server_name_for, delete_server,
     delete_server_backup, delete_server_backups_for, fetch_loader_versions_for_mc_cached,
     fetch_mc_versions_for_loader_cached, finalize_imported_server_init_with_events,
@@ -210,6 +210,9 @@ enum PendingConfirmAction {
     },
     PromptAppUpdate {
         release_page_url: String,
+    },
+    TerminateOrphanServers {
+        orphans: Vec<msm_core::TrackedServerProcess>,
     },
 }
 
@@ -476,7 +479,6 @@ fn run_gui(
         window.set_needs_initial_setup(borrowed.needs_initial_setup());
         window.set_initial_setup_path("".into());
         let initial_sound = borrowed.sound_effects_enabled();
-        set_global_sound_enabled(initial_sound);
         window.set_sound_enabled(initial_sound);
         AppLogger::info(
             "shell",
@@ -509,26 +511,73 @@ fn run_gui(
         );
     }
 
-    // 啟動時偵測殘留的孤兒伺服器行程並警示使用者
+    // 啟動時偵測殘留的孤兒伺服器行程並警示使用者（對齊 C#：標註備份中斷並提供強制終止／暫不處理確認）
     {
         let user_dir_orphan = state.borrow().user_data_dir().clone();
         match msm_infra::RunningServerRegistry::with_win32(&user_dir_orphan).find_orphans() {
             Ok(orphans) if !orphans.is_empty() => {
-                let names: Vec<String> = orphans
+                let bullet_list = orphans
                     .iter()
-                    .map(|o| format!("{} (PID {})", o.server_name, o.pid))
+                    .map(|o| format!("• {}（PID {}）", o.server_name, o.pid))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let interrupted_backups: Vec<String> = orphans
+                    .iter()
+                    .filter(|o| o.live_backup_active)
+                    .map(|o| format!("「{}」", o.server_name))
                     .collect();
-                let summary = names.join("、");
+                let backup_note = if interrupted_backups.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\n\n{}的備份中斷，自動存檔可能仍是關閉狀態，建議結束伺服器後重新啟動。",
+                        interrupted_backups.join("、")
+                    )
+                };
                 AppLogger::warn(
                     "startup",
-                    format!("偵測到先前未關閉的伺服器行程：{summary}"),
+                    format!(
+                        "偵測到先前未關閉的伺服器行程：{}",
+                        orphans
+                            .iter()
+                            .map(|o| format!(
+                                "{} (PID {}, live_backup_active={})",
+                                o.server_name, o.pid, o.live_backup_active
+                            ))
+                            .collect::<Vec<_>>()
+                            .join("、")
+                    ),
                 );
-                show_toast(
-                    &window,
-                    "偵測到執行中殘留伺服器",
-                    &summary,
-                    ToastSeverity::Warning,
-                );
+                if !window.get_needs_initial_setup()
+                    && !window.get_confirm_visible()
+                    && pending_confirm.borrow().is_none()
+                {
+                    let message = format!(
+                        "偵測到上次程式未正常結束時遺留的伺服器行程，仍在背景執行且無法從本程式控制：\n{bullet_list}\n\n強制終止可能導致尚未寫入的世界資料遺失；若暫不處理，這些伺服器在行程結束前無法再次啟動。{backup_note}"
+                    );
+                    *pending_confirm.borrow_mut() =
+                        Some(PendingConfirmAction::TerminateOrphanServers { orphans });
+                    show_confirm(
+                        &window,
+                        "偵測到遺留的伺服器行程",
+                        &message,
+                        "強制終止",
+                        true,
+                    );
+                    window.set_confirm_cancel_text("暫不處理".into());
+                } else {
+                    let summary = orphans
+                        .iter()
+                        .map(|o| format!("{} (PID {})", o.server_name, o.pid))
+                        .collect::<Vec<_>>()
+                        .join("、");
+                    show_toast(
+                        &window,
+                        "偵測到執行中殘留伺服器",
+                        &format!("{summary}{backup_note}"),
+                        ToastSeverity::Warning,
+                    );
+                }
             }
             Ok(_) => {}
             Err(err) => {
@@ -906,11 +955,11 @@ fn run_gui(
         let weak_theme = window.as_weak();
         window.on_theme_mode_selected(move |index| {
             let mode = ThemeMode::from_index(index);
-            let (save_res, resolved, _sound_on) = {
+            let (save_res, resolved) = {
                 let mut borrowed = state_theme.borrow_mut();
                 let res = borrowed.set_theme_mode(mode);
                 let resolved = resolve_current_theme(&borrowed);
-                (res, resolved, borrowed.sound_effects_enabled())
+                (res, resolved)
             };
             if let Some(w) = weak_theme.upgrade() {
                 apply_theme_to_ui(&w, &resolved, &caps);
@@ -989,11 +1038,11 @@ fn run_gui(
         window.on_accent_color_selected(move |raw_hex| {
             let input = raw_hex.trim().to_owned();
             let opt = (!input.is_empty()).then_some(input);
-            let (save_res, resolved, _sound_on) = {
+            let (save_res, resolved) = {
                 let mut borrowed = state_accent.borrow_mut();
                 let res = borrowed.set_accent_color(opt.as_deref());
                 let resolved = resolve_current_theme(&borrowed);
-                (res, resolved, borrowed.sound_effects_enabled())
+                (res, resolved)
             };
             if let Some(w) = weak_accent.upgrade() {
                 match save_res {
@@ -1017,7 +1066,6 @@ fn run_gui(
             if let Some(w) = weak_sound.upgrade() {
                 match res {
                     Ok(()) => {
-                        set_global_sound_enabled(enabled);
                         AppLogger::info("settings", format!("已變更系統提示音開關：{enabled}"));
                     }
                     Err(err) => {
@@ -1824,7 +1872,6 @@ fn apply_win32_window_style(
 thread_local! {
     static TOAST_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static TOAST_SOUND_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
-    static SOUND_ENABLED_FLAG: Cell<bool> = const { Cell::new(true) };
     static SELECTED_MOD_FILES: RefCell<(String, std::collections::HashSet<String>)> =
         RefCell::new((String::new(), std::collections::HashSet::new()));
     static SERVER_SIZE_CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
@@ -1832,8 +1879,16 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-fn set_global_sound_enabled(enabled: bool) {
-    SOUND_ENABLED_FLAG.with(|flag| flag.set(enabled));
+fn set_live_backup_active_logged(user_data_dir: &Path, server_name: &str, active: bool) {
+    if let Err(err) = msm_infra::RunningServerRegistry::with_win32(user_data_dir)
+        .set_live_backup_active(server_name, active)
+    {
+        AppLogger::warn_with_detail(
+            "backup",
+            format!("更新即時備份狀態旗標失敗（server={server_name}, active={active}）"),
+            &err,
+        );
+    }
 }
 
 fn is_shutdown_in_flight() -> bool {

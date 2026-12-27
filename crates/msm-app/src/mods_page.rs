@@ -351,9 +351,7 @@ pub struct ModUpdateCandidate {
     pub download_filename: String,
     pub sha512: Option<String>,
     pub file_size: u64,
-    pub project_id: String,
     pub missing_dep_ids: Vec<String>,
-    pub missing_dep_names: Vec<String>,
     pub conflicts: Vec<String>,
     pub dep_summary: String,
     pub is_major_upgrade: bool,
@@ -391,22 +389,6 @@ pub fn search_modrinth_paged(
         offset,
         limit: 20,
     })
-}
-
-/// 查詢指定 Modrinth 專案符合目前伺服器載入器與 MC 版本的所有可安裝版本（供版本選擇器使用）。
-pub fn list_modrinth_project_versions(
-    servers_root: &Path,
-    server_name: &str,
-    project_id: &str,
-) -> CoreResult<Vec<ModrinthVersionInfo>> {
-    let target = resolve_mod_target(servers_root, server_name)?;
-    let loader_slug = target.loader_display.to_ascii_lowercase();
-    let client = ModrinthClient::new()?;
-    let mut versions = client.get_project_versions(project_id, &loader_slug, &target.mc_version)?;
-    if versions.is_empty() && loader_slug == "quilt" {
-        versions = client.get_project_versions(project_id, "fabric", &target.mc_version)?;
-    }
-    Ok(versions)
 }
 
 /// 下載並安裝指定 Modrinth 版本（若 version_id 為空則取最新相容版），並遞迴解析安裝多層必裝相依模組（最多 4 層）。
@@ -824,9 +806,7 @@ pub fn check_modrinth_updates_for_selection(
                 download_filename: file.filename.clone(),
                 sha512: file.sha512.clone(),
                 file_size: file.size,
-                project_id: latest_ver.project_id.clone(),
                 missing_dep_ids: req_ids.clone(),
-                missing_dep_names: Vec::new(),
                 conflicts: Vec::new(),
                 dep_summary: String::new(),
                 is_major_upgrade,
@@ -874,7 +854,6 @@ pub fn check_modrinth_updates_for_selection(
             ));
             parts.push(cand.major_upgrade_note.clone());
         }
-        cand.missing_dep_names = req_names;
         cand.conflicts = conflict_names;
         cand.dep_summary = parts.join(" ｜ ");
         candidates.push(cand);
@@ -909,18 +888,13 @@ pub fn list_modrinth_project_versions_with_deps(
     project_id: &str,
 ) -> CoreResult<Vec<ModrinthVersionWithDeps>> {
     let target = resolve_mod_target(servers_root, server_name)?;
-    let versions = list_modrinth_project_versions(servers_root, server_name, project_id)?;
-    let client = match ModrinthClient::new() {
-        Ok(c) => Some(c),
-        Err(err) => {
-            AppLogger::warn_with_detail(
-                "mods",
-                "建立 Modrinth 用戶端失敗，無法解析相依名稱與本機 SHA-512",
-                &err,
-            );
-            None
-        }
-    };
+    let loader_slug = target.loader_display.to_ascii_lowercase();
+    let client = ModrinthClient::new()?;
+    let mut versions = client.get_project_versions(project_id, &loader_slug, &target.mc_version)?;
+    if versions.is_empty() && loader_slug == "quilt" {
+        versions = client.get_project_versions(project_id, "fabric", &target.mc_version)?;
+    }
+    let client = Some(client);
     let local_items = match LocalModScanner::scan_directory(&target.content_dir) {
         Ok(items) => items,
         Err(err) => {

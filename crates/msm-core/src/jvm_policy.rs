@@ -136,7 +136,7 @@ impl JvmOptionPolicy {
         let trimmed = argument.trim();
         if !trimmed.contains(['"', '\'']) {
             return trimmed.starts_with('@')
-                || matches_blocked_prefix(trimmed, false)
+                || matches_blocked_prefix(trimmed)
                 || matches_custom_classpath_option(trimmed)
                 || is_unsafe_xlog_option(trimmed);
         }
@@ -145,7 +145,7 @@ impl JvmOptionPolicy {
         }
         let unquoted = strip_quotes(trimmed);
         unquoted.starts_with('@')
-            || matches_blocked_prefix(&unquoted, false)
+            || matches_blocked_prefix(&unquoted)
             || matches_custom_classpath_option(&unquoted)
             || is_unsafe_xlog_option(&unquoted)
     }
@@ -160,7 +160,7 @@ impl JvmOptionPolicy {
         let trimmed = argument.trim();
         if !trimmed.contains(['"', '\'']) {
             return trimmed.starts_with('@')
-                || matches_blocked_prefix(trimmed, false)
+                || matches_blocked_prefix(trimmed)
                 || is_unsafe_xlog_option(trimmed);
         }
         if has_unbalanced_quotes(trimmed) {
@@ -168,7 +168,7 @@ impl JvmOptionPolicy {
         }
         let unquoted = strip_quotes(trimmed);
         unquoted.starts_with('@')
-            || matches_blocked_prefix(&unquoted, false)
+            || matches_blocked_prefix(&unquoted)
             || is_unsafe_xlog_option(&unquoted)
     }
 
@@ -392,16 +392,11 @@ impl JvmOptionPolicy {
     }
 }
 
-fn matches_blocked_prefix(text: &str, match_substring: bool) -> bool {
+fn matches_blocked_prefix(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    COMMAND_EXECUTION_OPTION_PREFIXES.iter().any(|prefix| {
-        let p = prefix.to_ascii_lowercase();
-        if match_substring {
-            lower.contains(&p)
-        } else {
-            lower.starts_with(&p)
-        }
-    })
+    COMMAND_EXECUTION_OPTION_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(&prefix.to_ascii_lowercase()))
 }
 
 fn matches_custom_classpath_option(text: &str) -> bool {

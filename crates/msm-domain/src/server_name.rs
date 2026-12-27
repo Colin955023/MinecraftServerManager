@@ -20,7 +20,7 @@ impl ServerName {
     }
 
     /// 使用指定字元上限驗證並建立 ServerName。
-    pub fn parse_with_max_len(value: &str, max_len: usize) -> Result<Self, DomainError> {
+    fn parse_with_max_len(value: &str, max_len: usize) -> Result<Self, DomainError> {
         if max_len == 0 {
             return Err(DomainError::new("伺服器名稱上限必須大於 0"));
         }

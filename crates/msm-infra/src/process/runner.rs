@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use msm_core::{CoreError, CoreResult, ManagedProcessPort, ProcessLaunchSpec, ProcessRunnerPort};
+use msm_core::{CoreError, CoreResult, ManagedProcessPort, ProcessLaunchSpec};
 use msm_win32::JobObject;
 
 use std::os::windows::process::CommandExt;
@@ -81,6 +81,49 @@ impl ManagedProcess {
         self.wait_with_collected_output_timeout(DEFAULT_COLLECT_TIMEOUT)
     }
 
+    fn wait_for_exit_with_timeout<F>(
+        &self,
+        timeout: Duration,
+        poll_interval: Duration,
+        mut on_poll: F,
+    ) -> CoreResult<i32>
+    where
+        F: FnMut(),
+    {
+        let deadline = Instant::now() + timeout;
+        let code = loop {
+            on_poll();
+            if let Some(status) = self.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = self.kill();
+                let confirm_end = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < confirm_end {
+                    if matches!(self.try_wait(), Ok(Some(_))) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                return Err(CoreError::process(format!(
+                    "等待子行程結束逾時（超過 {} 秒），已強制終止",
+                    timeout.as_secs()
+                )));
+            }
+            thread::sleep(poll_interval);
+        };
+        if !self.join_output_readers_timeout(Duration::from_secs(3)) {
+            crate::AppLogger::warn(
+                "process",
+                format!(
+                    "等待子行程 PID {} 輸出讀取執行緒結束逾時，略過阻塞等待",
+                    self.pid
+                ),
+            );
+        }
+        Ok(code)
+    }
+
     /// 以指定逾時輪詢等待子行程結束，並即時將每行輸出交給回呼（適合安裝器進度估算）。
     pub fn wait_with_line_callback_timeout<F>(
         &self,
@@ -90,9 +133,8 @@ impl ManagedProcess {
     where
         F: FnMut(&str),
     {
-        let deadline = Instant::now() + timeout;
         let mut collected: VecDeque<String> = VecDeque::with_capacity(128);
-        let code = loop {
+        let mut drain_into = || {
             for line in self.drain_output_lines() {
                 on_line(&line.text);
                 if collected.len() >= 128 {
@@ -100,41 +142,10 @@ impl ManagedProcess {
                 }
                 collected.push_back(line.text);
             }
-            if let Some(status) = self.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = self.kill();
-                let confirm_end = Instant::now() + Duration::from_secs(2);
-                while Instant::now() < confirm_end {
-                    if matches!(self.try_wait(), Ok(Some(_))) {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(20));
-                }
-                return Err(CoreError::process(format!(
-                    "等待子行程結束逾時（超過 {} 秒），已強制終止",
-                    timeout.as_secs()
-                )));
-            }
-            thread::sleep(Duration::from_millis(50));
         };
-        if !self.join_output_readers_timeout(Duration::from_secs(3)) {
-            crate::AppLogger::warn(
-                "process",
-                format!(
-                    "等待子行程 PID {} 輸出讀取執行緒結束逾時，略過阻塞等待",
-                    self.pid
-                ),
-            );
-        }
-        for line in self.drain_output_lines() {
-            on_line(&line.text);
-            if collected.len() >= 128 {
-                collected.pop_front();
-            }
-            collected.push_back(line.text);
-        }
+        let code =
+            self.wait_for_exit_with_timeout(timeout, Duration::from_millis(50), &mut drain_into)?;
+        drain_into();
         let combined = collected.into_iter().collect::<Vec<_>>().join("\n");
         Ok((code, combined))
     }
@@ -144,36 +155,7 @@ impl ManagedProcess {
         &self,
         timeout: Duration,
     ) -> CoreResult<(i32, String)> {
-        let deadline = Instant::now() + timeout;
-        let code = loop {
-            if let Some(status) = self.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = self.kill();
-                let confirm_end = Instant::now() + Duration::from_secs(2);
-                while Instant::now() < confirm_end {
-                    if matches!(self.try_wait(), Ok(Some(_))) {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(20));
-                }
-                return Err(CoreError::process(format!(
-                    "等待子行程結束逾時（超過 {} 秒），已強制終止",
-                    timeout.as_secs()
-                )));
-            }
-            thread::sleep(Duration::from_millis(25));
-        };
-        if !self.join_output_readers_timeout(Duration::from_secs(3)) {
-            crate::AppLogger::warn(
-                "process",
-                format!(
-                    "等待子行程 PID {} 輸出讀取執行緒結束逾時，略過阻塞等待",
-                    self.pid
-                ),
-            );
-        }
+        let code = self.wait_for_exit_with_timeout(timeout, Duration::from_millis(25), || {})?;
         let combined = self
             .drain_output_lines()
             .into_iter()
@@ -216,15 +198,6 @@ impl ManagedProcessPort for ManagedProcess {
             .try_wait()
             .map_err(|e| CoreError::process(format!("檢查子行程狀態失敗：{e}")))?;
         Ok(status.map(|s| s.code().unwrap_or(-1)))
-    }
-
-    fn wait(&self) -> CoreResult<i32> {
-        loop {
-            if let Some(code) = self.try_wait()? {
-                return Ok(code);
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
     }
 
     fn kill(&self) -> CoreResult<()> {
@@ -374,13 +347,6 @@ impl ProcessRunner {
             lines,
             readers: Mutex::new(readers),
         })
-    }
-}
-
-impl ProcessRunnerPort for ProcessRunner {
-    fn spawn(&self, spec: &ProcessLaunchSpec) -> CoreResult<Box<dyn ManagedProcessPort>> {
-        let managed = self.spawn_managed(spec)?;
-        Ok(Box::new(managed))
     }
 }
 

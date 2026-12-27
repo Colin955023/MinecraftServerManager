@@ -128,7 +128,7 @@ pub fn evaluate_release_check(
     current_version: &str,
     release_json: &str,
 ) -> CoreResult<UpdateCheckStatus> {
-    match AppUpdateService::check_release_json(current_version, release_json, true)? {
+    match AppUpdateService::check_release_json(current_version, release_json)? {
         Some(info) => Ok(UpdateCheckStatus::UpdateAvailable(info)),
         None => Ok(UpdateCheckStatus::UpToDate),
     }

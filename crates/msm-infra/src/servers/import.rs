@@ -28,7 +28,6 @@ pub enum ImportTransferMode {
 pub struct ImportServerResult {
     pub config: ServerConfig,
     pub server_dir: PathBuf,
-    pub source_removed: bool,
     pub transfer_note: Option<String>,
 }
 
@@ -36,26 +35,6 @@ pub struct ImportServerResult {
 pub struct ServerImportWorkflow;
 
 impl ServerImportWorkflow {
-    /// 從既有資料夾匯入伺服器（支援複製或遷移模式；遷移模式將於驗證成功後移除原資料夾）。
-    pub fn import_from_directory_with_mode(
-        servers_root: &Path,
-        source_dir: &Path,
-        name: ServerName,
-        minecraft_version: Option<MinecraftVersion>,
-        loader_override: Option<LoaderKind>,
-        transfer_mode: ImportTransferMode,
-    ) -> CoreResult<ImportServerResult> {
-        Self::import_from_directory_with_progress(
-            servers_root,
-            source_dir,
-            name,
-            minecraft_version,
-            loader_override,
-            transfer_mode,
-            |_, _| {},
-        )
-    }
-
     /// 從既有資料夾匯入伺服器並透過 `on_progress(percent, message)` 回報百分比進度。
     pub fn import_from_directory_with_progress<F>(
         servers_root: &Path,
@@ -123,9 +102,8 @@ impl ServerImportWorkflow {
             )?;
             if transfer_mode == ImportTransferMode::Move {
                 on_progress(92, "正在移除原來源資料夾...");
-                let (removed, note) =
+                let (_, note) =
                     Self::remove_source_after_move(&stable_source, &dest_dir, &stable_root);
-                result.source_removed = removed;
                 result.transfer_note = match (result.transfer_note.take(), note) {
                     (Some(a), Some(b)) => Some(format!("{a}；{b}")),
                     (a, b) => a.or(b),
@@ -145,26 +123,6 @@ impl ServerImportWorkflow {
             );
         }
         import_res
-    }
-
-    /// 從 ZIP 匯入伺服器（支援複製或遷移模式；遷移模式將於驗證成功後移除原 ZIP 檔）。
-    pub fn import_from_zip_with_mode(
-        servers_root: &Path,
-        zip_path: &Path,
-        name: ServerName,
-        minecraft_version: Option<MinecraftVersion>,
-        loader_override: Option<LoaderKind>,
-        transfer_mode: ImportTransferMode,
-    ) -> CoreResult<ImportServerResult> {
-        Self::import_from_zip_with_progress(
-            servers_root,
-            zip_path,
-            name,
-            minecraft_version,
-            loader_override,
-            transfer_mode,
-            |_, _| {},
-        )
     }
 
     /// 從 ZIP 匯入伺服器並透過 `on_progress(percent, message)` 回報百分比進度。
@@ -234,9 +192,7 @@ impl ServerImportWorkflow {
             )?;
             if transfer_mode == ImportTransferMode::Move {
                 on_progress(94, "正在移除原來源壓縮檔...");
-                let (removed, note) =
-                    Self::remove_source_after_move(zip_path, &dest_dir, &stable_root);
-                imported.source_removed = removed;
+                let (_, note) = Self::remove_source_after_move(zip_path, &dest_dir, &stable_root);
                 imported.transfer_note = match (imported.transfer_note.take(), note) {
                     (Some(a), Some(b)) => Some(format!("{a}；{b}")),
                     (a, b) => a.or(b),
@@ -498,7 +454,6 @@ impl ServerImportWorkflow {
         Ok(ImportServerResult {
             config,
             server_dir: server_dir.to_path_buf(),
-            source_removed: false,
             transfer_note: script_note,
         })
     }

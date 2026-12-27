@@ -16,7 +16,6 @@ pub struct BackupResult {
     pub archive_path: PathBuf,
     pub file_name: String,
     pub summary: ZipWriteSummary,
-    pub pruned_files: Vec<String>,
     /// 即時備份中因鎖定而略過的重要核心／設定檔相對路徑。
     pub critical_skipped: Vec<String>,
 }
@@ -155,26 +154,22 @@ impl ServerBackupService {
             );
         }
 
-        let pruned_files = if !critical_skipped.is_empty() {
+        if !critical_skipped.is_empty() {
             crate::AppLogger::warn(
                 "backup",
                 format!(
                     "伺服器「{server_name}」本次即時備份略過重要檔案，為避免遺失完整備份，已跳過舊備份輪替"
                 ),
             );
-            Vec::new()
         } else if let Some(limit) = retention_count {
             let keep = limit.max(ServerDefaults::MIN_BACKUP_RETENTION_COUNT) as usize;
-            self.prune_old_backups(server_name, &stable_backup, keep)?
-        } else {
-            Vec::new()
-        };
+            self.prune_old_backups(server_name, &stable_backup, keep)?;
+        }
 
         Ok(BackupResult {
             archive_path,
             file_name,
             summary,
-            pruned_files,
             critical_skipped,
         })
     }
@@ -438,13 +433,9 @@ impl ServerBackupService {
         server_name: &str,
         backup_dir: &Path,
         keep: usize,
-    ) -> CoreResult<Vec<String>> {
+    ) -> CoreResult<()> {
         let backups = self.list_backups(server_name, backup_dir)?;
-        let mut pruned = Vec::new();
         for old in backups.into_iter().skip(keep) {
-            if let Some(name) = old.file_name().and_then(|s| s.to_str()) {
-                pruned.push(name.to_owned());
-            }
             clear_readonly_attribute(&old);
             if let Err(err) = fs::remove_file(&old) {
                 crate::AppLogger::warn(
@@ -453,7 +444,7 @@ impl ServerBackupService {
                 );
             }
         }
-        Ok(pruned)
+        Ok(())
     }
 }
 

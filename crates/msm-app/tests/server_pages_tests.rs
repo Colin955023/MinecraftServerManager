@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use msm_app::server_pages::{
-    ImportServerFormInput, ImportSourceKind, create_offline_backup, delete_server,
+    ImportServerFormInput, ImportSourceKind, create_backup_with_mode, delete_server,
     import_server_with_progress, list_server_backup_entries, list_servers_with_size_cache,
     load_properties_text, relocate_servers_root, restore_server_backup, save_properties_text,
     update_server_settings,
@@ -103,8 +103,14 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     // 離線備份、修改後還原
     let marker = created.server_dir.join("world_marker.txt");
     fs::write(&marker, "before").expect("write marker");
-    let backup = create_offline_backup(&servers_root, &user_data_dir, "Alpha", 5)
-        .expect("create offline backup");
+    let backup = create_backup_with_mode(
+        &servers_root,
+        &user_data_dir,
+        "Alpha",
+        5,
+        msm_core::BackupMode::Offline,
+    )
+    .expect("create offline backup");
     let backups =
         list_server_backup_entries(&servers_root, &user_data_dir, "Alpha").expect("list backups");
     assert_eq!(

@@ -94,14 +94,13 @@ impl AppUpdateService {
     pub fn check_release_json(
         current_version: &str,
         release_json: &str,
-        require_immutable: bool,
     ) -> CoreResult<Option<AvailableUpdateInfo>> {
         let payload: GitHubReleasePayload = serde_json::from_str(release_json)
             .map_err(|e| CoreError::http(format!("解析 GitHub Release JSON 失敗：{e}")))?;
         if payload.draft || payload.prerelease {
             return Ok(None);
         }
-        if require_immutable && !payload.immutable {
+        if !payload.immutable {
             return Err(CoreError::validation(format!(
                 "Release {} 未標記為不可變（immutable），已拒絕自動更新",
                 payload.tag_name

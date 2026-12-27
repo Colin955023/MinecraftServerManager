@@ -226,7 +226,7 @@ pub fn load_cached_versions(path: &Path) -> Vec<CachedLoaderVersion> {
     }
     match SafeFileSystem::read_bytes_bounded(path, MAX_CACHE_BYTES) {
         Ok(bytes) => {
-            let content = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            let content = SafeFileSystem::strip_utf8_bom(&bytes);
             if let Ok(mut parsed) = serde_json::from_slice::<Vec<CachedLoaderVersion>>(content) {
                 sort_and_dedup_cached_versions(&mut parsed);
                 return parsed;

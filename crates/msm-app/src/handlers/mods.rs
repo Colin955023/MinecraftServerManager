@@ -195,13 +195,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let srv = w.get_mods_target_server().to_string();
-            let (root, _sound_on) = {
-                let borrowed = state_me.borrow();
-                (
-                    borrowed.servers_root_path(),
-                    borrowed.sound_effects_enabled(),
-                )
-            };
+            let root = state_me.borrow().servers_root_path();
             let format = match ModListExportFormat::from_index(fmt_idx) {
                 Ok(f) => f,
                 Err(err) => {
@@ -441,17 +435,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                     match res {
                         Ok(hits) => {
-                            let rows: Vec<UiModrinthHit> = hits
-                                .into_iter()
-                                .map(|h| UiModrinthHit {
-                                    project_id: h.project_id.into(),
-                                    title: h.title.into(),
-                                    author: h.author.into(),
-                                    downloads_label: h.downloads.to_string().into(),
-                                    description: h.description.into(),
-                                })
-                                .collect();
-                            w.set_mods_modrinth_hits(to_model(rows));
+                            w.set_mods_modrinth_hits(to_ui_modrinth_hits(hits));
                         }
                         Err(err) => {
                             AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
@@ -545,17 +529,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                     match res {
                         Ok(hits) => {
-                            let rows: Vec<UiModrinthHit> = hits
-                                .into_iter()
-                                .map(|h| UiModrinthHit {
-                                    project_id: h.project_id.into(),
-                                    title: h.title.into(),
-                                    author: h.author.into(),
-                                    downloads_label: h.downloads.to_string().into(),
-                                    description: h.description.into(),
-                                })
-                                .collect();
-                            w.set_mods_modrinth_hits(to_model(rows));
+                            w.set_mods_modrinth_hits(to_ui_modrinth_hits(hits));
                         }
                         Err(err) => {
                             AppLogger::warn("modrinth", format!("搜尋 Modrinth 失敗：{err}"));
@@ -623,10 +597,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let srv = w.get_mods_target_server().to_string();
-            let (root, _sound_on) = {
-                let b = state_miv.borrow();
-                (b.servers_root_path(), b.sound_effects_enabled())
-            };
+            let root = state_miv.borrow().servers_root_path();
             let pid = project_id.to_string();
             let vid = version_id.to_string();
             let lbl = label.to_string();
@@ -1408,4 +1379,18 @@ fn trigger_queue_compat_check(
             });
         });
     });
+}
+
+fn to_ui_modrinth_hits(hits: Vec<msm_infra::mods::ModrinthProjectHit>) -> ModelRc<UiModrinthHit> {
+    let rows: Vec<UiModrinthHit> = hits
+        .into_iter()
+        .map(|h| UiModrinthHit {
+            project_id: h.project_id.into(),
+            title: h.title.into(),
+            author: h.author.into(),
+            downloads_label: h.downloads.to_string().into(),
+            description: h.description.into(),
+        })
+        .collect();
+    to_model(rows)
 }
