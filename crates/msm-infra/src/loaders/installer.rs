@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use msm_core::{
@@ -29,9 +29,22 @@ const DEFAULT_INSTALLER_CACHE_KEEP_COUNT: usize = 2;
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(300);
 
 static ACTIVE_INSTALLERS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+static INSTALLER_DOWNLOAD_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
 
 fn active_installers() -> &'static Mutex<HashMap<String, usize>> {
     ACTIVE_INSTALLERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn download_lock_for(file_name: &str) -> Arc<Mutex<()>> {
+    let key = file_name.to_ascii_lowercase();
+    let map = INSTALLER_DOWNLOAD_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
 }
 
 struct ActiveInstallerGuard(String);
@@ -365,6 +378,10 @@ fn obtain_cached_installer(
     let cache_dir = RuntimePaths::installer_cache_dir()?;
     let cached_path = cache_dir.join(&safe_file_name);
     let guard = ActiveInstallerGuard::acquire(&safe_file_name);
+    let file_lock = download_lock_for(&safe_file_name);
+    let _download_guard = file_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if is_cached_installer_intact(&cached_path) {
         AppLogger::info(

@@ -369,6 +369,21 @@ static PROJECT_SERVER_SIDE_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, String>>,
 > = std::sync::OnceLock::new();
 
+fn insert_bounded_cache(
+    map: &mut std::collections::HashMap<String, String>,
+    key: String,
+    value: String,
+    max_entries: usize,
+) {
+    if !map.contains_key(&key)
+        && map.len() >= max_entries
+        && let Some(evict_key) = map.keys().next().cloned()
+    {
+        map.remove(&evict_key);
+    }
+    map.insert(key, value);
+}
+
 fn project_title_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
     PROJECT_TITLE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
@@ -541,69 +556,74 @@ impl ModrinthClient {
                 .http
                 .get_text(&url, MODRINTH_ALLOWED_HOSTS, MAX_API_JSON_BYTES)
             {
-                Ok(body) => match serde_json::from_str::<Vec<Value>>(&body) {
-                    Ok(items) => {
-                        let mut updates = Vec::new();
-                        let mut side_updates = Vec::new();
-                        for item in items {
-                            let Some(pid) = item.get("id").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            let key = pid.to_ascii_lowercase();
-                            if let Some(side) = item
-                                .get("server_side")
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
+                Ok(body) => {
+                    #[derive(serde::Deserialize)]
+                    struct ModrinthProjectBrief {
+                        id: String,
+                        #[serde(default)]
+                        title: Option<String>,
+                        #[serde(default)]
+                        server_side: Option<String>,
+                    }
+                    match serde_json::from_str::<Vec<ModrinthProjectBrief>>(&body) {
+                        Ok(items) => {
+                            let mut updates = Vec::new();
+                            let mut side_updates = Vec::new();
+                            for item in items {
+                                let key = item.id.to_ascii_lowercase();
+                                if let Some(side) = item
+                                    .server_side
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    side_updates.push((key.clone(), side.to_ascii_lowercase()));
+                                }
+                                let Some(title) = item
+                                    .title
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                else {
+                                    continue;
+                                };
+                                result.insert(key.clone(), title.to_owned());
+                                updates.push((key, title.to_owned()));
+                            }
+                            if !side_updates.is_empty()
+                                && let Ok(mut guard) = project_server_side_cache().lock()
                             {
-                                side_updates.push((key.clone(), side.to_ascii_lowercase()));
-                            }
-                            let Some(title) = item
-                                .get("title")
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                            else {
-                                continue;
-                            };
-                            result.insert(key.clone(), title.to_owned());
-                            updates.push((key, title.to_owned()));
-                        }
-                        if !side_updates.is_empty()
-                            && let Ok(mut guard) = project_server_side_cache().lock()
-                        {
-                            for (k, v) in side_updates {
-                                if !guard.contains_key(&k)
-                                    && guard.len() >= PROJECT_TITLE_CACHE_MAX_ENTRIES
-                                    && let Some(evict_key) = guard.keys().next().cloned()
-                                {
-                                    guard.remove(&evict_key);
+                                for (k, v) in side_updates {
+                                    insert_bounded_cache(
+                                        &mut guard,
+                                        k,
+                                        v,
+                                        PROJECT_TITLE_CACHE_MAX_ENTRIES,
+                                    );
                                 }
-                                guard.insert(k, v);
+                            }
+                            if !updates.is_empty()
+                                && let Ok(mut guard) = project_title_cache().lock()
+                            {
+                                for (k, v) in updates {
+                                    insert_bounded_cache(
+                                        &mut guard,
+                                        k,
+                                        v,
+                                        PROJECT_TITLE_CACHE_MAX_ENTRIES,
+                                    );
+                                }
                             }
                         }
-                        if !updates.is_empty()
-                            && let Ok(mut guard) = project_title_cache().lock()
-                        {
-                            for (k, v) in updates {
-                                if !guard.contains_key(&k)
-                                    && guard.len() >= PROJECT_TITLE_CACHE_MAX_ENTRIES
-                                    && let Some(evict_key) = guard.keys().next().cloned()
-                                {
-                                    guard.remove(&evict_key);
-                                }
-                                guard.insert(k, v);
-                            }
+                        Err(err) => {
+                            crate::logging::AppLogger::warn_with_detail(
+                                "modrinth",
+                                "解析 Modrinth /v2/projects 回應 JSON 失敗",
+                                &err,
+                            );
                         }
                     }
-                    Err(err) => {
-                        crate::logging::AppLogger::warn_with_detail(
-                            "modrinth",
-                            "解析 Modrinth /v2/projects 回應 JSON 失敗",
-                            &err,
-                        );
-                    }
-                },
+                }
                 Err(err) => {
                     crate::logging::AppLogger::warn_with_detail(
                         "modrinth",

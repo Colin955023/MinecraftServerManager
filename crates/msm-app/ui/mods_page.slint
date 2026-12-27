@@ -145,49 +145,58 @@ export component ModsPage inherits VerticalLayout {
         heading: target-server == "" ? "尚未選取目標伺服器" : "目前目標：\{target-server}";
         subtitle: target-content-dir == "" ? "請先建立或匯入伺服器。" : "內容目錄：\{target-content-dir}";
 
-        HorizontalLayout {
+        VerticalLayout {
             spacing: 8px;
-            alignment: start;
 
-            ComboBox {
-                width: 240px;
-                model: available-servers.length > 0 ? available-servers : ["（無可用伺服器）"];
-                current-value: target-server == "" ? "（無可用伺服器）" : target-server;
-                selected(val) => {
-                    if val != "（無可用伺服器）" {
-                        root.select-server-requested(val);
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                ComboBox {
+                    width: 240px;
+                    model: available-servers.length > 0 ? available-servers : ["（無可用伺服器）"];
+                    current-value: target-server == "" ? "（無可用伺服器）" : target-server;
+                    selected(val) => {
+                        if val != "（無可用伺服器）" {
+                            root.select-server-requested(val);
+                        }
                     }
+                }
+
+                Button {
+                    height: 30px;
+                    text: "重新掃描";
+                    enabled: target-server != "";
+                    clicked => { root.refresh-requested(); }
+                }
+
+                Button {
+                    height: 30px;
+                    text: "開啟內容目錄";
+                    enabled: target-content-dir != "";
+                    clicked => { root.open-dir-requested(); }
                 }
             }
 
-            Button {
-                height: 30px;
-                text: "重新掃描";
-                enabled: target-server != "";
-                clicked => { root.refresh-requested(); }
-            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
 
-            Button {
-                height: 30px;
-                text: "開啟內容目錄";
-                enabled: target-content-dir != "";
-                clicked => { root.open-dir-requested(); }
-            }
+                AccentButton {
+                    text: selected-mod-count > 0
+                        ? "檢查更新 (已勾選 \{selected-mod-count})"
+                        : "檢查更新 (Modrinth)";
+                    enabled: target-server != "" && selected-mod-count > 0;
+                    clicked => { root.check-updates-requested(); }
+                }
 
-            AccentButton {
-                text: selected-mod-count > 0
-                    ? "檢查更新 (已勾選 \{selected-mod-count})"
-                    : "檢查更新 (Modrinth)";
-                enabled: target-server != "" && selected-mod-count > 0;
-                clicked => { root.check-updates-requested(); }
-            }
-
-            DangerButton {
-                text: selected-mod-count > 0
-                    ? "刪除 (已勾選 \{selected-mod-count})"
-                    : "刪除已選";
-                enabled: target-server != "" && selected-mod-count > 0;
-                clicked => { root.delete-selected-mods-requested(); }
+                DangerButton {
+                    text: selected-mod-count > 0
+                        ? "刪除 (已勾選 \{selected-mod-count})"
+                        : "刪除已選";
+                    enabled: target-server != "" && selected-mod-count > 0;
+                    clicked => { root.delete-selected-mods-requested(); }
+                }
             }
         }
     }

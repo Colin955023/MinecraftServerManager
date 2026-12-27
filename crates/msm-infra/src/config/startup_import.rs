@@ -164,13 +164,21 @@ pub fn analyze_server_startup_scripts(
             if is_managed_start {
                 continue;
             }
+            let mut line_min = None;
+            let mut line_max = None;
             extract_from_java_tokens(
                 after_java,
-                &mut extracted_min,
-                &mut extracted_max,
+                &mut line_min,
+                &mut line_max,
                 &mut script_jvm_args,
                 &mut script_jvm_seen,
             );
+            if extracted_min.is_none() {
+                extracted_min = line_min;
+            }
+            if extracted_max.is_none() {
+                extracted_max = line_max;
+            }
         }
 
         if matched_this_file && !is_managed_start {

@@ -34,6 +34,83 @@ export struct UiMonitorPlayerRow {
     is-banned: bool,
 }
 
+component PlayerListCard inherits SectionCard {
+    in property <[string]> items: [];
+    in property <string> placeholder-text: "新增玩家名稱";
+    in property <string> add-button-text: "新增";
+    in property <string> remove-button-text: "移除";
+    in property <color> item-color: AppTheme.text-primary;
+    in property <bool> monospace: false;
+    in-out property <string> input-text: "";
+
+    callback add-item(string);
+    callback remove-item(string);
+
+    HorizontalLayout {
+        height: 30px;
+        spacing: 6px;
+
+        LineEdit {
+            horizontal-stretch: 1;
+            height: 30px;
+            placeholder-text: root.placeholder-text;
+            text <=> root.input-text;
+            accepted(val) => {
+                if val != "" {
+                    root.add-item(val);
+                    root.input-text = "";
+                }
+            }
+        }
+
+        Button {
+            height: 30px;
+            text: root.add-button-text;
+            enabled: root.input-text != "";
+            clicked => {
+                root.add-item(root.input-text);
+                root.input-text = "";
+            }
+        }
+    }
+
+    if items.length == 0: Text {
+        text: "無紀錄";
+        font-size: 12px;
+        color: AppTheme.text-muted;
+    }
+    if items.length > 0: ListView {
+        height: min(174px, items.length * 34px);
+
+        for item in items: VerticalLayout {
+            height: 34px;
+            padding-bottom: 4px;
+            padding-right: 6px;
+
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: item;
+                    font-size: 12px;
+                    font-family: root.monospace ? "Consolas" : "";
+                    color: root.item-color;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Button {
+                    height: 26px;
+                    text: root.remove-button-text;
+                    clicked => { root.remove-item(item); }
+                }
+            }
+        }
+    }
+}
+
 export component MonitorPage inherits VerticalLayout {
     in property <string> server-name: "";
     in property <bool> is-running: false;
@@ -190,10 +267,9 @@ export component MonitorPage inherits VerticalLayout {
         border-color: AppTheme.border-subtle;
         background: AppTheme.bg-card;
 
-        HorizontalLayout {
+        VerticalLayout {
             padding: 10px;
-            spacing: 10px;
-            alignment: space-between;
+            spacing: 8px;
 
             HorizontalLayout {
                 spacing: 10px;
@@ -249,18 +325,20 @@ export component MonitorPage inherits VerticalLayout {
                 }
 
                 Text {
+                    horizontal-stretch: 1;
                     text: "｜  " + network-port-status;
                     font-size: 12px;
                     font-weight: 600;
                     color: network-port-open ? AppTheme.success
                         : (network-local-open ? AppTheme.warning : AppTheme.danger);
                     vertical-alignment: center;
+                    overflow: elide;
                 }
             }
 
             HorizontalLayout {
                 spacing: 6px;
-                alignment: end;
+                alignment: start;
 
                 ComboBox {
                     width: 192px;
@@ -607,276 +685,47 @@ export component MonitorPage inherits VerticalLayout {
         HorizontalLayout {
             spacing: 12px;
 
-            SectionCard {
+            PlayerListCard {
                 horizontal-stretch: 1;
                 heading: "管理員 (\{op-names.length})";
-
-                HorizontalLayout {
-                    height: 30px;
-                    spacing: 6px;
-
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        height: 30px;
-                        placeholder-text: "新增玩家名稱";
-                        text <=> root.op-input;
-                        accepted(val) => {
-                            if val != "" {
-                                root.add-player-requested(0, val);
-                                root.op-input = "";
-                            }
-                        }
-                    }
-
-                    Button {
-                        height: 30px;
-                        text: "新增";
-                        enabled: root.op-input != "";
-                        clicked => {
-                            root.add-player-requested(0, root.op-input);
-                            root.op-input = "";
-                        }
-                    }
-                }
-
-                if op-names.length == 0: Text {
-                    text: "無紀錄";
-                    font-size: 12px;
-                    color: AppTheme.text-muted;
-                }
-                if op-names.length > 0: ListView {
-                    height: min(174px, op-names.length * 34px);
-
-                    for p in op-names: VerticalLayout {
-                        height: 34px;
-                        padding-bottom: 4px;
-                        padding-right: 6px;
-
-                        HorizontalLayout {
-                            height: 30px;
-                            spacing: 6px;
-
-                            Text {
-                                horizontal-stretch: 1;
-                                text: p;
-                                font-size: 12px;
-                                color: AppTheme.text-primary;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-
-                            Button {
-                                height: 26px;
-                                text: "移除";
-                                clicked => { root.remove-player-requested(0, p); }
-                            }
-                        }
-                    }
-                }
+                items: op-names;
+                input-text <=> root.op-input;
+                add-item(val) => { root.add-player-requested(0, val); }
+                remove-item(val) => { root.remove-player-requested(0, val); }
             }
 
-            SectionCard {
+            PlayerListCard {
                 horizontal-stretch: 1;
                 heading: "白名單 (\{whitelist-names.length})";
-
-                HorizontalLayout {
-                    height: 30px;
-                    spacing: 6px;
-
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        height: 30px;
-                        placeholder-text: "新增玩家名稱";
-                        text <=> root.whitelist-input;
-                        accepted(val) => {
-                            if val != "" {
-                                root.add-player-requested(1, val);
-                                root.whitelist-input = "";
-                            }
-                        }
-                    }
-
-                    Button {
-                        height: 30px;
-                        text: "新增";
-                        enabled: root.whitelist-input != "";
-                        clicked => {
-                            root.add-player-requested(1, root.whitelist-input);
-                            root.whitelist-input = "";
-                        }
-                    }
-                }
-
-                if whitelist-names.length == 0: Text {
-                    text: "無紀錄";
-                    font-size: 12px;
-                    color: AppTheme.text-muted;
-                }
-                if whitelist-names.length > 0: ListView {
-                    height: min(174px, whitelist-names.length * 34px);
-
-                    for p in whitelist-names: VerticalLayout {
-                        height: 34px;
-                        padding-bottom: 4px;
-                        padding-right: 6px;
-
-                        HorizontalLayout {
-                            height: 30px;
-                            spacing: 6px;
-
-                            Text {
-                                horizontal-stretch: 1;
-                                text: p;
-                                font-size: 12px;
-                                color: AppTheme.text-primary;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-
-                            Button {
-                                height: 26px;
-                                text: "移除";
-                                clicked => { root.remove-player-requested(1, p); }
-                            }
-                        }
-                    }
-                }
+                items: whitelist-names;
+                input-text <=> root.whitelist-input;
+                add-item(val) => { root.add-player-requested(1, val); }
+                remove-item(val) => { root.remove-player-requested(1, val); }
             }
 
-            SectionCard {
+            PlayerListCard {
                 horizontal-stretch: 1;
                 heading: "封鎖玩家 (\{banned-names.length})";
-
-                HorizontalLayout {
-                    height: 30px;
-                    spacing: 6px;
-
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        height: 30px;
-                        placeholder-text: "新增玩家名稱";
-                        text <=> root.banned-input;
-                        accepted(val) => {
-                            if val != "" {
-                                root.add-player-requested(2, val);
-                                root.banned-input = "";
-                            }
-                        }
-                    }
-
-                    Button {
-                        height: 30px;
-                        text: "新增";
-                        enabled: root.banned-input != "";
-                        clicked => {
-                            root.add-player-requested(2, root.banned-input);
-                            root.banned-input = "";
-                        }
-                    }
-                }
-
-                if banned-names.length == 0: Text {
-                    text: "無紀錄";
-                    font-size: 12px;
-                    color: AppTheme.text-muted;
-                }
-                if banned-names.length > 0: ListView {
-                    height: min(174px, banned-names.length * 34px);
-
-                    for p in banned-names: VerticalLayout {
-                        height: 34px;
-                        padding-bottom: 4px;
-                        padding-right: 6px;
-
-                        HorizontalLayout {
-                            height: 30px;
-                            spacing: 6px;
-
-                            Text {
-                                horizontal-stretch: 1;
-                                text: p;
-                                font-size: 12px;
-                                color: AppTheme.danger;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-
-                            Button {
-                                height: 26px;
-                                text: "解除封鎖";
-                                clicked => { root.remove-player-requested(2, p); }
-                            }
-                        }
-                    }
-                }
+                items: banned-names;
+                remove-button-text: "解除封鎖";
+                item-color: AppTheme.danger;
+                input-text <=> root.banned-input;
+                add-item(val) => { root.add-player-requested(2, val); }
+                remove-item(val) => { root.remove-player-requested(2, val); }
             }
 
-            SectionCard {
+            PlayerListCard {
                 horizontal-stretch: 1;
                 heading: "封鎖 IP (\{banned-ips.length})";
-
-                HorizontalLayout {
-                    height: 30px;
-                    spacing: 6px;
-
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        height: 30px;
-                        placeholder-text: "輸入 IP 或玩家名稱";
-                        text <=> root.banned-ip-input;
-                        accepted(val) => {
-                            if val != "" {
-                                root.add-player-requested(3, val);
-                                root.banned-ip-input = "";
-                            }
-                        }
-                    }
-
-                    Button {
-                        height: 30px;
-                        text: "封鎖";
-                        enabled: root.banned-ip-input != "";
-                        clicked => {
-                            root.add-player-requested(3, root.banned-ip-input);
-                            root.banned-ip-input = "";
-                        }
-                    }
-                }
-
-                if banned-ips.length == 0: Text {
-                    text: "無紀錄";
-                    font-size: 12px;
-                    color: AppTheme.text-muted;
-                }
-                if banned-ips.length > 0: ListView {
-                    height: min(174px, banned-ips.length * 34px);
-
-                    for ip in banned-ips: VerticalLayout {
-                        height: 34px;
-                        padding-bottom: 4px;
-                        padding-right: 6px;
-
-                        HorizontalLayout {
-                            height: 30px;
-                            spacing: 6px;
-
-                            Text {
-                                horizontal-stretch: 1;
-                                text: ip;
-                                font-size: 12px;
-                                font-family: "Consolas";
-                                color: AppTheme.danger;
-                                vertical-alignment: center;
-                            }
-
-                            Button {
-                                height: 26px;
-                                text: "解除封鎖";
-                                clicked => { root.remove-player-requested(3, ip); }
-                            }
-                        }
-                    }
-                }
+                items: banned-ips;
+                placeholder-text: "輸入 IP 或玩家名稱";
+                add-button-text: "封鎖";
+                remove-button-text: "解除封鎖";
+                item-color: AppTheme.danger;
+                monospace: true;
+                input-text <=> root.banned-ip-input;
+                add-item(val) => { root.add-player-requested(3, val); }
+                remove-item(val) => { root.remove-player-requested(3, val); }
             }
         }
     }
