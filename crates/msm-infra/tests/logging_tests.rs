@@ -37,10 +37,10 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
     let log_dir = dir.path().join("Logs");
 
     let first = AppLogger::open(&log_dir).expect("open first");
-    assert!(!first.previous_unclean_exit());
     first.write_line("INFO", "test", "Authorization: Bearer super_secret_token");
     first.write_line("WARN", "test", "url?token=abc123&password=pw9");
     let first_content = fs::read_to_string(first.log_path()).expect("read log");
+    assert!(!first_content.contains("偵測到上次執行未正常結束"));
     assert!(first_content.contains("Bearer ***"));
     assert!(first_content.contains("token=***"));
     assert!(first_content.contains("password=***"));
@@ -48,15 +48,25 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
     assert!(!first_content.contains("abc123"));
     assert!(!first_content.contains("pw9"));
 
-    // 未呼叫 finish_clean 即重新開啟，應偵測為上次未正常結束。
+    // 未呼叫 finish_clean 即重新開啟，應偵測為上次未正常結束並寫入一筆 WARN。
+    //（同一秒與相同 PID 會附加到同一個日誌檔，因此以出現次數驗證。）
     let second = AppLogger::open(&log_dir).expect("open second");
-    assert!(second.previous_unclean_exit());
+    let second_content = fs::read_to_string(second.log_path()).expect("read second log");
+    assert_eq!(
+        second_content.matches("偵測到上次執行未正常結束").count(),
+        1
+    );
     second.finish_clean();
     assert!(!log_dir.join("session.marker").exists());
 
-    // 正常結束後再開一次不應警示。
+    // 正常結束後再開一次不應再新增警示（若跨秒產生新檔則預期次數為 0）。
     let third = AppLogger::open(&log_dir).expect("open third");
-    assert!(!third.previous_unclean_exit());
+    let third_content = fs::read_to_string(third.log_path()).expect("read third log");
+    let expected_third = usize::from(third.log_path() == second.log_path());
+    assert_eq!(
+        third_content.matches("偵測到上次執行未正常結束").count(),
+        expected_third
+    );
     third.finish_clean();
 }
 

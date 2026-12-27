@@ -239,10 +239,6 @@ impl SleepInhibitor {
             _not_send: std::marker::PhantomData,
         }
     }
-
-    pub fn is_active(&self) -> bool {
-        self.active
-    }
 }
 
 impl Drop for SleepInhibitor {

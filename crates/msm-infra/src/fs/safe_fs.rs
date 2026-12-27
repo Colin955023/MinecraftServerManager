@@ -14,8 +14,6 @@ use msm_win32::fs_handle::{
     strip_extended_length_prefix,
 };
 
-/// 預設目錄樹列舉上限。
-pub const DEFAULT_MAX_ENTRIES: usize = 100_000;
 /// 預設目錄樹總大小上限（128 GiB）。
 pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 /// Windows 暫存檔名序號。

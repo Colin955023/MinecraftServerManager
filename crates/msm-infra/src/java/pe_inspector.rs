@@ -5,7 +5,6 @@ use std::io::Read;
 use std::path::Path;
 
 /// PE COFF Machine 常數。
-pub const IMAGE_FILE_MACHINE_I386: u16 = 0x014C;
 pub const IMAGE_FILE_MACHINE_IA64: u16 = 0x0200;
 pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 pub const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;

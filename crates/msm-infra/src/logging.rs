@@ -45,7 +45,6 @@ struct LoggerInner {
 /// 執行緒安全的檔案日誌記錄器，支援自動清理、敏感資料遮罩與異常結束偵測。
 pub struct AppLogger {
     inner: Mutex<LoggerInner>,
-    previous_unclean_exit: bool,
 }
 
 impl AppLogger {
@@ -74,7 +73,6 @@ impl AppLogger {
                 path: log_path,
                 marker_path,
             }),
-            previous_unclean_exit,
         };
         if previous_unclean_exit {
             logger.write_line(
@@ -101,11 +99,6 @@ impl AppLogger {
     /// 取得目前全域日誌檔路徑。
     pub fn current_log_path() -> Option<PathBuf> {
         GLOBAL_LOGGER.get().map(Self::log_path)
-    }
-
-    /// 取得上次啟動是否為未正常結束。
-    pub fn previous_unclean_exit(&self) -> bool {
-        self.previous_unclean_exit
     }
 
     /// 取得本實例之日誌檔路徑。

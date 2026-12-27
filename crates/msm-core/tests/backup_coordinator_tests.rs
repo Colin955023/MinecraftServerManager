@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime};
 
 use msm_core::{
-    LiveBackupCoordinator, LiveBackupState, SaveOutputSignal, ScheduledBackupPolicy,
+    LiveBackupCoordinator, SaveOutputSignal, ScheduledBackupPolicy,
     normalize_optional_min_memory_mb, parse_memory_setting,
 };
 use msm_domain::{LoaderKind, MinecraftVersion, ServerConfig, ServerConfigParams, ServerName};
@@ -26,7 +26,7 @@ fn sample_config(interval_hours: u32) -> ServerConfig {
 #[test]
 fn live_backup_state_machine_recovers_on_error() {
     let mut coord = LiveBackupCoordinator::default();
-    assert_eq!(coord.state(), LiveBackupState::Idle);
+    assert_eq!(coord.begin_resume_save(), None);
     assert_eq!(coord.begin_pause_save(), Ok("save-off"));
     assert_eq!(coord.begin_flush_save(), Ok("save-all flush"));
     assert_eq!(coord.fallback_flush_command(), Some("save-all"));
@@ -34,7 +34,6 @@ fn live_backup_state_machine_recovers_on_error() {
     // 模擬中途異常：begin_resume_save 必須仍要求送出 save-on
     assert_eq!(coord.begin_resume_save(), Some("save-on"));
     coord.abort_keeping_recovery_flag();
-    assert_eq!(coord.state(), LiveBackupState::Idle);
     assert_eq!(coord.begin_resume_save(), Some("save-on"));
 
     // 正常完整流程
@@ -42,10 +41,9 @@ fn live_backup_state_machine_recovers_on_error() {
     assert_eq!(ok.begin_pause_save(), Ok("save-off"));
     assert_eq!(ok.begin_flush_save(), Ok("save-all flush"));
     assert!(ok.mark_saved_and_begin_archiving().is_ok());
-    assert_eq!(ok.state(), LiveBackupState::Archiving);
+    assert!(ok.mark_saved_and_begin_archiving().is_err());
     assert_eq!(ok.begin_resume_save(), Some("save-on"));
     ok.finish_resume();
-    assert_eq!(ok.state(), LiveBackupState::Idle);
     assert_eq!(ok.begin_resume_save(), None);
 }
 

@@ -10,8 +10,8 @@ pub use detector::{
     invalidate_java_memory_cache, system_time_to_dotnet_ticks,
 };
 pub use pe_inspector::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
-    IMAGE_FILE_MACHINE_IA64, PortableExecutableInspector,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_IA64,
+    PortableExecutableInspector,
 };
 pub use version_parser::{JavaVersionDetails, JavaVersionParser};
 pub use winget::{JavaWingetInstaller, JavaWingetPackageCatalog, parse_winget_list_has_update};

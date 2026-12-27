@@ -57,14 +57,6 @@ impl FlexVersion {
     pub fn new(raw: impl Into<String>) -> Self {
         Self { raw: raw.into() }
     }
-
-    pub fn raw(&self) -> &str {
-        &self.raw
-    }
-
-    pub fn normalized(&self) -> &str {
-        normalize_mod_version(&self.raw)
-    }
 }
 
 impl fmt::Display for FlexVersion {

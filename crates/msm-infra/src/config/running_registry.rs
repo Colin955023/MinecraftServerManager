@@ -92,10 +92,6 @@ impl RunningServerRegistry {
         )
     }
 
-    pub fn file_path(&self) -> &Path {
-        &self.file_path
-    }
-
     fn read_file_checked(&self) -> CoreResult<Vec<TrackedServerProcess>> {
         let raw = match SafeFileSystem::read_bytes_bounded(&self.file_path, 4 * 1024 * 1024) {
             Ok(bytes) => bytes,

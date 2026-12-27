@@ -79,8 +79,6 @@ pub struct ConsoleLogBuffer {
     displayed_entries: VecDeque<LogEntry>,
     level_filter: LevelFilter,
     keyword_lower: String,
-    total_ingested: usize,
-    total_evicted: usize,
 }
 
 impl ConsoleLogBuffer {
@@ -92,8 +90,6 @@ impl ConsoleLogBuffer {
             displayed_entries: VecDeque::new(),
             level_filter: LevelFilter::All,
             keyword_lower: String::new(),
-            total_ingested: 0,
-            total_evicted: 0,
         }
     }
 
@@ -121,15 +117,12 @@ impl ConsoleLogBuffer {
             if matched {
                 self.displayed_entries.push_back(entry);
             }
-            self.total_ingested += 1;
 
             if self.all_entries.len() > self.high_watermark
                 && let Some(removed) = self.all_entries.pop_front()
+                && self.matches_filter(&removed)
             {
-                self.total_evicted += 1;
-                if self.matches_filter(&removed) {
-                    let _ = self.displayed_entries.pop_front();
-                }
+                let _ = self.displayed_entries.pop_front();
             }
         }
     }
@@ -149,24 +142,10 @@ impl ConsoleLogBuffer {
     pub fn clear(&mut self) {
         self.all_entries.clear();
         self.displayed_entries.clear();
-        self.total_ingested = 0;
-        self.total_evicted = 0;
-    }
-
-    pub fn total_ingested(&self) -> usize {
-        self.total_ingested
-    }
-
-    pub fn total_evicted(&self) -> usize {
-        self.total_evicted
     }
 
     pub fn displayed_entries(&self) -> &VecDeque<LogEntry> {
         &self.displayed_entries
-    }
-
-    pub fn all_entries(&self) -> &VecDeque<LogEntry> {
-        &self.all_entries
     }
 
     fn matches_filter(&self, entry: &LogEntry) -> bool {

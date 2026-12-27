@@ -55,10 +55,34 @@ fn scans_jars_toggles_enabled_and_exports_four_formats() {
     let out_json = root.join("mods.json");
     let out_html = root.join("mods.html");
     let out_xlsx = root.join("mods.xlsx");
-    ModListExporter::export(&scanned, ModListExportFormat::Txt, &out_txt).unwrap();
-    ModListExporter::export(&scanned, ModListExportFormat::Json, &out_json).unwrap();
-    ModListExporter::export(&scanned, ModListExportFormat::Html, &out_html).unwrap();
-    ModListExporter::export(&scanned, ModListExportFormat::Xlsx, &out_xlsx).unwrap();
+    ModListExporter::export_with_loader(
+        &scanned,
+        ModListExportFormat::Txt,
+        &out_txt,
+        msm_domain::LoaderKind::Unknown,
+    )
+    .unwrap();
+    ModListExporter::export_with_loader(
+        &scanned,
+        ModListExportFormat::Json,
+        &out_json,
+        msm_domain::LoaderKind::Unknown,
+    )
+    .unwrap();
+    ModListExporter::export_with_loader(
+        &scanned,
+        ModListExportFormat::Html,
+        &out_html,
+        msm_domain::LoaderKind::Unknown,
+    )
+    .unwrap();
+    ModListExporter::export_with_loader(
+        &scanned,
+        ModListExportFormat::Xlsx,
+        &out_xlsx,
+        msm_domain::LoaderKind::Unknown,
+    )
+    .unwrap();
 
     let txt = fs::read_to_string(&out_txt).unwrap();
     assert!(txt.contains("# 模組清單"));

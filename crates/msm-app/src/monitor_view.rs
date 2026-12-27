@@ -73,14 +73,6 @@ impl CommandHistory {
         self.cursor = Some(next_idx);
         self.items.get(next_idx).map(String::as_str)
     }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
 }
 
 /// 透過主控台訊息追蹤的即時線上玩家集合。
@@ -120,10 +112,6 @@ impl OnlinePlayerTracker {
 
     pub fn list(&self) -> Vec<String> {
         self.players.iter().cloned().collect()
-    }
-
-    pub fn count(&self) -> usize {
-        self.players.len()
     }
 }
 

@@ -403,22 +403,6 @@ impl SafeZipArchive {
         writer.finish(skipped_locked)
     }
 
-    /// 略過根目錄下 logs/、crash-reports/、backups/，以及所有 .tmp 與 .lock（含 session.lock）。
-    pub fn create_backup_archive(
-        source_dir: &Path,
-        archive_path: &Path,
-        skip_locked: bool,
-    ) -> CoreResult<ZipWriteSummary> {
-        let (entries, _) = Self::enumerate_backup_entries(source_dir)?;
-        Self::create_backup_archive_from_entries(&entries, archive_path, skip_locked)
-    }
-
-    /// 計算備份範圍內所有檔案的未壓縮總位元組數（用於磁碟可用空間預檢）。
-    pub fn estimate_backup_uncompressed_bytes(source_dir: &Path) -> CoreResult<u64> {
-        let (_, total) = Self::enumerate_backup_entries(source_dir)?;
-        Ok(total)
-    }
-
     /// 判斷副檔名是否屬於已壓縮格式（適合使用 Stored 免重複壓縮）。
     pub fn is_already_compressed_extension(name: &str) -> bool {
         Path::new(name)

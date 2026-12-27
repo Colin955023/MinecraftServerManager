@@ -68,10 +68,6 @@ impl ModIndexPersistence {
         })
     }
 
-    pub fn index_path(&self) -> &Path {
-        &self.index_path
-    }
-
     pub fn get_metadata(
         &self,
         file_name: &str,

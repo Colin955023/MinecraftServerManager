@@ -304,14 +304,15 @@ fn java_requirement_parsing_and_cache_persistence() {
     // 舊版格式 + UTF-8 BOM 向下相容解析與無效版本過濾
     let mut bom_payload = vec![0xEF, 0xBB, 0xBF];
     bom_payload.extend_from_slice(br#"{"requirements":{"1.20.1":"17","1.16.5":8,"legacy":7}}"#);
-    fs::write(svc.cache_path(), bom_payload).unwrap();
+    let java_req_cache_path = dir.join(msm_infra::loaders::JAVA_REQUIREMENTS_CACHE_FILE);
+    fs::write(&java_req_cache_path, bom_payload).unwrap();
     let migrated = svc.load_cache().unwrap();
     assert_eq!(migrated.get("1.20.1"), Some(&17));
     assert_eq!(migrated.get("1.16.5"), Some(&8));
     assert!(!migrated.contains_key("legacy"));
 
     // 快取檔刪除後應清空行程內狀態
-    fs::remove_file(svc.cache_path()).unwrap();
+    fs::remove_file(&java_req_cache_path).unwrap();
     assert!(svc.load_cache().unwrap().is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
@@ -705,7 +706,8 @@ fn running_server_registry_tracks_orphans_and_termination() {
     reg.set_live_backup_active("Alpha", true).unwrap();
     reg.set_live_backup_active("Alpha", true).unwrap();
     reg.set_live_backup_active("NoSuch", true).unwrap();
-    assert!(reg.file_path().is_file());
+    let reg_path = dir.join(RunningServerRegistry::FILE_NAME);
+    assert!(reg_path.is_file());
 
     // 模擬另一次啟動：寫入存活、已退出與存取被拒三筆遺留紀錄
     let seeded = [
@@ -751,7 +753,7 @@ fn running_server_registry_tracks_orphans_and_termination() {
             })
         })
         .collect();
-    fs::write(reg.file_path(), serde_json::to_vec(&payload).unwrap()).unwrap();
+    fs::write(&reg_path, serde_json::to_vec(&payload).unwrap()).unwrap();
 
     // 以全新登記實例掃描孤兒行程
     let fresh_reg = RunningServerRegistry::new(&dir, inspector.clone());
@@ -793,7 +795,11 @@ fn running_registry_preserves_corrupt_file_and_refuses_overwrite() {
         ProcessStartTimeStatus::Found(100),
     )]));
     let reg = RunningServerRegistry::new(&dir, inspector);
-    fs::write(reg.file_path(), b"{not valid json").unwrap();
+    fs::write(
+        dir.join(RunningServerRegistry::FILE_NAME),
+        b"{not valid json",
+    )
+    .unwrap();
 
     let res = reg.find_orphans();
     assert!(res.is_err());

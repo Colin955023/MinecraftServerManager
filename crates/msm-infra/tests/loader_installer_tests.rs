@@ -239,7 +239,11 @@ fn java_req_get_cached_only_reloads_when_file_appears_later() {
     // 初次檔案不存在，快取應為空且不應卡死在「已載入空表」
     assert_eq!(svc.get_cached_only("1.21.4"), None);
     // 之後寫入官方快取檔，get_cached_only 必須偵測到變更並回傳正確主版本
-    std::fs::write(svc.cache_path(), r#"{"1.21.4":21,"1.16.5":8}"#).unwrap();
+    std::fs::write(
+        temp.join(msm_infra::loaders::JAVA_REQUIREMENTS_CACHE_FILE),
+        r#"{"1.21.4":21,"1.16.5":8}"#,
+    )
+    .unwrap();
     assert_eq!(svc.get_cached_only("1.21.4"), Some(21));
     assert_eq!(svc.get_cached_only("1.16.5"), Some(8));
     let _ = std::fs::remove_dir_all(&temp);

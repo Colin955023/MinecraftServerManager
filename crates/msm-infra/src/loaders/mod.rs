@@ -10,7 +10,7 @@ pub mod parsers;
 pub mod version_cache;
 mod version_cache_migration;
 
-pub use catalog::{LoaderVersion, MOJANG_VERSION_MANIFEST_URL, allowed_hosts_for_loader};
+pub use catalog::{MOJANG_VERSION_MANIFEST_URL, allowed_hosts_for_loader};
 pub use catalog_client::LoaderCatalogClient;
 pub use creation::{CreateServerRequest, CreateServerResult, ServerCreationWorkflow};
 pub use installer::LoaderInstallerService;

@@ -110,10 +110,6 @@ impl MinecraftJavaRequirementService {
         Self { cache_path, memory }
     }
 
-    pub fn cache_path(&self) -> &Path {
-        &self.cache_path
-    }
-
     /// 載入本機快取（檔案未變更時直接命中行程級記憶體快取；不存在時回傳空表）。
     pub fn load_cache(&self) -> CoreResult<BTreeMap<String, u32>> {
         let meta = match fs::metadata(&self.cache_path) {

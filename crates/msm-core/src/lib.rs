@@ -9,7 +9,7 @@ pub mod properties_codec;
 pub mod properties_metadata;
 
 pub use backup_coordinator::{
-    BackupMode, LiveBackupCoordinator, LiveBackupState, SaveOutputSignal, ScheduledBackupPolicy,
+    BackupMode, LiveBackupCoordinator, SaveOutputSignal, ScheduledBackupPolicy,
 };
 pub use error::{CoreError, CoreResult};
 pub use jvm_policy::{

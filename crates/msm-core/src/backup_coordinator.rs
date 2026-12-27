@@ -6,7 +6,7 @@ use msm_domain::ServerConfig;
 
 /// 即時備份狀態機狀態。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LiveBackupState {
+enum LiveBackupState {
     Idle,
     PausingSave,
     FlushingSave,
@@ -52,14 +52,6 @@ impl LiveBackupCoordinator {
             save_disabled: false,
             save_timeout,
         }
-    }
-
-    pub const fn state(&self) -> LiveBackupState {
-        self.state
-    }
-
-    pub const fn is_active(&self) -> bool {
-        !matches!(self.state, LiveBackupState::Idle)
     }
 
     pub const fn save_timeout(&self) -> Duration {

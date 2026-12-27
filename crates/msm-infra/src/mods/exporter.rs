@@ -77,15 +77,6 @@ struct CleanExportRow {
 pub struct ModListExporter;
 
 impl ModListExporter {
-    /// 依指定格式匯出模組清單到 output_path（預設以 LoaderKind::Unknown 標示「模組」）。
-    pub fn export(
-        items: &[InstalledModInfo],
-        format: ModListExportFormat,
-        output_path: &Path,
-    ) -> CoreResult<()> {
-        Self::export_with_loader(items, format, output_path, LoaderKind::Unknown)
-    }
-
     /// 依指定格式與載入器類型匯出模組／外掛清單到 output_path。
     pub fn export_with_loader(
         items: &[InstalledModInfo],

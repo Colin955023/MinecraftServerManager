@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use msm_core::{JavaDetectorPort, JavaInstallerPort};
 use msm_infra::java::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, JAVA_CACHE_FILE_NAME, JavaCacheEntry,
-    JavaCachePayload, system_time_to_dotnet_ticks,
+    IMAGE_FILE_MACHINE_AMD64, JAVA_CACHE_FILE_NAME, JavaCacheEntry, JavaCachePayload,
+    system_time_to_dotnet_ticks,
 };
 use msm_infra::{
     JavaRuntimeDetector, JavaVersionParser, JavaWingetInstaller, JavaWingetPackageCatalog,
@@ -38,14 +38,13 @@ fn pe_inspector_distinguishes_64_bit_32_bit_and_invalid_files() {
         IMAGE_FILE_MACHINE_AMD64
     ));
 
-    let pe32 = synthetic_pe(IMAGE_FILE_MACHINE_I386);
+    const PE_MACHINE_I386: u16 = 0x014C;
+    let pe32 = synthetic_pe(PE_MACHINE_I386);
     assert_eq!(
         PortableExecutableInspector::read_machine_from_bytes(&pe32),
-        Some(IMAGE_FILE_MACHINE_I386)
+        Some(PE_MACHINE_I386)
     );
-    assert!(!PortableExecutableInspector::is_64_bit(
-        IMAGE_FILE_MACHINE_I386
-    ));
+    assert!(!PortableExecutableInspector::is_64_bit(PE_MACHINE_I386));
 
     assert_eq!(
         PortableExecutableInspector::read_machine_from_bytes(b"not-pe"),

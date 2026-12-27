@@ -15,10 +15,6 @@ impl DomainError {
             message: message.into(),
         }
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.message
-    }
 }
 
 impl fmt::Display for DomainError {

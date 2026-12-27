@@ -144,10 +144,6 @@ impl SettingsManager {
         }
     }
 
-    pub fn file_path(&self) -> &Path {
-        &self.file_path
-    }
-
     /// 讀取設定；檔案不存在回傳預設值，JSON 損毀時另存 .bad 備份後回傳預設值。
     /// 若遇短暫共用違規（例如重新啟動瞬間 os error 32）則有界退避重試。
     pub fn load(&self) -> CoreResult<UserSettings> {

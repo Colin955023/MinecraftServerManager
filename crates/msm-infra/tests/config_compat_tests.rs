@@ -62,7 +62,8 @@ fn user_settings_round_trip_and_corrupt_backup() {
   "backup_retention_count": 5,
   "sound_effects_enabled": false
 }"##;
-    fs::write(manager.file_path(), legacy_json).unwrap();
+    let settings_path = root.join(SettingsManager::FILE_NAME);
+    fs::write(&settings_path, legacy_json).unwrap();
 
     let loaded = manager.load().unwrap();
     assert_eq!(loaded.servers_root, "D:\\MC");
@@ -75,7 +76,7 @@ fn user_settings_round_trip_and_corrupt_backup() {
     manager.save(&loaded).unwrap();
     assert_eq!(manager.load().unwrap(), loaded);
 
-    fs::write(manager.file_path(), "{broken").unwrap();
+    fs::write(&settings_path, "{broken").unwrap();
     let fallback = manager.load().unwrap();
     assert_eq!(fallback, UserSettings::default());
     assert!(root.join("user_settings.json.bad").exists());
@@ -207,14 +208,15 @@ fn running_server_registry_detects_orphans_with_pascal_case_json() {
   { "ServerName": "Alpha", "Pid": 4242, "StartTimeUtcTicks": 638000000000000000, "LiveBackupActive": true },
   { "ServerName": "Dead", "Pid": 9999, "StartTimeUtcTicks": 100, "LiveBackupActive": false }
 ]"#;
-    fs::write(registry.file_path(), legacy).unwrap();
+    let registry_path = root.join(RunningServerRegistry::FILE_NAME);
+    fs::write(&registry_path, legacy).unwrap();
 
     let orphans = registry.find_orphans().unwrap();
     assert_eq!(orphans.len(), 1);
     assert_eq!(orphans[0].server_name, "Alpha");
     assert!(orphans[0].live_backup_active);
 
-    let saved = fs::read_to_string(registry.file_path()).unwrap();
+    let saved = fs::read_to_string(&registry_path).unwrap();
     assert!(saved.contains("\"ServerName\""));
     assert!(!saved.contains("\"Dead\""));
 

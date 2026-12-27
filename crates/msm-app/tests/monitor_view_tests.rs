@@ -15,13 +15,11 @@ fn make_temp_dir(label: &str) -> PathBuf {
 #[test]
 fn command_history_deduplicates_and_navigates() {
     let mut history = CommandHistory::new();
-    assert!(history.is_empty());
     assert_eq!(history.move_prev(), None);
 
     history.push("list");
     history.push("list");
     history.push("say hi");
-    assert_eq!(history.len(), 2);
 
     assert_eq!(history.move_prev(), Some("say hi"));
     assert_eq!(history.move_prev(), Some("list"));
