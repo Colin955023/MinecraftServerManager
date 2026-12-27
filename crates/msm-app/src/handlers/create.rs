@@ -754,6 +754,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 backup_path: String::new(),
                 accept_eula: w.get_create_accept_eula(),
             };
+            if CREATE_OR_IMPORT_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                show_toast(
+                    &w,
+                    "建立／匯入進行中",
+                    "已有伺服器正在建立或匯入中，請待完成後再試。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let state_done = state_create.clone();
             let weak_stage = w.as_weak();
             let stage_target = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(48));
@@ -803,6 +812,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 &w,
                 "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
                 move || {
+                    let _create_reset = AtomicFlagGuard(&CREATE_OR_IMPORT_IN_FLIGHT);
                     create_server_online_and_verify_with_events(
                         &root,
                         &user_dir,
@@ -949,6 +959,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let monitor_done = monitor_import.clone();
             let bg_mon_done = bg_mon_import.clone();
             let confirm_done = confirm_import.clone();
+            if CREATE_OR_IMPORT_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                show_toast(
+                    &w,
+                    "建立／匯入進行中",
+                    "已有伺服器正在建立或匯入中，請待完成後再試。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
             let weak_imp_prog = w.as_weak();
             let (boot_tx, drain_boot) =
                 spawn_init_boot_pump(&w, &state_import, &monitor_import, &bg_mon_import);
@@ -957,6 +976,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 &w,
                 "正在準備匯入伺服器...",
                 move || {
+                    let _import_reset = AtomicFlagGuard(&CREATE_OR_IMPORT_IN_FLIGHT);
                     import_server_online_with_events(
                         &root,
                         &user_dir,

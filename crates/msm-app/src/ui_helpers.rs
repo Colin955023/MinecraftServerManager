@@ -32,19 +32,9 @@ pub(crate) fn to_ui_server_item(row: &ServerSummaryRow) -> UiServerItem {
         name: row.name.clone().into(),
         loader_display: row.loader_display.clone().into(),
         mc_version: row.minecraft_version.clone().into(),
-        loader_version: row.loader_version.clone().into(),
         memory_label: row.memory_label.clone().into(),
         size_label: row.size_label.clone().into(),
-        memory_max_text: row.memory_max_mb.to_string().into(),
-        memory_min_text: row
-            .memory_min_mb
-            .map(|m| m.to_string())
-            .unwrap_or_default()
-            .into(),
         path: row.path.clone().into(),
-        backup_path: row.backup_path.clone().into(),
-        java_path: row.java_path.clone().into(),
-        jvm_args: row.jvm_args_joined.clone().into(),
         is_running: row.is_running,
         integrity_ok: row.integrity_ok,
         integrity_summary: row.integrity_summary.clone().into(),

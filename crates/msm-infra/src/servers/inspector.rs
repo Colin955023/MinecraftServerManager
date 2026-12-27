@@ -342,7 +342,7 @@ pub(crate) fn extract_mc_version_token(text: &str) -> Option<String> {
 pub fn calculate_directory_size_bytes(dir: &Path) -> u64 {
     const MAX_ENTRIES: usize = 100_000;
     const MAX_DEPTH: usize = 64;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    use msm_win32::FILE_ATTRIBUTE_REPARSE_POINT;
 
     let mut total = 0u64;
     let mut visited = 0usize;

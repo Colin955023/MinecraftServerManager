@@ -252,13 +252,14 @@ pub struct ModrinthSearchRequest<'a> {
 
 /// 統一產生 Modrinth API 查詢用的載入器清單（`quilt` 同時相容 `fabric`，安裝／版本選擇與更新檢查共用同一規則）。
 pub fn effective_loaders_for_query(loader_slug: &str) -> Vec<&'static str> {
-    match loader_slug.trim().to_ascii_lowercase().as_str() {
-        "" => Vec::new(),
-        "quilt" => vec!["quilt", "fabric"],
-        "fabric" => vec!["fabric"],
-        "forge" => vec!["forge"],
-        "neoforge" => vec!["neoforge"],
-        "paper" => vec!["paper"],
+    let lower = loader_slug.trim().to_ascii_lowercase();
+    if let Some(kind) = msm_domain::LoaderKind::parse(&lower) {
+        let mapped = kind.descriptor().modrinth_query_loaders;
+        if !mapped.is_empty() {
+            return mapped.to_vec();
+        }
+    }
+    match lower.as_str() {
         "spigot" => vec!["spigot"],
         "purpur" => vec!["purpur"],
         "velocity" => vec!["velocity"],

@@ -15,12 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$commonScript = Join-Path $PSScriptRoot "lib\Common.ps1"
-if (-not (Test-Path -LiteralPath $commonScript))
-{
-    throw "找不到共用函式庫：$commonScript"
-}
-. $commonScript
+. (Join-Path $PSScriptRoot "lib\Common.ps1")
 Initialize-ScriptEnvironment
 
 $repoRoot = Get-RepoRoot

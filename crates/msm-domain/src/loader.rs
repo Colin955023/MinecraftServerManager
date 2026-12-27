@@ -219,7 +219,7 @@ const NEOFORGE_DESC: LoaderDescriptor = LoaderDescriptor {
     kind: LoaderKind::NeoForge,
     display_name: "NeoForge",
     modrinth_id: "neoforge",
-    modrinth_query_loaders: &["neoforge", "forge"],
+    modrinth_query_loaders: &["neoforge"],
     content_dir_name: ServerDefaults::MODS_DIR,
     content_term: "模組",
     supports_creation: true,

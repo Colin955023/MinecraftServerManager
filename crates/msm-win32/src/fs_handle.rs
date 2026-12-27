@@ -4,6 +4,10 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Windows `FILE_ATTRIBUTE_REPARSE_POINT`（0x0400）統一常數來源。
+pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 =
+    windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
 /// 判斷路徑是否為 Reparse Point（符號連結／Junction）；讀取失敗一律回傳錯誤（Fail-closed）。
 pub fn is_reparse_point(path: &Path) -> io::Result<bool> {
     use windows_sys::Win32::Storage::FileSystem::{

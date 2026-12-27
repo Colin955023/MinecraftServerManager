@@ -1040,8 +1040,8 @@ fn find_win_args_file(server_dir: &Path, loader: LoaderKind) -> Option<String> {
 }
 
 fn scan_win_args_under(server_dir: &Path, base: &Path) -> Option<String> {
+    use msm_win32::FILE_ATTRIBUTE_REPARSE_POINT;
     use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     const MAX_DEPTH: usize = 16;
 
     if !base.is_dir() || msm_win32::is_reparse_point(base).unwrap_or(true) {

@@ -71,6 +71,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "ci-quality"
+
       - name: 安裝釘選版 cargo-machete
         env:
           # 注意：MACHETE_SHA256 須維持小寫十六進位，避免 Renovate 誤中上游大寫且無檔名的 .sha256 文字檔
@@ -105,6 +110,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "ci-release-check"
 
       - name: 建置 Release 單一執行檔
         run: ./scripts/rust_build.ps1

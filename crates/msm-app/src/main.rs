@@ -115,6 +115,8 @@ static QUEUE_COMPAT_PENDING: std::sync::atomic::AtomicBool =
 static MODS_SCAN_IN_FLIGHT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 static MODS_SCAN_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CREATE_OR_IMPORT_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 struct AtomicFlagGuard(&'static std::sync::atomic::AtomicBool);
 
@@ -486,7 +488,6 @@ fn run_gui(
         Rc::new(RefCell::new(std::collections::BTreeMap::new()));
     let mods_queue: Rc<RefCell<ModInstallQueue>> = Rc::new(RefCell::new(ModInstallQueue::new()));
     let mods_keyword: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
-    let mods_status_filter: Rc<RefCell<i32>> = Rc::new(RefCell::new(0));
     let pending_confirm: Rc<RefCell<Option<PendingConfirmAction>>> = Rc::new(RefCell::new(None));
     let pending_update: std::sync::Arc<std::sync::Mutex<Option<AvailableUpdateInfo>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -1237,7 +1238,6 @@ fn run_gui(
         background_monitors: &background_monitors,
         mods_queue: &mods_queue,
         mods_keyword: &mods_keyword,
-        mods_status_filter: &mods_status_filter,
         pending_confirm: &pending_confirm,
         pending_update: &pending_update,
         restored_bounds: &restored_bounds,
@@ -2029,13 +2029,7 @@ fn spawn_data_dir_sizes_refresh(window: &MainWindow, user_data_dir: &Path) {
     let cache_dir = user_data_dir.join("Cache");
     let log_dir = user_data_dir.join("Logs");
     std::thread::spawn(move || {
-        struct ResetFlag;
-        impl Drop for ResetFlag {
-            fn drop(&mut self) {
-                DATA_DIR_SIZES_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
-            }
-        }
-        let _reset = ResetFlag;
+        let _reset = AtomicFlagGuard(&DATA_DIR_SIZES_IN_FLIGHT);
         let cache_bytes = msm_infra::servers::calculate_directory_size_bytes(&cache_dir);
         let log_bytes = msm_infra::servers::calculate_directory_size_bytes(&log_dir);
         let cache_label = msm_infra::servers::format_size_bytes(cache_bytes);

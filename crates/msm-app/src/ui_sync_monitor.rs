@@ -112,7 +112,6 @@ pub(crate) fn sync_monitor_ui_delta(
                 name: p.name.into(),
                 is_online: p.is_online,
                 is_op: p.is_op,
-                is_whitelisted: p.is_whitelisted,
                 is_banned: p.is_banned,
             })
             .collect();

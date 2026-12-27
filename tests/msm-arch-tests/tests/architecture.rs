@@ -1,6 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const PROD_CRATES: &[&str] = &[
+    "msm-domain",
+    "msm-core",
+    "msm-win32",
+    "msm-infra",
+    "msm-app",
+];
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -19,6 +27,22 @@ fn collect_files_by_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
             collect_files_by_ext(&path, ext, out);
         } else if path.extension().and_then(|e| e.to_str()) == Some(ext) {
             out.push(path);
+        }
+    }
+}
+
+fn for_each_crate_src_rs(mut check: impl FnMut(&Path, &str)) {
+    let root = workspace_root();
+    for name in PROD_CRATES {
+        let mut files = Vec::new();
+        collect_files_by_ext(
+            &root.join("crates").join(name).join("src"),
+            "rs",
+            &mut files,
+        );
+        for file in files {
+            let content = fs::read_to_string(&file).expect("讀取 .rs 檔失敗");
+            check(&file, &content);
         }
     }
 }
@@ -48,60 +72,56 @@ fn core_only_depends_on_domain() {
 }
 
 #[test]
-fn crate_src_directories_do_not_embed_cfg_test() {
+fn win32_and_infra_respect_layer_boundaries() {
     let root = workspace_root();
-    let crates = [
-        "msm-domain",
-        "msm-core",
-        "msm-win32",
-        "msm-infra",
-        "msm-app",
-    ];
-    for name in crates {
-        let mut files = Vec::new();
-        collect_files_by_ext(
-            &root.join("crates").join(name).join("src"),
-            "rs",
-            &mut files,
+    let win32_toml = fs::read_to_string(root.join("crates/msm-win32/Cargo.toml"))
+        .expect("讀取 msm-win32/Cargo.toml 失敗");
+    for forbidden in ["msm-core", "msm-infra", "msm-app"] {
+        assert!(
+            !win32_toml.contains(forbidden),
+            "msm-win32 不得依賴 {forbidden}"
         );
-        for file in files {
-            let content = fs::read_to_string(&file).expect("讀取 .rs 檔失敗");
-            assert!(
-                !content.contains("#[cfg(test)]"),
-                "{} 的 src/ 不得內嵌 #[cfg(test)]，請將測試放進該 crate 的 tests/",
-                file.display()
-            );
-        }
     }
+    let infra_toml = fs::read_to_string(root.join("crates/msm-infra/Cargo.toml"))
+        .expect("讀取 msm-infra/Cargo.toml 失敗");
+    assert!(
+        !infra_toml.contains("msm-app"),
+        "msm-infra 不得依賴 msm-app"
+    );
+}
+
+#[test]
+fn crate_src_directories_do_not_embed_cfg_test() {
+    for_each_crate_src_rs(|file, content| {
+        assert!(
+            !content.contains("#[cfg(test)]"),
+            "{} 的 src/ 不得內嵌 #[cfg(test)]，請將測試放進該 crate 的 tests/",
+            file.display()
+        );
+    });
 }
 
 #[test]
 fn crate_src_directories_do_not_shell_out_via_cmd_exe() {
-    let root = workspace_root();
-    let crates = [
-        "msm-domain",
-        "msm-core",
-        "msm-win32",
-        "msm-infra",
-        "msm-app",
-    ];
-    for name in crates {
-        let mut files = Vec::new();
-        collect_files_by_ext(
-            &root.join("crates").join(name).join("src"),
-            "rs",
-            &mut files,
+    for_each_crate_src_rs(|file, content| {
+        let lower = content.to_ascii_lowercase();
+        assert!(
+            !lower.contains("cmd.exe /c") && !lower.contains("cmd /c"),
+            "{} 禁止使用 cmd.exe /c 呼叫外部命令",
+            file.display()
         );
-        for file in files {
-            let content = fs::read_to_string(&file).expect("讀取 .rs 檔失敗");
-            let lower = content.to_ascii_lowercase();
-            assert!(
-                !lower.contains("cmd.exe /c") && !lower.contains("cmd /c"),
-                "{} 禁止使用 cmd.exe /c 呼叫外部命令",
-                file.display()
-            );
-        }
-    }
+    });
+}
+
+#[test]
+fn crate_src_directories_avoid_redundant_cfg_windows() {
+    for_each_crate_src_rs(|file, content| {
+        assert!(
+            !content.contains("#[cfg(windows)]") && !content.contains("#[cfg(not(windows))]"),
+            "{} 不得包含冗餘的 #[cfg(windows)] 或無效的 #[cfg(not(windows))] 分支",
+            file.display()
+        );
+    });
 }
 
 #[test]

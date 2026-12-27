@@ -17,7 +17,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     let state = ctx.state;
     let mods_queue = ctx.mods_queue;
     let mods_keyword = ctx.mods_keyword;
-    let mods_status_filter = ctx.mods_status_filter;
     let pending_confirm = ctx.pending_confirm;
     // 模組管理回呼
     {
@@ -251,10 +250,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         let state_sf = state.clone();
         let q_sf = mods_queue.clone();
         let kw_sf = mods_keyword.clone();
-        let sf_ref = mods_status_filter.clone();
         let weak_sf = window.as_weak();
         window.on_mods_status_filter_changed(move |idx| {
-            *sf_ref.borrow_mut() = idx;
             if let Some(w) = weak_sf.upgrade() {
                 refresh_mods_ui_filtered(&w, &state_sf, &q_sf, &kw_sf, idx, None);
             }
@@ -776,7 +773,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 mod_name: u.mod_name.into(),
                                 current_version: u.current_version.into(),
                                 latest_version: u.latest_version.into(),
-                                version_id: u.version_id.into(),
                                 selected: true,
                                 dep_summary: u.dep_summary.into(),
                                 has_conflict: !u.conflicts.is_empty(),

@@ -28,7 +28,6 @@ pub(crate) struct AppContext<'a> {
     pub(crate) background_monitors: &'a Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
     pub(crate) mods_queue: &'a Rc<RefCell<ModInstallQueue>>,
     pub(crate) mods_keyword: &'a Rc<RefCell<String>>,
-    pub(crate) mods_status_filter: &'a Rc<RefCell<i32>>,
     pub(crate) pending_confirm: &'a Rc<RefCell<Option<PendingConfirmAction>>>,
     pub(crate) pending_update: &'a Arc<Mutex<Option<AvailableUpdateInfo>>>,
     pub(crate) restored_bounds: &'a Rc<RefCell<Option<RectPx>>>,

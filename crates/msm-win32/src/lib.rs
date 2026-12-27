@@ -18,8 +18,9 @@ pub use dialogs::{
     show_error_message_box,
 };
 pub use fs_handle::{
-    clear_readonly_attribute, final_path_by_handle, get_disk_free_space_bytes, is_reparse_point,
-    open_file_no_reparse, replace_file_atomic, set_hidden_attribute, strip_extended_length_prefix,
+    FILE_ATTRIBUTE_REPARSE_POINT, clear_readonly_attribute, final_path_by_handle,
+    get_disk_free_space_bytes, is_reparse_point, open_file_no_reparse, replace_file_atomic,
+    set_hidden_attribute, strip_extended_length_prefix,
 };
 pub use network::{NetworkAdapterCandidate, NetworkInterfaceKind, enumerate_ipv4_adapters};
 pub use process_safety::{

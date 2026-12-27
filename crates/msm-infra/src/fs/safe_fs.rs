@@ -272,8 +272,7 @@ impl SafeFileSystem {
                     .map_err(|e| CoreError::io(format!("讀取項目屬性失敗：{e}")))?;
                 let is_reparse = {
                     use std::os::windows::fs::MetadataExt;
-                    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-                    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                    (meta.file_attributes() & msm_win32::FILE_ATTRIBUTE_REPARSE_POINT) != 0
                 };
                 let is_dir = meta.is_dir() && !is_reparse;
                 let rel = path
