@@ -592,6 +592,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 PendingConfirmAction::OpenJavaPageForInstall { required_major } => {
                     let u_dir = state_ok.borrow().user_data_dir().clone();
+                    w.invoke_navigate_requested(NavPage::Java.as_index());
                     if let Some(install_idx) = super::java_settings::refresh_java_install_versions(
                         &w,
                         &u_dir,
@@ -599,13 +600,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     ) {
                         w.set_java_selected_install_index(install_idx);
                     }
-                    w.set_active_page(NavPage::Java.as_index());
-                    state_ok.borrow_mut().set_active_page(NavPage::Java);
                     w.set_java_status_text(
                         format!("正在掃描本機 Java，已自動為您選取 Java {required_major}，請點選「安裝選定版本」。")
                             .into(),
                     );
-                    spawn_java_scan(&w, &state_ok, false);
                 }
                 PendingConfirmAction::EnterTrialMode => {
                     let res = state_ok.borrow_mut().enter_trial_mode();

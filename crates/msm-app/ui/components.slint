@@ -200,20 +200,24 @@ export component AccentSwatch inherits Rectangle {
     }
 }
 
-export component AccentButton inherits Rectangle {
+component StyledActionButton inherits Rectangle {
     in property <string> text: "";
     in property <bool> enabled: true;
+    in property <color> bg-normal;
+    in property <color> bg-hover;
+    in property <color> bg-pressed;
+    in property <color> border-enabled;
     callback clicked();
 
     height: 30px;
     min-width: 68px;
     border-radius: AppTheme.radius-control;
     border-width: 1px;
-    border-color: enabled ? AppTheme.border-specular : transparent;
+    border-color: enabled ? root.border-enabled : transparent;
     background: !enabled
         ? AppTheme.bg-hover
-        : (btn-touch.pressed ? AppTheme.accent
-        : (btn-touch.has-hover ? AppTheme.accent-hover : AppTheme.accent));
+        : (btn-touch.pressed ? root.bg-pressed
+        : (btn-touch.has-hover ? root.bg-hover : root.bg-normal));
 
     HorizontalLayout {
         padding-left: 12px;
@@ -239,6 +243,13 @@ export component AccentButton inherits Rectangle {
             root.clicked();
         }
     }
+}
+
+export component AccentButton inherits StyledActionButton {
+    bg-normal: AppTheme.accent;
+    bg-hover: AppTheme.accent-hover;
+    bg-pressed: AppTheme.accent;
+    border-enabled: AppTheme.border-specular;
 }
 
 export component TabButton inherits Rectangle {
@@ -286,86 +297,18 @@ export component TabButton inherits Rectangle {
     }
 }
 
-export component SuccessButton inherits Rectangle {
-    in property <string> text: "";
-    in property <bool> enabled: true;
-    callback clicked();
-
-    height: 30px;
-    min-width: 68px;
-    border-radius: AppTheme.radius-control;
-    border-width: 1px;
-    border-color: enabled ? #ffffff24 : transparent;
-    background: !enabled
-        ? AppTheme.bg-hover
-        : (btn-touch.pressed ? #0b5a2f
-        : (btn-touch.has-hover ? #0e6f3a : #107c41));
-
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        alignment: center;
-
-        Text {
-            text: root.text;
-            font-size: 12px;
-            font-weight: 600;
-            color: enabled ? #ffffff : AppTheme.text-muted;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-        }
-    }
-
-    btn-touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: enabled ? pointer : default;
-        accessible-role: button;
-        accessible-label: root.text;
-        clicked => {
-            root.clicked();
-        }
-    }
+export component SuccessButton inherits StyledActionButton {
+    bg-normal: #107c41;
+    bg-hover: #0e6f3a;
+    bg-pressed: #0b5a2f;
+    border-enabled: #ffffff24;
 }
 
-export component DangerButton inherits Rectangle {
-    in property <string> text: "";
-    in property <bool> enabled: true;
-    callback clicked();
-
-    height: 30px;
-    min-width: 68px;
-    border-radius: AppTheme.radius-control;
-    border-width: 1px;
-    border-color: enabled ? #ffffff24 : transparent;
-    background: !enabled
-        ? AppTheme.bg-hover
-        : (btn-touch.pressed ? #8e1e23
-        : (btn-touch.has-hover ? #a4262c : #c42b1c));
-
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        alignment: center;
-
-        Text {
-            text: root.text;
-            font-size: 12px;
-            font-weight: 600;
-            color: enabled ? #ffffff : AppTheme.text-muted;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-        }
-    }
-
-    btn-touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: enabled ? pointer : default;
-        accessible-role: button;
-        accessible-label: root.text;
-        clicked => {
-            root.clicked();
-        }
-    }
+export component DangerButton inherits StyledActionButton {
+    bg-normal: #c42b1c;
+    bg-hover: #a4262c;
+    bg-pressed: #8e1e23;
+    border-enabled: #ffffff24;
 }
 
 export component ResizeHandle inherits TouchArea {

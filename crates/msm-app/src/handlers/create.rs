@@ -4,7 +4,7 @@ use crate::*;
 
 fn dispatch_init_boot_event(
     w: &MainWindow,
-    state: &Rc<RefCell<AppShellState>>,
+    _state: &Rc<RefCell<AppShellState>>,
     monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
     bg_mon: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
     init_started: &Rc<Cell<bool>>,
@@ -18,8 +18,7 @@ fn dispatch_init_boot_event(
         } => {
             init_started.set(true);
             *init_server_name.borrow_mut() = Some(server_name.clone());
-            w.set_active_page(NavPage::Monitor.as_index());
-            state.borrow_mut().set_active_page(NavPage::Monitor);
+            w.invoke_navigate_requested(NavPage::Monitor.as_index());
             if let Some(prev) = monitor.borrow_mut().take()
                 && prev.is_running()
             {
@@ -857,8 +856,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 w.set_create_name("".into());
                                 w.set_create_loader_version("".into());
                                 w.set_create_jvm_args("".into());
-                                w.set_active_page(NavPage::Manage.as_index());
-                                state_done.borrow_mut().set_active_page(NavPage::Manage);
+                                w.invoke_navigate_requested(NavPage::Manage.as_index());
                             }
                             refresh_server_list(&w, &state_done, Some(&created_name));
                             let (toast_title, sev) = if go_manage {
@@ -1004,8 +1002,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             w.set_import_server_name("".into());
                             let init_failed = outcome.init_verified_ready == Some(false);
                             if !init_failed {
-                                w.set_active_page(NavPage::Manage.as_index());
-                                state_done.borrow_mut().set_active_page(NavPage::Manage);
+                                w.invoke_navigate_requested(NavPage::Manage.as_index());
                             }
                             let selected_row =
                                 refresh_server_list(&w, &state_done, Some(&outcome.server_name));
@@ -1142,10 +1139,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                                         if next_min_text.is_empty() { "未指定" } else { next_min_text.as_str() }
                                                     ),
                                                 );
-                                                w.set_active_page(NavPage::Manage.as_index());
-                                                state_follow
-                                                    .borrow_mut()
-                                                    .set_active_page(NavPage::Manage);
+                                                w.invoke_navigate_requested(
+                                                    NavPage::Manage.as_index(),
+                                                );
                                                 refresh_server_list(
                                                     &w,
                                                     &state_follow,
@@ -1171,10 +1167,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                                     ),
                                                     &err,
                                                 );
-                                                w.set_active_page(NavPage::Manage.as_index());
-                                                state_follow
-                                                    .borrow_mut()
-                                                    .set_active_page(NavPage::Manage);
+                                                w.invoke_navigate_requested(
+                                                    NavPage::Manage.as_index(),
+                                                );
                                                 refresh_server_list(
                                                     &w,
                                                     &state_follow,
@@ -1273,12 +1268,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                                     win.set_busy_progress(-1);
                                                     match init_res {
                                                         Ok(report) if report.verified_ready => {
-                                                            win.set_active_page(
+                                                            win.invoke_navigate_requested(
                                                                 NavPage::Manage.as_index(),
                                                             );
-                                                            state_init
-                                                                .borrow_mut()
-                                                                .set_active_page(NavPage::Manage);
                                                             refresh_server_list(
                                                                 &win,
                                                                 &state_init,

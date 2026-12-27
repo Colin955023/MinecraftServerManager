@@ -231,8 +231,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查{term}更新？"
                             );
                             if confirm_yes_no(hwnd, &format!("檢查{term}更新"), &prompt) {
-                                w.set_active_page(NavPage::Mods.as_index());
-                                state_done.borrow_mut().set_active_page(NavPage::Mods);
+                                w.invoke_navigate_requested(NavPage::Mods.as_index());
                                 w.invoke_mods_select_server_requested(srv.into());
                                 w.invoke_mods_select_all_requested(true);
                                 w.invoke_mods_check_updates_requested();
