@@ -605,6 +605,53 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             .into(),
                     );
                 }
+                PendingConfirmAction::UninstallJavaPackage { package_id } => {
+                    let busy = format!("正在透過 winget 解除安裝 {package_id}...");
+                    let state_done = state_ok.clone();
+                    spawn_ui_task(
+                        &w,
+                        &busy,
+                        move || uninstall_java_package(&package_id).map(|()| package_id),
+                        move |w, res| match res {
+                            Ok(pkg) => {
+                                spawn_java_scan(&w, &state_done, true);
+                                refresh_server_list(&w, &state_done, None);
+                                AppLogger::info("java", format!("已解除安裝 {pkg}"));
+                                show_toast(
+                                    &w,
+                                    "Java 已解除安裝",
+                                    &format!("已解除安裝 {pkg}"),
+                                    ToastSeverity::Success,
+                                );
+                            }
+                            Err(err) => {
+                                AppLogger::warn_with_detail("java", "Java 解除安裝失敗", &err);
+                                show_toast(
+                                    &w,
+                                    "Java 解除安裝失敗",
+                                    &err.to_string(),
+                                    ToastSeverity::Error,
+                                );
+                            }
+                        },
+                    );
+                }
+                PendingConfirmAction::OpenExportedFile { path } => {
+                    if let Err(err) = Command::new("explorer.exe").arg(&path).spawn() {
+                        show_toast(
+                            &w,
+                            "開啟檔案總管失敗",
+                            &format!("無法自動開啟匯出檔案（{}）：{err}", path.display()),
+                            ToastSeverity::Warning,
+                        );
+                    }
+                }
+                PendingConfirmAction::OpenModsCheckUpdatesAfterUpgrade { server_name } => {
+                    w.invoke_navigate_requested(NavPage::Mods.as_index());
+                    w.invoke_mods_select_server_requested(server_name.into());
+                    w.invoke_mods_select_all_requested(true);
+                    w.invoke_mods_check_updates_requested();
+                }
                 PendingConfirmAction::EnterTrialMode => {
                     let res = state_ok.borrow_mut().enter_trial_mode();
                     match res {

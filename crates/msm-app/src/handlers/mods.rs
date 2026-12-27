@@ -188,6 +188,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     }
     {
         let state_me = state.clone();
+        let confirm_me = pending_confirm.clone();
         let weak_me = window.as_weak();
         window.on_mods_export_requested(move |fmt_idx| {
             let Some(w) = weak_me.upgrade() else {
@@ -221,6 +222,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let root_bg = root;
             let srv_bg = srv;
             let out_bg = out_file;
+            let confirm_done = confirm_me.clone();
             spawn_ui_task(
                 &w,
                 &format!("正在匯出{term}清單..."),
@@ -228,21 +230,18 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 move |w, res| match res {
                     Ok(path) => {
                         AppLogger::info("mods", format!("已匯出清單：{}", path.display()));
-                        let prompt = format!(
-                            "已匯出清單至：
-{}
-
-是否立即開啟檔案？",
-                            path.display()
-                        );
-                        if confirm_yes_no(hwnd, "匯出完成", &prompt)
-                            && let Err(err) = Command::new("explorer.exe").arg(&path).spawn()
-                        {
+                        if confirm_done.borrow().is_none() {
+                            let prompt =
+                                format!("已匯出清單至：\n{}\n\n是否立即開啟檔案？", path.display());
+                            *confirm_done.borrow_mut() =
+                                Some(PendingConfirmAction::OpenExportedFile { path });
+                            show_confirm(&w, "匯出完成", &prompt, "立即開啟", false);
+                        } else {
                             show_toast(
                                 &w,
-                                "開啟檔案總管失敗",
-                                &format!("無法自動開啟匯出檔案（{}）：{err}", path.display()),
-                                ToastSeverity::Warning,
+                                "匯出完成",
+                                &format!("已匯出清單至：{}", path.display()),
+                                ToastSeverity::Success,
                             );
                         }
                     }

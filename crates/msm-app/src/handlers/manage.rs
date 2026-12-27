@@ -171,6 +171,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
     }
     {
         let state_ux = state.clone();
+        let confirm_ux = pending_confirm.clone();
         let weak_ux = window.as_weak();
         window.on_execute_upgrade_requested(move |target_mc, target_lv| {
             let Some(w) = weak_ux.upgrade() else {
@@ -205,6 +206,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             }
             let state_done = state_ux.clone();
+            let confirm_done = confirm_ux.clone();
             w.set_busy_progress(20);
             spawn_ui_task(
                 &w,
@@ -226,15 +228,22 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         );
                         if supports_mods {
                             let term = outcome.updated_config.loader_type().content_term();
-                            let hwnd = window_hwnd(&w).unwrap_or(0);
-                            let prompt = format!(
-                                "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查{term}更新？"
-                            );
-                            if confirm_yes_no(hwnd, &format!("檢查{term}更新"), &prompt) {
-                                w.invoke_navigate_requested(NavPage::Mods.as_index());
-                                w.invoke_mods_select_server_requested(srv.into());
-                                w.invoke_mods_select_all_requested(true);
-                                w.invoke_mods_check_updates_requested();
+                            if confirm_done.borrow().is_none() {
+                                let prompt = format!(
+                                    "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查{term}更新？"
+                                );
+                                *confirm_done.borrow_mut() = Some(
+                                    PendingConfirmAction::OpenModsCheckUpdatesAfterUpgrade {
+                                        server_name: srv,
+                                    },
+                                );
+                                show_confirm(
+                                    &w,
+                                    &format!("檢查{term}更新"),
+                                    &prompt,
+                                    "前往檢查",
+                                    false,
+                                );
                             }
                         }
                     }

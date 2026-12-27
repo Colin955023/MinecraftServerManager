@@ -146,47 +146,17 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         });
     }
     {
-        let state_jun = state.clone();
+        let confirm_jun = pending_confirm.clone();
         let weak_jun = window.as_weak();
         window.on_java_uninstall_package_requested(move |pkg_id| {
             let Some(w) = weak_jun.upgrade() else {
                 return;
             };
             let pkg = pkg_id.to_string();
-            let hwnd = window_hwnd(&w).unwrap_or(0);
             let prompt = format!("確定要透過 winget 解除安裝 {pkg} 嗎？");
-            if !confirm_yes_no(hwnd, "解除安裝 Java", &prompt) {
-                return;
-            }
-            let busy = format!("正在透過 winget 解除安裝 {pkg}...");
-            let state_done = state_jun.clone();
-            spawn_ui_task(
-                &w,
-                &busy,
-                move || uninstall_java_package(&pkg).map(|()| pkg),
-                move |w, res| match res {
-                    Ok(pkg) => {
-                        spawn_java_scan(&w, &state_done, true);
-                        refresh_server_list(&w, &state_done, None);
-                        AppLogger::info("java", format!("已解除安裝 {pkg}"));
-                        show_toast(
-                            &w,
-                            "Java 已解除安裝",
-                            &format!("已解除安裝 {pkg}"),
-                            ToastSeverity::Success,
-                        );
-                    }
-                    Err(err) => {
-                        AppLogger::warn_with_detail("java", "Java 解除安裝失敗", &err);
-                        show_toast(
-                            &w,
-                            "Java 解除安裝失敗",
-                            &err.to_string(),
-                            ToastSeverity::Error,
-                        );
-                    }
-                },
-            );
+            *confirm_jun.borrow_mut() =
+                Some(PendingConfirmAction::UninstallJavaPackage { package_id: pkg });
+            show_confirm(&w, "解除安裝 Java", &prompt, "解除安裝", true);
         });
     }
     {

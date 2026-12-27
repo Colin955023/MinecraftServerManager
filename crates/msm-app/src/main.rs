@@ -211,6 +211,15 @@ enum PendingConfirmAction {
     TerminateOrphanServers {
         orphans: Vec<msm_core::TrackedServerProcess>,
     },
+    UninstallJavaPackage {
+        package_id: String,
+    },
+    OpenExportedFile {
+        path: PathBuf,
+    },
+    OpenModsCheckUpdatesAfterUpgrade {
+        server_name: String,
+    },
 }
 
 fn send_command_to_running_session(

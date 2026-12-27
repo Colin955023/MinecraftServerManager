@@ -32,8 +32,24 @@ impl SingleInstanceGuard {
     }
 }
 
+fn os_user_name() -> String {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetUserNameW(lpBuffer: *mut u16, pcbBuffer: *mut u32) -> i32;
+    }
+    let mut buf = [0u16; 257];
+    let mut len = buf.len() as u32;
+    // Safety: 傳入有效 stack buffer 與其長度，成功時回傳含 null 結尾字元數。
+    let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &raw mut len) };
+    if ok != 0 && len > 1 && (len as usize) <= buf.len() {
+        let end = (len as usize - 1).min(buf.len());
+        return String::from_utf16_lossy(&buf[..end]);
+    }
+    std::env::var("USERNAME").unwrap_or_default()
+}
+
 fn scoped_pipe_name(pipe_name: &str) -> String {
-    let user_tag = std::env::var("USERNAME").unwrap_or_default();
+    let user_tag = os_user_name();
     if user_tag.is_empty() {
         pipe_name.to_owned()
     } else {

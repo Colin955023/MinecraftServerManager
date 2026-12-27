@@ -41,26 +41,33 @@ pub fn parse_java_major_from_version_json(json: &str) -> CoreResult<u32> {
 
 /// 從 version_manifest_v2.json 解析正式版（release）對應的套件 URL。
 pub fn parse_manifest_release_urls(manifest_json: &str) -> CoreResult<BTreeMap<String, String>> {
-    let root: Value = serde_json::from_str(manifest_json)
+    #[derive(serde::Deserialize)]
+    struct ManifestV2Json {
+        versions: Vec<ManifestVersionEntry>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ManifestVersionEntry {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(rename = "type", default)]
+        kind: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
+    }
+    let root: ManifestV2Json = serde_json::from_str(manifest_json)
         .map_err(|e| CoreError::java(format!("解析 Mojang 版本清單失敗：{e}")))?;
-    let versions = root
-        .get("versions")
-        .and_then(Value::as_array)
-        .ok_or_else(|| CoreError::java("Mojang 版本清單缺少 versions 陣列"))?;
 
     let mut out = BTreeMap::new();
-    for item in versions {
+    for item in root.versions {
         let is_release = item
-            .get("type")
-            .and_then(Value::as_str)
+            .kind
+            .as_deref()
             .is_some_and(|t| t.eq_ignore_ascii_case("release"));
         if !is_release {
             continue;
         }
-        if let (Some(id), Some(url)) = (
-            item.get("id").and_then(Value::as_str),
-            item.get("url").and_then(Value::as_str),
-        ) && !id.trim().is_empty()
+        if let (Some(id), Some(url)) = (item.id.as_deref(), item.url.as_deref())
+            && !id.trim().is_empty()
             && url.starts_with("https://")
         {
             out.insert(id.trim().to_owned(), url.trim().to_owned());
@@ -311,19 +318,54 @@ impl MinecraftJavaRequirementService {
                                 .get_text(url, &allowed, 4 * 1024 * 1024)
                                 .ok()
                                 .and_then(|json| {
-                                    // 僅收錄具備官方 server 下載項的版本（單次解析 JSON）
-                                    let val = serde_json::from_str::<Value>(&json).ok()?;
-                                    let has_server_download = val
-                                        .get("downloads")
-                                        .and_then(|d| d.get("server"))
-                                        .and_then(|s| s.get("url"))
-                                        .and_then(Value::as_str)
-                                        .is_some_and(|u| !u.trim().is_empty());
-                                    if has_server_download {
-                                        parse_java_major_from_value(&val).ok()
-                                    } else {
-                                        None
+                                    #[derive(serde::Deserialize)]
+                                    struct VersionDetailJson {
+                                        #[serde(default)]
+                                        downloads: Option<VersionDownloadsJson>,
+                                        #[serde(rename = "javaVersion", default)]
+                                        java_version: Option<JavaVersionMajorJson>,
+                                        #[serde(rename = "java_version", default)]
+                                        java_version_alt: Option<JavaVersionAltJson>,
                                     }
+                                    #[derive(serde::Deserialize)]
+                                    struct VersionDownloadsJson {
+                                        #[serde(default)]
+                                        server: Option<DownloadUrlJson>,
+                                    }
+                                    #[derive(serde::Deserialize)]
+                                    struct DownloadUrlJson {
+                                        #[serde(default)]
+                                        url: Option<String>,
+                                    }
+                                    #[derive(serde::Deserialize)]
+                                    struct JavaVersionMajorJson {
+                                        #[serde(rename = "majorVersion", default)]
+                                        major_version: Option<u64>,
+                                    }
+                                    #[derive(serde::Deserialize)]
+                                    struct JavaVersionAltJson {
+                                        #[serde(default)]
+                                        major: Option<u64>,
+                                    }
+                                    // 僅收錄具備官方 server 下載項的版本（強型別單次解析 JSON）
+                                    let val =
+                                        serde_json::from_str::<VersionDetailJson>(&json).ok()?;
+                                    let has_server_download = val
+                                        .downloads
+                                        .and_then(|d| d.server)
+                                        .and_then(|s| s.url)
+                                        .is_some_and(|u| !u.trim().is_empty());
+                                    if !has_server_download {
+                                        return None;
+                                    }
+                                    let major = val
+                                        .java_version
+                                        .and_then(|v| v.major_version)
+                                        .or_else(|| val.java_version_alt.and_then(|v| v.major));
+                                    Some(match major {
+                                        Some(m) if m >= 8 && m <= u64::from(u32::MAX) => m as u32,
+                                        _ => 8,
+                                    })
                                 });
                             (ver.clone(), parsed)
                         })

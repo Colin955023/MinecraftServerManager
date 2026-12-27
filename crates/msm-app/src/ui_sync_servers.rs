@@ -238,6 +238,7 @@ pub(crate) fn refresh_server_list(
         );
         window.set_edit_java_path(row.java_path.clone().into());
         window.set_edit_backup_path(row.backup_path.clone().into());
+        window.set_edit_use_recommended_jvm(false);
         window.set_edit_jvm_args(row.jvm_args_joined.clone().into());
         window.set_edit_eula_accepted(msm_infra::loaders::is_eula_accepted(Path::new(&row.path)));
 
@@ -282,6 +283,7 @@ pub(crate) fn refresh_server_list(
         window.set_selected_server_name("".into());
         window.set_selected_server_path("".into());
         window.set_selected_server_status("".into());
+        window.set_edit_use_recommended_jvm(false);
         window.set_edit_eula_accepted(false);
         window.set_properties_text("".into());
         window.set_backup_files(to_empty_model::<SharedString>());
