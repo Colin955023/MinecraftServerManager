@@ -118,7 +118,11 @@ fn sanitize_row(item: &InstalledModInfo) -> CleanExportRow {
         enabled: item.enabled,
         name: strip_mc_formatting_codes(&item.name),
         version: strip_mc_formatting_codes(&item.version),
-        minecraft_version: clean_placeholder(&item.minecraft_version),
+        minecraft_version: normalize_display_mc_version(
+            &item.minecraft_version,
+            &item.version,
+            &item.file_name,
+        ),
         loader_type: clean_placeholder(&item.loader_hint),
         author: clean_placeholder(&item.authors),
         filename: strip_mc_formatting_codes(&item.file_name),
@@ -127,6 +131,51 @@ fn sanitize_row(item: &InstalledModInfo) -> CleanExportRow {
         modified_time: clean_placeholder(&item.modified_time),
         description: strip_mc_formatting_codes(&item.description),
     }
+}
+
+/// 正規化匯出用 Minecraft 版本顯示：移除 Fabric SemVer 範圍尾端孤立 `-`（如 `>=1.21-` → `>=1.21`），
+/// 若宣告欄位為空則由模組版本或檔名推斷 MC 版本（不改動內部相依比對用原始字串）。
+pub fn normalize_display_mc_version(raw: &str, mod_version: &str, file_name: &str) -> String {
+    let cleaned = clean_placeholder(raw);
+    if !cleaned.is_empty() {
+        let mut normalized = Vec::new();
+        for tok in cleaned.split_whitespace() {
+            let trimmed = if tok.ends_with('-')
+                && tok.len() >= 2
+                && tok.as_bytes()[tok.len() - 2].is_ascii_digit()
+                && !tok.starts_with("<-")
+            {
+                &tok[..tok.len() - 1]
+            } else {
+                tok
+            };
+            normalized.push(trimmed);
+        }
+        return normalized.join(" ");
+    }
+    extract_mc_prefixed_version_token(mod_version)
+        .or_else(|| extract_mc_prefixed_version_token(file_name))
+        .unwrap_or_default()
+}
+
+fn extract_mc_prefixed_version_token(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("mc") {
+        let idx = search_from + rel;
+        let prev_ok = idx == 0 || !text.as_bytes()[idx - 1].is_ascii_alphanumeric();
+        let after = idx + 2;
+        if prev_ok && after < text.len() {
+            let tail = text[after..].trim_start_matches(['.', '-', '_', '+']);
+            if let Some(ver) = crate::servers::inspector::extract_mc_version_token(tail)
+                && tail.starts_with(&ver)
+            {
+                return Some(ver);
+            }
+        }
+        search_from = after;
+    }
+    None
 }
 
 fn clean_placeholder(raw: &str) -> String {

@@ -584,9 +584,11 @@ export component MonitorPage inherits VerticalLayout {
 
                                     Button {
                                         height: 30px;
-                                        text: "封鎖";
+                                        text: player.is-banned ? "解除封鎖" : "封鎖";
                                         enabled: is-running;
-                                        clicked => { root.send-command-requested("ban " + player.name); }
+                                        clicked => {
+                                            root.send-command-requested((player.is-banned ? "pardon " : "ban ") + player.name);
+                                        }
                                     }
 
                                     Button {

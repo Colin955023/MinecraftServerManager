@@ -231,6 +231,7 @@ pub fn verify_and_cleanup_startup_scripts(
     expected_min_mb: u32,
     expected_max_mb: u32,
     expected_jvm_args: &[String],
+    log_tag: &str,
 ) -> CoreResult<usize> {
     let stable_root = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
     let start_bat = stable_root.join(ServerDefaults::START_SERVER_BAT_FILE);
@@ -310,13 +311,13 @@ pub fn verify_and_cleanup_startup_scripts(
             Ok(()) => {
                 removed += 1;
                 crate::AppLogger::info(
-                    "import",
+                    log_tag,
                     format!("已驗證統一 start_server.bat 並移除舊啟動腳本：{name}"),
                 );
             }
             Err(err) => {
                 crate::AppLogger::warn_with_detail(
-                    "import",
+                    log_tag,
                     format!("移除舊啟動腳本失敗：{name}"),
                     &err,
                 );

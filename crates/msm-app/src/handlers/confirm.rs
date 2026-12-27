@@ -148,6 +148,10 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     let backup_info = get_server_backup_files_if_any(&root, &name);
                     match delete_server(&root, &name, delete_files) {
                         Ok(()) => {
+                            AppLogger::info(
+                                "server",
+                                format!("已刪除伺服器：{name}（同時刪除資料夾={delete_files}）"),
+                            );
                             w.set_selected_server_name("".into());
                             refresh_server_list(&w, &state_ok, None);
                             if let Some((backup_dir, count)) = backup_info {
@@ -172,6 +176,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             }
                         }
                         Err(err) => {
+                            AppLogger::warn_with_detail(
+                                "server",
+                                format!("刪除伺服器失敗：{name}"),
+                                &err,
+                            );
                             show_toast(
                                 &w,
                                 "刪除伺服器失敗",

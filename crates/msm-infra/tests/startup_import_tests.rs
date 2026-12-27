@@ -126,6 +126,7 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
         1024,
         4096,
         &["-DMissingFlag=true".to_owned()],
+        "import",
     );
     assert!(bad_verify.is_err());
     assert!(dir.join("custom_run.sh").is_file());
@@ -138,6 +139,7 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
         1024,
         4096,
         &extracted.jvm_args,
+        "create",
     )
     .expect("verify and cleanup");
     assert_eq!(removed, 1);

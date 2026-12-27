@@ -449,6 +449,7 @@ impl ServerImportWorkflow {
                         eff_min,
                         config.memory_max_mb(),
                         config.jvm_args(),
+                        "import",
                     ) {
                         crate::AppLogger::warn_with_detail(
                             "import",

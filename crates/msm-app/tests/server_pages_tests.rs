@@ -238,3 +238,49 @@ fn parse_memory_pair_validates_bounds_and_formats() {
     assert!(parse_memory_pair("4096", "xyz").is_err());
     assert!(parse_memory_pair("2048", "4096").is_err());
 }
+
+#[test]
+fn rebuild_start_scripts_and_eula_toggle_persist_correctly() {
+    use msm_app::server_pages::{rebuild_server_start_scripts, set_server_eula_accepted};
+    use msm_domain::{LoaderKind, MinecraftVersion, ServerConfig, ServerConfigParams, ServerName};
+    use msm_infra::ServerRegistryStore;
+    use msm_infra::loaders::is_eula_accepted;
+
+    let root = common::make_temp_dir("msm_server_pages", "rebuild_eula");
+    let user_dir = root.join("user_data");
+    let srv_dir = root.join("PaperSrv");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::create_dir_all(&srv_dir).unwrap();
+    std::fs::write(srv_dir.join("paper-1.21.4-130.jar"), b"jar").unwrap();
+
+    let cfg = ServerConfig::new(ServerConfigParams {
+        name: ServerName::parse("PaperSrv").unwrap(),
+        minecraft_version: MinecraftVersion::parse("1.21.4").unwrap(),
+        loader_type: LoaderKind::Paper,
+        loader_version: "130".to_owned(),
+        memory_max_mb: 4096,
+        memory_min_mb: Some(1024),
+        path: srv_dir.to_string_lossy().into_owned(),
+        jvm_args: Vec::new(),
+        backup_path: String::new(),
+        java_path: "java.exe".to_owned(),
+        backup_interval_hours: 0,
+    })
+    .unwrap();
+    ServerRegistryStore::new(&root).set(&cfg).unwrap();
+
+    assert!(!srv_dir.join("start_server.bat").exists());
+    let target = rebuild_server_start_scripts(&root, &user_dir, "PaperSrv").unwrap();
+    assert_eq!(target, "paper-1.21.4-130.jar");
+    let bat = std::fs::read_to_string(srv_dir.join("start_server.bat")).unwrap();
+    assert!(bat.contains("paper-1.21.4-130.jar"));
+    assert!(bat.contains("-Xmx4096M"));
+
+    assert!(!is_eula_accepted(&srv_dir));
+    set_server_eula_accepted(&root, "PaperSrv", true).unwrap();
+    assert!(is_eula_accepted(&srv_dir));
+    set_server_eula_accepted(&root, "PaperSrv", false).unwrap();
+    assert!(!is_eula_accepted(&srv_dir));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

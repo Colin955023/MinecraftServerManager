@@ -465,6 +465,108 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         });
     }
 
+    // 重建啟動腳本（常駐按鈕：強制依目前設定重寫 start_server.bat 與必要的 user_jvm_args.txt）
+    {
+        let state_rb = state.clone();
+        let weak_rb = window.as_weak();
+        window.on_rebuild_start_script_requested(move || {
+            let Some(w) = weak_rb.upgrade() else {
+                return;
+            };
+            let selected = w.get_selected_server_name().to_string();
+            if selected.trim().is_empty() {
+                return;
+            }
+            let (root, user_dir) = {
+                let borrowed = state_rb.borrow();
+                (
+                    borrowed.servers_root_path(),
+                    borrowed.user_data_dir().clone(),
+                )
+            };
+            match msm_app::server_pages::rebuild_server_start_scripts(&root, &user_dir, &selected) {
+                Ok(target) => {
+                    AppLogger::info(
+                        "server",
+                        format!("已重建伺服器啟動腳本：{selected}（目標：{target}）"),
+                    );
+                    refresh_server_list(&w, &state_rb, Some(&selected));
+                    show_toast(
+                        &w,
+                        "已重建啟動腳本",
+                        &format!(
+                            "已依目前設定重建「{selected}」的 start_server.bat（目標：{target}）"
+                        ),
+                        ToastSeverity::Success,
+                    );
+                }
+                Err(err) => {
+                    AppLogger::warn_with_detail(
+                        "server",
+                        format!("重建啟動腳本失敗：{selected}"),
+                        &err,
+                    );
+                    show_toast(
+                        &w,
+                        "重建啟動腳本失敗",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
+            }
+        });
+    }
+
+    // 切換 Minecraft EULA 同意狀態（原子寫入 eula.txt 並立即更新警告摘要）
+    {
+        let state_eula = state.clone();
+        let weak_eula = window.as_weak();
+        window.on_toggle_eula_requested(move |accepted| {
+            let Some(w) = weak_eula.upgrade() else {
+                return;
+            };
+            let selected = w.get_selected_server_name().to_string();
+            if selected.trim().is_empty() {
+                w.set_edit_eula_accepted(false);
+                return;
+            }
+            let root = state_eula.borrow().servers_root_path();
+            match msm_app::server_pages::set_server_eula_accepted(&root, &selected, accepted) {
+                Ok(()) => {
+                    AppLogger::info(
+                        "server",
+                        format!("已更新伺服器 EULA 狀態：{selected} -> eula={accepted}"),
+                    );
+                    refresh_server_list(&w, &state_eula, Some(&selected));
+                    if accepted {
+                        show_toast(
+                            &w,
+                            "已同意 EULA",
+                            &format!("已將「{selected}」的 eula.txt 更新為 eula=true"),
+                            ToastSeverity::Success,
+                        );
+                    } else {
+                        show_toast(
+                            &w,
+                            "已取消同意 EULA",
+                            &format!("已將「{selected}」的 eula.txt 更新為 eula=false（下次啟動前需重新同意）"),
+                            ToastSeverity::Info,
+                        );
+                    }
+                }
+                Err(err) => {
+                    w.set_edit_eula_accepted(!accepted);
+                    AppLogger::warn_with_detail(
+                        "server",
+                        format!("更新 EULA 失敗：{selected}"),
+                        &err,
+                    );
+                    show_toast(&w, "更新 EULA 失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+
     // 刪除伺服器（先檢查是否執行中，再顯示確認對話框）
     {
         let monitor_del = monitor.clone();

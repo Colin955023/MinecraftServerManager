@@ -91,7 +91,6 @@ fn dispatch_init_boot_event(
 
 type InitBootPumpHandle = (
     std::sync::mpsc::Sender<InitBootEvent>,
-    Rc<Cell<bool>>,
     Rc<dyn Fn(&MainWindow)>,
 );
 
@@ -112,7 +111,7 @@ fn spawn_init_boot_pump(
     let state_drain = state.clone();
     let mon_drain = monitor.clone();
     let bg_drain = bg_mon.clone();
-    let started_drain = init_started.clone();
+    let started_drain = init_started;
     let server_name_drain = init_server_name;
     let drain_fn: Rc<dyn Fn(&MainWindow)> = Rc::new(move |win: &MainWindow| {
         let mut disconnected = false;
@@ -163,7 +162,7 @@ fn spawn_init_boot_pump(
     });
     *timer_slot.borrow_mut() = Some(timer);
 
-    (tx, init_started, drain_fn)
+    (tx, drain_fn)
 }
 
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
@@ -798,7 +797,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let target_cb = stage_target;
             let done_cb = stage_done;
             let anim_hold = anim_timer_slot;
-            let (boot_tx, init_started, drain_boot) =
+            let (boot_tx, drain_boot) =
                 spawn_init_boot_pump(&w, &state_create, &monitor_create, &bg_mon_create);
             spawn_ui_task(
                 &w,
@@ -846,12 +845,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             w.set_create_name("".into());
                             w.set_create_loader_version("".into());
                             w.set_create_jvm_args("".into());
-                            if !init_started.get() {
+                            let go_manage = init_report.verified_ready || init_report.skipped;
+                            if go_manage {
                                 w.set_active_page(NavPage::Manage.as_index());
                                 state_done.borrow_mut().set_active_page(NavPage::Manage);
                             }
                             refresh_server_list(&w, &state_done, Some(&created_name));
-                            let sev = if init_report.verified_ready {
+                            let sev = if go_manage {
                                 AppLogger::info(
                                     "create",
                                     format!("建立伺服器 {created_name}：{}", init_report.summary),
@@ -862,7 +862,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                     "create",
                                     format!("建立伺服器 {created_name}：{}", init_report.summary),
                                 );
-                                ToastSeverity::Warning
+                                ToastSeverity::Error
                             };
                             show_toast(
                                 &w,
@@ -950,7 +950,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let bg_mon_done = bg_mon_import.clone();
             let confirm_done = confirm_import.clone();
             let weak_imp_prog = w.as_weak();
-            let (boot_tx, init_started, drain_boot) =
+            let (boot_tx, drain_boot) =
                 spawn_init_boot_pump(&w, &state_import, &monitor_import, &bg_mon_import);
             w.set_busy_progress(5);
             spawn_ui_task(
@@ -982,7 +982,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         Ok(outcome) => {
                             w.set_import_source_path("".into());
                             w.set_import_server_name("".into());
-                            if !init_started.get() {
+                            let init_failed = outcome.init_verified_ready == Some(false);
+                            if !init_failed {
                                 w.set_active_page(NavPage::Manage.as_index());
                                 state_done.borrow_mut().set_active_page(NavPage::Manage);
                             }
@@ -1008,8 +1009,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 detail.push('；');
                                 detail.push_str(note);
                             }
-                            AppLogger::info("import", &detail);
-                            show_toast(&w, "匯入完成", &detail, ToastSeverity::Success);
+                            if init_failed {
+                                AppLogger::warn("import", &detail);
+                                show_toast(&w, "匯入初始化未就緒", &detail, ToastSeverity::Error);
+                            } else {
+                                AppLogger::info("import", &detail);
+                                show_toast(&w, "匯入完成", &detail, ToastSeverity::Success);
+                            }
 
                             // 延後至下一輪事件迴圈後再彈出 EULA／記憶體確認框，確保「匯入完成」Toast 與音效先同步呈現，
                             // 不會被原生 MessageBoxW 阻塞在事件迴圈內。
@@ -1066,31 +1072,101 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                         sys_total_mb,
                                     );
                                     let prompt = format!(
-                                        "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即開啟管理頁面調整（建議 {} MB，過大的最小記憶體將同步縮減，待你確認後儲存）？",
+                                        "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即自動調整為建議值 {} MB（若最小記憶體大於建議值將同步調降），並儲存至設定檔與啟動腳本？",
                                         outcome.server_name,
                                         mem_max_mb,
                                         sys_total_mb,
                                         suggested
                                     );
                                     if confirm_yes_no(hwnd, "記憶體設定超過系統總量", &prompt) {
-                                        defer_eula_init = true;
-                                        w.set_active_page(NavPage::Manage.as_index());
-                                        state_follow
-                                            .borrow_mut()
-                                            .set_active_page(NavPage::Manage);
-                                        refresh_server_list(
-                                            &w,
-                                            &state_follow,
-                                            Some(&outcome.server_name),
-                                        );
-                                        w.set_edit_memory_max(suggested.to_string().into());
-                                        let cur_min_mb = mem_min_mb.or_else(|| {
-                                            w.get_edit_memory_min().trim().parse::<u32>().ok()
-                                        });
-                                        if let Some(min_mb) = cur_min_mb
-                                            && min_mb > suggested
-                                        {
-                                            w.set_edit_memory_min(suggested.to_string().into());
+                                        let (srv_root, u_dir) = {
+                                            let b = state_follow.borrow();
+                                            (b.servers_root_path(), b.user_data_dir().clone())
+                                        };
+                                        let existing_cfg = ServerRegistryStore::new(&srv_root)
+                                            .find_by_str(&outcome.server_name)
+                                            .ok()
+                                            .flatten();
+                                        let next_min_text = mem_min_mb
+                                            .map(|m| m.min(suggested).to_string())
+                                            .unwrap_or_default();
+                                        let jvm_joined = existing_cfg
+                                            .as_ref()
+                                            .map(|c| c.jvm_args().join(" "))
+                                            .unwrap_or_default();
+                                        let backup_path = existing_cfg
+                                            .as_ref()
+                                            .map(|c| c.backup_path().to_owned())
+                                            .unwrap_or_default();
+                                        let java_path = existing_cfg
+                                            .as_ref()
+                                            .map(|c| c.java_path().to_owned())
+                                            .unwrap_or_default();
+                                        match update_server_settings(&UpdateServerSettingsInput {
+                                            servers_root: &srv_root,
+                                            user_data_dir: &u_dir,
+                                            server_name: &outcome.server_name,
+                                            memory_max_text: &suggested.to_string(),
+                                            memory_min_text: &next_min_text,
+                                            jvm_args_text: &jvm_joined,
+                                            backup_path: &backup_path,
+                                            java_path: &java_path,
+                                        }) {
+                                            Ok(_) => {
+                                                AppLogger::info(
+                                                    "import",
+                                                    format!(
+                                                        "已自動調整匯入伺服器記憶體：{} -> 最大 {} MB / 最小 {} MB",
+                                                        outcome.server_name,
+                                                        suggested,
+                                                        if next_min_text.is_empty() { "未指定" } else { next_min_text.as_str() }
+                                                    ),
+                                                );
+                                                w.set_active_page(NavPage::Manage.as_index());
+                                                state_follow
+                                                    .borrow_mut()
+                                                    .set_active_page(NavPage::Manage);
+                                                refresh_server_list(
+                                                    &w,
+                                                    &state_follow,
+                                                    Some(&outcome.server_name),
+                                                );
+                                                show_toast(
+                                                    &w,
+                                                    "已自動調整記憶體",
+                                                    &format!(
+                                                        "已將「{}」最大記憶體調整為 {} MB 並寫入設定檔與啟動腳本。",
+                                                        outcome.server_name, suggested
+                                                    ),
+                                                    ToastSeverity::Success,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                defer_eula_init = true;
+                                                AppLogger::warn_with_detail(
+                                                    "import",
+                                                    format!(
+                                                        "自動調整匯入伺服器記憶體失敗：{}",
+                                                        outcome.server_name
+                                                    ),
+                                                    &err,
+                                                );
+                                                w.set_active_page(NavPage::Manage.as_index());
+                                                state_follow
+                                                    .borrow_mut()
+                                                    .set_active_page(NavPage::Manage);
+                                                refresh_server_list(
+                                                    &w,
+                                                    &state_follow,
+                                                    Some(&outcome.server_name),
+                                                );
+                                                show_toast(
+                                                    &w,
+                                                    "自動調整記憶體失敗",
+                                                    &err.to_string(),
+                                                    ToastSeverity::Error,
+                                                );
+                                            }
                                         }
                                     }
                                 }
@@ -1130,10 +1206,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                                 (b.servers_root_path(), b.user_data_dir().clone())
                                             };
                                             let init_name = outcome.server_name.clone();
+                                            let init_name_done = outcome.server_name.clone();
                                             let init_dir = outcome.server_dir.clone();
                                             let state_init = state_follow.clone();
                                             let weak_prog = w.as_weak();
-                                            let (init_tx, _init_started_eula, drain_init) =
+                                            let (init_tx, drain_init) =
                                                 spawn_init_boot_pump(
                                                     &w,
                                                     &state_follow,
@@ -1174,9 +1251,19 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                                 move |win, init_res| {
                                                     drain_init(&win);
                                                     win.set_busy_progress(-1);
-                                                    refresh_server_list(&win, &state_init, None);
                                                     match init_res {
                                                         Ok(report) if report.verified_ready => {
+                                                            win.set_active_page(
+                                                                NavPage::Manage.as_index(),
+                                                            );
+                                                            state_init
+                                                                .borrow_mut()
+                                                                .set_active_page(NavPage::Manage);
+                                                            refresh_server_list(
+                                                                &win,
+                                                                &state_init,
+                                                                Some(&init_name_done),
+                                                            );
                                                             AppLogger::info(
                                                                 "import",
                                                                 &report.summary,
@@ -1189,18 +1276,28 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                                             );
                                                         }
                                                         Ok(report) => {
+                                                            refresh_server_list(
+                                                                &win,
+                                                                &state_init,
+                                                                None,
+                                                            );
                                                             AppLogger::warn(
                                                                 "import",
                                                                 &report.summary,
                                                             );
                                                             show_toast(
                                                                 &win,
-                                                                "初始化驗證提醒",
+                                                                "初始化驗證失敗",
                                                                 &report.summary,
-                                                                ToastSeverity::Warning,
+                                                                ToastSeverity::Error,
                                                             );
                                                         }
                                                         Err(err) => {
+                                                            refresh_server_list(
+                                                                &win,
+                                                                &state_init,
+                                                                None,
+                                                            );
                                                             AppLogger::warn_with_detail(
                                                                 "import",
                                                                 "補跑初始化失敗",
@@ -1210,7 +1307,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                                                 &win,
                                                                 "初始化驗證失敗",
                                                                 &err.to_string(),
-                                                                ToastSeverity::Warning,
+                                                                ToastSeverity::Error,
                                                             );
                                                         }
                                                     }

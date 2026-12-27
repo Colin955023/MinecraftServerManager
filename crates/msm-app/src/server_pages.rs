@@ -96,6 +96,7 @@ pub struct ImportServerOutcome {
     pub minecraft_version: String,
     pub pending_mrpack_files: usize,
     pub transfer_note: Option<String>,
+    pub init_verified_ready: Option<bool>,
 }
 
 /// 管理頁伺服器列表列摘要。
@@ -163,6 +164,7 @@ where
                 minecraft_version: imported.config.minecraft_version().as_str().to_owned(),
                 pending_mrpack_files: manifest.files.len(),
                 transfer_note: imported.transfer_note,
+                init_verified_ready: None,
             })
         }
         ImportSourceKind::Directory | ImportSourceKind::Zip => {
@@ -210,6 +212,7 @@ where
                 minecraft_version: imported.config.minecraft_version().as_str().to_owned(),
                 pending_mrpack_files: 0,
                 transfer_note: imported.transfer_note,
+                init_verified_ready: None,
             })
         }
     }
@@ -251,7 +254,11 @@ pub fn list_servers_with_size_cache(
             let server_dir = Path::new(cfg.path());
             let report = ServerIntegrityService::inspect(server_dir, cfg.loader_type());
             let integrity_summary = if report.is_valid {
-                "結構完整".to_owned()
+                if report.warnings.is_empty() {
+                    "結構完整".to_owned()
+                } else {
+                    format!("結構完整（提醒：{}）", report.warnings.join("、"))
+                }
             } else if let Some(first) = report.missing_items.first() {
                 first.clone()
             } else {
@@ -377,9 +384,9 @@ pub fn update_server_settings(input: &UpdateServerSettingsInput<'_>) -> CoreResu
         memory_max_mb,
         memory_min_mb,
         path: existing.path().to_owned(),
-        jvm_args: jvm_args.clone(),
+        jvm_args,
         backup_path: trimmed_backup,
-        java_path: trimmed_java.clone(),
+        java_path: trimmed_java,
         backup_interval_hours: existing.backup_interval_hours(),
     })?;
 
@@ -387,65 +394,114 @@ pub fn update_server_settings(input: &UpdateServerSettingsInput<'_>) -> CoreResu
 
     let server_dir = Path::new(updated.path());
     if server_dir.is_dir() {
-        let eff_min = resolve_effective_min_memory_mb(memory_min_mb, memory_max_mb);
-        if updated.loader_type().descriptor().uses_user_jvm_args_file
-            && let Err(err) = StartScriptWriter::write_user_jvm_args(
-                server_dir,
-                memory_max_mb,
-                memory_min_mb,
-                &jvm_args,
-                updated.loader_type(),
-                None,
-            )
-        {
-            msm_infra::AppLogger::warn(
-                "server_pages",
-                format!("寫入 user_jvm_args.txt 失敗：{err}"),
-            );
-        }
-        if let Some(target) = detect_launch_target(server_dir, updated.loader_type()) {
-            let detected_java = if trimmed_java.is_empty() {
-                match auto_detect_java_for_mc_with_network(
-                    user_data_dir,
-                    updated.minecraft_version().as_str(),
-                    false,
-                ) {
-                    Ok((path, _)) => Some(path),
-                    Err(err) => {
-                        log_missing_java_once(
-                            updated.name().as_str(),
-                            updated.minecraft_version().as_str(),
-                            &err.to_string(),
-                        );
-                        None
-                    }
-                }
-            } else {
-                None
-            };
-            let java_cmd = if !trimmed_java.is_empty() {
-                trimmed_java.as_str()
-            } else if let Some(ref abs_path) = detected_java {
-                abs_path.as_str()
-            } else {
-                ServerDefaults::DEFAULT_JAVA_COMMAND
-            };
-            StartScriptWriter::write_start_bat(
-                server_dir,
-                &msm_infra::config::StartScriptParams {
-                    launch_target: &target,
-                    memory_max_mb,
-                    memory_min_mb: eff_min,
-                    java_path: java_cmd,
-                    jvm_args: &jvm_args,
-                    loader: updated.loader_type(),
-                    java_major: None,
-                },
-            )?;
-        }
+        let _ = write_managed_start_scripts(server_dir, user_data_dir, &updated)?;
     }
 
     Ok(updated)
+}
+
+/// 依目前 `servers.json` 設定強制重建伺服器的 `start_server.bat`（與必要的 `user_jvm_args.txt`）。
+pub fn rebuild_server_start_scripts(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    server_name: &str,
+) -> CoreResult<String> {
+    let store = ServerRegistryStore::new(servers_root);
+    let cfg = require_server_config(&store, server_name)?;
+    let server_dir = Path::new(cfg.path());
+    if !server_dir.is_dir() {
+        return Err(CoreError::validation("伺服器資料夾不存在"));
+    }
+    write_managed_start_scripts(server_dir, user_data_dir, &cfg)?.ok_or_else(|| {
+        CoreError::validation(format!(
+            "找不到 {} 的核心啟動檔或引數檔，無法重建 start_server.bat",
+            cfg.loader_type().descriptor().display_name
+        ))
+    })
+}
+
+/// 切換並原子寫入指定伺服器的 `eula.txt` 同意狀態。
+pub fn set_server_eula_accepted(
+    servers_root: &Path,
+    server_name: &str,
+    accepted: bool,
+) -> CoreResult<()> {
+    let store = ServerRegistryStore::new(servers_root);
+    let cfg = require_server_config(&store, server_name)?;
+    msm_infra::loaders::set_eula_accepted(Path::new(cfg.path()), accepted)
+}
+
+fn write_managed_start_scripts(
+    server_dir: &Path,
+    user_data_dir: &Path,
+    cfg: &ServerConfig,
+) -> CoreResult<Option<String>> {
+    let memory_max_mb = cfg.memory_max_mb();
+    let memory_min_mb = cfg.memory_min_mb();
+    let eff_min = resolve_effective_min_memory_mb(memory_min_mb, memory_max_mb);
+    let target_opt = detect_launch_target(server_dir, cfg.loader_type());
+    let uses_win_args = target_opt
+        .as_deref()
+        .is_some_and(|t| t.to_ascii_lowercase().contains("win_args.txt"));
+    if (cfg.loader_type().descriptor().uses_user_jvm_args_file
+        && (uses_win_args || target_opt.is_none()))
+        && let Err(err) = StartScriptWriter::write_user_jvm_args(
+            server_dir,
+            memory_max_mb,
+            memory_min_mb,
+            cfg.jvm_args(),
+            cfg.loader_type(),
+            None,
+        )
+    {
+        msm_infra::AppLogger::warn(
+            "server_pages",
+            format!("寫入 user_jvm_args.txt 失敗：{err}"),
+        );
+    }
+    let Some(target) = target_opt else {
+        return Ok(None);
+    };
+    let trimmed_java = cfg.java_path().trim();
+    let detected_java = if trimmed_java.is_empty() {
+        match auto_detect_java_for_mc_with_network(
+            user_data_dir,
+            cfg.minecraft_version().as_str(),
+            false,
+        ) {
+            Ok((path, _)) => Some(path),
+            Err(err) => {
+                log_missing_java_once(
+                    cfg.name().as_str(),
+                    cfg.minecraft_version().as_str(),
+                    &err.to_string(),
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let java_cmd = if !trimmed_java.is_empty() {
+        trimmed_java
+    } else if let Some(ref abs_path) = detected_java {
+        abs_path.as_str()
+    } else {
+        ServerDefaults::DEFAULT_JAVA_COMMAND
+    };
+    StartScriptWriter::write_start_bat(
+        server_dir,
+        &msm_infra::config::StartScriptParams {
+            launch_target: &target,
+            memory_max_mb,
+            memory_min_mb: eff_min,
+            java_path: java_cmd,
+            jvm_args: cfg.jvm_args(),
+            loader: cfg.loader_type(),
+            java_major: None,
+        },
+    )?;
+    Ok(Some(target))
 }
 
 /// 移除伺服器登記；delete_files 為 true 時會先驗證路徑位於 servers_root 內才刪除資料夾。
@@ -493,6 +549,7 @@ fn cleanup_legacy_startup_scripts(
     expected_min_mb: u32,
     expected_max_mb: u32,
     expected_jvm_args: &[String],
+    log_tag: &str,
 ) {
     let extracted =
         msm_infra::config::analyze_server_startup_scripts(server_dir, Some(expected_target));
@@ -506,9 +563,10 @@ fn cleanup_legacy_startup_scripts(
         expected_min_mb,
         expected_max_mb,
         expected_jvm_args,
+        log_tag,
     ) {
         msm_infra::AppLogger::warn_with_detail(
-            "server_pages",
+            log_tag,
             "統一啟動腳本驗證失敗，已保留舊啟動腳本",
             &err,
         );
@@ -837,6 +895,7 @@ where
         eff_min,
         created.config.memory_max_mb(),
         created.config.jvm_args(),
+        "create",
     );
     Ok(created)
 }
@@ -925,6 +984,7 @@ where
                 eff_min,
                 imported.config.memory_max_mb(),
                 imported.config.jvm_args(),
+                "import",
             );
         }
         Ok(downloaded_count)
@@ -957,6 +1017,7 @@ where
     };
 
     let mut extra_notes: Vec<String> = Vec::new();
+    let mut init_verified_ready: Option<bool> = None;
     if manifest.loader_type.descriptor().supports_creation {
         on_progress(96, "正在執行 .mrpack 初始化啟動驗證...");
         let eula_accepted = msm_infra::loaders::is_eula_accepted(&imported.server_dir);
@@ -970,6 +1031,7 @@ where
                 &mut on_boot_event,
             ) {
                 Ok(report) => {
+                    init_verified_ready = Some(report.verified_ready);
                     if !report.verified_ready {
                         AppLogger::warn(
                             "import",
@@ -983,6 +1045,7 @@ where
                     extra_notes.push(report.summary);
                 }
                 Err(err) => {
+                    init_verified_ready = Some(false);
                     let msg = format!("初始化啟動驗證失敗（已保留檔案供檢查）：{err}");
                     AppLogger::warn_with_detail("import", &msg, &err);
                     extra_notes.push(msg);
@@ -1019,6 +1082,7 @@ where
         minecraft_version: manifest.minecraft_version.as_str().to_owned(),
         pending_mrpack_files: manifest.files.len().saturating_sub(downloaded_count),
         transfer_note: final_note,
+        init_verified_ready,
     })
 }
 
@@ -1277,6 +1341,8 @@ pub fn resolve_required_java_major(user_data_dir: &Path, mc_version: &str) -> Op
 pub struct InitialBootVerification {
     /// 是否偵測到伺服器成功就緒（Done (...)）並平順停止。
     pub verified_ready: bool,
+    /// 是否因未同意 EULA 而正常略過初次啟動驗證（非失敗）。
+    pub skipped: bool,
     /// 給使用者的摘要說明。
     pub summary: String,
 }
@@ -1424,6 +1490,7 @@ where
             eff_min,
             cfg.memory_max_mb(),
             cfg.jvm_args(),
+            "import",
         );
     }
 
@@ -1590,6 +1657,7 @@ where
             });
             return Ok(InitialBootVerification {
                 verified_ready: false,
+                skipped: false,
                 summary,
             });
         }
@@ -1600,6 +1668,7 @@ where
         });
         return Ok(InitialBootVerification {
             verified_ready: true,
+            skipped: false,
             summary,
         });
     }
@@ -1649,6 +1718,7 @@ where
         });
         return Ok(InitialBootVerification {
             verified_ready: false,
+            skipped: false,
             summary,
         });
     }
@@ -1671,6 +1741,7 @@ where
     });
     Ok(InitialBootVerification {
         verified_ready: false,
+        skipped: false,
         summary,
     })
 }
@@ -1702,6 +1773,7 @@ where
             created,
             InitialBootVerification {
                 verified_ready: false,
+                skipped: true,
                 summary: "尚未勾選同意 EULA，已略過初次啟動初始化驗證".to_owned(),
             },
         ));

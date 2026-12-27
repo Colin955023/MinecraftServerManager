@@ -16,6 +16,7 @@ pub use creation::{CreateServerRequest, CreateServerResult, ServerCreationWorkfl
 pub use installer::LoaderInstallerService;
 pub use integrity::{
     ServerIntegrityReport, ServerIntegrityService, detect_launch_target, is_eula_accepted,
+    set_eula_accepted,
 };
 pub use java_requirement::{
     JAVA_REQUIREMENTS_CACHE_FILE, MinecraftJavaRequirementService,

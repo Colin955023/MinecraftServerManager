@@ -253,6 +253,7 @@ impl UpgradeHooks for RealUpgradeHooks {
                 eff_min,
                 config.memory_max_mb(),
                 config.jvm_args(),
+                "upgrade",
             )
         {
             crate::logging::AppLogger::warn_with_detail(

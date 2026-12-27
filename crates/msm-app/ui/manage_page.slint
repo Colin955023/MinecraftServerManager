@@ -64,6 +64,7 @@ export component ManagePage inherits VerticalLayout {
     in-out property <string> edit-java-path: "";
     in-out property <string> edit-backup-path: "";
     in-out property <bool> edit-use-recommended-jvm: true;
+    in-out property <bool> edit-eula-accepted: false;
     in property <string> edit-recommended-jvm-preview: "";
     in-out property <string> edit-jvm-args: "";
     in-out property <bool> delete-files-flag: false;
@@ -102,6 +103,8 @@ export component ManagePage inherits VerticalLayout {
     callback open-monitor-requested(string);
     callback open-server-dir-requested(string);
     callback save-server-settings-requested();
+    callback rebuild-start-script-requested();
+    callback toggle-eula-requested(bool);
     callback delete-server-requested(string, bool);
     callback reload-properties-requested();
     callback save-visual-properties-requested();
@@ -500,16 +503,38 @@ export component ManagePage inherits VerticalLayout {
                     placeholder-text: "例如：-Dfile.encoding=UTF-8";
                     text <=> edit-jvm-args;
                 }
+
+                Switch {
+                    text: edit-eula-accepted
+                        ? "已同意 Minecraft EULA（eula.txt = true）"
+                        : "尚未同意 Minecraft EULA（eula.txt = false）";
+                    checked <=> edit-eula-accepted;
+                    toggled => {
+                        root.toggle-eula-requested(self.checked);
+                    }
+                }
             }
 
             HorizontalLayout {
                 spacing: 12px;
                 alignment: space-between;
 
-                AccentButton {
-                    text: "儲存設定";
-                    clicked => {
-                        root.save-server-settings-requested();
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    AccentButton {
+                        text: "儲存設定";
+                        clicked => {
+                            root.save-server-settings-requested();
+                        }
+                    }
+
+                    Button {
+                        height: 30px;
+                        text: "重建啟動腳本";
+                        clicked => {
+                            root.rebuild-start-script-requested();
+                        }
                     }
                 }
 

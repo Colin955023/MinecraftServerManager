@@ -21,6 +21,7 @@ pub struct LoaderLayout {
     pub launch_jar_prefix: &'static str,
     pub launcher_jar_file_name: &'static str,
     pub library_segments: &'static [&'static str],
+    pub library_alt_segments: &'static [&'static str],
     pub excludes_installer_jars: bool,
 }
 
@@ -29,6 +30,7 @@ impl LoaderLayout {
         launch_jar_prefix: "",
         launcher_jar_file_name: "",
         library_segments: &[],
+        library_alt_segments: &[],
         excludes_installer_jars: false,
     };
 
@@ -40,6 +42,12 @@ impl LoaderLayout {
     /// 檔名是否為安裝器 JAR（不分大小寫含 installer）。
     pub fn is_installer_jar(file_name: &str) -> bool {
         file_name.to_ascii_lowercase().contains("installer")
+    }
+
+    /// 檔名是否為符合此載入器前綴的 shim 啟動 JAR（例如 Forge 1.20.3+ 的 `forge-*-shim.jar`）。
+    pub fn is_shim_jar_name(&self, file_name: &str) -> bool {
+        let lower = file_name.to_ascii_lowercase();
+        self.is_launch_jar_name(file_name) && lower.ends_with("-shim.jar")
     }
 
     /// 檔名是否為原版伺服器 JAR。
@@ -133,6 +141,7 @@ const PAPER_DESC: LoaderDescriptor = LoaderDescriptor {
         launch_jar_prefix: "paper",
         launcher_jar_file_name: "",
         library_segments: &[],
+        library_alt_segments: &[],
         excludes_installer_jars: false,
     },
 };
@@ -155,6 +164,7 @@ const FABRIC_DESC: LoaderDescriptor = LoaderDescriptor {
         launch_jar_prefix: "fabric-server-launch",
         launcher_jar_file_name: "fabric-server-launch.jar",
         library_segments: &["net", "fabricmc", "fabric-loader"],
+        library_alt_segments: &[],
         excludes_installer_jars: false,
     },
 };
@@ -177,6 +187,7 @@ const QUILT_DESC: LoaderDescriptor = LoaderDescriptor {
         launch_jar_prefix: "quilt-server-launch",
         launcher_jar_file_name: "quilt-server-launch.jar",
         library_segments: &["org", "quiltmc", "quilt-loader"],
+        library_alt_segments: &[],
         excludes_installer_jars: false,
     },
 };
@@ -199,6 +210,7 @@ const FORGE_DESC: LoaderDescriptor = LoaderDescriptor {
         launch_jar_prefix: "forge",
         launcher_jar_file_name: "",
         library_segments: &["net", "minecraftforge", "forge"],
+        library_alt_segments: &[],
         excludes_installer_jars: true,
     },
 };
@@ -221,6 +233,7 @@ const NEOFORGE_DESC: LoaderDescriptor = LoaderDescriptor {
         launch_jar_prefix: "neoforge",
         launcher_jar_file_name: "",
         library_segments: &["net", "neoforged", "neoforge"],
+        library_alt_segments: &["net", "neoforged", "forge"],
         excludes_installer_jars: true,
     },
 };

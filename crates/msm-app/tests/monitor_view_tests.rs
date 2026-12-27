@@ -132,3 +132,33 @@ fn export_console_text_outputs_visible_lines_and_clears() {
     session.clear_logs();
     assert!(session.export_console_text().is_empty());
 }
+
+#[test]
+fn is_player_list_command_matches_only_roster_mutating_commands() {
+    use msm_app::monitor_view::is_player_list_command;
+
+    for cmd in [
+        "op Steve",
+        "/DEOP Steve",
+        "kick Alex griefing",
+        "ban BadGuy",
+        "/pardon BadGuy",
+        "ban-ip 1.2.3.4",
+        "pardon-ip 1.2.3.4",
+        "whitelist add Notch",
+        "/WHITELIST REMOVE Notch",
+    ] {
+        assert!(is_player_list_command(cmd), "expected match for: {cmd}");
+    }
+    for cmd in [
+        "",
+        "list",
+        "say hello",
+        "whitelist list",
+        "whitelist on",
+        "stop",
+        "operator foo",
+    ] {
+        assert!(!is_player_list_command(cmd), "unexpected match for: {cmd}");
+    }
+}

@@ -99,6 +99,7 @@ export component MainWindow inherits Window {
     in-out property <string> edit-java-path: "";
     in-out property <string> edit-backup-path: "";
     in-out property <bool> edit-use-recommended-jvm: true;
+    in-out property <bool> edit-eula-accepted: false;
     in property <string> edit-recommended-jvm-preview: "";
     in-out property <string> edit-jvm-args: "";
     in-out property <string> properties-text: "";
@@ -283,6 +284,8 @@ export component MainWindow inherits Window {
     callback select-server-requested(string);
     callback open-server-dir-requested(string);
     callback save-server-settings-requested();
+    callback rebuild-start-script-requested();
+    callback toggle-eula-requested(bool);
     callback delete-server-requested(string, bool);
     callback reload-properties-requested();
     callback save-visual-properties-requested();
@@ -702,6 +705,7 @@ export component MainWindow inherits Window {
                                 edit-java-path <=> edit-java-path;
                                 edit-backup-path <=> edit-backup-path;
                                 edit-use-recommended-jvm <=> edit-use-recommended-jvm;
+                                edit-eula-accepted <=> edit-eula-accepted;
                                 edit-recommended-jvm-preview: edit-recommended-jvm-preview;
                                 edit-jvm-args <=> edit-jvm-args;
                                 properties-raw-mode <=> properties-raw-mode;
@@ -741,6 +745,8 @@ export component MainWindow inherits Window {
                                 }
                                 open-server-dir-requested(path) => { root.open-server-dir-requested(path); }
                                 save-server-settings-requested => { root.save-server-settings-requested(); }
+                                rebuild-start-script-requested => { root.rebuild-start-script-requested(); }
+                                toggle-eula-requested(accepted) => { root.toggle-eula-requested(accepted); }
                                 delete-server-requested(name, delete-files) => { root.delete-server-requested(name, delete-files); }
                                 reload-properties-requested => { root.reload-properties-requested(); }
                                 save-visual-properties-requested => { root.save-visual-properties-requested(); }

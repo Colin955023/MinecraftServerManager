@@ -47,12 +47,19 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
         LoaderKind::Quilt,
         LoaderKind::Fabric,
     ] {
-        let lib_dir = loader.layout().library_segments.iter().fold(
-            server_dir.join(ServerDefaults::LIBRARIES_DIR),
-            |acc, seg| acc.join(seg),
-        );
-        if lib_dir.is_dir() {
-            return loader;
+        let layout = loader.layout();
+        let mut segment_sets = vec![layout.library_segments];
+        if !layout.library_alt_segments.is_empty() {
+            segment_sets.push(layout.library_alt_segments);
+        }
+        for segments in segment_sets {
+            let lib_dir = segments.iter().fold(
+                server_dir.join(ServerDefaults::LIBRARIES_DIR),
+                |acc, seg| acc.join(seg),
+            );
+            if lib_dir.is_dir() {
+                return loader;
+            }
         }
     }
 
@@ -78,10 +85,10 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
         if jar_names.iter().any(|n| LoaderLayout::is_paper_jar_name(n)) {
             return LoaderKind::Paper;
         }
-        if jar_names
-            .iter()
-            .any(|n| LoaderKind::Fabric.layout().is_launch_jar_name(n))
-        {
+        if jar_names.iter().any(|n| {
+            LoaderKind::Fabric.layout().is_launch_jar_name(n)
+                || n.to_ascii_lowercase().starts_with("fabric-server-mc.")
+        }) {
             return LoaderKind::Fabric;
         }
         if jar_names
@@ -102,6 +109,21 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
         {
             return LoaderKind::Forge;
         }
+        // Fabric 執行檔啟動器在建立時會存成 server.jar，未首次解壓前透過 install.properties 辨識。
+        if jar_names
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(ServerDefaults::SERVER_JAR_FILE))
+            && let Ok(meta) = crate::loaders::integrity::read_jar_metadata(
+                &server_dir.join(ServerDefaults::SERVER_JAR_FILE),
+            )
+        {
+            if meta.is_fabric_executable_launcher() {
+                return LoaderKind::Fabric;
+            }
+            if meta.is_paper_jar() {
+                return LoaderKind::Paper;
+            }
+        }
         // Paper 核心在安裝時會存成 server.jar，因此在判定 Vanilla 前先檢查 Paper 特徵。
         if has_paper_markers(server_dir) {
             return LoaderKind::Paper;
@@ -120,7 +142,7 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
     LoaderKind::Unknown
 }
 
-/// 檢查伺服器目錄是否包含 Paper / Paperclip 特徵（支援 server.jar 命名與備份還原後偵測）。
+/// 檢查伺服器目錄是否包含 Paper / Paperclip 特徵（支援 server.jar 命名、26.1+ 維度目錄與備份還原後偵測）。
 fn has_paper_markers(server_dir: &Path) -> bool {
     if server_dir
         .join(ServerDefaults::LIBRARIES_DIR)
@@ -136,6 +158,7 @@ fn has_paper_markers(server_dir: &Path) -> bool {
         "paper.yml",
         "bukkit.yml",
         "spigot.yml",
+        "world/dimensions/minecraft/overworld/paper-world.yml",
     ] {
         if server_dir.join(marker).is_file() {
             return true;
@@ -161,23 +184,10 @@ fn has_paper_markers(server_dir: &Path) -> bool {
     }
     let server_jar = server_dir.join(ServerDefaults::SERVER_JAR_FILE);
     if server_jar.is_file()
-        && let Ok(file) = fs::File::open(&server_jar)
-        && let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(file))
+        && let Ok(meta) = crate::loaders::integrity::read_jar_metadata(&server_jar)
+        && meta.is_paper_jar()
     {
-        for entry_name in ["META-INF/main-class", "META-INF/MANIFEST.MF"] {
-            if let Ok(entry) = zip.by_name(entry_name)
-                && entry.size() <= 64 * 1024
-            {
-                use std::io::Read as _;
-                let mut text = String::new();
-                if entry.take(64 * 1024).read_to_string(&mut text).is_ok() {
-                    let lower = text.to_ascii_lowercase();
-                    if lower.contains("papermc") || lower.contains("paperclip") {
-                        return true;
-                    }
-                }
-            }
-        }
+        return true;
     }
     server_dir.join(ServerDefaults::PLUGINS_DIR).is_dir()
 }
@@ -212,20 +222,44 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
         }
     }
 
-    // 3. 檢查 libraries/net/minecraftforge/forge/<mc>-<forge> 或 libraries/net/minecraft/server/<ver>
+    // 3. 檢查 libraries/ 內的 Forge / NeoForge / Vanilla 版本目錄
     for rel in [
         "libraries/net/minecraftforge/forge",
+        "libraries/net/neoforged/forge",
+        "libraries/net/neoforged/neoforge",
         "libraries/net/minecraft/server",
     ] {
         let dir = server_dir.join(rel);
         if let Ok(entries) = fs::read_dir(&dir) {
             for entry in entries.flatten() {
-                if let Some(name) = entry.file_name().to_str()
-                    && let Some(ver) = extract_mc_version_token(name)
-                {
-                    return Some(ver);
+                if let Some(name) = entry.file_name().to_str() {
+                    if rel.ends_with("neoforged/neoforge")
+                        && let Some(mc) = crate::loaders::derive_mc_version_from_neoforge(name)
+                    {
+                        return Some(mc);
+                    }
+                    if let Some(ver) = extract_mc_version_token(name) {
+                        return Some(ver);
+                    }
                 }
             }
+        }
+    }
+
+    // 3.5 若為尚未解壓的 bundler 或 Fabric 執行檔 server.jar，從內部中繼資訊讀取版本
+    let server_jar = server_dir.join(ServerDefaults::SERVER_JAR_FILE);
+    if server_jar.is_file()
+        && let Ok(meta) = crate::loaders::integrity::read_jar_metadata(&server_jar)
+    {
+        if let Some(gv) = meta.fabric_game_version.as_deref()
+            && let Some(ver) = extract_mc_version_token(gv)
+        {
+            return Some(ver);
+        }
+        if let Some(first_ver) = meta.versions_list.first()
+            && let Some(ver) = extract_mc_version_token(first_ver)
+        {
+            return Some(ver);
         }
     }
 
@@ -251,7 +285,7 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
 }
 
 /// 從字串中擷取形如 1.21.4、1.20 或年份版號 26.1／26.4.1 的 Minecraft 正式版本號碼。
-fn extract_mc_version_token(text: &str) -> Option<String> {
+pub(crate) fn extract_mc_version_token(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i + 3 < bytes.len() {

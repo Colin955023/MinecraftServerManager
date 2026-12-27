@@ -1118,6 +1118,31 @@ fn extract_player_name(line: &str, suffix: &str) -> Option<String> {
     Some(clean.to_owned())
 }
 
+/// 判斷主控台指令是否會變動玩家線上／權限／白名單／封鎖名單，需觸發玩家列表重新整理。
+pub fn is_player_list_command(raw_cmd: &str) -> bool {
+    let trimmed = raw_cmd.trim().trim_start_matches('/').trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let cmd = first.to_ascii_lowercase();
+    if matches!(
+        cmd.as_str(),
+        "op" | "deop" | "kick" | "ban" | "pardon" | "ban-ip" | "pardon-ip"
+    ) {
+        return true;
+    }
+    if cmd == "whitelist"
+        && let Some(sub) = parts.next()
+    {
+        return matches!(sub.to_ascii_lowercase().as_str(), "add" | "remove");
+    }
+    false
+}
+
 /// 監控頁整合玩家列表項目（合併線上追蹤、usercache.json、ops.json、whitelist.json、banned-players.json）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerRosterEntry {

@@ -493,3 +493,37 @@ fn scanning_empty_directory_does_not_create_modcache() {
     assert!(!root.join(".modcache").exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn normalize_display_mc_version_cleans_fabric_trailing_dash_and_falls_back() {
+    use msm_infra::mods::exporter::normalize_display_mc_version;
+
+    // AppleSkin: depends.minecraft 為空時由版本／檔名推斷
+    assert_eq!(
+        normalize_display_mc_version("", "3.0.6+mc1.21", "appleskin-fabric-mc1.21-3.0.6.jar"),
+        "1.21"
+    );
+    assert_eq!(
+        normalize_display_mc_version("", "3.0.6", "appleskin-fabric-mc1.21.4-3.0.6.jar"),
+        "1.21.4"
+    );
+    // Fabric API: 去除 Fabric 預發行 SemVer 尾端孤立 '-'
+    assert_eq!(
+        normalize_display_mc_version(">=1.21- <1.21.1-", "0.102.0+1.21", "fabric-api.jar"),
+        ">=1.21 <1.21.1"
+    );
+    // 真正的預發行名稱與複雜範圍維持原狀
+    assert_eq!(
+        normalize_display_mc_version("1.21-rc1", "1.0.0", "mod.jar"),
+        "1.21-rc1"
+    );
+    assert_eq!(
+        normalize_display_mc_version("1.21 || 1.21.1", "0.15.2", "lithium.jar"),
+        "1.21 || 1.21.1"
+    );
+    // 無 mc 前綴的語意化模組版本不可誤判成 MC 版本（如 2.1.10 != MC 1.10）
+    assert_eq!(
+        normalize_display_mc_version("", "2.1.10", "some-library-2.1.10.jar"),
+        ""
+    );
+}

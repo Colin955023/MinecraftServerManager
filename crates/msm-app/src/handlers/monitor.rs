@@ -516,7 +516,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             match result {
                 Ok(()) => {
                     w.set_monitor_command_input("".into());
-                    sync_monitor_ui(&w, &monitor_cmd, false);
+                    if msm_app::monitor_view::is_player_list_command(raw_cmd.as_str()) {
+                        schedule_player_list_refresh(&w, &monitor_cmd);
+                    } else {
+                        sync_monitor_ui(&w, &monitor_cmd, false);
+                    }
                 }
                 Err(err) => {
                     show_toast(&w, "送出指令失敗", &err.to_string(), ToastSeverity::Error);
