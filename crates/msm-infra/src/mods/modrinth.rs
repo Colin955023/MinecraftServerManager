@@ -43,11 +43,11 @@ pub struct ModrinthProjectHit {
     pub slug: String,
     pub title: String,
     pub description: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub author: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub downloads: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub server_side: String,
 }
 
@@ -65,14 +65,14 @@ pub struct ModrinthVersionFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModrinthVersionInfo {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub project_id: String,
     pub version_number: String,
     pub name: String,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub files: Vec<ModrinthVersionFile>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub dependencies: Vec<ModDependencyRef>,
 }
 

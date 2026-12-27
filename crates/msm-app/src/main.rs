@@ -90,6 +90,39 @@ static MODS_QUEUE_IN_FLIGHT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 static SERVER_SIZE_SCAN_IN_FLIGHT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+static SERVER_RUNTIME_REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static MONITOR_META_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static MONITOR_META_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static EDIT_JVM_PREVIEW_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static EDIT_JVM_PREVIEW_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static BACKUP_LIST_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static BACKUP_LIST_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static CREATE_JVM_PREVIEW_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static CREATE_JVM_PREVIEW_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static QUEUE_COMPAT_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static QUEUE_COMPAT_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static MODS_SCAN_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static MODS_SCAN_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct AtomicFlagGuard(&'static std::sync::atomic::AtomicBool);
+
+impl Drop for AtomicFlagGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 struct PendingLiveBackup {
     server_name: String,
@@ -2030,14 +2063,22 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
         .parse::<u32>()
         .unwrap_or(4096);
     let loader_idx = window.get_create_loader_index();
+    if CREATE_JVM_PREVIEW_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        CREATE_JVM_PREVIEW_PENDING.store(true, std::sync::atomic::Ordering::Release);
+        return;
+    }
+    CREATE_JVM_PREVIEW_PENDING.store(false, std::sync::atomic::Ordering::Release);
     let user_dir_bg = user_data_dir.to_path_buf();
     let weak = window.as_weak();
+    let weak_rerun = window.as_weak();
+    let user_dir_rerun = user_data_dir.to_path_buf();
     let preview_gen = CREATE_JVM_PREVIEW_GEN.with(|c| {
         let next = c.get().wrapping_add(1);
         c.set(next);
         next
     });
     std::thread::spawn(move || {
+        let _reset = AtomicFlagGuard(&CREATE_JVM_PREVIEW_IN_FLIGHT);
         // 1. 先立即以本機快取計算並更新 UI（零網路延遲）
         let (hint, preview) = preview_java_and_recommended_jvm(
             &user_dir_bg,
@@ -2075,6 +2116,14 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
                 {
                     w.set_create_java_hint(updated_hint.into());
                     w.set_create_recommended_jvm_preview(updated_preview.into());
+                }
+            });
+        }
+        drop(_reset);
+        if CREATE_JVM_PREVIEW_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak_rerun.upgrade() {
+                    refresh_create_jvm_preview(&w, &user_dir_rerun);
                 }
             });
         }

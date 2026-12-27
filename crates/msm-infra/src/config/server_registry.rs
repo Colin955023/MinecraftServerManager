@@ -137,7 +137,12 @@ pub struct ServerConfigPayload {
     pub minecraft_version: String,
     #[serde(alias = "LoaderType", alias = "loader_type")]
     pub loader_type: String,
-    #[serde(default, alias = "LoaderVersion", alias = "loader_version")]
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_null_default",
+        alias = "LoaderVersion",
+        alias = "loader_version"
+    )]
     pub loader_version: String,
     #[serde(alias = "MemoryMaxMb", alias = "memory_max_mb", alias = "MemoryMaxMB")]
     pub memory_max_mb: u32,
@@ -150,7 +155,12 @@ pub struct ServerConfigPayload {
     pub memory_min_mb: Option<u32>,
     #[serde(default, alias = "Path")]
     pub path: Option<String>,
-    #[serde(default, alias = "JvmArgs", alias = "jvm_args")]
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_null_default",
+        alias = "JvmArgs",
+        alias = "jvm_args"
+    )]
     pub jvm_args: Vec<String>,
     #[serde(default, alias = "BackupPath", alias = "backup_path")]
     pub backup_path: Option<String>,
@@ -269,6 +279,7 @@ struct RegistryCache {
     last_modified: Option<SystemTime>,
     last_len: u64,
     corrupt_preserved: bool,
+    corrupt_active: bool,
     last_warning: Option<String>,
 }
 
@@ -288,6 +299,7 @@ fn shared_cache_for(file_path: &Path) -> Arc<Mutex<RegistryCache>> {
                 last_modified: None,
                 last_len: u64::MAX,
                 corrupt_preserved: false,
+                corrupt_active: false,
                 last_warning: None,
             }))
         })
@@ -393,12 +405,13 @@ impl ServerRegistryStore {
             cache.map.clear();
             cache.last_modified = None;
             cache.last_len = u64::MAX;
+            cache.corrupt_active = false;
             return Ok(());
         };
 
         let modified = meta.modified().ok();
         let len = meta.len();
-        if cache.last_len == len && cache.last_modified == modified && !cache.corrupt_preserved {
+        if cache.last_len == len && cache.last_modified == modified && !cache.corrupt_active {
             return Ok(());
         }
 
@@ -410,16 +423,18 @@ impl ServerRegistryStore {
                 cache.last_modified = modified;
                 cache.last_len = len;
                 cache.corrupt_preserved = false;
+                cache.corrupt_active = false;
                 Ok(())
             }
             Err(err) => {
+                cache.corrupt_active = true;
                 AppLogger::error_with_detail(
                     "registry",
                     format!("servers.json 損毀無法解析 ({})", self.file_path.display()),
                     &err,
                 );
                 let mut warn_msg = format!(
-                    "servers.json 格式損毀無法解析（{}），請檢查 .bad 備份檔。",
+                    "servers.json 格式損毀無法解析（{}），請檢查 .bad 備份檔；為防止資料遺失，已暫停自動覆寫。",
                     self.file_path.display()
                 );
                 if !cache.corrupt_preserved {
@@ -444,9 +459,9 @@ impl ServerRegistryStore {
                     }
                 }
                 cache.last_warning = Some(warn_msg);
-                if for_write && !cache.corrupt_preserved {
+                if for_write {
                     return Err(CoreError::config(format!(
-                        "伺服器清單檔無法解析，已停止寫入：{err}"
+                        "伺服器清單檔損毀（已保留 .bad 備份），請先手動修復或移走損毀檔後再寫入：{err}"
                     )));
                 }
                 cache.map.clear();
@@ -462,6 +477,7 @@ impl ServerRegistryStore {
             .map_err(|e| CoreError::config(format!("序列化伺服器清單失敗：{e}")))?;
         SafeFileSystem::write_atomic(&self.file_path, &json)?;
         cache.corrupt_preserved = false;
+        cache.corrupt_active = false;
         if let Ok(meta) = fs::metadata(&self.file_path) {
             cache.last_modified = meta.modified().ok();
             cache.last_len = meta.len();

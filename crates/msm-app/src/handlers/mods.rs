@@ -1229,6 +1229,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
 
 static QUEUE_COMPAT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[derive(Clone)]
 struct QueueCompatUiContext {
     weak: slint::Weak<MainWindow>,
     state: Rc<RefCell<AppShellState>>,
@@ -1364,18 +1365,41 @@ fn trigger_queue_compat_check(
         let root_bg = root.clone();
         let srv_bg = srv.clone();
         let pending_bg = pending.clone();
+        if QUEUE_COMPAT_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            QUEUE_COMPAT_PENDING.store(true, std::sync::atomic::Ordering::Release);
+            return;
+        }
+        QUEUE_COMPAT_PENDING.store(false, std::sync::atomic::Ordering::Release);
         std::thread::spawn(move || {
-            if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
-                return;
-            }
-            let res = msm_app::mods_page::analyze_queue_compatibility_cancellable(
-                &root_bg,
-                &srv_bg,
-                &pending_bg,
-                &|| QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen,
-            );
+            let _reset = AtomicFlagGuard(&QUEUE_COMPAT_IN_FLIGHT);
+            let res = if QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+                None
+            } else {
+                Some(msm_app::mods_page::analyze_queue_compatibility_cancellable(
+                    &root_bg,
+                    &srv_bg,
+                    &pending_bg,
+                    &|| QUEUE_COMPAT_GEN.load(std::sync::atomic::Ordering::Acquire) != my_gen,
+                ))
+            };
             let _ = slint::invoke_from_event_loop(move || {
-                apply_queue_compat_result(my_gen, res);
+                if let Some(result) = res {
+                    apply_queue_compat_result(my_gen, result);
+                }
+                if QUEUE_COMPAT_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                    QUEUE_COMPAT_UI_CTX.with(|slot| {
+                        if let Some(ctx) = slot.borrow().clone()
+                            && let Some(w) = ctx.weak.upgrade()
+                        {
+                            trigger_queue_compat_check(
+                                &w,
+                                &ctx.state,
+                                &ctx.mods_queue,
+                                &ctx.mods_keyword,
+                            );
+                        }
+                    });
+                }
             });
         });
     });

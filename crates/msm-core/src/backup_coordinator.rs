@@ -142,20 +142,38 @@ impl LiveBackupCoordinator {
     }
 }
 
-/// 過濾玩家聊天輸出（例如 `<玩家> ...` 或 `玩家> ...`），避免誤判存檔完成或未知指令。
+/// 過濾玩家聊天輸出（例如 `<玩家> ...`、`[Not Secure] <玩家> ...`、`/me` `* 玩家 ...`、`玩家> ...` 或 `玩家: ...`），
+/// 避免誤判存檔完成或未知指令，同時保留 `[Plugin] > ...` 等系統／外掛訊息。
 fn is_chat_line(line: &str) -> bool {
-    let message = match line.find("]: ") {
+    let raw_msg = match line.find("]: ") {
         Some(idx) => &line[idx + 3..],
         None => line,
     }
     .trim_start();
+    let message = raw_msg.strip_prefix("[Not Secure] ").unwrap_or(raw_msg);
     if message.is_empty() {
         return false;
     }
-    if message.contains("> ") {
+    if message.starts_with("* ") {
         return true;
     }
-    message.starts_with('<') && message.find('>').is_some_and(|i| i > 0)
+    if message.starts_with('<') && message.find('>').is_some_and(|i| i > 1) {
+        return true;
+    }
+    for sep in ["> ", ": "] {
+        if let Some(idx) = message.find(sep) {
+            let sender = &message[..idx];
+            if !sender.is_empty()
+                && sender.len() <= 32
+                && sender
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// 排程備份規則計算。

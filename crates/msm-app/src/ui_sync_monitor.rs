@@ -2,6 +2,11 @@
 
 use crate::*;
 
+thread_local! {
+    static MONITOR_META_UI_REF: RefCell<Option<Rc<RefCell<Option<ServerMonitorSession>>>>> =
+        const { RefCell::new(None) };
+}
+
 pub(crate) fn sync_monitor_ui(
     window: &MainWindow,
     monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
@@ -165,71 +170,84 @@ pub(crate) fn sync_monitor_ui_delta(
     }
 
     if reload_disk_metadata && let Some(dir) = server_dir_opt {
-        let meta_gen = MONITOR_META_GEN.with(|g| {
-            let next = g.get().wrapping_add(1);
-            g.set(next);
-            next
-        });
-        let current_crash = window.get_monitor_selected_crash_file().to_string();
-        let weak_meta = window.as_weak();
-        std::thread::spawn(move || {
-            let summary = load_player_lists_summary(&dir);
-            let reports = list_crash_reports(&dir);
-            let crash_update = if let Some(first) = reports.first() {
-                if current_crash.is_empty() || !reports.iter().any(|r| r.file_name == current_crash)
-                {
-                    let res = read_crash_report(&dir, &first.file_name)
-                        .map(msm_app::monitor_view::truncate_crash_report_preview);
-                    Some(Some((first.file_name.clone(), res)))
-                } else {
-                    None
-                }
-            } else {
-                Some(None)
-            };
-            let _ = slint::invoke_from_event_loop(move || {
-                if MONITOR_META_GEN.with(|g| g.get()) != meta_gen {
-                    return;
-                }
-                let Some(w) = weak_meta.upgrade() else {
-                    return;
-                };
-                w.set_monitor_op_names(to_string_model(&summary.op_names));
-                w.set_monitor_whitelist_names(to_string_model(&summary.whitelist_names));
-                w.set_monitor_banned_names(to_string_model(&summary.banned_names));
-                w.set_monitor_banned_ips(to_string_model(&summary.banned_ips));
-
-                let ui_reports: Vec<UiCrashReportRow> = reports
-                    .iter()
-                    .map(|r| UiCrashReportRow {
-                        file_name: r.file_name.clone().into(),
-                        size_label: r.size_label.clone().into(),
-                    })
-                    .collect();
-                w.set_monitor_crash_reports(to_model(ui_reports));
-                match crash_update {
-                    Some(Some((file_name, Ok(text)))) => {
-                        w.set_monitor_selected_crash_file(file_name.into());
-                        w.set_monitor_crash_report_content(text.into());
-                    }
-                    Some(Some((file_name, Err(err)))) => {
-                        show_toast(
-                            &w,
-                            "讀取崩潰報告失敗",
-                            &format!("{file_name}：{err}"),
-                            ToastSeverity::Warning,
-                        );
-                        w.set_monitor_selected_crash_file(file_name.into());
-                        w.set_monitor_crash_report_content("".into());
-                    }
-                    Some(None) => {
-                        w.set_monitor_selected_crash_file("".into());
-                        w.set_monitor_crash_report_content("".into());
-                    }
-                    None => {}
-                }
+        MONITOR_META_UI_REF.with(|slot| *slot.borrow_mut() = Some(monitor.clone()));
+        if MONITOR_META_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            MONITOR_META_PENDING.store(true, std::sync::atomic::Ordering::Release);
+        } else {
+            MONITOR_META_PENDING.store(false, std::sync::atomic::Ordering::Release);
+            let meta_gen = MONITOR_META_GEN.with(|g| {
+                let next = g.get().wrapping_add(1);
+                g.set(next);
+                next
             });
-        });
+            let current_crash = window.get_monitor_selected_crash_file().to_string();
+            let weak_meta = window.as_weak();
+            std::thread::spawn(move || {
+                let _reset = AtomicFlagGuard(&MONITOR_META_IN_FLIGHT);
+                let summary = load_player_lists_summary(&dir);
+                let reports = list_crash_reports(&dir);
+                let crash_update = if let Some(first) = reports.first() {
+                    if current_crash.is_empty()
+                        || !reports.iter().any(|r| r.file_name == current_crash)
+                    {
+                        let res = read_crash_report(&dir, &first.file_name)
+                            .map(msm_app::monitor_view::truncate_crash_report_preview);
+                        Some(Some((first.file_name.clone(), res)))
+                    } else {
+                        None
+                    }
+                } else {
+                    Some(None)
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(w) = weak_meta.upgrade() else {
+                        return;
+                    };
+                    if MONITOR_META_GEN.with(|g| g.get()) == meta_gen {
+                        w.set_monitor_op_names(to_string_model(&summary.op_names));
+                        w.set_monitor_whitelist_names(to_string_model(&summary.whitelist_names));
+                        w.set_monitor_banned_names(to_string_model(&summary.banned_names));
+                        w.set_monitor_banned_ips(to_string_model(&summary.banned_ips));
+
+                        let ui_reports: Vec<UiCrashReportRow> = reports
+                            .iter()
+                            .map(|r| UiCrashReportRow {
+                                file_name: r.file_name.clone().into(),
+                                size_label: r.size_label.clone().into(),
+                            })
+                            .collect();
+                        w.set_monitor_crash_reports(to_model(ui_reports));
+                        match crash_update {
+                            Some(Some((file_name, Ok(text)))) => {
+                                w.set_monitor_selected_crash_file(file_name.into());
+                                w.set_monitor_crash_report_content(text.into());
+                            }
+                            Some(Some((file_name, Err(err)))) => {
+                                show_toast(
+                                    &w,
+                                    "讀取崩潰報告失敗",
+                                    &format!("{file_name}：{err}"),
+                                    ToastSeverity::Warning,
+                                );
+                                w.set_monitor_selected_crash_file(file_name.into());
+                                w.set_monitor_crash_report_content("".into());
+                            }
+                            Some(None) => {
+                                w.set_monitor_selected_crash_file("".into());
+                                w.set_monitor_crash_report_content("".into());
+                            }
+                            None => {}
+                        }
+                    }
+                    if MONITOR_META_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+                        && let Some(monitor_rerun) =
+                            MONITOR_META_UI_REF.with(|slot| slot.borrow().clone())
+                    {
+                        sync_monitor_ui(&w, &monitor_rerun, true);
+                    }
+                });
+            });
+        }
     }
 }
 

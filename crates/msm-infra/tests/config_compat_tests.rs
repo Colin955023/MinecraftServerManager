@@ -140,6 +140,10 @@ fn server_registry_reads_camel_case_json_and_protects_corrupt_file() {
     let _ = store.get_all().unwrap();
     assert!(root.join("servers.json.bad").exists());
     assert!(store.take_last_warning().is_some());
+    assert!(
+        store.set(&updated).is_err(),
+        "損毀檔雖已備份 .bad，未手動修復前仍須拒絕自動覆寫"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }

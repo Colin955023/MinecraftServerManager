@@ -270,24 +270,23 @@ impl RunningServerRegistryPort for RunningServerRegistry {
     }
 
     fn find_orphans(&self) -> CoreResult<Vec<TrackedServerProcess>> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
+        let _file_guard = RUNNING_REGISTRY_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let tracked = self.read_file_checked()?;
         if tracked.is_empty() {
             return Ok(Vec::new());
         }
-        let session_keys: HashSet<String> = self
-            .state
-            .lock()
-            .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?
-            .session
-            .keys()
-            .cloned()
-            .collect();
 
         let mut survivors = Vec::new();
         let mut dead = HashSet::new();
         for entry in tracked {
             let key = entry.server_name.to_ascii_lowercase();
-            if session_keys.contains(&key) {
+            if guard.session.contains_key(&key) {
                 continue;
             }
             if matches!(self.match_process(&entry), ProcessMatch::Gone) {
@@ -298,15 +297,22 @@ impl RunningServerRegistryPort for RunningServerRegistry {
         }
 
         if !dead.is_empty() {
-            let guard = self
-                .state
-                .lock()
-                .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
-            self.persist_merged(
-                &guard.session,
-                &guard.removed,
-                Some(&|e| dead.contains(&(e.server_name.to_ascii_lowercase(), e.pid))),
-            )?;
+            let mut merged: BTreeMap<String, TrackedServerProcess> = BTreeMap::new();
+            for entry in &survivors {
+                let key = entry.server_name.to_ascii_lowercase();
+                if guard.removed.contains(&key) {
+                    continue;
+                }
+                merged.insert(key, entry.clone());
+            }
+            for (k, v) in &guard.session {
+                merged.insert(k.clone(), v.clone());
+            }
+            let payloads: Vec<TrackedServerProcessPayload> =
+                merged.values().map(Into::into).collect();
+            let json = serde_json::to_vec(&payloads)
+                .map_err(|e| CoreError::config(format!("序列化行程登記檔失敗：{e}")))?;
+            SafeFileSystem::write_atomic(&self.file_path, &json)?;
         }
 
         Ok(survivors)

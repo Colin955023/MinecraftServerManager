@@ -177,6 +177,21 @@ impl JavaRuntimeDetector {
         crate::http::compute_hex_digest(msm_core::HashAlgorithm::Sha256, joined.as_bytes())
     }
 
+    /// 僅讀取記憶體或磁碟快取（絕不啟動 `java.exe -version` 掃描），適合 UI 主執行緒即時顯示。
+    pub fn load_cached_only(&self) -> Option<Vec<JavaRuntimeInfo>> {
+        let fingerprint = self.compute_fingerprint();
+        let mem_key = (
+            PathBuf::from(self.cache_dir.to_string_lossy().to_ascii_lowercase()),
+            fingerprint.clone(),
+        );
+        if let Ok(guard) = JAVA_MEMORY_CACHE.lock()
+            && let Some(entry) = guard.get(&mem_key)
+        {
+            return Some(entry.runtimes.clone());
+        }
+        self.load_cache(&fingerprint)
+    }
+
     /// 讀取並驗證快取；若指紋符合且各檔案大小／修改時間未變，直接回傳可用清單。
     pub fn load_cache(&self, expected_fingerprint: &str) -> Option<Vec<JavaRuntimeInfo>> {
         let cache_path = self.cache_dir.join(JAVA_CACHE_FILE_NAME);

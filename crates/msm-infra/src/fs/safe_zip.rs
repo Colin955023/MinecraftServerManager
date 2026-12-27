@@ -649,14 +649,18 @@ fn validate_entry_metadata<R: Read>(
 }
 
 fn is_link_or_special_node<R: Read>(entry: &ZipFile<'_, R>) -> bool {
-    let Some(ext_attrs) = entry.unix_mode() else {
-        return false;
-    };
-    let unix_type = ext_attrs & UNIX_FILE_TYPE_MASK;
-    if unix_type != 0 && unix_type != UNIX_REGULAR_FILE && unix_type != UNIX_DIRECTORY {
+    if entry.is_symlink() {
         return true;
     }
-    (ext_attrs & WINDOWS_REPARSE_POINT_ATTR) != 0
+    if let Some(mode) = entry.unix_mode() {
+        let unix_type = mode & UNIX_FILE_TYPE_MASK;
+        if unix_type != 0 && unix_type != UNIX_REGULAR_FILE && unix_type != UNIX_DIRECTORY {
+            return true;
+        }
+    }
+    // Windows FILE_ATTRIBUTE_REPARSE_POINT (0x0400) 位於 DOS/NTFS 外部屬性低 16 位元，不可與 unix_mode() 混用。
+    matches!(entry.system(), zip::System::Dos | zip::System::WindowsNTFS)
+        && (entry.external_attributes() & WINDOWS_REPARSE_POINT_ATTR) != 0
 }
 
 struct CopyEntryParams<'a> {

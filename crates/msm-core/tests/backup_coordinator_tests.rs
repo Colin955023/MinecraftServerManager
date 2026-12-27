@@ -96,6 +96,19 @@ fn classifies_minecraft_save_output_lines() {
         LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: <Steve>Saved the game"),
         SaveOutputSignal::None
     );
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: * Steve Saved the game"),
+        SaveOutputSignal::None
+    );
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: Steve: Saved the game"),
+        SaveOutputSignal::None
+    );
+    // 非玩家聊天格式的外掛／系統輸出不應被誤濾
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: [Plugin] > Saved the game"),
+        SaveOutputSignal::WorldSaved
+    );
 }
 
 #[test]

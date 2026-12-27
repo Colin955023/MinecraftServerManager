@@ -1225,22 +1225,17 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     retention,
                     Some(key.clone()),
                 );
-                let mut sent_ok = true;
-                for cmd in init_cmds {
-                    if !send_command_to_running_session(&monitor_sched, &bg_mon_sched, &name, cmd) {
-                        AppLogger::warn(
-                            "backup",
-                            format!("排程熱備份送出指令失敗：server={name}, cmd={cmd}"),
-                        );
-                        sent_ok = false;
-                        break;
-                    }
-                }
-                if !sent_ok {
+                if !send_live_backup_init_cmds(
+                    &monitor_sched,
+                    &bg_mon_sched,
+                    &job.user_dir,
+                    &name,
+                    &init_cmds,
+                    "排程熱備份",
+                ) {
                     in_flight.borrow_mut().remove(&key);
                     continue;
                 }
-                set_live_backup_active_logged(&job.user_dir, &job.server_name, true);
                 PENDING_LIVE_BACKUPS.with(|slot| {
                     slot.borrow_mut().push(job);
                 });
@@ -1281,13 +1276,21 @@ fn spawn_start_server_task(
                         .map(|pid| (pid, session.take_warnings()))
                 } else {
                     drop(guard);
+                    let key = srv_name.to_ascii_lowercase();
+                    if bg_mon
+                        .borrow()
+                        .get(&key)
+                        .is_some_and(ServerMonitorSession::is_running)
+                    {
+                        return Err(msm_core::CoreError::process(format!(
+                            "伺服器「{srv_name}」已在背景執行中"
+                        )));
+                    }
                     let mut bg_session =
                         ServerMonitorSession::new(srv_name.clone(), prepared.server_dir.clone());
                     let pid = bg_session.spawn_prepared_server(prepared, &user_dir)?;
                     let warns = bg_session.take_warnings();
-                    bg_mon
-                        .borrow_mut()
-                        .insert(srv_name.to_ascii_lowercase(), bg_session);
+                    bg_mon.borrow_mut().insert(key, bg_session);
                     Ok((pid, warns))
                 }
             });
@@ -1306,6 +1309,54 @@ fn spawn_start_server_task(
             }
         },
     );
+}
+
+pub(super) fn send_live_backup_init_cmds(
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg_mon: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    user_dir: &Path,
+    server_name: &str,
+    init_cmds: &[&'static str],
+    label: &str,
+) -> bool {
+    let mut save_off_sent = false;
+    for &cmd in init_cmds {
+        if !send_command_to_running_session(monitor, bg_mon, server_name, cmd) {
+            AppLogger::warn(
+                "backup",
+                format!("{label}送出指令失敗：server={server_name}, cmd={cmd}"),
+            );
+            if save_off_sent {
+                if send_command_to_running_session(monitor, bg_mon, server_name, "save-on") {
+                    set_live_backup_active_logged(user_dir, server_name, false);
+                    AppLogger::info(
+                        "backup",
+                        format!("{label}中止後已自動補送 save-on：{server_name}"),
+                    );
+                } else {
+                    set_live_backup_active_logged(user_dir, server_name, true);
+                    PENDING_SAVE_ON_RETRY.with(|slot| {
+                        let mut list = slot.borrow_mut();
+                        if !list.iter().any(|n| n.eq_ignore_ascii_case(server_name)) {
+                            list.push(server_name.to_owned());
+                        }
+                    });
+                    AppLogger::warn(
+                        "backup",
+                        format!(
+                            "{label}中止後補送 save-on 失敗，已標記 live_backup_active 並加入重試佇列：{server_name}"
+                        ),
+                    );
+                }
+            }
+            return false;
+        }
+        if cmd == "save-off" {
+            save_off_sent = true;
+        }
+    }
+    set_live_backup_active_logged(user_dir, server_name, true);
+    true
 }
 
 fn schedule_player_list_refresh(

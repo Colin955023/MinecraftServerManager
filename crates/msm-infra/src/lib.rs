@@ -41,3 +41,13 @@ pub use logging::{AppLogger, mask_sensitive_data};
 pub use network::{
     NetworkFilterMode, NetworkProbeService, ServerNetworkStatus, mask_address, mask_ipv4,
 };
+
+/// 相容外部或舊版 JSON 欄位明確為 `null` 的反序列化輔助函式（將 `null` 轉為 `T::default()`）。
+pub(crate) fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::Deserialize<'de>,
+{
+    use serde::Deserialize;
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}

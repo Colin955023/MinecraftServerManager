@@ -9,12 +9,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::fs::SafeFileSystem;
 
+fn deserialize_op_level_null_default<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<u8>::deserialize(deserializer)?.unwrap_or_else(default_op_level))
+}
+
 /// usercache.json 單筆紀錄。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerUserCacheEntry {
     pub name: String,
     pub uuid: String,
-    #[serde(rename = "expiresOn", default)]
+    #[serde(
+        rename = "expiresOn",
+        default,
+        deserialize_with = "crate::deserialize_null_default"
+    )]
     pub expires_on: String,
 }
 
@@ -23,9 +34,16 @@ pub struct ServerUserCacheEntry {
 pub struct ServerOperatorEntry {
     pub uuid: String,
     pub name: String,
-    #[serde(default = "default_op_level")]
+    #[serde(
+        default = "default_op_level",
+        deserialize_with = "deserialize_op_level_null_default"
+    )]
     pub level: u8,
-    #[serde(rename = "bypassesPlayerLimit", default)]
+    #[serde(
+        rename = "bypassesPlayerLimit",
+        default,
+        deserialize_with = "crate::deserialize_null_default"
+    )]
     pub bypasses_player_limit: bool,
 }
 
@@ -41,13 +59,13 @@ pub struct ServerWhitelistEntry {
 pub struct ServerBannedPlayerEntry {
     pub uuid: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub created: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub source: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub expires: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub reason: String,
 }
 
@@ -55,13 +73,13 @@ pub struct ServerBannedPlayerEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerBannedIpEntry {
     pub ip: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub created: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub source: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub expires: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub reason: String,
 }
 

@@ -1,6 +1,13 @@
 //! 伺服器清單、備份清單與 server.properties UI 同步函式。
 
+use msm_core::{JavaDetectorPort, ServerRegistryPort};
+
 use crate::*;
+
+thread_local! {
+    static EDIT_JVM_PREVIEW_UI_STATE: RefCell<Option<Rc<RefCell<AppShellState>>>> =
+        const { RefCell::new(None) };
+}
 
 pub(crate) fn refresh_server_list(
     window: &MainWindow,
@@ -79,6 +86,7 @@ pub(crate) fn refresh_server_list(
             .collect();
         let weak_sz = window.as_weak();
         std::thread::spawn(move || {
+            let _reset = AtomicFlagGuard(&SERVER_SIZE_SCAN_IN_FLIGHT);
             let computed: Vec<(String, String)> = paths_to_measure
                 .into_iter()
                 .map(|(key, dir)| {
@@ -88,7 +96,6 @@ pub(crate) fn refresh_server_list(
                     (key, label)
                 })
                 .collect();
-            SERVER_SIZE_SCAN_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
             let _ = slint::invoke_from_event_loop(move || {
                 SERVER_SIZE_CACHE.with(|cache| {
                     let mut map = cache.borrow_mut();
@@ -114,6 +121,97 @@ pub(crate) fn refresh_server_list(
                                 item.size_label = label.clone().into();
                                 current.set_row_data(i, item);
                             }
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    // 背景更新 Java 偵測快取與執行中孤兒名稱（避免在 UI 主執行緒呼叫 java.exe -version 或 find_orphans）
+    if !root.as_os_str().is_empty()
+        && !SERVER_RUNTIME_REFRESH_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
+        let user_bg = user_dir.clone();
+        let root_bg = root.clone();
+        let weak_rt = window.as_weak();
+        std::thread::spawn(move || {
+            let _reset = AtomicFlagGuard(&SERVER_RUNTIME_REFRESH_IN_FLIGHT);
+            let cache_dir = user_bg.join("Cache").join("versions");
+            let javas = msm_infra::JavaRuntimeDetector::with_system_defaults(cache_dir)
+                .detect_all()
+                .unwrap_or_default();
+            let running_names: std::collections::BTreeSet<String> =
+                msm_infra::RunningServerRegistry::with_win32(&user_bg)
+                    .find_orphans()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|e| e.server_name.to_ascii_lowercase())
+                    .collect();
+            msm_app::server_pages::set_cached_running_names(running_names.clone());
+            let configs = ServerRegistryStore::new(&root_bg)
+                .get_all()
+                .unwrap_or_default();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(w) = weak_rt.upgrade() else {
+                    return;
+                };
+                let running_cnt = configs
+                    .iter()
+                    .filter(|c| running_names.contains(&c.name().as_str().to_ascii_lowercase()))
+                    .count();
+                w.set_running_count(running_cnt as i32);
+                let current = w.get_server_items();
+                for i in 0..current.row_count() {
+                    if let Some(mut item) = current.row_data(i) {
+                        let key = item.name.as_str().to_ascii_lowercase();
+                        let now_running = running_names.contains(&key);
+                        let mut changed = item.is_running != now_running;
+                        if changed {
+                            item.is_running = now_running;
+                        }
+                        if let Some(cfg) = configs
+                            .iter()
+                            .find(|c| c.name().as_str().eq_ignore_ascii_case(item.name.as_str()))
+                        {
+                            let req =
+                                msm_app::server_pages::resolve_required_java_major_cached_only(
+                                    &user_bg,
+                                    cfg.minecraft_version().as_str(),
+                                );
+                            let custom_java = cfg.java_path().trim();
+                            let (ready, label) = if !custom_java.is_empty() {
+                                if Path::new(custom_java).is_file() {
+                                    (
+                                        true,
+                                        req.map_or_else(
+                                            || "已自訂 Java".to_owned(),
+                                            |r| format!("Java {r}（已自訂）"),
+                                        ),
+                                    )
+                                } else {
+                                    (false, "自訂 Java 路徑不存在".to_owned())
+                                }
+                            } else if let Some(r) = req {
+                                if javas.iter().any(|rt| {
+                                    rt.major_version == r && Path::new(&rt.path).is_file()
+                                }) {
+                                    (true, format!("Java {r} 已就緒"))
+                                } else {
+                                    (false, format!("缺少 Java {r}"))
+                                }
+                            } else {
+                                (true, "Java 需求未快取".to_owned())
+                            };
+                            if item.java_ready != ready || item.java_status_label.as_str() != label
+                            {
+                                item.java_ready = ready;
+                                item.java_status_label = label.into();
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            current.set_row_data(i, item);
                         }
                     }
                 }
@@ -179,25 +277,38 @@ pub(crate) fn refresh_server_list(
             next
         });
         let weak_edit_preview = window.as_weak();
-        std::thread::spawn(move || {
-            let (_, edit_preview) = preview_java_and_recommended_jvm(
-                &edit_user_dir,
-                &edit_mc_ver,
-                &edit_java_path,
-                edit_mem_max,
-                0,
-            );
-            let _ = slint::invoke_from_event_loop(move || {
-                if EDIT_JVM_PREVIEW_GEN.with(|g| g.get()) != edit_gen {
-                    return;
-                }
-                if let Some(w) = weak_edit_preview.upgrade()
-                    && w.get_selected_server_name().as_str() == edit_server_name
-                {
-                    w.set_edit_recommended_jvm_preview(edit_preview.into());
-                }
+        EDIT_JVM_PREVIEW_UI_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+        if EDIT_JVM_PREVIEW_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            EDIT_JVM_PREVIEW_PENDING.store(true, std::sync::atomic::Ordering::Release);
+        } else {
+            EDIT_JVM_PREVIEW_PENDING.store(false, std::sync::atomic::Ordering::Release);
+            let weak_rerun = window.as_weak();
+            std::thread::spawn(move || {
+                let _reset = AtomicFlagGuard(&EDIT_JVM_PREVIEW_IN_FLIGHT);
+                let (_, edit_preview) = preview_java_and_recommended_jvm(
+                    &edit_user_dir,
+                    &edit_mc_ver,
+                    &edit_java_path,
+                    edit_mem_max,
+                    0,
+                );
+                let _ = slint::invoke_from_event_loop(move || {
+                    if EDIT_JVM_PREVIEW_GEN.with(|g| g.get()) == edit_gen
+                        && let Some(w) = weak_edit_preview.upgrade()
+                        && w.get_selected_server_name().as_str() == edit_server_name
+                    {
+                        w.set_edit_recommended_jvm_preview(edit_preview.into());
+                    }
+                    if EDIT_JVM_PREVIEW_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+                        && let Some(w) = weak_rerun.upgrade()
+                        && let Some(edit_state_rerun) =
+                            EDIT_JVM_PREVIEW_UI_STATE.with(|slot| slot.borrow().clone())
+                    {
+                        refresh_server_list(&w, &edit_state_rerun, None);
+                    }
+                });
             });
-        });
+        }
         let interval_hours = row.backup_interval_hours;
         let interval_idx = match interval_hours {
             1 => 1,
@@ -241,7 +352,16 @@ pub(crate) fn refresh_backups_for(
         g.set(next);
         next
     });
+    if BACKUP_LIST_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        BACKUP_LIST_PENDING.store(true, std::sync::atomic::Ordering::Release);
+        return;
+    }
+    BACKUP_LIST_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    let weak_rerun = window.as_weak();
+    let root_rerun = root.to_path_buf();
+    let user_rerun = user_dir.to_path_buf();
     std::thread::spawn(move || {
+        let _reset = AtomicFlagGuard(&BACKUP_LIST_IN_FLIGHT);
         let entries_res =
             msm_app::server_pages::list_server_backup_entries(&root_bg, &user_bg, &server_bg);
         let _ = slint::invoke_from_event_loop(move || {
@@ -278,6 +398,17 @@ pub(crate) fn refresh_backups_for(
             w.set_backup_sizes(to_string_model(&sizes));
             w.set_backup_created_times(to_string_model(&created_times));
         });
+        drop(_reset);
+        if BACKUP_LIST_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak_rerun.upgrade() {
+                    let latest = w.get_selected_server_name().to_string();
+                    if !latest.is_empty() {
+                        refresh_backups_for(&w, &root_rerun, &user_rerun, &latest);
+                    }
+                }
+            });
+        }
     });
 }
 

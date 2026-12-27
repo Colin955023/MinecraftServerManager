@@ -32,7 +32,11 @@ pub struct CachedLoaderVersion {
     pub version: String,
     #[serde(default, skip_serializing_if = "Option::is_none", alias = "Url")]
     pub url: Option<String>,
-    #[serde(default, alias = "Stable")]
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_null_default",
+        alias = "Stable"
+    )]
     pub stable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", alias = "Build")]
     pub build: Option<String>,
@@ -63,18 +67,18 @@ pub(super) struct UnifiedLoaderBuildsFile {
     #[serde(default = "default_unified_schema_version")]
     pub(super) schema_version: u32,
     /// 通用型載入器（Fabric / Quilt）的扁平版本清單，不依 MC 版本分桶。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub(super) universal: BTreeMap<String, ConsolidatedMcBuildBucket>,
     /// 需依 MC 版本分桶的載入器（Paper / Forge / NeoForge）：loader -> mc_version -> bucket。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub(super) by_mc_version: BTreeMap<String, BTreeMap<String, ConsolidatedMcBuildBucket>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ConsolidatedMcBuildBucket {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub(super) updated_at_epoch_secs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub(super) versions: Vec<CachedLoaderVersion>,
 }
 

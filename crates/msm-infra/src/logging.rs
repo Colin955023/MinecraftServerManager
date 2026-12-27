@@ -225,7 +225,7 @@ impl AppLogger {
     }
 }
 
-/// 遮罩常見敏感資訊（Bearer ...、token=...、password=...、rcon.password=...、secret=...、authorization:...）。
+/// 遮罩常見敏感資訊（Bearer ...、token=...、password=...、rcon.password=...、secret=...、api_key=...、authorization:... 與對應 JSON 欄位）。
 pub fn mask_sensitive_data(input: &str) -> String {
     let mut result = mask_authorization_header(input);
     result = mask_key_value_ci(&result, "bearer ", ' ');
@@ -234,7 +234,67 @@ pub fn mask_sensitive_data(input: &str) -> String {
     result = mask_key_value_ci(&result, "password=", '&');
     result = mask_key_value_ci(&result, "secret=", '&');
     result = mask_key_value_ci(&result, "api_key=", '&');
+    for json_key in [
+        "rcon.password",
+        "token",
+        "password",
+        "secret",
+        "api_key",
+        "authorization",
+    ] {
+        result = mask_json_string_field_ci(&result, json_key);
+    }
     result
+}
+
+fn mask_json_string_field_ci(input: &str, key_lower: &str) -> String {
+    let needle = format!("\"{key_lower}\"");
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while cursor < input.len() {
+        let Some(rel) = lower[cursor..].find(&needle) else {
+            out.push_str(&input[cursor..]);
+            break;
+        };
+        let mut idx = cursor + rel + needle.len();
+        while idx < input.len() && matches!(input.as_bytes()[idx], b' ' | b'\t') {
+            idx += 1;
+        }
+        if input.as_bytes().get(idx) != Some(&b':') {
+            out.push_str(&input[cursor..idx]);
+            cursor = idx;
+            continue;
+        }
+        idx += 1;
+        while idx < input.len() && matches!(input.as_bytes()[idx], b' ' | b'\t') {
+            idx += 1;
+        }
+        if input.as_bytes().get(idx) != Some(&b'"') {
+            out.push_str(&input[cursor..idx]);
+            cursor = idx;
+            continue;
+        }
+        let val_start = idx + 1;
+        out.push_str(&input[cursor..val_start]);
+        out.push_str("***");
+
+        let mut val_end = val_start;
+        let bytes = input.as_bytes();
+        while val_end < bytes.len() {
+            if bytes[val_end] == b'\\' && val_end + 1 < bytes.len() {
+                val_end += 2;
+                continue;
+            }
+            if bytes[val_end] == b'"' {
+                break;
+            }
+            val_end += 1;
+        }
+        cursor = val_end;
+    }
+    out
 }
 
 fn mask_authorization_header(input: &str) -> String {

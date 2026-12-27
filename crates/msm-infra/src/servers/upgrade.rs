@@ -363,9 +363,18 @@ impl UpgradeHooks for RealUpgradeHooks {
             let stop_deadline = Instant::now() + Duration::from_secs(30);
             while Instant::now() < stop_deadline {
                 match proc.try_wait() {
-                    Ok(Some(_)) => {
+                    Ok(Some(code)) => {
                         proc.join_output_readers_timeout(Duration::from_secs(3));
-                        return Ok(true);
+                        if code == 0 {
+                            return Ok(true);
+                        }
+                        crate::logging::AppLogger::warn(
+                            "upgrade",
+                            format!(
+                                "升級驗證伺服器於停止期間以非零代碼結束（code={code}），視為驗證失敗"
+                            ),
+                        );
+                        return Ok(false);
                     }
                     Ok(None) => {}
                     Err(err) => {

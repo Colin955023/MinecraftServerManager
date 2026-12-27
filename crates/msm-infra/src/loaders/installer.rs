@@ -28,29 +28,46 @@ const MAX_CORE_JAR_BYTES: u64 = 512 * 1024 * 1024;
 const DEFAULT_INSTALLER_CACHE_KEEP_COUNT: usize = 2;
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(300);
 
-static ACTIVE_INSTALLERS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static ACTIVE_INSTALLERS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 
-fn active_installers() -> &'static Mutex<HashSet<String>> {
-    ACTIVE_INSTALLERS.get_or_init(|| Mutex::new(HashSet::new()))
+fn active_installers() -> &'static Mutex<HashMap<String, usize>> {
+    ACTIVE_INSTALLERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 struct ActiveInstallerGuard(String);
 
 impl ActiveInstallerGuard {
-    fn acquire(file_name: String) -> Self {
+    fn acquire(file_name: &str) -> Self {
+        let key = file_name.to_ascii_lowercase();
         if let Ok(mut guard) = active_installers().lock() {
-            guard.insert(file_name.to_ascii_lowercase());
+            *guard.entry(key.clone()).or_insert(0) += 1;
         }
-        Self(file_name)
+        Self(key)
     }
 }
 
 impl Drop for ActiveInstallerGuard {
     fn drop(&mut self) {
-        if let Ok(mut guard) = active_installers().lock() {
-            guard.remove(&self.0.to_ascii_lowercase());
+        if let Ok(mut guard) = active_installers().lock()
+            && let Some(count) = guard.get_mut(&self.0)
+        {
+            if *count <= 1 {
+                guard.remove(&self.0);
+            } else {
+                *count -= 1;
+            }
         }
     }
+}
+
+fn validate_safe_version_token(label: &str, value: &str) -> CoreResult<String> {
+    let trimmed = value.trim();
+    if !crate::loaders::parsers::is_safe_version_token(trimmed) {
+        return Err(CoreError::validation(format!(
+            "{label}含不合法字元：{value}"
+        )));
+    }
+    Ok(trimmed.to_owned())
 }
 
 /// 依 Forge / NeoForge / Quilt 安裝器輸出文字推算進度百分比。
@@ -190,7 +207,9 @@ fn is_cached_installer_intact(jar_path: &Path) -> bool {
     if !jar_path.is_file() || !sidecar.is_file() {
         return false;
     }
-    let recorded = match fs::read_to_string(&sidecar) {
+    let recorded = match SafeFileSystem::read_bytes_bounded(&sidecar, 1024).and_then(|bytes| {
+        String::from_utf8(bytes).map_err(|e| CoreError::io(format!("雜湊檔編碼無效：{e}")))
+    }) {
         Ok(s) => s.trim().to_owned(),
         Err(err) => {
             AppLogger::warn_with_detail(
@@ -261,7 +280,12 @@ pub fn cleanup_old_cached_installers(cache_dir: &Path, loader: LoaderKind, curre
     };
     let active_snapshot: HashSet<String> = active_installers()
         .lock()
-        .map(|g| g.clone())
+        .map(|g| {
+            g.iter()
+                .filter(|(_, count)| **count > 0)
+                .map(|(k, _)| k.clone())
+                .collect()
+        })
         .unwrap_or_default();
 
     type CacheGroupEntry = (Option<std::time::SystemTime>, Vec<(PathBuf, bool)>);
@@ -312,7 +336,7 @@ pub fn cleanup_old_cached_installers(cache_dir: &Path, loader: LoaderKind, curre
             })
             .filter_map(|(name, (mtime, _))| mtime.map(|t| (name.clone(), t)))
             .collect();
-        others.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        others.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         for (name, _) in others.into_iter().take(keep_other) {
             kept.insert(name);
         }
@@ -337,20 +361,21 @@ fn obtain_cached_installer(
     download_url: &str,
     on_progress: &dyn Fn(i32, &str),
 ) -> CoreResult<(PathBuf, ActiveInstallerGuard)> {
+    let safe_file_name = SafeFileSystem::sanitize_single_file_name(file_name)?;
     let cache_dir = RuntimePaths::installer_cache_dir()?;
-    let cached_path = cache_dir.join(file_name);
-    let guard = ActiveInstallerGuard::acquire(file_name.to_owned());
+    let cached_path = cache_dir.join(&safe_file_name);
+    let guard = ActiveInstallerGuard::acquire(&safe_file_name);
 
     if is_cached_installer_intact(&cached_path) {
         AppLogger::info(
             "installer_cache",
-            format!("重用已驗證的快取安裝器：{file_name}"),
+            format!("重用已驗證的快取安裝器：{safe_file_name}"),
         );
-        on_progress(28, &format!("已命中安裝器快取：{file_name}"));
+        on_progress(28, &format!("已命中安裝器快取：{safe_file_name}"));
         return Ok((cached_path, guard));
     }
 
-    on_progress(15, &format!("正在下載安裝器：{file_name}..."));
+    on_progress(15, &format!("正在下載安裝器：{safe_file_name}..."));
     let sidecar_hex =
         if let Some(upstream_sha256) = fetch_optional_upstream_sha256(http, hosts, download_url) {
             http.download_verified(
@@ -375,12 +400,12 @@ fn obtain_cached_installer(
     if let Err(err) = write_sha256_sidecar_hex(&cached_path, &sidecar_hex) {
         AppLogger::warn_with_detail(
             "installer_cache",
-            format!("寫入安裝器快取雜湊失敗：{file_name}"),
+            format!("寫入安裝器快取雜湊失敗：{safe_file_name}"),
             &err,
         );
     }
     cleanup_old_cached_installers(&cache_dir, loader, &cached_path);
-    on_progress(28, &format!("安裝器下載完成：{file_name}"));
+    on_progress(28, &format!("安裝器下載完成：{safe_file_name}"));
     Ok((cached_path, guard))
 }
 
@@ -403,13 +428,13 @@ impl LoaderInstallerService {
         let stable_dir = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
         let http = HttpDownloadClient::new(HTTP_USER_AGENT, Duration::from_secs(60))?;
         let hosts = allowed_hosts_for_loader(loader);
-        let mc = mc_version.trim();
+        let mc = validate_safe_version_token("Minecraft 版本", mc_version)?;
         let catalog = LoaderCatalogClient::new()?;
         on_progress(5, "正在解析載入器版本...");
         let effective_loader_ver =
             if loader != LoaderKind::Paper && loader_version.trim().is_empty() {
-                catalog
-                    .fetch_loader_build_entries(loader, mc)?
+                let raw = catalog
+                    .fetch_loader_build_entries(loader, &mc)?
                     .into_iter()
                     .next()
                     .map(|e| e.version)
@@ -418,9 +443,12 @@ impl LoaderInstallerService {
                             "找不到 {} 對應 Minecraft {mc} 的可用載入器版本",
                             loader.descriptor().display_name
                         ))
-                    })?
+                    })?;
+                validate_safe_version_token("載入器版本", &raw)?
+            } else if loader_version.trim().is_empty() {
+                String::new()
             } else {
-                loader_version.trim().to_owned()
+                validate_safe_version_token("載入器版本", loader_version)?
             };
 
         match loader {
@@ -478,6 +506,8 @@ impl LoaderInstallerService {
                     .into_iter()
                     .next()
                     .ok_or_else(|| CoreError::http("找不到可用的 Fabric installer 版本"))?;
+                let installer_ver =
+                    validate_safe_version_token("Fabric installer 版本", &installer_ver)?;
                 let dl_url = format!(
                     "https://meta.fabricmc.net/v2/versions/loader/{mc}/{effective_loader_ver}/{installer_ver}/server/jar"
                 );
@@ -496,6 +526,8 @@ impl LoaderInstallerService {
                 )?;
                 let installer_ver = parse_maven_metadata_release(&meta_xml)
                     .ok_or_else(|| CoreError::http("無法解析 Quilt installer 最新版本"))?;
+                let installer_ver =
+                    validate_safe_version_token("Quilt installer 版本", &installer_ver)?;
                 let file_name = format!("quilt-installer-{installer_ver}.jar");
                 let dl_url = format!(
                     "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/{installer_ver}/{file_name}"
@@ -516,7 +548,7 @@ impl LoaderInstallerService {
                         installer_path.to_string_lossy().into_owned(),
                         "install".to_owned(),
                         "server".to_owned(),
-                        mc.to_owned(),
+                        mc,
                         effective_loader_ver,
                         "--download-server".to_owned(),
                         "--install-dir=.".to_owned(),

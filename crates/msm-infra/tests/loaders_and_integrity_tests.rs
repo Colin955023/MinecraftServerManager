@@ -37,6 +37,21 @@ fn mojang_json_java_requirement_defaults_to_java_8_when_omitted() {
     assert_eq!(releases.len(), 1);
     assert!(releases.contains_key("1.21.4"));
 
+    // 拒絕含路徑穿越或斜線的上游版本字串
+    let evil_fabric =
+        r#"[{"version":"../evil","stable":true},{"version":"0.16.10","stable":true}]"#;
+    assert_eq!(
+        msm_infra::loaders::parse_fabric_loader_versions(evil_fabric).unwrap(),
+        vec!["0.16.10"]
+    );
+    assert_eq!(
+        msm_infra::loaders::parse_maven_metadata_release(
+            "<metadata><versioning><release>../bad/1.0</release><latest>0.25.0</latest></versioning></metadata>"
+        )
+        .as_deref(),
+        Some("0.25.0")
+    );
+
     let root = make_temp_dir("java_req");
     let svc = MinecraftJavaRequirementService::new(&root);
     assert_eq!(svc.record_from_version_json("1.21.4", mc121).unwrap(), 21);

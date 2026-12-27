@@ -1,6 +1,18 @@
 //! 模組頁面清單與下載佇列 UI 同步函式。
 
+use msm_core::ServerRegistryPort;
+
 use crate::*;
+
+type ModsScanUiCtx = (
+    Rc<RefCell<AppShellState>>,
+    Rc<RefCell<ModInstallQueue>>,
+    Rc<RefCell<String>>,
+);
+
+thread_local! {
+    static MODS_SCAN_UI_CTX: RefCell<Option<ModsScanUiCtx>> = const { RefCell::new(None) };
+}
 
 pub(crate) fn refresh_mods_ui(
     window: &MainWindow,
@@ -60,19 +72,19 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
     preferred_server: Option<&str>,
     use_cache: bool,
 ) {
-    let (user_dir, root) = {
+    let (_, root) = {
         let borrowed = state.borrow();
         (
             borrowed.user_data_dir().clone(),
             borrowed.servers_root_path(),
         )
     };
-    let mut servers = SERVER_SIZE_CACHE
-        .with(|c| list_servers_with_size_cache(&user_dir, &root, &c.borrow()))
+    let mut servers = ServerRegistryStore::new(&root)
+        .get_all()
         .unwrap_or_default();
     // 模組／外掛管理頁僅顯示模組伺服器（Fabric/Quilt/Forge/NeoForge 等）與外掛伺服器（PaperMC），排除原版 Vanilla。
-    servers.retain(|s| !s.loader_display.eq_ignore_ascii_case("Vanilla"));
-    let names: Vec<SharedString> = servers.iter().map(|s| s.name.clone().into()).collect();
+    servers.retain(|s| s.loader_type() != msm_domain::LoaderKind::Vanilla);
+    let names: Vec<SharedString> = servers.iter().map(|s| s.name().as_str().into()).collect();
     window.set_mods_available_servers(to_model(names));
 
     let target_name = preferred_server
@@ -82,8 +94,12 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
             let cur = window.get_mods_target_server().to_string();
             (!cur.is_empty()).then_some(cur)
         })
-        .filter(|n| servers.iter().any(|s| s.name.eq_ignore_ascii_case(n)))
-        .or_else(|| servers.first().map(|s| s.name.clone()));
+        .filter(|n| {
+            servers
+                .iter()
+                .any(|s| s.name().as_str().eq_ignore_ascii_case(n))
+        })
+        .or_else(|| servers.first().map(|s| s.name().as_str().to_owned()));
 
     if let Some(name) = target_name {
         let kw = keyword.borrow().clone();
@@ -99,20 +115,74 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
             false
         };
         if !loaded {
-            match scan_server_mods(&root, &name, "") {
-                Ok(res) => {
-                    MODS_LIST_CACHE.with(|slot| {
-                        *slot.borrow_mut() = Some((res.0.name.to_ascii_lowercase(), res.0, res.1));
+            window.set_mods_target_server(name.clone().into());
+            MODS_SCAN_UI_CTX.with(|slot| {
+                *slot.borrow_mut() = Some((state.clone(), queue.clone(), keyword.clone()));
+            });
+            if MODS_SCAN_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                MODS_SCAN_PENDING.store(true, std::sync::atomic::Ordering::Release);
+            } else {
+                MODS_SCAN_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                let weak_scan = window.as_weak();
+                let root_scan = root;
+                let name_scan = name;
+                std::thread::spawn(move || {
+                    let _reset = AtomicFlagGuard(&MODS_SCAN_IN_FLIGHT);
+                    let scan_res = scan_server_mods(&root_scan, &name_scan, "");
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let rerun =
+                            MODS_SCAN_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel);
+                        let Some(w) = weak_scan.upgrade() else {
+                            return;
+                        };
+                        let still_target = w
+                            .get_mods_target_server()
+                            .as_str()
+                            .eq_ignore_ascii_case(&name_scan);
+                        if still_target {
+                            match scan_res {
+                                Ok(res) => {
+                                    MODS_LIST_CACHE.with(|slot| {
+                                        *slot.borrow_mut() =
+                                            Some((res.0.name.to_ascii_lowercase(), res.0, res.1));
+                                    });
+                                }
+                                Err(err) => {
+                                    show_toast(
+                                        &w,
+                                        "掃描模組目錄失敗",
+                                        &format!("{name_scan}：{err}"),
+                                        ToastSeverity::Warning,
+                                    );
+                                }
+                            }
+                        }
+                        let Some((state_scan, q_scan, kw_scan)) =
+                            MODS_SCAN_UI_CTX.with(|slot| slot.borrow().clone())
+                        else {
+                            return;
+                        };
+                        if rerun || !still_target {
+                            refresh_mods_ui_filtered(
+                                &w,
+                                &state_scan,
+                                &q_scan,
+                                &kw_scan,
+                                w.get_mods_status_filter_index(),
+                                None,
+                            );
+                        } else {
+                            refresh_mods_ui_filtered_cached(
+                                &w,
+                                &state_scan,
+                                &q_scan,
+                                &kw_scan,
+                                w.get_mods_status_filter_index(),
+                                Some(&name_scan),
+                            );
+                        }
                     });
-                }
-                Err(err) => {
-                    show_toast(
-                        window,
-                        "掃描模組目錄失敗",
-                        &format!("{name}：{err}"),
-                        ToastSeverity::Warning,
-                    );
-                }
+                });
             }
         }
         let ui_result = MODS_LIST_CACHE.with(|slot| {

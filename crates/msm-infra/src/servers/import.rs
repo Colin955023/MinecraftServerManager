@@ -52,6 +52,15 @@ impl ServerImportWorkflow {
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
         let stable_source = SafeFileSystem::resolve_stable_directory(source_dir, false)?;
         let dest_dir = stable_root.join(name.as_str());
+        if ServerRegistryStore::new(&stable_root)
+            .find_by_str(name.as_str())?
+            .is_some()
+        {
+            return Err(CoreError::validation(format!(
+                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
+                name.as_str()
+            )));
+        }
         if dest_dir.exists() {
             return Err(CoreError::validation(format!(
                 "伺服器目錄已存在：{}",
@@ -59,7 +68,9 @@ impl ServerImportWorkflow {
             )));
         }
         if transfer_mode == ImportTransferMode::Move {
-            if stable_root.starts_with(&stable_source) || dest_dir.starts_with(&stable_source) {
+            if SafeFileSystem::is_same_or_descendant(&stable_root, &stable_source)
+                || SafeFileSystem::is_same_or_descendant(&dest_dir, &stable_source)
+            {
                 return Err(CoreError::validation(
                     "遷移模式拒絕刪除包含目標伺服器根目錄的上層資料夾",
                 ));
@@ -140,6 +151,15 @@ impl ServerImportWorkflow {
     {
         on_progress(5, "正在準備解壓縮環境...");
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
+        if ServerRegistryStore::new(&stable_root)
+            .find_by_str(name.as_str())?
+            .is_some()
+        {
+            return Err(CoreError::validation(format!(
+                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
+                name.as_str()
+            )));
+        }
         let dest_dir = stable_root.join(name.as_str());
         if dest_dir.exists() {
             return Err(CoreError::validation(format!(

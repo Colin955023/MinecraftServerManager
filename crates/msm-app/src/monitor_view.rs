@@ -1250,9 +1250,10 @@ pub fn build_player_roster(server_dir: &Path, online_players: &[String]) -> Vec<
 /// 讀取指定伺服器 server.properties 的 server-ip（若未指定為 None）與 server-port（預設 25565）。
 pub fn read_server_bind_endpoint(server_dir: &Path) -> (Option<String>, u16) {
     let props_path = server_dir.join(ServerDefaults::SERVER_PROPERTIES_FILE);
-    let Ok(raw) = fs::read_to_string(props_path) else {
+    let Ok(bytes) = SafeFileSystem::read_bytes_bounded(&props_path, 1024 * 1024) else {
         return (None, 25565);
     };
+    let raw = String::from_utf8_lossy(&bytes);
     let doc = msm_core::PropertiesDocumentCodec::parse(&raw);
     let server_ip = doc
         .get("server-ip")

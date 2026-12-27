@@ -706,29 +706,24 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 let (job, init_cmds) =
                     PendingLiveBackup::new(selected.clone(), root, user_dir, retention, None);
-                let mut sent_ok = true;
-                for cmd in init_cmds {
-                    if !send_command_to_running_session(&monitor_bak, &bg_mon_bak, &selected, cmd) {
-                        AppLogger::warn(
-                            "backup",
-                            format!("即時熱備份送出指令失敗：server={selected}, cmd={cmd}"),
-                        );
-                        sent_ok = false;
-                        break;
-                    }
-                }
-                if !sent_ok {
+                if !crate::handlers::monitor::send_live_backup_init_cmds(
+                    &monitor_bak,
+                    &bg_mon_bak,
+                    &job.user_dir,
+                    &selected,
+                    &init_cmds,
+                    "即時熱備份",
+                ) {
                     show_toast(
                         &w,
                         "即時熱備份失敗",
                         &format!(
-                            "無法送出存檔指令至執行中的「{selected}」，請確認伺服器仍在執行後重試。"
+                            "無法送出存檔指令至執行中的「{selected}」，請確認伺服器仍在執行後重試（若已送出 `save-off` 會嘗試自動補送 `save-on`）。"
                         ),
                         ToastSeverity::Error,
                     );
                     return;
                 }
-                set_live_backup_active_logged(&job.user_dir, &job.server_name, true);
                 w.set_busy_message(
                     format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...").into(),
                 );

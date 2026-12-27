@@ -103,6 +103,10 @@ fn logger_cleans_up_excess_log_files() {
         mask_sensitive_data("authorization:tok123; next=ok"),
         "authorization:***; next=ok"
     );
+    assert_eq!(
+        mask_sensitive_data(r#"{"token":"secTok","password": "myPw","api_key":"k1","ok":"yes"}"#),
+        r#"{"token":"***","password": "***","api_key":"***","ok":"yes"}"#
+    );
 }
 
 #[test]

@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 
 use msm_core::JavaDetectorPort;
 use msm_core::{
-    CoreError, CoreResult, JvmOptionPolicy, RunningServerRegistryPort, ServerRegistryPort,
-    resolve_effective_min_memory_mb,
+    CoreError, CoreResult, JvmOptionPolicy, ServerRegistryPort, resolve_effective_min_memory_mb,
 };
 use msm_domain::{
     LoaderKind, MinecraftVersion, ServerConfig, ServerConfigParams, ServerDefaults, ServerName,
@@ -23,10 +22,7 @@ use msm_infra::servers::{
     ImportTransferMode, RealUpgradeHooks, ServerBackupService, ServerImportWorkflow,
     ServerInspector, ServerScanReport, ServerUpgradeWorkflow, ServersRootRelocator, UpgradeOutcome,
 };
-use msm_infra::{
-    RunningServerRegistry, SafeFileSystem, SafeScriptValidator, ServerRegistryStore,
-    StartScriptWriter,
-};
+use msm_infra::{SafeFileSystem, SafeScriptValidator, ServerRegistryStore, StartScriptWriter};
 
 pub use crate::server_pages_backup::{
     BackupListEntry, create_backup_with_mode, delete_server_backup, delete_server_backups_for,
@@ -219,7 +215,18 @@ where
     }
 }
 
-/// 快速列出伺服器清單（使用記憶體容量快取或顯示「計算中...」，避免於 UI 主執行緒同步遞迴掃描磁碟）。
+static CACHED_RUNNING_NAMES: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> =
+    std::sync::OnceLock::new();
+
+/// 更新背景執行緒查詢到的執行中伺服器名稱快取（供 `list_servers_with_size_cache` 免阻塞 UI）。
+pub fn set_cached_running_names(names: BTreeSet<String>) {
+    let lock = CACHED_RUNNING_NAMES.get_or_init(|| std::sync::Mutex::new(BTreeSet::new()));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = names;
+    }
+}
+
+/// 快速列出伺服器清單（使用記憶體容量／Java／執行中狀態快取，避免於 UI 主執行緒阻塞掃描或呼叫 java.exe）。
 pub fn list_servers_with_size_cache(
     user_data_dir: &Path,
     servers_root: &Path,
@@ -228,18 +235,15 @@ pub fn list_servers_with_size_cache(
     let store = ServerRegistryStore::new(servers_root);
     let configs = store.get_all()?;
 
-    let running_registry = RunningServerRegistry::with_win32(user_data_dir);
-    let running_names: BTreeSet<String> = running_registry
-        .find_orphans()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| entry.server_name.to_ascii_lowercase())
-        .collect();
+    let running_names: BTreeSet<String> = CACHED_RUNNING_NAMES
+        .get()
+        .and_then(|lock| lock.lock().ok().map(|g| g.clone()))
+        .unwrap_or_default();
 
     let cache_dir = user_data_dir.join("Cache").join("versions");
-    let detected_javas = JavaRuntimeDetector::with_system_defaults(cache_dir)
-        .detect_all()
-        .unwrap_or_default();
+    let cached_javas = JavaRuntimeDetector::with_system_defaults(cache_dir).load_cached_only();
+    let java_cache_ready = cached_javas.is_some();
+    let detected_javas = cached_javas.unwrap_or_default();
 
     let rows = configs
         .into_iter()
@@ -274,7 +278,9 @@ pub fn list_servers_with_size_cache(
                     (false, "自訂 Java 路徑不存在".to_owned())
                 }
             } else if let Some(req) = required_java {
-                if detected_javas
+                if !java_cache_ready {
+                    (true, "Java 偵測中...".to_owned())
+                } else if detected_javas
                     .iter()
                     .any(|rt| rt.major_version == req && Path::new(&rt.path).is_file())
                 {

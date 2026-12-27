@@ -7,7 +7,7 @@ use std::path::Path;
 use msm_core::{CoreError, CoreResult};
 use msm_domain::compare_mod_versions;
 use msm_win32::fs_handle::{replace_file_atomic, replace_file_atomic_with_backup};
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 
 use crate::fs::SafeFileSystem;
 use crate::java::PortableExecutableInspector;
@@ -20,32 +20,25 @@ use crate::updater::trust_policy::{
 pub struct ReleaseAssetInfo {
     pub name: String,
     pub browser_download_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub size: u64,
-}
-
-fn deserialize_null_default<'de, D>(deserializer: D) -> Result<String, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// GitHub Release JSON 模型。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct GitHubReleasePayload {
     pub tag_name: String,
-    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub body: String,
-    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub html_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub draft: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub prerelease: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub immutable: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
     pub assets: Vec<ReleaseAssetInfo>,
 }
 

@@ -52,27 +52,32 @@ impl ServerBackupService {
         Ok(stable_backup)
     }
 
-    /// 驗證備份目錄同時不得位於 servers/ 根目錄或其任何子目錄內。
+    /// 驗證備份目錄同時不得位於 servers/ 根目錄或其任何子目錄內（根目錄解析失敗採 fail-closed）。
     pub fn validate_outside_servers_root(
         &self,
         server_dir: &Path,
         backup_dir: &Path,
     ) -> CoreResult<PathBuf> {
         let stable_backup = Self::validate_external_backup_dir(server_dir, backup_dir)?;
-        if self.servers_root.exists()
-            && let Ok(stable_root) =
-                SafeFileSystem::resolve_stable_directory(&self.servers_root, false)
-            && SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_root)
-        {
-            return Err(CoreError::backup(
-                "備份路徑不得位於伺服器根目錄 (servers/) 或其子目錄內，請選擇其他儲存位置",
-            ));
+        if self.servers_root.exists() {
+            let stable_root = SafeFileSystem::resolve_stable_directory(&self.servers_root, false)
+                .map_err(|err| {
+                CoreError::backup(format!(
+                    "無法驗證伺服器根目錄安全性（{}）：{err}",
+                    self.servers_root.display()
+                ))
+            })?;
+            if SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_root) {
+                return Err(CoreError::backup(
+                    "備份路徑不得位於伺服器根目錄 (servers/) 或其子目錄內，請選擇其他儲存位置",
+                ));
+            }
         }
         Ok(stable_backup)
     }
 
     /// 嚴格驗證備份目錄：不得為空、不得位於伺服器目錄內、不得位於 servers/ 根目錄內，
-    /// 且嚴禁位於程式資料目錄（如 %LOCALAPPDATA%\Programs\MinecraftServerManager）內。
+    /// 且嚴禁位於程式資料目錄（如 %LOCALAPPDATA%\Programs\MinecraftServerManager）內（解析失敗採 fail-closed）。
     pub fn validate_strict_backup_dir(
         &self,
         server_dir: &Path,
@@ -80,13 +85,19 @@ impl ServerBackupService {
         app_data_dir: &Path,
     ) -> CoreResult<PathBuf> {
         let stable_backup = self.validate_outside_servers_root(server_dir, backup_dir)?;
-        if !app_data_dir.as_os_str().is_empty()
-            && let Ok(stable_app) = SafeFileSystem::resolve_stable_directory(app_data_dir, false)
-            && SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_app)
-        {
-            return Err(CoreError::backup(
-                r"備份路徑嚴禁位於程式資料目錄（%LOCALAPPDATA%\Programs\MinecraftServerManager）內，請選擇其他外部磁碟或資料夾",
-            ));
+        if !app_data_dir.as_os_str().is_empty() && app_data_dir.exists() {
+            let stable_app = SafeFileSystem::resolve_stable_directory(app_data_dir, false)
+                .map_err(|err| {
+                    CoreError::backup(format!(
+                        "無法驗證程式資料目錄安全性（{}）：{err}",
+                        app_data_dir.display()
+                    ))
+                })?;
+            if SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_app) {
+                return Err(CoreError::backup(
+                    r"備份路徑嚴禁位於程式資料目錄（%LOCALAPPDATA%\Programs\MinecraftServerManager）內，請選擇其他外部磁碟或資料夾",
+                ));
+            }
         }
         Ok(stable_backup)
     }
@@ -679,11 +690,22 @@ fn move_children(src: &Path, dst: &Path, skip_name: Option<&str>) -> CoreResult<
         let to = dst.join(&name);
         if to.exists() {
             clear_readonly_attribute(&to);
-            if to.is_dir() {
+            let remove_res = if to.is_dir() {
                 clear_readonly_recursive(&to);
-                let _ = fs::remove_dir_all(&to);
+                fs::remove_dir_all(&to)
             } else {
-                let _ = fs::remove_file(&to);
+                fs::remove_file(&to)
+            };
+            if let Err(err) = remove_res {
+                crate::AppLogger::warn_with_detail(
+                    "backup",
+                    format!("搬移前清理目標失敗：{}", to.display()),
+                    &err,
+                );
+                return Err(CoreError::backup(format!(
+                    "搬移前無法清理既有目標 {}（可能正被佔用）：{err}",
+                    to.display()
+                )));
             }
         }
         fs::rename(&from, &to).map_err(|e| {

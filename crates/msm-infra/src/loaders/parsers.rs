@@ -164,6 +164,17 @@ pub fn parse_fabric_game_versions(json: &str) -> CoreResult<Vec<String>> {
         .collect())
 }
 
+/// 驗證上游版本字串僅含安全字元（`[A-Za-z0-9._+-]` 且禁止 `..`），防止組入 URL 或快取路徑時逃逸。
+pub(crate) fn is_safe_version_token(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.contains("..")
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+}
+
 /// 解析 Fabric／Quilt 載入器版本清單（穩定版優先）。
 pub fn parse_fabric_loader_versions(json: &str) -> CoreResult<Vec<String>> {
     let items: Vec<Value> = serde_json::from_str(json)
@@ -179,6 +190,9 @@ pub fn parse_fabric_loader_versions(json: &str) -> CoreResult<Vec<String>> {
         else {
             continue;
         };
+        if !is_safe_version_token(ver) {
+            continue;
+        }
         let is_stable = item
             .get("loader")
             .and_then(|l| l.get("stable"))
@@ -465,9 +479,11 @@ pub fn select_neoforge_compact_entries(
     out
 }
 
-/// 從 Maven maven-metadata.xml 擷取 <release> 或 <latest>。
+/// 從 Maven maven-metadata.xml 擷取 <release> 或 <latest>（僅接受安全版本字元）。
 pub fn parse_maven_metadata_release(xml: &str) -> Option<String> {
-    extract_xml_tag(xml, "release").or_else(|| extract_xml_tag(xml, "latest"))
+    extract_xml_tag(xml, "release")
+        .filter(|v| is_safe_version_token(v))
+        .or_else(|| extract_xml_tag(xml, "latest").filter(|v| is_safe_version_token(v)))
 }
 
 fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
