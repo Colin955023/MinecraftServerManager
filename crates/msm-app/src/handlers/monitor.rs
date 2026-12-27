@@ -705,22 +705,41 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             let Some(dir) = dir_opt else {
                 return;
             };
-            match read_crash_report(&dir, file_name.as_str()) {
-                Ok(content) => {
-                    w.set_monitor_selected_crash_file(file_name);
-                    w.set_monitor_crash_report_content(
-                        msm_app::monitor_view::truncate_crash_report_preview(content).into(),
-                    );
-                }
-                Err(err) => {
-                    show_toast(
-                        &w,
-                        "讀取崩潰報告失敗",
-                        &err.to_string(),
-                        ToastSeverity::Error,
-                    );
-                }
-            }
+            let file_owned = file_name.to_string();
+            let file_done = file_owned.clone();
+            let dir_check = dir.clone();
+            let monitor_done = monitor_cr.clone();
+            spawn_ui_task(
+                &w,
+                "正在讀取崩潰報告...",
+                move || read_crash_report(&dir, &file_owned),
+                move |w, res| {
+                    let still_same_dir = monitor_done
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|s| s.server_dir() == dir_check.as_path());
+                    if !still_same_dir {
+                        return;
+                    }
+                    match res {
+                        Ok(content) => {
+                            w.set_monitor_selected_crash_file(file_done.into());
+                            w.set_monitor_crash_report_content(
+                                msm_app::monitor_view::truncate_crash_report_preview(content)
+                                    .into(),
+                            );
+                        }
+                        Err(err) => {
+                            show_toast(
+                                &w,
+                                "讀取崩潰報告失敗",
+                                &err.to_string(),
+                                ToastSeverity::Error,
+                            );
+                        }
+                    }
+                },
+            );
         });
     }
 

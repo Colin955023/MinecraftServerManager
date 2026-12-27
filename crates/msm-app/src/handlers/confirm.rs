@@ -145,50 +145,76 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let root = state_ok.borrow().servers_root_path();
             match action {
                 PendingConfirmAction::DeleteServer { name, delete_files } => {
-                    let backup_info = get_server_backup_files_if_any(&root, &name);
-                    match delete_server(&root, &name, delete_files) {
-                        Ok(()) => {
-                            AppLogger::info(
-                                "server",
-                                format!("已刪除伺服器：{name}（同時刪除資料夾={delete_files}）"),
-                            );
-                            w.set_selected_server_name("".into());
-                            refresh_server_list(&w, &state_ok, None);
-                            if let Some((backup_dir, count)) = backup_info {
-                                *confirm_ok.borrow_mut() =
-                                    Some(PendingConfirmAction::DeleteServerBackups {
-                                        server_name: name.clone(),
-                                        backup_dir: backup_dir.clone(),
-                                    });
-                                show_confirm(
-                                    &w,
-                                    "是否一併刪除備份檔案？",
-                                    &format!(
-                                        "偵測到「{name}」仍有 {count} 個備份檔案位於：
+                    let state_done = state_ok.clone();
+                    let confirm_done = confirm_ok.clone();
+                    let name_bg = name.clone();
+                    let root_bg = root;
+                    spawn_ui_task(
+                        &w,
+                        &format!("正在刪除伺服器「{name}」..."),
+                        move || {
+                            let backup_info = get_server_backup_files_if_any(&root_bg, &name_bg);
+                            let res = delete_server(&root_bg, &name_bg, delete_files);
+                            (res, backup_info)
+                        },
+                        move |w, (res, backup_info)| match res {
+                            Ok(()) => {
+                                AppLogger::info(
+                                    "server",
+                                    format!(
+                                        "已刪除伺服器：{name}（同時刪除資料夾={delete_files}）"
+                                    ),
+                                );
+                                w.set_selected_server_name("".into());
+                                refresh_server_list(&w, &state_done, None);
+                                if let Some((backup_dir, count)) = backup_info {
+                                    if confirm_done.borrow().is_none() {
+                                        *confirm_done.borrow_mut() =
+                                            Some(PendingConfirmAction::DeleteServerBackups {
+                                                server_name: name.clone(),
+                                                backup_dir: backup_dir.clone(),
+                                            });
+                                        show_confirm(
+                                            &w,
+                                            "是否一併刪除備份檔案？",
+                                            &format!(
+                                                "偵測到「{name}」仍有 {count} 個備份檔案位於：
 {}
 
 是否要一併刪除這些備份？",
-                                        backup_dir.display()
-                                    ),
-                                    "一併刪除備份",
-                                    true,
+                                                backup_dir.display()
+                                            ),
+                                            "一併刪除備份",
+                                            true,
+                                        );
+                                    } else {
+                                        show_toast(
+                                            &w,
+                                            "已刪除伺服器",
+                                            &format!(
+                                                "「{name}」仍有 {count} 個備份檔案保留於：{}",
+                                                backup_dir.display()
+                                            ),
+                                            ToastSeverity::Warning,
+                                        );
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                AppLogger::warn_with_detail(
+                                    "server",
+                                    format!("刪除伺服器失敗：{name}"),
+                                    &err,
+                                );
+                                show_toast(
+                                    &w,
+                                    "刪除伺服器失敗",
+                                    &err.to_string(),
+                                    ToastSeverity::Error,
                                 );
                             }
-                        }
-                        Err(err) => {
-                            AppLogger::warn_with_detail(
-                                "server",
-                                format!("刪除伺服器失敗：{name}"),
-                                &err,
-                            );
-                            show_toast(
-                                &w,
-                                "刪除伺服器失敗",
-                                &err.to_string(),
-                                ToastSeverity::Error,
-                            );
-                        }
-                    }
+                        },
+                    );
                 }
                 PendingConfirmAction::DeleteServerBackups {
                     server_name,

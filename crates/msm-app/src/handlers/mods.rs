@@ -218,32 +218,40 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             ) else {
                 return;
             };
-            match export_server_mods_to_file(&root, &srv, fmt_idx, &out_file) {
-                Ok(path) => {
-                    AppLogger::info("mods", format!("已匯出清單：{}", path.display()));
-                    let prompt = format!(
-                        "已匯出清單至：
+            let root_bg = root;
+            let srv_bg = srv;
+            let out_bg = out_file;
+            spawn_ui_task(
+                &w,
+                &format!("正在匯出{term}清單..."),
+                move || export_server_mods_to_file(&root_bg, &srv_bg, fmt_idx, &out_bg),
+                move |w, res| match res {
+                    Ok(path) => {
+                        AppLogger::info("mods", format!("已匯出清單：{}", path.display()));
+                        let prompt = format!(
+                            "已匯出清單至：
 {}
 
 是否立即開啟檔案？",
-                        path.display()
-                    );
-                    if confirm_yes_no(hwnd, "匯出完成", &prompt)
-                        && let Err(err) = Command::new("explorer.exe").arg(&path).spawn()
-                    {
-                        show_toast(
-                            &w,
-                            "開啟檔案總管失敗",
-                            &format!("無法自動開啟匯出檔案（{}）：{err}", path.display()),
-                            ToastSeverity::Warning,
+                            path.display()
                         );
+                        if confirm_yes_no(hwnd, "匯出完成", &prompt)
+                            && let Err(err) = Command::new("explorer.exe").arg(&path).spawn()
+                        {
+                            show_toast(
+                                &w,
+                                "開啟檔案總管失敗",
+                                &format!("無法自動開啟匯出檔案（{}）：{err}", path.display()),
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
-                }
-                Err(err) => {
-                    AppLogger::warn("mods", format!("匯出清單失敗：{err}"));
-                    show_toast(&w, "匯出失敗", &err.to_string(), ToastSeverity::Error);
-                }
-            }
+                    Err(err) => {
+                        AppLogger::warn("mods", format!("匯出清單失敗：{err}"));
+                        show_toast(&w, "匯出失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
         });
     }
     {
@@ -844,29 +852,37 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             if content_dir.is_empty() {
                 return;
             }
-            match batch_set_mods_enabled(Path::new(&content_dir), enable) {
-                Ok((changed, failed)) => {
-                    refresh_mods_ui(&w, &state_bt, &q_bt, &kw_bt, None);
-                    if !failed.is_empty() {
-                        let action = if enable { "啟用" } else { "停用" };
-                        let names: Vec<&str> =
-                            failed.iter().take(3).map(|(n, _)| n.as_str()).collect();
-                        show_toast(
-                            &w,
-                            &format!("批次{action}部分失敗"),
-                            &format!(
-                                "已{action} {changed} 項，但有 {} 項失敗（{}）。請確認檔案是否被佔用。",
-                                failed.len(),
-                                names.join("、")
-                            ),
-                            ToastSeverity::Warning,
-                        );
+            let state_done = state_bt.clone();
+            let q_done = q_bt.clone();
+            let kw_done = kw_bt.clone();
+            let action = if enable { "啟用" } else { "停用" };
+            spawn_ui_task(
+                &w,
+                &format!("正在批次{action}項目..."),
+                move || batch_set_mods_enabled(Path::new(&content_dir), enable),
+                move |w, res| match res {
+                    Ok((changed, failed)) => {
+                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
+                        if !failed.is_empty() {
+                            let names: Vec<&str> =
+                                failed.iter().take(3).map(|(n, _)| n.as_str()).collect();
+                            show_toast(
+                                &w,
+                                &format!("批次{action}部分失敗"),
+                                &format!(
+                                    "已{action} {changed} 項，但有 {} 項失敗（{}）。請確認檔案是否被佔用。",
+                                    failed.len(),
+                                    names.join("、")
+                                ),
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
-                }
-                Err(err) => {
-                    show_toast(&w, "批次切換失敗", &err.to_string(), ToastSeverity::Error);
-                }
-            }
+                    Err(err) => {
+                        show_toast(&w, "批次切換失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
         });
     }
 

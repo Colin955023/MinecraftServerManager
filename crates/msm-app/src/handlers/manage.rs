@@ -1072,25 +1072,31 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let root = state_scan.borrow().servers_root_path();
-            match scan_servers_directory(&root) {
-                Ok(report) => {
-                    let newly_first = report.newly_added.first().cloned();
-                    refresh_server_list(&w, &state_scan, newly_first.as_deref());
-                    let mut msg = format!(
-                        "已管理 {} 個，新增 {} 個，跳過 {} 個",
-                        report.already_managed,
-                        report.newly_added.len(),
-                        report.skipped.len()
-                    );
-                    if !report.newly_added.is_empty() {
-                        msg.push_str(&format!("（新增：{}）", report.newly_added.join("、")));
+            let state_done = state_scan.clone();
+            spawn_ui_task(
+                &w,
+                "正在重新偵測伺服器存放區...",
+                move || scan_servers_directory(&root),
+                move |w, res| match res {
+                    Ok(report) => {
+                        let newly_first = report.newly_added.first().cloned();
+                        refresh_server_list(&w, &state_done, newly_first.as_deref());
+                        let mut msg = format!(
+                            "已管理 {} 個，新增 {} 個，跳過 {} 個",
+                            report.already_managed,
+                            report.newly_added.len(),
+                            report.skipped.len()
+                        );
+                        if !report.newly_added.is_empty() {
+                            msg.push_str(&format!("（新增：{}）", report.newly_added.join("、")));
+                        }
+                        show_toast(&w, "伺服器存放區重新偵測完成", &msg, ToastSeverity::Success);
                     }
-                    show_toast(&w, "伺服器存放區重新偵測完成", &msg, ToastSeverity::Success);
-                }
-                Err(err) => {
-                    show_toast(&w, "重新偵測失敗", &err.to_string(), ToastSeverity::Error);
-                }
-            }
+                    Err(err) => {
+                        show_toast(&w, "重新偵測失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
         });
     }
 
@@ -1103,25 +1109,32 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let root = state_rd.borrow().servers_root_path();
-            match redetect_single_server(&root, name.as_str()) {
-                Ok(updated) => {
-                    refresh_server_list(&w, &state_rd, Some(updated.name().as_str()));
-                    show_toast(
-                        &w,
-                        "重新偵測完成",
-                        &format!(
-                            "{}：{} / MC {}",
-                            updated.name().as_str(),
-                            updated.loader_type().descriptor().display_name,
-                            updated.minecraft_version().as_str()
-                        ),
-                        ToastSeverity::Success,
-                    );
-                }
-                Err(err) => {
-                    show_toast(&w, "重新偵測失敗", &err.to_string(), ToastSeverity::Error);
-                }
-            }
+            let name_owned = name.to_string();
+            let state_done = state_rd.clone();
+            spawn_ui_task(
+                &w,
+                &format!("正在重新偵測伺服器「{name_owned}」..."),
+                move || redetect_single_server(&root, &name_owned),
+                move |w, res| match res {
+                    Ok(updated) => {
+                        refresh_server_list(&w, &state_done, Some(updated.name().as_str()));
+                        show_toast(
+                            &w,
+                            "重新偵測完成",
+                            &format!(
+                                "{}：{} / MC {}",
+                                updated.name().as_str(),
+                                updated.loader_type().descriptor().display_name,
+                                updated.minecraft_version().as_str()
+                            ),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        show_toast(&w, "重新偵測失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
         });
     }
 }
