@@ -8,6 +8,7 @@ import {
 import { AppTheme } from "theme.slint";
 import {
     AccentButton,
+    MemoryWarningBanner,
     DangerButton,
     SectionCard,
     StatCard,
@@ -384,27 +385,10 @@ export component ManagePage inherits VerticalLayout {
                 }
             }
 
-            if (edit-memory-min.to-float() > 0 && edit-memory-max.to-float() > 0 && edit-memory-min.to-float() > edit-memory-max.to-float()): Text {
-                text: "⚠ 最小記憶體不可大於最大記憶體";
-                font-size: 12px;
-                font-weight: 600;
-                color: AppTheme.danger;
-                wrap: word-wrap;
-            }
-
-            if (system-total-memory-mb > 0 && edit-memory-max.to-float() > system-total-memory-mb): Text {
-                text: "⚠ 最大記憶體超過系統實體總記憶體（\{system-total-memory-mb} MB）";
-                font-size: 12px;
-                font-weight: 600;
-                color: AppTheme.danger;
-                wrap: word-wrap;
-            }
-
-            if (system-total-memory-mb > 0 && edit-memory-max.to-float() <= system-total-memory-mb && edit-memory-max.to-float() > system-total-memory-mb / 2): Text {
-                text: "💡 建議最大記憶體不超過系統總記憶體的一半（\{round(system-total-memory-mb / 2)} MB），以免影響作業系統穩定度。";
-                font-size: 12px;
-                color: AppTheme.warning;
-                wrap: word-wrap;
+            MemoryWarningBanner {
+                memory-min-text: edit-memory-min;
+                memory-max-text: edit-memory-max;
+                system-total-memory-mb: system-total-memory-mb;
             }
 
             HorizontalLayout {

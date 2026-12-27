@@ -8,7 +8,7 @@
 | **語言** | Rust（edition 2024）、靜態 CRT（`+crt-static`） |
 | **介面** | Slint（`FemtoVG` ＋ `Software` 自動備援）、自訂無框 `FluentTitleBar` |
 | **打包** | 真正單一 `.exe`，一般正式模式不解壓、不寫 `%TEMP%`（僅「試用模式」使用 `%TEMP%` 獨立暫存目錄） |
-| **安全編譯** | `control-flow-guard`、`/CETCOMPAT`、`lto = "fat"`、`panic = "abort"` |
+| **安全編譯** | `control-flow-guard`、`/CETCOMPAT`、`lto = "fat"`、`panic = "abort"`、`strip = "symbols"` |
 | **授權** | `GPL-3.0-only` |
 
 ## 專案分層
@@ -35,19 +35,32 @@ tests/
 3. **行程與安全**：直接呼叫 `CreateProcessW` 啟動 `java.exe`（不經 `cmd.exe`）；短命工具綁定 Job Object；過濾危險 JVM 參數與敏感環境變數；Java 版本只依 Mojang 官方 JSON 判斷（快取未命中時於背景單筆補抓，且安裝／升級／手動掃描會強制略過快取重掃並覆寫 `java_candidates_cache.json`）。
 4. **網路與更新**：僅走公開 HTTPS、TLS 1.2/1.3、逐跳檢查重新導向主機、限流與熔斷；自動更新只接受 GitHub 不可變 Release 並驗證 `.sha256`（不買商業憑證）。
 5. **Win10/11 視覺與 DPI**：啟動時用 `RtlGetVersion` 判斷真實版本；Win11 用原生 Mica 與圓角，Win10 用深色標題列與模擬 Mica 柔和底色；主視窗於事件迴圈取得 `HWND` 後透過 `SetWindowPlacement` 還原座標、大小與最大化狀態；介面縮放倍率透過 `SLINT_SCALE_FACTOR` 套用，變更確認後會釋放單一執行個體鎖並移除繼承的舊環境變數後自動重新啟動。
-6. **模組與相依解析**：掃描 Jar-in-Jar 內嵌相依（`embedded_ids`），並與 Modrinth 查詢流程整合（Hash-first 補查、批次版本快取、Quilt 展開 `["quilt", "fabric"]`、排除僅限用戶端／單人模組與跨主版本升級警示）。
+6. **模組與相依解析**：掃描 Jar-in-Jar 內嵌相依（`embedded_ids`），並與 Modrinth 查詢流程整合（Hash-first 補查、批次版本快取、Quilt 展開 `["quilt", "fabric"]`、NeoForge 維持 `["neoforge"]`、排除僅限用戶端／單人模組與跨主版本升級警示）。
 
-## 架構測試規則（`tests/msm-arch-tests`）
+## 共用入口與架構規則（R1～R14，承襲 v2.3.2 規範並對齊 Rust）
 
-- `msm-domain` 不能依賴任何內部 crate。
-- `msm-core` 只能依賴 `msm-domain`。
-- 所有 crate 的 `src/` 不能寫 `#[cfg(test)]`。
-- 禁止不安全子行程呼叫（例如 `cmd.exe /c`）。
-- 檢查 PowerShell 腳本編碼（UTF-8 with BOM）。
+> 由 [architecture.rs](../tests/msm-arch-tests/tests/architecture.rs) 在每次 `cargo test` 自動把關標示「自動」之規則；新增共用入口或白名單例外須同步更新本表與測試。
+
+| 編號 | 規則 | 統一入口／要求 | 自動把關 | 允許例外（白名單） |
+| :--- | :--- | :--- | :--- | :--- |
+| R1 | 分層相依 | `msm-domain` 零內部依賴；`msm-core` 僅依賴 `msm-domain`；`msm-win32` 不依賴 `msm-core`/`msm-infra`/`msm-app`；`msm-infra` 不依賴 `msm-app` | 自動 | 無 |
+| R2 | 原始碼與測試分離 | 所有 `crates/*/src/` 禁止內嵌 `#[cfg(test)]` | 自動 | 無 |
+| R3 | 單一平台目標 | 僅支援 Windows 10/11 x64，正式碼禁止冗餘 `#[cfg(windows)]` 或 `#[cfg(not(windows))]` | 自動 | 無 |
+| R4 | `unsafe` 封裝 | Win32 `unsafe` 集中封裝於 `msm-win32` 並附 `// Safety:` 註解 | 人工／審查 | `msm-app/src/main.rs`（啟動單執行緒前端環境變數設定） |
+| R5 | 檔案 I/O 與防符號連結 | 讀寫／邊界驗證統一經 `SafeFileSystem`（`read_bytes_bounded`、`write_atomic`、`resolve_stable_*`、`sanitize_*`）；防重剖析開檔用 `msm_win32::open_file_no_reparse`；目錄屬性用 `fs::symlink_metadata`；`FILE_ATTRIBUTE_REPARSE_POINT` 常數唯一來源為 `msm_win32::FILE_ATTRIBUTE_REPARSE_POINT` | 自動（常數與 `ZipArchive::extract`） | `msm-win32/src/fs_handle.rs`、`msm-infra/src/fs/safe_fs.rs`、`msm-infra/src/logging.rs`（`session.marker`） |
+| R6 | ZIP / JAR 安全 | 禁止 `ZipArchive::extract(`（防 `RUSTSEC-2026-0546` / CVE-2026-115909）；解壓統一複用 `SafeZipArchive`（含 `is_link_or_special_node` 與壓縮炸彈檢查）；JAR MANIFEST 解析統一用 `integrity_jar::parse_manifest_headers`（支援 RFC 續行） | 自動 | `SafeZipArchive`、`mrpack.rs`（共用 `is_link_or_special_node`） |
+| R7 | 外部行程安全 | 禁止 `cmd.exe /c` 或 `cmd /c`；直接呼叫 `CreateProcessW` 或 `ProcessRunner`（短命工具綁定 `JobObject`） | 自動 | 無 |
+| R8 | HTTP 與重導向安全 | 統一經 `HttpDownloadClient` + `TrustedHostPolicy` + `resolve_redirect_url`；強制 TLS 1.2/1.3、逐跳驗證公開 IP 與主機白名單 | 審查／整合測試 | 無 |
+| R9 | 載入器規則單一來源 | 載入器解析、檔案配置與 Modrinth 查詢清單統一經 `LoaderKind::parse`、`LoaderKind::descriptor()`、`LoaderKind::layout()` | 審查／單元測試 | `modrinth.rs`（額外支援 `spigot`/`purpur`/`velocity`/`waterfall`/`bungeecord`） |
+| R10 | 外部 JSON 防護 | 外部可能為 `null` 之欄位須搭配 `#[serde(default, deserialize_with = "crate::deserialize_null_default")]` | 審查 | 無 |
+| R11 | UI 任務與旗標 | `msm-app` 背景 UI 任務與 panic-safe 互斥旗標統一經 `ui_task::{spawn_ui_task, AtomicFlagGuard}`，禁止他處重複定義 `AtomicFlagGuard`／`ResetFlag`／`ResetQueueFlag` | 自動 | `crates/msm-app/src/ui_task.rs` |
+| R12 | Slint 共用元件 | 記憶體警告統一用 `MemoryWarningBanner`；確認彈窗優先用 Slint `ConfirmDialog` | 審查 | 少數既有 `confirm_yes_no` 待後續收斂 |
+| R13 | PowerShell 腳本規範 | `scripts/` 下所有 `.ps1` 必須為 UTF-8 with BOM 且首行 `#Requires -Version 7.1` | 自動 | 無 |
+| R14 | 測試暫存目錄衛生 | 測試暫存目錄優先使用 `tests/common/mod.rs` 的 `TempTestDir`（RAII 自動清理 + PID + 原子序號） | 審查 | 既有測試逐步遷移 |
 
 ## 建置與安全工具鏈
 
-- `scripts/rust_quality_gate.ps1`：`cargo fmt --all` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --locked` → 版本一致性與網站 JS 語法檢查 → `betterleaks` 掃描（本機與 CI 皆強制通過）。
+- `scripts/rust_quality_gate.ps1`：`cargo fmt --all` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo machete` → `cargo test --locked` → 版本一致性與網站 JS 語法檢查 → `betterleaks` 掃描（本機與 CI 皆強制通過）。
 - `scripts/rust_build.ps1`：以 `cargo build --release --locked` 建置單一執行檔至 `output\MinecraftServerManager.exe` 並印出大小、SHA-256 與耗時。
-- `.github/workflows/ci-test.yml`：額外執行 `dependency-audit`（釘選 `cargo-audit` `0.23.0`）。
+- `.github/workflows/ci-test.yml`、`build-release.yml`、`codeql.yml`：均已設定釘選 commit SHA 的 `Swatinem/rust-cache` 加速建置；`ci-test.yml` 額外執行 `dependency-audit`（釘選 `cargo-audit` `0.23.0`）。
 - `.github/workflows/build-release.yml`：使用 Anchore `syft` v1.58.0 產生 `SPDX-2.3` SBOM 並搭配 GitHub `actions/attest` 進行 provenance 與 SBOM 簽證。

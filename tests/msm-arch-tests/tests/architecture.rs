@@ -47,6 +47,13 @@ fn for_each_crate_src_rs(mut check: impl FnMut(&Path, &str)) {
     }
 }
 
+fn relative_slash(path: &Path) -> String {
+    path.strip_prefix(workspace_root())
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 #[test]
 fn domain_has_no_internal_dependencies() {
     let cargo_toml = fs::read_to_string(workspace_root().join("crates/msm-domain/Cargo.toml"))
@@ -121,6 +128,51 @@ fn crate_src_directories_avoid_redundant_cfg_windows() {
             "{} 不得包含冗餘的 #[cfg(windows)] 或無效的 #[cfg(not(windows))] 分支",
             file.display()
         );
+    });
+}
+
+#[test]
+fn reparse_point_constant_has_single_source() {
+    for_each_crate_src_rs(|file, content| {
+        let rel = relative_slash(file);
+        if rel == "crates/msm-win32/src/fs_handle.rs" {
+            return;
+        }
+        assert!(
+            !content.contains("const FILE_ATTRIBUTE_REPARSE_POINT"),
+            "{rel} 禁止重複定義 const FILE_ATTRIBUTE_REPARSE_POINT，請改用 msm_win32::FILE_ATTRIBUTE_REPARSE_POINT"
+        );
+    });
+}
+
+#[test]
+fn crate_src_directories_do_not_call_zip_extract() {
+    for_each_crate_src_rs(|file, content| {
+        assert!(
+            !content.contains(".extract(") && !content.contains("extract_unwrapped_root_dir("),
+            "{} 禁止直接呼叫 ZipArchive::extract（請改用 SafeZipArchive）",
+            file.display()
+        );
+    });
+}
+
+#[test]
+fn app_src_does_not_duplicate_atomic_flag_guards() {
+    for_each_crate_src_rs(|file, content| {
+        let rel = relative_slash(file);
+        if !rel.starts_with("crates/msm-app/src/") || rel == "crates/msm-app/src/ui_task.rs" {
+            return;
+        }
+        for forbidden in [
+            "struct AtomicFlagGuard",
+            "struct ResetFlag",
+            "struct ResetQueueFlag",
+        ] {
+            assert!(
+                !content.contains(forbidden),
+                "{rel} 禁止重複定義 {forbidden}，請統一使用 ui_task::AtomicFlagGuard"
+            );
+        }
     });
 }
 

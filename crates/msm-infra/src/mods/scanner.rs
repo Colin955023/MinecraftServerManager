@@ -607,18 +607,9 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
 }
 
 fn parse_manifest_header(text: &str, header: &str) -> Option<String> {
-    for raw in text.lines() {
-        let line = raw.trim();
-        if let Some((lhs, rhs)) = line.split_once(':')
-            && lhs.trim().eq_ignore_ascii_case(header)
-        {
-            let val = rhs.trim();
-            if !val.is_empty() {
-                return Some(val.to_owned());
-            }
-        }
-    }
-    None
+    crate::loaders::integrity_jar::parse_manifest_headers(text)
+        .remove(&header.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
 }
 
 fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<String> {

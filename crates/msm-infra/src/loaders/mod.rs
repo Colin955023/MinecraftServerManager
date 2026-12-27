@@ -5,6 +5,7 @@ pub mod catalog_client;
 pub mod creation;
 pub mod installer;
 pub mod integrity;
+pub(crate) mod integrity_jar;
 pub mod java_requirement;
 pub mod parsers;
 pub mod version_cache;

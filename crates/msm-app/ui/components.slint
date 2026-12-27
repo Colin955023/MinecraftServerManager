@@ -924,3 +924,34 @@ export component InitialSetupDialog inherits Rectangle {
         }
     }
 }
+
+export component MemoryWarningBanner inherits VerticalLayout {
+    in property <string> memory-min-text: "";
+    in property <string> memory-max-text: "";
+    in property <int> system-total-memory-mb: 0;
+
+    spacing: 4px;
+
+    if (memory-min-text.to-float() > 0 && memory-max-text.to-float() > 0 && memory-min-text.to-float() > memory-max-text.to-float()): Text {
+        text: "⚠ 最小記憶體不可大於最大記憶體";
+        font-size: 12px;
+        font-weight: 600;
+        color: AppTheme.danger;
+        wrap: word-wrap;
+    }
+
+    if (system-total-memory-mb > 0 && memory-max-text.to-float() > system-total-memory-mb): Text {
+        text: "⚠ 最大記憶體超過系統實體總記憶體（\{system-total-memory-mb} MB）";
+        font-size: 12px;
+        font-weight: 600;
+        color: AppTheme.danger;
+        wrap: word-wrap;
+    }
+
+    if (system-total-memory-mb > 0 && memory-max-text.to-float() <= system-total-memory-mb && memory-max-text.to-float() > system-total-memory-mb / 2): Text {
+        text: "💡 建議最大記憶體不超過系統總記憶體的一半（\{round(system-total-memory-mb / 2)} MB），以免影響作業系統穩定度。";
+        font-size: 12px;
+        color: AppTheme.warning;
+        wrap: word-wrap;
+    }
+}
