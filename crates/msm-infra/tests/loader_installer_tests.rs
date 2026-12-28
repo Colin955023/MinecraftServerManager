@@ -10,6 +10,8 @@ use msm_infra::loaders::{
     write_loader_build_entries_memory, write_mc_versions_cache,
 };
 
+mod common;
+
 #[test]
 fn parses_paper_and_fabric_versions_latest_first() {
     let paper_json = r#"{"versions":["1.20.4","1.21.1","1.21.4"]}"#;
@@ -110,13 +112,8 @@ fn parses_paper_fill_v3_and_caches_versions() {
         vec!["21.4.2", "21.4.1"]
     );
 
-    let temp = std::env::temp_dir().join(format!(
-        "msm_ver_cache_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp_dir = common::TempTestDir::new("msm_loader_inst", "ver_cache");
+    let temp = temp_dir.path();
     let entries = vec![CachedLoaderVersion {
         version: "1.21.4".to_owned(),
         url: None,
@@ -127,11 +124,10 @@ fn parses_paper_fill_v3_and_caches_versions() {
         java_major: Some(21),
         channel: None,
     }];
-    write_mc_versions_cache(&temp, LoaderKind::Paper, &entries);
-    let read_back = read_mc_versions_cache(&temp, LoaderKind::Paper, false).expect("cached");
+    write_mc_versions_cache(temp, LoaderKind::Paper, &entries);
+    let read_back = read_mc_versions_cache(temp, LoaderKind::Paper, false).expect("cached");
     assert_eq!(read_back.len(), 1);
     assert_eq!(read_back[0].version, "1.21.4");
-    let _ = std::fs::remove_dir_all(&temp);
 }
 
 #[test]
@@ -200,13 +196,8 @@ fn neoforge_derivation_filtering_and_label_stripping_match_cs_semantics() {
 
 #[test]
 fn stale_loader_build_cache_returns_disk_entries() {
-    let temp = std::env::temp_dir().join(format!(
-        "msm_stale_builds_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp_dir = common::TempTestDir::new("msm_loader_inst", "stale_builds");
+    let temp = temp_dir.path();
     let entries = vec![CachedLoaderVersion {
         version: "21.4.25".to_owned(),
         url: None,
@@ -217,25 +208,18 @@ fn stale_loader_build_cache_returns_disk_entries() {
         java_major: None,
         channel: Some("stable".to_owned()),
     }];
-    write_loader_build_entries_memory(&temp, LoaderKind::NeoForge, "1.21.4", &entries);
-    let stale = read_loader_build_entries_stale(&temp, LoaderKind::NeoForge, "1.21.4")
+    write_loader_build_entries_memory(temp, LoaderKind::NeoForge, "1.21.4", &entries);
+    let stale = read_loader_build_entries_stale(temp, LoaderKind::NeoForge, "1.21.4")
         .expect("should read persisted loader build entries");
     assert_eq!(stale.len(), 1);
     assert_eq!(stale[0].version, "21.4.25");
-    let _ = std::fs::remove_dir_all(&temp);
 }
 
 #[test]
 fn java_req_get_cached_only_reloads_when_file_appears_later() {
-    let temp = std::env::temp_dir().join(format!(
-        "msm_java_req_reload_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&temp).unwrap();
-    let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(&temp);
+    let temp_dir = common::TempTestDir::new("msm_loader_inst", "java_req_reload");
+    let temp = temp_dir.path();
+    let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(temp);
     // 初次檔案不存在，快取應為空且不應卡死在「已載入空表」
     assert_eq!(svc.get_cached_only("1.21.4"), None);
     // 之後寫入官方快取檔，get_cached_only 必須偵測到變更並回傳正確主版本
@@ -246,7 +230,6 @@ fn java_req_get_cached_only_reloads_when_file_appears_later() {
     .unwrap();
     assert_eq!(svc.get_cached_only("1.21.4"), Some(21));
     assert_eq!(svc.get_cached_only("1.16.5"), Some(8));
-    let _ = std::fs::remove_dir_all(&temp);
 }
 
 #[test]
@@ -263,14 +246,8 @@ fn installer_progress_estimator_advances_monotonically() {
 
 #[test]
 fn installer_cache_cleanup_keeps_latest_two_and_removes_part_files() {
-    let dir = std::env::temp_dir().join(format!(
-        "msm-inst-cache-test-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp_dir = common::TempTestDir::new("msm_loader_inst", "inst_cache_test");
+    let dir = temp_dir.path();
     let f1 = dir.join("forge-1.20.1-47.1.0-installer.jar");
     let f2 = dir.join("forge-1.20.1-47.2.0-installer.jar");
     let f3 = dir.join("forge-1.20.1-47.3.0-installer.jar");
@@ -283,7 +260,7 @@ fn installer_cache_cleanup_keeps_latest_two_and_removes_part_files() {
     std::fs::write(&f3_part, b"part").unwrap();
 
     msm_infra::loaders::installer::cleanup_old_cached_installers(
-        &dir,
+        dir,
         msm_domain::LoaderKind::Forge,
         &f3,
     );
@@ -291,5 +268,4 @@ fn installer_cache_cleanup_keeps_latest_two_and_removes_part_files() {
     assert!(f2.is_file());
     assert!(!f1.is_file());
     assert!(!f3_part.is_file());
-    let _ = std::fs::remove_dir_all(&dir);
 }

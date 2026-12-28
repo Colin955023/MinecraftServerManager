@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use msm_app::mods_page::{
     ModInstallQueue, QueueItemStatus, delete_server_mod, export_server_mods_to_file,
@@ -12,13 +11,10 @@ use msm_infra::mods::{DependencyKind, ModDependencyPlanner, ModDependencyRef};
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_mods_page", label)
-}
-
 #[test]
 fn scan_toggle_delete_export_and_queue_flow() {
-    let base = make_temp_dir("flow");
+    let temp = common::TempTestDir::new("msm_mods_page", "flow");
+    let base = temp.path().to_path_buf();
     let servers_root = base.join("servers");
     let export_dir = base.join("exports");
 
@@ -141,8 +137,6 @@ fn scan_toggle_delete_export_and_queue_flow() {
     // 刪除模組
     delete_server_mod(&mods_dir, "iris.jar").expect("delete iris.jar");
     assert!(!mods_dir.join("iris.jar").exists());
-
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -163,7 +157,8 @@ fn update_target_filename_preserves_disabled_suffix() {
 
 #[test]
 fn enabled_local_project_tokens_include_embedded_ids_only_for_enabled_mods() {
-    let dir = make_temp_dir("embedded_tokens");
+    let temp = common::TempTestDir::new("msm_mods_page", "embedded_tokens");
+    let dir = temp.path().to_path_buf();
     let enabled_item = msm_infra::mods::InstalledModInfo {
         file_name: "create.jar".to_owned(),
         path: dir.join("create.jar"),
@@ -201,12 +196,12 @@ fn enabled_local_project_tokens_include_embedded_ids_only_for_enabled_mods() {
     assert!(tokens.contains("mixinextras"));
     assert!(!tokens.contains("offmod"));
     assert!(!tokens.contains("hidden_dep"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn batch_set_mods_enabled_returns_counts_and_update_outcome_tracks_failed_deps() {
-    let dir = make_temp_dir("batch_toggle");
+    let temp = common::TempTestDir::new("msm_mods_page", "batch_toggle");
+    let dir = temp.path().to_path_buf();
     fs::write(dir.join("a.jar"), b"a").expect("write a");
     fs::write(dir.join("b.jar.disabled"), b"b").expect("write b");
 
@@ -222,12 +217,12 @@ fn batch_set_mods_enabled_returns_counts_and_update_outcome_tracks_failed_deps()
         ..Default::default()
     };
     assert_eq!(outcome.failed_deps.len(), 1);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn process_pending_snapshot_reports_empty_source_path_failure() {
-    let dir = make_temp_dir("empty_src");
+    let temp = common::TempTestDir::new("msm_mods_page", "empty_src");
+    let dir = temp.path().to_path_buf();
     let (installed, outcomes) =
         ModInstallQueue::process_pending_snapshot(&[(7, "   ".to_owned())], &dir)
             .expect("snapshot call should return per-item outcome");
@@ -236,5 +231,4 @@ fn process_pending_snapshot_reports_empty_source_path_failure() {
     assert_eq!(outcomes[0].0, 7);
     assert_eq!(outcomes[0].1, QueueItemStatus::Failed);
     assert_eq!(outcomes[0].2, "尚未提供來源 JAR 檔案路徑");
-    let _ = fs::remove_dir_all(&dir);
 }

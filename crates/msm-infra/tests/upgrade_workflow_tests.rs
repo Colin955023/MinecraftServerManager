@@ -9,10 +9,6 @@ use msm_infra::servers::{ServerUpgradeWorkflow, UpgradeHooks, is_server_ready_li
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_upgrade", label)
-}
-
 struct MockUpgradeHooks {
     backup_zip: PathBuf,
     boot_succeeds: bool,
@@ -81,12 +77,13 @@ fn ready_line_detection_matches_minecraft_output_contract() {
 
 #[test]
 fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
-    let root = make_temp_dir("wf");
+    let temp = common::TempTestDir::new("msm_upgrade", "wf");
+    let root = temp.path();
     let server_dir = root.join("Main");
     fs::create_dir_all(&server_dir).unwrap();
     fs::write(server_dir.join("core.txt"), "0.16.0").unwrap();
     let cfg = sample_config(&server_dir);
-    ServerRegistryStore::new(&root).set(&cfg).unwrap();
+    ServerRegistryStore::new(root).set(&cfg).unwrap();
 
     // 拒絕降級
     let ok_hooks = MockUpgradeHooks {
@@ -96,7 +93,7 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
     };
     assert!(
         ServerUpgradeWorkflow::execute(
-            &root,
+            root,
             &cfg,
             MinecraftVersion::parse("1.20.4").unwrap(),
             "0.15.0",
@@ -113,7 +110,7 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
     };
     assert!(
         ServerUpgradeWorkflow::execute(
-            &root,
+            root,
             &cfg,
             MinecraftVersion::parse("1.21.4").unwrap(),
             "0.16.10",
@@ -127,7 +124,7 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
         "0.16.0"
     );
     assert_eq!(
-        ServerRegistryStore::new(&root)
+        ServerRegistryStore::new(root)
             .find(&ServerName::parse("Main").unwrap())
             .unwrap()
             .unwrap()
@@ -137,7 +134,7 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
 
     // 啟動驗證成功必須更新版本且不觸發回復
     let outcome = ServerUpgradeWorkflow::execute(
-        &root,
+        root,
         &cfg,
         MinecraftVersion::parse("1.21.4").unwrap(),
         "0.16.10",
@@ -150,8 +147,6 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
         "1.21.4"
     );
     assert_eq!(outcome.updated_config.loader_version(), "0.16.10");
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -179,18 +174,19 @@ fn upgrade_reports_partial_rollback_when_restore_backup_fails() {
         }
     }
 
-    let root = make_temp_dir("fail_restore");
+    let temp = common::TempTestDir::new("msm_upgrade", "fail_restore");
+    let root = temp.path();
     let server_dir = root.join("Main");
     fs::create_dir_all(&server_dir).unwrap();
     let cfg = sample_config(&server_dir);
-    ServerRegistryStore::new(&root).set(&cfg).unwrap();
+    ServerRegistryStore::new(root).set(&cfg).unwrap();
     let backup_zip = root.join("b_fail.zip");
     let hooks = FailRestoreHooks {
         backup_zip: backup_zip.clone(),
     };
 
     let err = ServerUpgradeWorkflow::execute(
-        &root,
+        root,
         &cfg,
         MinecraftVersion::parse("1.21.4").unwrap(),
         "0.16.10",
@@ -204,8 +200,6 @@ fn upgrade_reports_partial_rollback_when_restore_backup_fails() {
         msg.contains(&backup_zip.display().to_string()),
         "應包含備份檔路徑：{msg}"
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -237,18 +231,19 @@ fn upgrade_skips_rollback_when_verify_process_kill_fails() {
         }
     }
 
-    let root = make_temp_dir("kill_fail");
+    let temp = common::TempTestDir::new("msm_upgrade", "kill_fail");
+    let root = temp.path();
     let server_dir = root.join("Main");
     fs::create_dir_all(&server_dir).unwrap();
     let cfg = sample_config(&server_dir);
-    ServerRegistryStore::new(&root).set(&cfg).unwrap();
+    ServerRegistryStore::new(root).set(&cfg).unwrap();
     let hooks = KillFailHooks {
         backup_zip: root.join("b_kill.zip"),
         restored: AtomicBool::new(false),
     };
 
     let err = ServerUpgradeWorkflow::execute(
-        &root,
+        root,
         &cfg,
         MinecraftVersion::parse("1.21.4").unwrap(),
         "0.16.10",
@@ -260,6 +255,4 @@ fn upgrade_skips_rollback_when_verify_process_kill_fails() {
         "驗證行程未能確認終止時禁止執行備份回復"
     );
     assert!(err.to_string().contains("已中止自動回復"));
-
-    let _ = fs::remove_dir_all(&root);
 }

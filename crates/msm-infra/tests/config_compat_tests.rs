@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use msm_core::{
@@ -14,10 +13,6 @@ use msm_infra::{
 };
 
 mod common;
-
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_cfg", label)
-}
 
 struct FakeInspector {
     ticks: i64,
@@ -48,8 +43,9 @@ impl ProcessInspectorPort for FakeInspector {
 
 #[test]
 fn user_settings_round_trip_and_corrupt_backup() {
-    let root = make_temp_dir("settings");
-    let manager = SettingsManager::new(&root);
+    let temp = common::TempTestDir::new("msm_cfg", "settings");
+    let root = temp.path();
+    let manager = SettingsManager::new(root);
     let legacy_json = r##"{
   "servers_root": "D:\\MC",
   "auto_update_enabled": false,
@@ -81,14 +77,13 @@ fn user_settings_round_trip_and_corrupt_backup() {
     assert_eq!(fallback, UserSettings::default());
     assert!(root.join("user_settings.json.bad").exists());
     assert!(msm_infra::config::take_settings_load_warning().is_some());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn server_registry_reads_camel_case_json_and_protects_corrupt_file() {
-    let root = make_temp_dir("servers");
-    let store = ServerRegistryStore::new(&root);
+    let temp = common::TempTestDir::new("msm_cfg", "servers");
+    let root = temp.path();
+    let store = ServerRegistryStore::new(root);
     let legacy = r#"{
   "Survival": {
     "name": "Survival",
@@ -144,14 +139,13 @@ fn server_registry_reads_camel_case_json_and_protects_corrupt_file() {
         store.set(&updated).is_err(),
         "損毀檔雖已備份 .bad，未手動修復前仍須拒絕自動覆寫"
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn server_registry_preserves_registration_order_on_insert_and_inplace_update() {
-    let root = make_temp_dir("order");
-    let store = ServerRegistryStore::new(&root);
+    let temp = common::TempTestDir::new("msm_cfg", "order");
+    let root = temp.path();
+    let store = ServerRegistryStore::new(root);
     let make_cfg = |name: &str, mem: u32| {
         msm_domain::ServerConfig::new(msm_domain::ServerConfigParams {
             name: ServerName::parse(name).unwrap(),
@@ -198,16 +192,16 @@ fn server_registry_preserves_registration_order_on_insert_and_inplace_update() {
         expected.minute,
         expected.second
     )));
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn running_server_registry_detects_orphans_with_pascal_case_json() {
-    let root = make_temp_dir("running");
+    let temp = common::TempTestDir::new("msm_cfg", "running");
+    let root = temp.path();
     let inspector = Arc::new(FakeInspector {
         ticks: 638_000_000_000_000_000,
     });
-    let registry = RunningServerRegistry::new(&root, inspector);
+    let registry = RunningServerRegistry::new(root, inspector);
     let legacy = r#"[
   { "ServerName": "Alpha", "Pid": 4242, "StartTimeUtcTicks": 638000000000000000, "LiveBackupActive": true },
   { "ServerName": "Dead", "Pid": 9999, "StartTimeUtcTicks": 100, "LiveBackupActive": false }
@@ -223,25 +217,24 @@ fn running_server_registry_detects_orphans_with_pascal_case_json() {
     let saved = fs::read_to_string(&registry_path).unwrap();
     assert!(saved.contains("\"ServerName\""));
     assert!(!saved.contains("\"Dead\""));
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn properties_store_and_start_scripts_validate_and_write() {
-    let root = make_temp_dir("scripts");
+    let temp = common::TempTestDir::new("msm_cfg", "scripts");
+    let root = temp.path();
     let mut props = BTreeMap::new();
     props.insert("server-port".to_owned(), "25565".to_owned());
     props.insert("online-mode".to_owned(), "true".to_owned());
-    ServerPropertiesStore::save(&root, &props, true).unwrap();
-    let loaded = ServerPropertiesStore::load(&root).unwrap();
+    ServerPropertiesStore::save(root, &props, true).unwrap();
+    let loaded = ServerPropertiesStore::load(root).unwrap();
     assert_eq!(loaded.get("server-port").map(String::as_str), Some("25565"));
 
     props.insert("server-port".to_owned(), "99999".to_owned());
-    assert!(ServerPropertiesStore::save(&root, &props, true).is_err());
+    assert!(ServerPropertiesStore::save(root, &props, true).is_err());
 
     StartScriptWriter::write_start_bat(
-        &root,
+        root,
         &msm_infra::config::StartScriptParams {
             launch_target: "paper.jar",
             memory_max_mb: 4096,
@@ -259,7 +252,7 @@ fn properties_store_and_start_scripts_validate_and_write() {
 
     assert!(
         StartScriptWriter::write_user_jvm_args(
-            &root,
+            root,
             4096,
             Some(2048),
             &["-javaagent:evil.jar".to_owned()],
@@ -268,19 +261,12 @@ fn properties_store_and_start_scripts_validate_and_write() {
         )
         .is_err()
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn validate_launch_target_allows_forge_shim_and_win_args_within_server_dir() {
-    let dir = std::env::temp_dir().join(format!(
-        "msm-argfile-test-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp_dir = common::TempTestDir::new("msm_cfg", "argfile_test");
+    let dir = temp_dir.path();
     let args_dir = dir.join("libraries/net/minecraftforge/forge/26.4.1-68.0.1");
     std::fs::create_dir_all(&args_dir).unwrap();
     std::fs::write(dir.join("forge-26.4.1-68.0.1-shim.jar"), b"jar").unwrap();
@@ -291,10 +277,9 @@ fn validate_launch_target_allows_forge_shim_and_win_args_within_server_dir() {
     .unwrap();
 
     let res = msm_infra::config::SafeScriptValidator::validate_launch_target(
-        &dir,
+        dir,
         "@libraries/net/minecraftforge/forge/26.4.1-68.0.1/win_args.txt",
     );
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         res.is_ok(),
         "預期官方 win_args.txt 相對路徑通過驗證，實際：{res:?}"

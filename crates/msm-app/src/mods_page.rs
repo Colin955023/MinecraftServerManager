@@ -472,12 +472,14 @@ fn install_modrinth_version_with_context(
 
     let mut visited_deps = std::collections::HashSet::new();
     let deps = client.resolve_required_dependencies_recursive_bounded(
-        project_id,
-        chosen,
-        &loader_slug,
-        &target.mc_version,
-        4,
-        64,
+        &msm_infra::mods::DependencyResolutionRequest {
+            root_project_id: project_id,
+            root_version: chosen,
+            loader_slug: &loader_slug,
+            mc_version: &target.mc_version,
+            max_depth: 4,
+            max_nodes: 64,
+        },
         &mut visited_deps,
         &|| false,
     );
@@ -572,21 +574,88 @@ pub fn check_modrinth_updates_for_selection(
         return Err(CoreError::validation("請先勾選至少一個要檢查更新的模組"));
     }
 
+    let InstalledModHashSnapshot {
+        mut all_installed_tokens,
+        all_hashes,
+        hash_to_mod,
+        selected_hash_set,
+    } = collect_installed_tokens_and_hashes(&target.content_dir, &all_items, &selected_set);
+    if selected_hash_set.is_empty() {
+        return Err(CoreError::validation("找不到已勾選的本機模組檔案"));
+    }
+
+    let loader_slug = target.loader_display.to_ascii_lowercase();
+    let client = ModrinthClient::new()?;
+    let all_resolved =
+        client.check_updates_by_sha512(&all_hashes, &loader_slug, &target.mc_version)?;
+    enrich_installed_tokens_from_modrinth(
+        &client,
+        &all_items,
+        &all_hashes,
+        &hash_to_mod,
+        &all_resolved,
+        &mut all_installed_tokens,
+    );
+
+    let updates_map: std::collections::HashMap<String, ModrinthVersionInfo> = all_resolved
+        .into_iter()
+        .filter(|(h, _)| selected_hash_set.contains(h))
+        .collect();
+    let matched_modrinth_count = updates_map.len();
+
+    let RawUpdateCandidatesResult {
+        raw_dep_entries,
+        all_title_ids,
+    } = build_raw_update_candidates(
+        &client,
+        &all_items,
+        &hash_to_mod,
+        updates_map,
+        &all_installed_tokens,
+        &loader_slug,
+        &target.mc_version,
+    );
+    let (mut candidates, compatibility_warnings) =
+        finalize_update_candidates(&client, raw_dep_entries, &all_title_ids);
+
+    candidates.sort_unstable_by(|a, b| {
+        a.mod_name
+            .to_ascii_lowercase()
+            .cmp(&b.mod_name.to_ascii_lowercase())
+    });
+
+    Ok(ModUpdateCheckOutcome {
+        updates: candidates,
+        checked_count: selected_hash_set.len(),
+        matched_modrinth_count,
+        compatibility_warnings,
+    })
+}
+
+struct InstalledModHashSnapshot {
+    all_installed_tokens: std::collections::HashSet<String>,
+    all_hashes: Vec<String>,
+    hash_to_mod: std::collections::HashMap<String, usize>,
+    selected_hash_set: std::collections::HashSet<String>,
+}
+
+fn collect_installed_tokens_and_hashes(
+    content_dir: &Path,
+    all_items: &[InstalledModInfo],
+    selected_set: &std::collections::HashSet<String>,
+) -> InstalledModHashSnapshot {
     let mut all_installed_tokens: std::collections::HashSet<String> =
         std::collections::HashSet::new();
     let mut hash_to_mod: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut selected_hash_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut all_hashes: Vec<String> = Vec::with_capacity(all_items.len());
-    let mut mod_cache = match ModIndexPersistence::open(&target.content_dir) {
+    let mut mod_cache = match ModIndexPersistence::open(content_dir) {
         Ok(cache) => Some(cache),
         Err(err) => {
             AppLogger::warn(
                 "mods",
-                format!(
-                    "開啟模組索引快取失敗 ({})：{err}",
-                    target.content_dir.display()
-                ),
+                format!("開啟模組索引快取失敗 ({})：{err}", content_dir.display()),
             );
             None
         }
@@ -682,18 +751,25 @@ pub fn check_modrinth_updates_for_selection(
     {
         AppLogger::warn("mods", format!("寫入模組索引快取失敗：{err}"));
     }
-
-    if selected_hash_set.is_empty() {
-        return Err(CoreError::validation("找不到已勾選的本機模組檔案"));
+    InstalledModHashSnapshot {
+        all_installed_tokens,
+        all_hashes,
+        hash_to_mod,
+        selected_hash_set,
     }
+}
 
-    let loader_slug = target.loader_display.to_ascii_lowercase();
-    let client = ModrinthClient::new()?;
+fn enrich_installed_tokens_from_modrinth(
+    client: &ModrinthClient,
+    all_items: &[InstalledModInfo],
+    all_hashes: &[String],
+    hash_to_mod: &std::collections::HashMap<String, usize>,
+    all_resolved: &std::collections::HashMap<String, ModrinthVersionInfo>,
+    all_installed_tokens: &mut std::collections::HashSet<String>,
+) {
     // 先呼叫 /v2/version_files/update 取得可更新清單；對未出現在回應中的已啟用模組，
     // 補呼 /v2/version_files 反查真實 Modrinth project_id，避免漏認無更新或無相容版的已裝模組。
-    let all_resolved =
-        client.check_updates_by_sha512(&all_hashes, &loader_slug, &target.mc_version)?;
-    for (hash, ver) in &all_resolved {
+    for (hash, ver) in all_resolved {
         let is_enabled = hash_to_mod
             .get(hash)
             .and_then(|&idx| all_items.get(idx))
@@ -727,15 +803,29 @@ pub fn check_modrinth_updates_for_selection(
             }
         }
     }
+}
 
-    let updates_map: std::collections::HashMap<String, ModrinthVersionInfo> = all_resolved
-        .into_iter()
-        .filter(|(h, _)| selected_hash_set.contains(h))
-        .collect();
-    let matched_modrinth_count = updates_map.len();
+struct RawUpdateCandidateEntry {
+    candidate: ModUpdateCandidate,
+    req_ids: Vec<String>,
+    conflict_ids: Vec<String>,
+}
 
-    let mut candidates = Vec::new();
-    let mut raw_dep_entries: Vec<(ModUpdateCandidate, Vec<String>, Vec<String>)> = Vec::new();
+struct RawUpdateCandidatesResult {
+    raw_dep_entries: Vec<RawUpdateCandidateEntry>,
+    all_title_ids: Vec<String>,
+}
+
+fn build_raw_update_candidates(
+    client: &ModrinthClient,
+    all_items: &[InstalledModInfo],
+    hash_to_mod: &std::collections::HashMap<String, usize>,
+    updates_map: std::collections::HashMap<String, ModrinthVersionInfo>,
+    all_installed_tokens: &std::collections::HashSet<String>,
+    loader_slug: &str,
+    mc_version: &str,
+) -> RawUpdateCandidatesResult {
+    let mut raw_dep_entries: Vec<RawUpdateCandidateEntry> = Vec::new();
     let mut all_title_ids: Vec<String> = Vec::new();
 
     let installed_list: Vec<String> = all_installed_tokens.iter().cloned().collect();
@@ -782,12 +872,14 @@ pub fn check_modrinth_updates_for_selection(
         // 遞迴展開最多 3 層必裝相依，跨候選共用 visited 與節點上限 64，消除重複 API 請求
         if !req_ids.is_empty() {
             let transitive = client.resolve_required_dependencies_recursive_bounded(
-                &latest_ver.project_id,
-                &latest_ver,
-                &loader_slug,
-                &target.mc_version,
-                3,
-                64,
+                &msm_infra::mods::DependencyResolutionRequest {
+                    root_project_id: &latest_ver.project_id,
+                    root_version: &latest_ver,
+                    loader_slug,
+                    mc_version,
+                    max_depth: 3,
+                    max_nodes: 64,
+                },
                 &mut shared_visited,
                 &|| false,
             );
@@ -817,8 +909,8 @@ pub fn check_modrinth_updates_for_selection(
             String::new()
         };
 
-        raw_dep_entries.push((
-            ModUpdateCandidate {
+        raw_dep_entries.push(RawUpdateCandidateEntry {
+            candidate: ModUpdateCandidate {
                 local_file_name: local.file_name.clone(),
                 mod_name: local.name.clone(),
                 current_version: local.version.clone(),
@@ -836,13 +928,30 @@ pub fn check_modrinth_updates_for_selection(
             },
             req_ids,
             conflict_ids,
-        ));
+        });
     }
 
-    let titles = client.resolve_project_titles(&all_title_ids);
+    RawUpdateCandidatesResult {
+        raw_dep_entries,
+        all_title_ids,
+    }
+}
+
+fn finalize_update_candidates(
+    client: &ModrinthClient,
+    raw_dep_entries: Vec<RawUpdateCandidateEntry>,
+    all_title_ids: &[String],
+) -> (Vec<ModUpdateCandidate>, Vec<String>) {
+    let titles = client.resolve_project_titles(all_title_ids);
     let resolve_name = |id: &str| resolve_project_title(&titles, id);
+    let mut candidates = Vec::new();
     let mut compatibility_warnings = Vec::new();
-    for (mut cand, req_ids, conflict_ids) in raw_dep_entries {
+    for RawUpdateCandidateEntry {
+        candidate: mut cand,
+        req_ids,
+        conflict_ids,
+    } in raw_dep_entries
+    {
         let req_names: Vec<String> = req_ids.iter().map(|id| resolve_name(id)).collect();
         let conflict_names: Vec<String> = conflict_ids.iter().map(|id| resolve_name(id)).collect();
         let mut parts = Vec::new();
@@ -875,19 +984,7 @@ pub fn check_modrinth_updates_for_selection(
         cand.dep_summary = parts.join(" ｜ ");
         candidates.push(cand);
     }
-
-    candidates.sort_unstable_by(|a, b| {
-        a.mod_name
-            .to_ascii_lowercase()
-            .cmp(&b.mod_name.to_ascii_lowercase())
-    });
-
-    Ok(ModUpdateCheckOutcome {
-        updates: candidates,
-        checked_count: selected_hash_set.len(),
-        matched_modrinth_count,
-        compatibility_warnings,
-    })
+    (candidates, compatibility_warnings)
 }
 
 /// Modrinth 版本預覽（附帶與目前全部本地模組比對後的相依性摘要）。
@@ -909,8 +1006,20 @@ pub fn list_modrinth_project_versions_with_deps(
     let client = ModrinthClient::new()?;
     let mut versions =
         client.get_project_versions_shared(project_id, &loader_slug, &target.mc_version)?;
-    if versions.is_empty() && loader_slug == "quilt" {
-        versions = client.get_project_versions_shared(project_id, "fabric", &target.mc_version)?;
+    if versions.is_empty() {
+        for &fallback_loader in msm_infra::mods::effective_loaders_for_query(&loader_slug)
+            .iter()
+            .skip(1)
+        {
+            versions = client.get_project_versions_shared(
+                project_id,
+                fallback_loader,
+                &target.mc_version,
+            )?;
+            if !versions.is_empty() {
+                break;
+            }
+        }
     }
     let client = Some(client);
     let local_items = match LocalModScanner::scan_directory(&target.content_dir) {
@@ -1154,6 +1263,63 @@ where
     let loader_slug = target.loader_display.to_ascii_lowercase();
     let total_updates = candidates.len();
 
+    on_progress(0, total_updates, "開始更新模組...");
+    let shared_client = ModrinthClient::new()?;
+    let ParallelModUpdateResult {
+        updated_files,
+        failed_items,
+        dep_ids_map,
+    } = execute_parallel_mod_updates(&target, &shared_client, candidates, &on_progress);
+
+    if updated_files.is_empty() && !failed_items.is_empty() {
+        return Err(CoreError::http(format!(
+            "所有勾選模組更新失敗：{}",
+            failed_items[0].1
+        )));
+    }
+
+    let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
+    let installed_ids =
+        resolve_enabled_local_project_tokens(Some(&shared_client), &local_items, &|| false);
+    let pending_deps: Vec<String> = dep_ids_map
+        .into_iter()
+        .filter(|(lower, _)| !installed_ids.contains(lower))
+        .map(|(_, orig)| orig)
+        .collect();
+
+    let (installed_deps, failed_deps) = install_pending_update_dependencies(
+        &target,
+        &shared_client,
+        &loader_slug,
+        &pending_deps,
+        total_updates,
+        &on_progress,
+    );
+
+    Ok(BatchModUpdateOutcome {
+        updated_files,
+        failed_items,
+        installed_deps,
+        failed_deps,
+    })
+}
+
+struct ParallelModUpdateResult {
+    updated_files: Vec<String>,
+    failed_items: Vec<(String, String)>,
+    dep_ids_map: std::collections::HashMap<String, String>,
+}
+
+fn execute_parallel_mod_updates<F>(
+    target: &ModTargetServer,
+    shared_client: &ModrinthClient,
+    candidates: &[ModUpdateCandidate],
+    on_progress: &F,
+) -> ParallelModUpdateResult
+where
+    F: Fn(usize, usize, &str) + Send + Sync,
+{
+    let total_updates = candidates.len();
     let next_idx = std::sync::atomic::AtomicUsize::new(0);
     let done_count = std::sync::atomic::AtomicUsize::new(0);
     let updated_files_mutex: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -1163,9 +1329,7 @@ where
     let dep_ids_mutex: std::sync::Mutex<std::collections::HashMap<String, String>> =
         std::sync::Mutex::new(std::collections::HashMap::new());
     let worker_count = total_updates.min(4);
-    on_progress(0, total_updates, "開始更新模組...");
 
-    let shared_client = ModrinthClient::new()?;
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
             scope.spawn(|| {
@@ -1175,7 +1339,7 @@ where
                         break;
                     }
                     let cand = &candidates[i];
-                    match apply_modrinth_update_with_context(&target, &shared_client, cand) {
+                    match apply_modrinth_update_with_context(target, shared_client, cand) {
                         Ok(_) => {
                             if let Ok(mut guard) = updated_files_mutex.lock() {
                                 guard.push(cand.local_file_name.to_ascii_lowercase());
@@ -1210,112 +1374,113 @@ where
         }
     });
 
-    let updated_files = updated_files_mutex.into_inner().unwrap_or_default();
-    let failed_items = failed_items_mutex.into_inner().unwrap_or_default();
-    if updated_files.is_empty() && !failed_items.is_empty() {
-        return Err(CoreError::http(format!(
-            "所有勾選模組更新失敗：{}",
-            failed_items[0].1
-        )));
+    ParallelModUpdateResult {
+        updated_files: updated_files_mutex.into_inner().unwrap_or_default(),
+        failed_items: failed_items_mutex.into_inner().unwrap_or_default(),
+        dep_ids_map: dep_ids_mutex.into_inner().unwrap_or_default(),
     }
+}
 
-    let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
-    let installed_ids =
-        resolve_enabled_local_project_tokens(Some(&shared_client), &local_items, &|| false);
-    let pending_deps: Vec<String> = dep_ids_mutex
-        .into_inner()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(lower, _)| !installed_ids.contains(lower))
-        .map(|(_, orig)| orig)
-        .collect();
-
+fn install_pending_update_dependencies<F>(
+    target: &ModTargetServer,
+    shared_client: &ModrinthClient,
+    loader_slug: &str,
+    pending_deps: &[String],
+    total_updates: usize,
+    on_progress: &F,
+) -> (usize, Vec<(String, String)>)
+where
+    F: Fn(usize, usize, &str) + Send + Sync,
+{
     let installed_deps = std::sync::atomic::AtomicUsize::new(0);
     let failed_deps: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-    if !pending_deps.is_empty() {
-        let total_deps = pending_deps.len();
-        let dep_done = std::sync::atomic::AtomicUsize::new(0);
-        let dep_idx = std::sync::atomic::AtomicUsize::new(0);
-        let dep_workers = total_deps.min(4);
-        std::thread::scope(|scope| {
-            for _ in 0..dep_workers {
-                scope.spawn(|| {
-                    loop {
-                        let i = dep_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if i >= total_deps {
-                            break;
-                        }
-                        let dep_id = &pending_deps[i];
-                        match shared_client.get_project_versions_shared(
-                            dep_id,
-                            &loader_slug,
-                            &target.mc_version,
-                        ) {
-                            Ok(versions) => {
-                                if let Some(ver) = versions.first()
-                                    && let Some(file) = ver
-                                        .files
-                                        .iter()
-                                        .find(|f| f.primary)
-                                        .or_else(|| ver.files.first())
-                                {
-                                    match shared_client
-                                        .download_version_file(file, &target.content_dir)
-                                    {
-                                        Ok(_) => {
-                                            installed_deps
-                                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                        }
-                                        Err(err) => {
-                                            AppLogger::warn_with_detail(
-                                                "modrinth_deps",
-                                                format!("更新時補裝必裝依賴 {dep_id} 失敗"),
-                                                &err,
-                                            );
-                                            if let Ok(mut g) = failed_deps.lock() {
-                                                g.push((dep_id.clone(), err.to_string()));
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    AppLogger::warn(
-                                        "modrinth_deps",
-                                        format!("找不到必裝依賴 {dep_id} 適用於 MC {} / {loader_slug} 的下載檔", target.mc_version),
-                                    );
-                                    if let Ok(mut g) = failed_deps.lock() {
-                                        g.push((dep_id.clone(), "找不到相容版本或下載檔".to_owned()));
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                AppLogger::warn_with_detail(
-                                    "modrinth_deps",
-                                    format!("查詢必裝相依性 {dep_id} 相容版本失敗"),
-                                    &err,
-                                );
-                                if let Ok(mut g) = failed_deps.lock() {
-                                    g.push((dep_id.clone(), err.to_string()));
-                                }
-                            }
-                        }
-                        let d = dep_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                        on_progress(
-                            total_updates + d,
-                            total_updates + total_deps,
-                            &format!("正在補裝依賴 {d} / {total_deps}"),
-                        );
-                    }
-                });
-            }
-        });
+    if pending_deps.is_empty() {
+        return (0, Vec::new());
     }
 
-    Ok(BatchModUpdateOutcome {
-        updated_files,
-        failed_items,
-        installed_deps: installed_deps.into_inner(),
-        failed_deps: failed_deps.into_inner().unwrap_or_default(),
-    })
+    let total_deps = pending_deps.len();
+    let dep_done = std::sync::atomic::AtomicUsize::new(0);
+    let dep_idx = std::sync::atomic::AtomicUsize::new(0);
+    let dep_workers = total_deps.min(4);
+    std::thread::scope(|scope| {
+        for _ in 0..dep_workers {
+            scope.spawn(|| {
+                loop {
+                    let i = dep_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= total_deps {
+                        break;
+                    }
+                    let dep_id = &pending_deps[i];
+                    match shared_client.get_project_versions_shared(
+                        dep_id,
+                        loader_slug,
+                        &target.mc_version,
+                    ) {
+                        Ok(versions) => {
+                            if let Some(ver) = versions.first()
+                                && let Some(file) = ver
+                                    .files
+                                    .iter()
+                                    .find(|f| f.primary)
+                                    .or_else(|| ver.files.first())
+                            {
+                                match shared_client
+                                    .download_version_file(file, &target.content_dir)
+                                {
+                                    Ok(_) => {
+                                        installed_deps
+                                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                    Err(err) => {
+                                        AppLogger::warn_with_detail(
+                                            "modrinth_deps",
+                                            format!("更新時補裝必裝依賴 {dep_id} 失敗"),
+                                            &err,
+                                        );
+                                        if let Ok(mut g) = failed_deps.lock() {
+                                            g.push((dep_id.clone(), err.to_string()));
+                                        }
+                                    }
+                                }
+                            } else {
+                                AppLogger::warn(
+                                    "modrinth_deps",
+                                    format!(
+                                        "找不到必裝依賴 {dep_id} 適用於 MC {} / {loader_slug} 的下載檔",
+                                        target.mc_version
+                                    ),
+                                );
+                                if let Ok(mut g) = failed_deps.lock() {
+                                    g.push((dep_id.clone(), "找不到相容版本或下載檔".to_owned()));
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            AppLogger::warn_with_detail(
+                                "modrinth_deps",
+                                format!("查詢必裝相依性 {dep_id} 相容版本失敗"),
+                                &err,
+                            );
+                            if let Ok(mut g) = failed_deps.lock() {
+                                g.push((dep_id.clone(), err.to_string()));
+                            }
+                        }
+                    }
+                    let d = dep_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    on_progress(
+                        total_updates + d,
+                        total_updates + total_deps,
+                        &format!("正在補裝依賴 {d} / {total_deps}"),
+                    );
+                }
+            });
+        }
+    });
+
+    (
+        installed_deps.into_inner(),
+        failed_deps.into_inner().unwrap_or_default(),
+    )
 }
 
 /// 取得本機已啟用模組的識別 token（含 JAR `id`、`name`、`embedded_ids` 以及透過 SHA-512 批次反查到的 Modrinth 真實 `project_id`）。
@@ -1448,6 +1613,43 @@ pub fn analyze_queue_compatibility_cancellable(
     let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
     let mut known_tokens =
         resolve_enabled_local_project_tokens(Some(&client), &local_items, should_cancel);
+    let Some(QueueCompatibilityDeps {
+        deps_to_plan,
+        online_project_ids,
+    }) = collect_queue_compatibility_deps(
+        &client,
+        &target,
+        &loader_slug,
+        queue_items,
+        &mut known_tokens,
+        should_cancel,
+    )
+    else {
+        return Ok(QueueCompatibilityReport::default());
+    };
+
+    Ok(build_queue_compatibility_report(
+        &client,
+        &known_tokens,
+        deps_to_plan,
+        online_project_ids,
+        queue_items.len(),
+    ))
+}
+
+struct QueueCompatibilityDeps {
+    deps_to_plan: Vec<(String, Vec<ModDependencyRef>)>,
+    online_project_ids: Vec<String>,
+}
+
+fn collect_queue_compatibility_deps(
+    client: &ModrinthClient,
+    target: &ModTargetServer,
+    loader_slug: &str,
+    queue_items: &[ModQueueItem],
+    known_tokens: &mut std::collections::HashSet<String>,
+    should_cancel: &dyn Fn() -> bool,
+) -> Option<QueueCompatibilityDeps> {
     let mut local_hashes: Vec<String> = Vec::new();
     let mut online_to_check: Vec<&ModQueueItem> = Vec::new();
     for item in queue_items {
@@ -1481,17 +1683,16 @@ pub fn analyze_queue_compatibility_cancellable(
 
     // 線上佇列項目查詢相容版本相依（共用單一 visited 與總節點上限 64，並支援提早取消）
     let mut shared_visited: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut online_project_ids: Vec<String> = Vec::new();
-    for item in &online_to_check {
-        if !item.project_id.trim().is_empty() {
-            online_project_ids.push(item.project_id.clone());
-        }
-    }
+    let online_project_ids: Vec<String> = online_to_check
+        .iter()
+        .filter(|item| !item.project_id.trim().is_empty())
+        .map(|item| item.project_id.clone())
+        .collect();
     for item in online_to_check {
         if should_cancel() {
-            return Ok(QueueCompatibilityReport::default());
+            return None;
         }
-        match client.get_project_versions_shared(&item.project_id, &loader_slug, &target.mc_version)
+        match client.get_project_versions_shared(&item.project_id, loader_slug, &target.mc_version)
         {
             Ok(versions) => {
                 let picked = if item.version_id.trim().is_empty() {
@@ -1506,12 +1707,14 @@ pub fn analyze_queue_compatibility_cancellable(
                     deps_to_plan.push((item.display_name.clone(), ver.dependencies.clone()));
                     // 遞迴展開最多 3 層間接必裝相依與其衝突宣告
                     let transitive = client.resolve_required_dependencies_recursive_bounded(
-                        &item.project_id,
-                        ver,
-                        &loader_slug,
-                        &target.mc_version,
-                        3,
-                        64,
+                        &msm_infra::mods::DependencyResolutionRequest {
+                            root_project_id: &item.project_id,
+                            root_version: ver,
+                            loader_slug,
+                            mc_version: &target.mc_version,
+                            max_depth: 3,
+                            max_nodes: 64,
+                        },
                         &mut shared_visited,
                         should_cancel,
                     );
@@ -1530,6 +1733,19 @@ pub fn analyze_queue_compatibility_cancellable(
         }
     }
 
+    Some(QueueCompatibilityDeps {
+        deps_to_plan,
+        online_project_ids,
+    })
+}
+
+fn build_queue_compatibility_report(
+    client: &ModrinthClient,
+    known_tokens: &std::collections::HashSet<String>,
+    deps_to_plan: Vec<(String, Vec<ModDependencyRef>)>,
+    online_project_ids: Vec<String>,
+    checked_count: usize,
+) -> QueueCompatibilityReport {
     let mut missing_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut missing_orig_ids: Vec<String> = Vec::new();
     let mut conflict_entries: Vec<(String, String)> = Vec::new();
@@ -1587,11 +1803,11 @@ pub fn analyze_queue_compatibility_cancellable(
         }
     }
 
-    Ok(QueueCompatibilityReport {
+    QueueCompatibilityReport {
         missing_required,
         conflicts,
-        checked_count: queue_items.len(),
-    })
+        checked_count,
+    }
 }
 
 /// 執行混合安裝佇列（同時支援本機 `.jar` 複製與 Modrinth 線上專案／必裝相依性下載；共用 target、client 與增量已安裝集合）。

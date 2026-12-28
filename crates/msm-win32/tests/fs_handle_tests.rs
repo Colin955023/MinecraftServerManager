@@ -1,7 +1,10 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use msm_win32::{
     final_path_by_handle, is_reparse_point, open_file_no_reparse, replace_file_atomic,
@@ -12,11 +15,13 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(prefix: &str) -> Self {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("系統時間異常")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("{prefix}_{}_{nanos}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("{prefix}_{}_{seq}_{nanos}", std::process::id()));
         fs::create_dir_all(&path).expect("建立暫存目錄失敗");
         Self(path)
     }

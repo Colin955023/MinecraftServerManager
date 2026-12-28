@@ -1,6 +1,5 @@
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
 
 use msm_infra::{SafeZipArchive, ZipLimits};
 use zip::write::SimpleFileOptions;
@@ -8,13 +7,10 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_safe_zip", label)
-}
-
 #[test]
 fn round_trip_uses_stored_for_precompressed_and_skips_lock_files() {
-    let root = make_temp_dir("roundtrip");
+    let temp = common::TempTestDir::new("msm_safe_zip", "roundtrip");
+    let root = temp.path();
     let src = root.join("src");
     fs::create_dir_all(src.join("mods")).unwrap();
     fs::write(src.join("mods/example.jar"), b"fake-jar-bytes").unwrap();
@@ -46,13 +42,12 @@ fn round_trip_uses_stored_for_precompressed_and_skips_lock_files() {
         b"fake-jar-bytes"
     );
     assert!(!extract_dir.join("session.lock").exists());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn rejects_zip_slip_and_case_collisions() {
-    let root = make_temp_dir("slip");
+    let temp = common::TempTestDir::new("msm_safe_zip", "slip");
+    let root = temp.path();
     let slip_zip = root.join("slip.zip");
     {
         let mut w = ZipWriter::new(File::create(&slip_zip).unwrap());
@@ -75,13 +70,12 @@ fn rejects_zip_slip_and_case_collisions() {
         w.finish().unwrap();
     }
     assert!(SafeZipArchive::extract_to_directory(&dup_zip, &root.join("out2")).is_err());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn rejects_zip_bomb_exceeding_member_total_or_ratio_limits() {
-    let root = make_temp_dir("bomb");
+    let temp = common::TempTestDir::new("msm_safe_zip", "bomb");
+    let root = temp.path();
     let bomb_zip = root.join("bomb.zip");
     {
         let mut w = ZipWriter::new(File::create(&bomb_zip).unwrap());
@@ -117,13 +111,12 @@ fn rejects_zip_bomb_exceeding_member_total_or_ratio_limits() {
         )
         .is_err()
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn rejects_multi_member_archive_exceeding_whole_archive_ratio_limit() {
-    let root = make_temp_dir("whole_bomb");
+    let temp = common::TempTestDir::new("msm_safe_zip", "whole_bomb");
+    let root = temp.path();
     let zip_path = root.join("split_bomb.zip");
     {
         let mut w = ZipWriter::new(File::create(&zip_path).unwrap());
@@ -150,5 +143,4 @@ fn rejects_multi_member_archive_exceeding_whole_archive_ratio_limit() {
         )
         .is_err()
     );
-    let _ = fs::remove_dir_all(&root);
 }

@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::PathBuf;
-
 use msm_app::app_shell::{AppShellState, NavPage};
 use msm_app::java_and_settings::{UpdateCheckStatus, evaluate_release_check};
 use msm_domain::ServerDefaults;
@@ -8,13 +5,10 @@ use msm_infra::SettingsManager;
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_java_settings", label)
-}
-
 #[test]
 fn persists_update_and_backup_preferences_with_clamping() {
-    let dir = make_temp_dir("prefs");
+    let temp = common::TempTestDir::new("msm_java_settings", "prefs");
+    let dir = temp.path().to_path_buf();
     {
         let mut shell = AppShellState::bootstrap(&dir).expect("bootstrap shell");
         assert_eq!(NavPage::from_index(NavPage::Java.as_index()), NavPage::Java);
@@ -35,8 +29,6 @@ fn persists_update_and_backup_preferences_with_clamping() {
     assert!(!reloaded.auto_update_enabled);
     assert!(reloaded.auto_backup_before_start);
     assert_eq!(reloaded.backup_retention_count, 15);
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

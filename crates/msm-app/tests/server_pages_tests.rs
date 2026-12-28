@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
 
 use msm_app::server_pages::{
     ImportServerFormInput, ImportSourceKind, create_backup_with_mode, delete_server,
@@ -14,13 +13,10 @@ use msm_infra::loaders::{CreateServerRequest, ServerCreationWorkflow};
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_server_pages", label)
-}
-
 #[test]
 fn create_manage_properties_backup_restore_and_delete_flow() {
-    let root_base = make_temp_dir("flow");
+    let temp = common::TempTestDir::new("msm_server_pages", "flow");
+    let root_base = temp.path().to_path_buf();
     let user_data_dir = root_base.join("userdata");
     let servers_root = root_base.join("servers");
     fs::create_dir_all(&user_data_dir).expect("create userdata");
@@ -172,8 +168,6 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
             .len(),
         1
     );
-
-    let _ = fs::remove_dir_all(&root_base);
 }
 
 #[test]
@@ -246,7 +240,8 @@ fn rebuild_start_scripts_and_eula_toggle_persist_correctly() {
     use msm_infra::ServerRegistryStore;
     use msm_infra::loaders::is_eula_accepted;
 
-    let root = common::make_temp_dir("msm_server_pages", "rebuild_eula");
+    let temp = common::TempTestDir::new("msm_server_pages", "rebuild_eula");
+    let root = temp.path().to_path_buf();
     let user_dir = root.join("user_data");
     let srv_dir = root.join("PaperSrv");
     std::fs::create_dir_all(&user_dir).unwrap();
@@ -281,6 +276,4 @@ fn rebuild_start_scripts_and_eula_toggle_persist_correctly() {
     assert!(is_eula_accepted(&srv_dir));
     set_server_eula_accepted(&root, "PaperSrv", false).unwrap();
     assert!(!is_eula_accepted(&srv_dir));
-
-    let _ = std::fs::remove_dir_all(&root);
 }

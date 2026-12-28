@@ -41,34 +41,6 @@ impl LocalModScanner {
         if !dir.is_dir() {
             return Ok(Vec::new());
         }
-        struct UncachedModTask {
-            file_name: String,
-            path: PathBuf,
-            enabled: bool,
-            file_size: u64,
-            mtime_ticks: i64,
-            modified_time: String,
-        }
-
-        let parse_fallback = |file_name: &str, path: &Path| -> ParsedJarMeta {
-            read_jar_metadata(path).unwrap_or_else(|| {
-                let stem = file_name
-                    .strip_suffix(".disabled")
-                    .unwrap_or(file_name)
-                    .strip_suffix(".jar")
-                    .unwrap_or(file_name);
-                ParsedJarMeta {
-                    id: stem.to_owned(),
-                    name: stem.to_owned(),
-                    version: "unknown".to_owned(),
-                    loader_hint: "unknown".to_owned(),
-                    authors: String::new(),
-                    description: String::new(),
-                    minecraft_version: String::new(),
-                    embedded_ids: Vec::new(),
-                }
-            })
-        };
 
         let mut cache: Option<ModIndexPersistence> = None;
         let mut cache_open_attempted = false;
@@ -102,17 +74,7 @@ impl LocalModScanner {
             };
             if !cache_open_attempted {
                 cache_open_attempted = true;
-                cache = match ModIndexPersistence::open(dir) {
-                    Ok(c) => Some(c),
-                    Err(err) => {
-                        crate::logging::AppLogger::warn_with_detail(
-                            "mods_scanner",
-                            format!("開啟模組索引快取失敗 ({})，將改為無快取掃描", dir.display()),
-                            &err,
-                        );
-                        None
-                    }
-                };
+                cache = open_mod_index_cache(dir);
             }
             live_names.push(file_name.to_owned());
 
@@ -130,43 +92,18 @@ impl LocalModScanner {
                 .unwrap_or(0);
             let modified_time = msm_win32::format_unix_secs_local(modified_secs);
 
-            if let Some(cached) = cache
-                .as_ref()
-                .and_then(|c| c.get_metadata(file_name, file_size, mtime_ticks))
-                && let (Some(id), Some(name), Some(ver), Some(loader)) = (
-                    cached.get("id"),
-                    cached.get("name"),
-                    cached.get("version"),
-                    cached.get("loader"),
-                )
-                && cached.contains_key("authors")
-                && cached.get("_meta_ver").map(String::as_str) == Some("5")
-            {
-                let embedded_ids: Vec<String> = cached
-                    .get("embedded_ids")
-                    .map(|raw| {
-                        raw.split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                results.push(InstalledModInfo {
-                    file_name: file_name.to_owned(),
-                    path,
+            if let Some(info) = cache.as_ref().and_then(|c| {
+                try_load_cached_mod_info(
+                    c,
+                    file_name,
+                    &path,
                     enabled,
-                    id: id.clone(),
-                    name: name.clone(),
-                    version: ver.clone(),
-                    loader_hint: loader.clone(),
                     file_size,
-                    authors: cached.get("authors").cloned().unwrap_or_default(),
-                    description: cached.get("description").cloned().unwrap_or_default(),
-                    minecraft_version: cached.get("mc_version").cloned().unwrap_or_default(),
-                    modified_time,
-                    embedded_ids,
-                });
+                    mtime_ticks,
+                    &modified_time,
+                )
+            }) {
+                results.push(info);
             } else {
                 uncached.push(UncachedModTask {
                     file_name: file_name.to_owned(),
@@ -180,90 +117,13 @@ impl LocalModScanner {
         }
 
         // 未命中快取的模組數 > 16 時，以有限執行緒（最多 4 條）平行解析 JAR metadata
-        let parsed_uncached: Vec<(UncachedModTask, ParsedJarMeta)> = if uncached.len() > 16 {
-            let workers = std::thread::available_parallelism()
-                .map(|n| n.get().min(4))
-                .unwrap_or(2)
-                .max(1);
-            let chunk_size = uncached.len().div_ceil(workers);
-            let mut batches: Vec<Vec<UncachedModTask>> = Vec::with_capacity(workers);
-            let mut iter = uncached.into_iter();
-            loop {
-                let batch: Vec<UncachedModTask> = iter.by_ref().take(chunk_size).collect();
-                if batch.is_empty() {
-                    break;
-                }
-                batches.push(batch);
-            }
-            let mut merged = Vec::new();
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = batches
-                    .into_iter()
-                    .map(|batch| {
-                        scope.spawn(move || {
-                            batch
-                                .into_iter()
-                                .map(|task| {
-                                    let parsed = parse_fallback(&task.file_name, &task.path);
-                                    (task, parsed)
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                    })
-                    .collect();
-                for h in handles {
-                    match h.join() {
-                        Ok(chunk) => merged.extend(chunk),
-                        Err(_) => {
-                            crate::logging::AppLogger::error(
-                                "mods_scanner",
-                                "平行解析模組中繼資料執行緒異常中止（panic），部分模組可能未納入本次掃描",
-                            );
-                        }
-                    }
-                }
-            });
-            merged
-        } else {
-            uncached
-                .into_iter()
-                .map(|task| {
-                    let parsed = parse_fallback(&task.file_name, &task.path);
-                    (task, parsed)
-                })
-                .collect()
-        };
-
-        for (task, parsed) in parsed_uncached {
-            if let Some(c) = cache.as_mut() {
-                let mut map = BTreeMap::new();
-                map.insert("id".to_owned(), parsed.id.clone());
-                map.insert("name".to_owned(), parsed.name.clone());
-                map.insert("version".to_owned(), parsed.version.clone());
-                map.insert("loader".to_owned(), parsed.loader_hint.clone());
-                map.insert("authors".to_owned(), parsed.authors.clone());
-                map.insert("description".to_owned(), parsed.description.clone());
-                map.insert("mc_version".to_owned(), parsed.minecraft_version.clone());
-                map.insert("embedded_ids".to_owned(), parsed.embedded_ids.join(","));
-                map.insert("_meta_ver".to_owned(), "5".to_owned());
-                c.put_metadata(&task.file_name, map, task.file_size, task.mtime_ticks);
-                cache_dirty = true;
-            }
-            results.push(InstalledModInfo {
-                file_name: task.file_name,
-                path: task.path,
-                enabled: task.enabled,
-                id: parsed.id,
-                name: parsed.name,
-                version: parsed.version,
-                loader_hint: parsed.loader_hint,
-                file_size: task.file_size,
-                authors: parsed.authors,
-                description: parsed.description,
-                minecraft_version: parsed.minecraft_version,
-                modified_time: task.modified_time,
-                embedded_ids: parsed.embedded_ids,
-            });
+        for (task, parsed) in parse_uncached_mods(uncached) {
+            results.push(record_parsed_mod(
+                cache.as_mut(),
+                task,
+                parsed,
+                &mut cache_dirty,
+            ));
         }
 
         if let Some(c) = cache.as_mut() {
@@ -315,6 +175,15 @@ impl LocalModScanner {
     }
 }
 
+struct UncachedModTask {
+    file_name: String,
+    path: PathBuf,
+    enabled: bool,
+    file_size: u64,
+    mtime_ticks: i64,
+    modified_time: String,
+}
+
 struct ParsedJarMeta {
     id: String,
     name: String,
@@ -324,6 +193,180 @@ struct ParsedJarMeta {
     description: String,
     minecraft_version: String,
     embedded_ids: Vec<String>,
+}
+
+fn open_mod_index_cache(dir: &Path) -> Option<ModIndexPersistence> {
+    match ModIndexPersistence::open(dir) {
+        Ok(c) => Some(c),
+        Err(err) => {
+            crate::logging::AppLogger::warn_with_detail(
+                "mods_scanner",
+                format!("開啟模組索引快取失敗 ({})，將改為無快取掃描", dir.display()),
+                &err,
+            );
+            None
+        }
+    }
+}
+
+fn try_load_cached_mod_info(
+    cache: &ModIndexPersistence,
+    file_name: &str,
+    path: &Path,
+    enabled: bool,
+    file_size: u64,
+    mtime_ticks: i64,
+    modified_time: &str,
+) -> Option<InstalledModInfo> {
+    let cached = cache.get_metadata(file_name, file_size, mtime_ticks)?;
+    let (Some(id), Some(name), Some(ver), Some(loader)) = (
+        cached.get("id"),
+        cached.get("name"),
+        cached.get("version"),
+        cached.get("loader"),
+    ) else {
+        return None;
+    };
+    if !cached.contains_key("authors") || cached.get("_meta_ver").map(String::as_str) != Some("5") {
+        return None;
+    }
+    let embedded_ids: Vec<String> = cached
+        .get("embedded_ids")
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(InstalledModInfo {
+        file_name: file_name.to_owned(),
+        path: path.to_path_buf(),
+        enabled,
+        id: id.clone(),
+        name: name.clone(),
+        version: ver.clone(),
+        loader_hint: loader.clone(),
+        file_size,
+        authors: cached.get("authors").cloned().unwrap_or_default(),
+        description: cached.get("description").cloned().unwrap_or_default(),
+        minecraft_version: cached.get("mc_version").cloned().unwrap_or_default(),
+        modified_time: modified_time.to_owned(),
+        embedded_ids,
+    })
+}
+
+fn parse_fallback(file_name: &str, path: &Path) -> ParsedJarMeta {
+    read_jar_metadata(path).unwrap_or_else(|| {
+        let stem = file_name
+            .strip_suffix(".disabled")
+            .unwrap_or(file_name)
+            .strip_suffix(".jar")
+            .unwrap_or(file_name);
+        ParsedJarMeta {
+            id: stem.to_owned(),
+            name: stem.to_owned(),
+            version: "unknown".to_owned(),
+            loader_hint: "unknown".to_owned(),
+            authors: String::new(),
+            description: String::new(),
+            minecraft_version: String::new(),
+            embedded_ids: Vec::new(),
+        }
+    })
+}
+
+fn parse_uncached_mods(uncached: Vec<UncachedModTask>) -> Vec<(UncachedModTask, ParsedJarMeta)> {
+    if uncached.len() <= 16 {
+        return uncached
+            .into_iter()
+            .map(|task| {
+                let parsed = parse_fallback(&task.file_name, &task.path);
+                (task, parsed)
+            })
+            .collect();
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().min(4))
+        .unwrap_or(2)
+        .max(1);
+    let chunk_size = uncached.len().div_ceil(workers);
+    let mut batches: Vec<Vec<UncachedModTask>> = Vec::with_capacity(workers);
+    let mut iter = uncached.into_iter();
+    loop {
+        let batch: Vec<UncachedModTask> = iter.by_ref().take(chunk_size).collect();
+        if batch.is_empty() {
+            break;
+        }
+        batches.push(batch);
+    }
+    let mut merged = Vec::new();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = batches
+            .into_iter()
+            .map(|batch| {
+                scope.spawn(move || {
+                    batch
+                        .into_iter()
+                        .map(|task| {
+                            let parsed = parse_fallback(&task.file_name, &task.path);
+                            (task, parsed)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for h in handles {
+            match h.join() {
+                Ok(chunk) => merged.extend(chunk),
+                Err(_) => {
+                    crate::logging::AppLogger::error(
+                        "mods_scanner",
+                        "平行解析模組中繼資料執行緒異常中止（panic），部分模組可能未納入本次掃描",
+                    );
+                }
+            }
+        }
+    });
+    merged
+}
+
+fn record_parsed_mod(
+    cache: Option<&mut ModIndexPersistence>,
+    task: UncachedModTask,
+    parsed: ParsedJarMeta,
+    cache_dirty: &mut bool,
+) -> InstalledModInfo {
+    if let Some(c) = cache {
+        let mut map = BTreeMap::new();
+        map.insert("id".to_owned(), parsed.id.clone());
+        map.insert("name".to_owned(), parsed.name.clone());
+        map.insert("version".to_owned(), parsed.version.clone());
+        map.insert("loader".to_owned(), parsed.loader_hint.clone());
+        map.insert("authors".to_owned(), parsed.authors.clone());
+        map.insert("description".to_owned(), parsed.description.clone());
+        map.insert("mc_version".to_owned(), parsed.minecraft_version.clone());
+        map.insert("embedded_ids".to_owned(), parsed.embedded_ids.join(","));
+        map.insert("_meta_ver".to_owned(), "5".to_owned());
+        c.put_metadata(&task.file_name, map, task.file_size, task.mtime_ticks);
+        *cache_dirty = true;
+    }
+    InstalledModInfo {
+        file_name: task.file_name,
+        path: task.path,
+        enabled: task.enabled,
+        id: parsed.id,
+        name: parsed.name,
+        version: parsed.version,
+        loader_hint: parsed.loader_hint,
+        file_size: task.file_size,
+        authors: parsed.authors,
+        description: parsed.description,
+        minecraft_version: parsed.minecraft_version,
+        modified_time: task.modified_time,
+        embedded_ids: parsed.embedded_ids,
+    }
 }
 
 /// 擷取 Jar-in-Jar 內嵌模組 ID（支援 Forge/NeoForge `META-INF/jarjar/metadata.json` 與 Fabric/Quilt `jars[]`）。
@@ -416,118 +459,11 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
     let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file)).ok()?;
 
     if let Some(text) = read_zip_text(&mut archive, "fabric.mod.json") {
-        let v: Value = serde_json::from_str(&text).ok()?;
-        let id = v.get("id").and_then(Value::as_str).unwrap_or("unknown");
-        let name = v.get("name").and_then(Value::as_str).unwrap_or(id);
-        let version = v
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
-        let description = v
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_owned();
-        let authors = v
-            .get("authors")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|a| a.as_str().or_else(|| a.get("name").and_then(Value::as_str)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default();
-        let minecraft_version = v
-            .get("depends")
-            .and_then(|d| d.get("minecraft"))
-            .and_then(|val| match val {
-                Value::String(s) => Some(s.clone()),
-                Value::Array(arr) => {
-                    let joined: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
-                    if joined.is_empty() {
-                        None
-                    } else {
-                        Some(joined.join(" || "))
-                    }
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
-        let embedded_ids = read_embedded_jar_ids(&mut archive, Some(&v), None);
-        return Some(ParsedJarMeta {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            version: version.to_owned(),
-            loader_hint: "Fabric".to_owned(),
-            authors,
-            description,
-            minecraft_version,
-            embedded_ids,
-        });
+        return parse_fabric_mod_json(&mut archive, &text);
     }
 
     if let Some(text) = read_zip_text(&mut archive, "quilt.mod.json") {
-        let v: Value = serde_json::from_str(&text).ok()?;
-        let loader = v.get("quilt_loader");
-        let meta = loader.and_then(|l| l.get("metadata"));
-        let id = loader
-            .and_then(|l| l.get("id"))
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
-        let name = meta
-            .and_then(|m| m.get("name"))
-            .and_then(Value::as_str)
-            .unwrap_or(id);
-        let version = loader
-            .and_then(|l| l.get("version"))
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
-        let description = meta
-            .and_then(|m| m.get("description"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_owned();
-        let authors = meta
-            .and_then(|m| m.get("contributors"))
-            .and_then(Value::as_object)
-            .map(|obj| obj.keys().cloned().collect::<Vec<_>>().join(", "))
-            .unwrap_or_default();
-        let minecraft_version = loader
-            .and_then(|l| l.get("depends"))
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter().find_map(|d| {
-                    let dep_id = d.get("id").and_then(Value::as_str)?;
-                    if dep_id.eq_ignore_ascii_case("minecraft") {
-                        d.get("versions").and_then(|v| match v {
-                            Value::String(s) => Some(s.clone()),
-                            Value::Array(list) => list
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .next()
-                                .map(str::to_owned),
-                            _ => None,
-                        })
-                    } else {
-                        None
-                    }
-                })
-            })
-            .unwrap_or_default();
-        let embedded_ids = read_embedded_jar_ids(&mut archive, None, Some(&v));
-        return Some(ParsedJarMeta {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            version: version.to_owned(),
-            loader_hint: "Quilt".to_owned(),
-            authors,
-            description,
-            minecraft_version,
-            embedded_ids,
-        });
+        return parse_quilt_mod_json(&mut archive, &text);
     }
 
     for (entry, hint) in [
@@ -535,82 +471,212 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
         ("META-INF/mods.toml", "Forge"),
     ] {
         if let Some(text) = read_zip_text(&mut archive, entry) {
-            let (id, name, mut version) = parse_forge_mods_toml(&text);
-            if version.eq_ignore_ascii_case("${file.jarVersion}")
-                && let Some(manifest) = read_zip_text(&mut archive, "META-INF/MANIFEST.MF")
-                && let Some(manifest_ver) =
-                    crate::loaders::integrity_jar::parse_manifest_headers(&manifest)
-                        .remove("implementation-version")
-                        .filter(|v| !v.is_empty())
-            {
-                version = manifest_ver;
-            }
-            let authors = parse_toml_field_in_mods_section(&text, "authors").unwrap_or_default();
-            let description =
-                parse_toml_field_in_mods_section(&text, "description").unwrap_or_default();
-            let minecraft_version =
-                parse_forge_minecraft_dependency_range(&text).unwrap_or_default();
-            let embedded_ids = read_embedded_jar_ids(&mut archive, None, None);
-            return Some(ParsedJarMeta {
-                id,
-                name,
-                version,
-                loader_hint: hint.to_owned(),
-                authors,
-                description,
-                minecraft_version,
-                embedded_ids,
-            });
+            return Some(parse_forge_or_neoforge_toml(&mut archive, &text, hint));
         }
     }
 
     for entry in ["paper-plugin.yml", "plugin.yml"] {
         if let Some(text) = read_zip_text(&mut archive, entry) {
-            let name =
-                parse_top_level_yaml_kv(&text, "name").unwrap_or_else(|| "unknown".to_owned());
-            let version =
-                parse_top_level_yaml_kv(&text, "version").unwrap_or_else(|| "unknown".to_owned());
-            let authors = parse_top_level_yaml_kv(&text, "author").unwrap_or_default();
-            let description = parse_top_level_yaml_kv(&text, "description").unwrap_or_default();
-            let mc_version = parse_top_level_yaml_kv(&text, "api-version").unwrap_or_default();
-            return Some(ParsedJarMeta {
-                id: name.clone(),
-                name,
-                version,
-                loader_hint: "Paper".to_owned(),
-                authors,
-                description,
-                minecraft_version: mc_version,
-                embedded_ids: Vec::new(),
-            });
+            return Some(parse_plugin_yml(&text));
         }
     }
 
     if let Some(manifest) = read_zip_text(&mut archive, "META-INF/MANIFEST.MF") {
-        let mut headers = crate::loaders::integrity_jar::parse_manifest_headers(&manifest);
-        let take_non_empty = |map: &mut std::collections::HashMap<String, String>, key: &str| {
-            map.remove(key).filter(|v| !v.is_empty())
-        };
-        let title = take_non_empty(&mut headers, "implementation-title")
-            .or_else(|| take_non_empty(&mut headers, "specification-title"));
-        let version = take_non_empty(&mut headers, "implementation-version")
-            .or_else(|| take_non_empty(&mut headers, "specification-version"));
-        if let Some(name) = title {
-            let clean_ver = version.unwrap_or_else(|| "unknown".to_owned());
-            return Some(ParsedJarMeta {
-                id: name.clone(),
-                name,
-                version: clean_ver,
-                loader_hint: "Forge".to_owned(),
-                authors: String::new(),
-                description: String::new(),
-                minecraft_version: String::new(),
-                embedded_ids: Vec::new(),
-            });
-        }
+        return parse_manifest_fallback(&manifest);
     }
 
     None
+}
+
+fn parse_fabric_mod_json<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    text: &str,
+) -> Option<ParsedJarMeta> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let id = v.get("id").and_then(Value::as_str).unwrap_or("unknown");
+    let name = v.get("name").and_then(Value::as_str).unwrap_or(id);
+    let version = v
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let description = v
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let authors = v
+        .get("authors")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| a.as_str().or_else(|| a.get("name").and_then(Value::as_str)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    let minecraft_version = v
+        .get("depends")
+        .and_then(|d| d.get("minecraft"))
+        .and_then(|val| match val {
+            Value::String(s) => Some(s.clone()),
+            Value::Array(arr) => {
+                let joined: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
+                if joined.is_empty() {
+                    None
+                } else {
+                    Some(joined.join(" || "))
+                }
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    let embedded_ids = read_embedded_jar_ids(archive, Some(&v), None);
+    Some(ParsedJarMeta {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        version: version.to_owned(),
+        loader_hint: "Fabric".to_owned(),
+        authors,
+        description,
+        minecraft_version,
+        embedded_ids,
+    })
+}
+
+fn parse_quilt_mod_json<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    text: &str,
+) -> Option<ParsedJarMeta> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let loader = v.get("quilt_loader");
+    let meta = loader.and_then(|l| l.get("metadata"));
+    let id = loader
+        .and_then(|l| l.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let name = meta
+        .and_then(|m| m.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or(id);
+    let version = loader
+        .and_then(|l| l.get("version"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let description = meta
+        .and_then(|m| m.get("description"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let authors = meta
+        .and_then(|m| m.get("contributors"))
+        .and_then(Value::as_object)
+        .map(|obj| obj.keys().cloned().collect::<Vec<_>>().join(", "))
+        .unwrap_or_default();
+    let minecraft_version = loader
+        .and_then(|l| l.get("depends"))
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter().find_map(|d| {
+                let dep_id = d.get("id").and_then(Value::as_str)?;
+                if dep_id.eq_ignore_ascii_case("minecraft") {
+                    d.get("versions").and_then(|v| match v {
+                        Value::String(s) => Some(s.clone()),
+                        Value::Array(list) => list
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .next()
+                            .map(str::to_owned),
+                        _ => None,
+                    })
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap_or_default();
+    let embedded_ids = read_embedded_jar_ids(archive, None, Some(&v));
+    Some(ParsedJarMeta {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        version: version.to_owned(),
+        loader_hint: "Quilt".to_owned(),
+        authors,
+        description,
+        minecraft_version,
+        embedded_ids,
+    })
+}
+
+fn parse_forge_or_neoforge_toml<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    text: &str,
+    hint: &str,
+) -> ParsedJarMeta {
+    let (id, name, mut version) = parse_forge_mods_toml(text);
+    if version.eq_ignore_ascii_case("${file.jarVersion}")
+        && let Some(manifest) = read_zip_text(archive, "META-INF/MANIFEST.MF")
+        && let Some(manifest_ver) = crate::loaders::integrity_jar::parse_manifest_headers(&manifest)
+            .remove("implementation-version")
+            .filter(|v| !v.is_empty())
+    {
+        version = manifest_ver;
+    }
+    let authors = parse_toml_field_in_mods_section(text, "authors").unwrap_or_default();
+    let description = parse_toml_field_in_mods_section(text, "description").unwrap_or_default();
+    let minecraft_version = parse_forge_minecraft_dependency_range(text).unwrap_or_default();
+    let embedded_ids = read_embedded_jar_ids(archive, None, None);
+    ParsedJarMeta {
+        id,
+        name,
+        version,
+        loader_hint: hint.to_owned(),
+        authors,
+        description,
+        minecraft_version,
+        embedded_ids,
+    }
+}
+
+fn parse_plugin_yml(text: &str) -> ParsedJarMeta {
+    let name = parse_top_level_yaml_kv(text, "name").unwrap_or_else(|| "unknown".to_owned());
+    let version = parse_top_level_yaml_kv(text, "version").unwrap_or_else(|| "unknown".to_owned());
+    let authors = parse_top_level_yaml_kv(text, "author").unwrap_or_default();
+    let description = parse_top_level_yaml_kv(text, "description").unwrap_or_default();
+    let mc_version = parse_top_level_yaml_kv(text, "api-version").unwrap_or_default();
+    ParsedJarMeta {
+        id: name.clone(),
+        name,
+        version,
+        loader_hint: "Paper".to_owned(),
+        authors,
+        description,
+        minecraft_version: mc_version,
+        embedded_ids: Vec::new(),
+    }
+}
+
+fn parse_manifest_fallback(manifest: &str) -> Option<ParsedJarMeta> {
+    let mut headers = crate::loaders::integrity_jar::parse_manifest_headers(manifest);
+    let take_non_empty = |map: &mut std::collections::HashMap<String, String>, key: &str| {
+        map.remove(key).filter(|v| !v.is_empty())
+    };
+    let title = take_non_empty(&mut headers, "implementation-title")
+        .or_else(|| take_non_empty(&mut headers, "specification-title"))?;
+    let version = take_non_empty(&mut headers, "implementation-version")
+        .or_else(|| take_non_empty(&mut headers, "specification-version"))
+        .unwrap_or_else(|| "unknown".to_owned());
+    Some(ParsedJarMeta {
+        id: title.clone(),
+        name: title,
+        version,
+        loader_hint: "Forge".to_owned(),
+        authors: String::new(),
+        description: String::new(),
+        minecraft_version: String::new(),
+        embedded_ids: Vec::new(),
+    })
 }
 
 fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<String> {

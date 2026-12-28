@@ -940,94 +940,13 @@ where
     let (imported, manifest) =
         ServerImportWorkflow::prepare_from_mrpack(servers_root, Path::new(source_raw), &name)?;
 
-    let finish_res: CoreResult<usize> = (|| {
-        on_progress(20, "正在平行下載 .mrpack 模組資源...");
-        let downloaded_count =
-            ServerImportWorkflow::download_mrpack_files(&manifest, &imported.server_dir)?;
-
-        if manifest.loader_type.descriptor().supports_creation {
-            on_progress(55, "正在驗證 Java 並安裝載入器核心...");
-            let (java_exe, java_major) =
-                resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
-            let launch_target = LoaderInstallerService::install_loader_with_progress(
-                &imported.server_dir,
-                manifest.loader_type,
-                manifest.minecraft_version.as_str(),
-                &manifest.loader_version,
-                &java_exe,
-                |inst_pct, inst_msg| {
-                    let mapped = 55 + ((inst_pct.clamp(0, 100) * 40) / 100);
-                    on_progress(mapped, inst_msg);
-                },
-            )?;
-            let eff_min = resolve_effective_min_memory_mb(
-                imported.config.memory_min_mb(),
-                imported.config.memory_max_mb(),
-            );
-            let java_exe_text = java_exe.to_string_lossy();
-            if manifest.loader_type.descriptor().uses_user_jvm_args_file
-                && let Err(err) = StartScriptWriter::write_user_jvm_args(
-                    &imported.server_dir,
-                    imported.config.memory_max_mb(),
-                    imported.config.memory_min_mb(),
-                    imported.config.jvm_args(),
-                    manifest.loader_type,
-                    Some(java_major),
-                )
-            {
-                AppLogger::warn_with_detail(
-                    "import",
-                    "匯入 .mrpack 後寫入 user_jvm_args.txt 失敗",
-                    &err,
-                );
-            }
-            StartScriptWriter::write_start_bat(
-                &imported.server_dir,
-                &msm_infra::config::StartScriptParams {
-                    launch_target: &launch_target,
-                    memory_max_mb: imported.config.memory_max_mb(),
-                    memory_min_mb: eff_min,
-                    java_path: &java_exe_text,
-                    jvm_args: imported.config.jvm_args(),
-                    loader: manifest.loader_type,
-                    java_major: Some(java_major),
-                },
-            )?;
-            cleanup_legacy_startup_scripts(
-                &imported.server_dir,
-                &launch_target,
-                eff_min,
-                imported.config.memory_max_mb(),
-                imported.config.jvm_args(),
-                "import",
-            );
-        }
-        Ok(downloaded_count)
-    })();
+    let finish_res =
+        install_mrpack_loader_and_scripts(user_data_dir, &imported, &manifest, &on_progress);
 
     let downloaded_count = match finish_res {
         Ok(count) => count,
         Err(err) => {
-            if let Err(rerr) = ServerRegistryStore::new(servers_root)
-                .remove_by_name(imported.config.name().as_str())
-            {
-                msm_infra::AppLogger::warn(
-                    "import",
-                    format!("MRPack 匯入失敗後清理清單登記失敗：{rerr}"),
-                );
-            }
-            if imported.server_dir.is_dir()
-                && let Err(rerr) =
-                    SafeFileSystem::remove_dir_under_root(servers_root, &imported.server_dir)
-            {
-                msm_infra::AppLogger::warn(
-                    "import",
-                    format!(
-                        "MRPack 匯入失敗後清理暫存目錄失敗 ({})：{rerr}",
-                        imported.server_dir.display()
-                    ),
-                );
-            }
+            cleanup_failed_mrpack_import(servers_root, &imported);
             return Err(err);
         }
     };
@@ -1100,6 +1019,104 @@ where
         transfer_note: final_note,
         init_verified_ready,
     })
+}
+
+fn install_mrpack_loader_and_scripts<F>(
+    user_data_dir: &Path,
+    imported: &msm_infra::servers::ImportServerResult,
+    manifest: &msm_infra::servers::mrpack::MrpackManifest,
+    on_progress: &F,
+) -> CoreResult<usize>
+where
+    F: Fn(i32, &str) + Send + Sync,
+{
+    on_progress(20, "正在平行下載 .mrpack 模組資源...");
+    let downloaded_count =
+        ServerImportWorkflow::download_mrpack_files(manifest, &imported.server_dir)?;
+
+    if manifest.loader_type.descriptor().supports_creation {
+        on_progress(55, "正在驗證 Java 並安裝載入器核心...");
+        let (java_exe, java_major) =
+            resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
+        let launch_target = LoaderInstallerService::install_loader_with_progress(
+            &imported.server_dir,
+            manifest.loader_type,
+            manifest.minecraft_version.as_str(),
+            &manifest.loader_version,
+            &java_exe,
+            |inst_pct, inst_msg| {
+                let mapped = 55 + ((inst_pct.clamp(0, 100) * 40) / 100);
+                on_progress(mapped, inst_msg);
+            },
+        )?;
+        let eff_min = resolve_effective_min_memory_mb(
+            imported.config.memory_min_mb(),
+            imported.config.memory_max_mb(),
+        );
+        let java_exe_text = java_exe.to_string_lossy();
+        if manifest.loader_type.descriptor().uses_user_jvm_args_file
+            && let Err(err) = StartScriptWriter::write_user_jvm_args(
+                &imported.server_dir,
+                imported.config.memory_max_mb(),
+                imported.config.memory_min_mb(),
+                imported.config.jvm_args(),
+                manifest.loader_type,
+                Some(java_major),
+            )
+        {
+            AppLogger::warn_with_detail(
+                "import",
+                "匯入 .mrpack 後寫入 user_jvm_args.txt 失敗",
+                &err,
+            );
+        }
+        StartScriptWriter::write_start_bat(
+            &imported.server_dir,
+            &msm_infra::config::StartScriptParams {
+                launch_target: &launch_target,
+                memory_max_mb: imported.config.memory_max_mb(),
+                memory_min_mb: eff_min,
+                java_path: &java_exe_text,
+                jvm_args: imported.config.jvm_args(),
+                loader: manifest.loader_type,
+                java_major: Some(java_major),
+            },
+        )?;
+        cleanup_legacy_startup_scripts(
+            &imported.server_dir,
+            &launch_target,
+            eff_min,
+            imported.config.memory_max_mb(),
+            imported.config.jvm_args(),
+            "import",
+        );
+    }
+    Ok(downloaded_count)
+}
+
+fn cleanup_failed_mrpack_import(
+    servers_root: &Path,
+    imported: &msm_infra::servers::ImportServerResult,
+) {
+    if let Err(rerr) =
+        ServerRegistryStore::new(servers_root).remove_by_name(imported.config.name().as_str())
+    {
+        msm_infra::AppLogger::warn(
+            "import",
+            format!("MRPack 匯入失敗後清理清單登記失敗：{rerr}"),
+        );
+    }
+    if imported.server_dir.is_dir()
+        && let Err(rerr) = SafeFileSystem::remove_dir_under_root(servers_root, &imported.server_dir)
+    {
+        msm_infra::AppLogger::warn(
+            "import",
+            format!(
+                "MRPack 匯入失敗後清理暫存目錄失敗 ({})：{rerr}",
+                imported.server_dir.display()
+            ),
+        );
+    }
 }
 
 /// 執行伺服器核心一鍵安全升級（驗證 Java、強制備份、下載新核心、驗證完整性、失敗自動回復）。

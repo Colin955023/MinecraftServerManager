@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -8,13 +7,10 @@ use msm_infra::servers::ServerBackupService;
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_backup", label)
-}
-
 #[test]
 fn rejects_internal_backup_directory_and_prunes_old_backups() {
-    let root = make_temp_dir("prune");
+    let temp = common::TempTestDir::new("msm_backup", "prune");
+    let root = temp.path();
     let servers_root = root.join("servers");
     let server_dir = servers_root.join("Survival");
     let backup_dir = root.join("ExternalBackups");
@@ -59,13 +55,12 @@ fn rejects_internal_backup_directory_and_prunes_old_backups() {
         )
         .unwrap();
     assert_eq!(svc.list_backups("Survival", &backup_dir).unwrap().len(), 2);
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
-    let root = make_temp_dir("restore");
+    let temp = common::TempTestDir::new("msm_backup", "restore");
+    let root = temp.path();
     let servers_root = root.join("servers");
     let server_dir = servers_root.join("Survival");
     let backup_dir = root.join("Backups");
@@ -150,13 +145,12 @@ fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
         })
         .collect();
     assert_eq!(pre_restore_logs.len(), 2);
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn list_backups_sorts_newest_created_first() {
-    let root = make_temp_dir("sort_created");
+    let temp = common::TempTestDir::new("msm_backup", "sort_created");
+    let root = temp.path();
     let servers_root = root.join("servers");
     let backup_dir = root.join("Backups");
     fs::create_dir_all(&servers_root).unwrap();
@@ -180,13 +174,12 @@ fn list_backups_sorts_newest_created_first() {
         list[1].file_name().unwrap().to_str().unwrap(),
         "Srv_backup_20261223_010000_aaaaaa.zip"
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn backup_prefix_matching_does_not_collide_between_mc_and_mc_backup_1() {
-    let root = make_temp_dir("prefix_collision");
+    let temp = common::TempTestDir::new("msm_backup", "prefix_collision");
+    let root = temp.path();
     let servers_root = root.join("servers");
     let backup_dir = root.join("Backups");
     fs::create_dir_all(&servers_root).unwrap();
@@ -216,6 +209,4 @@ fn backup_prefix_matching_does_not_collide_between_mc_and_mc_backup_1() {
         mc1_list[0].file_name().unwrap().to_str().unwrap(),
         "mc_backup_1_backup_20261223_020000_bbbbbb.zip"
     );
-
-    let _ = fs::remove_dir_all(&root);
 }

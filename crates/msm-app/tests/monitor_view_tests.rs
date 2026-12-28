@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use msm_app::monitor_view::{
     CommandHistory, OnlinePlayerTracker, ServerMonitorSession, list_crash_reports,
@@ -7,10 +6,6 @@ use msm_app::monitor_view::{
 };
 
 mod common;
-
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_monitor", label)
-}
 
 #[test]
 fn command_history_deduplicates_and_navigates() {
@@ -42,7 +37,8 @@ fn online_player_tracker_parses_join_and_leave() {
 
 #[test]
 fn monitor_session_loads_log_detects_ready_and_filters() {
-    let dir = make_temp_dir("session");
+    let temp = common::TempTestDir::new("msm_monitor", "session");
+    let dir = temp.path().to_path_buf();
     let logs_dir = dir.join("logs");
     fs::create_dir_all(&logs_dir).expect("create logs dir");
     fs::write(
@@ -73,8 +69,6 @@ fn monitor_session_loads_log_detects_ready_and_filters() {
 
     session.clear_logs();
     assert!(session.displayed_rows().is_empty());
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -88,7 +82,8 @@ fn truncate_crash_report_preview_preserves_utf8_boundaries() {
 
 #[test]
 fn crash_reports_and_player_lists_are_safe() {
-    let dir = make_temp_dir("crash");
+    let temp = common::TempTestDir::new("msm_monitor", "crash");
+    let dir = temp.path().to_path_buf();
     let crash_dir = dir.join("crash-reports");
     fs::create_dir_all(&crash_dir).expect("create crash-reports dir");
     fs::write(crash_dir.join("crash-2026-01-01.txt"), "detail").expect("write crash report");
@@ -110,8 +105,6 @@ fn crash_reports_and_player_lists_are_safe() {
 
     let summary = load_player_lists_summary(&dir);
     assert_eq!(summary.op_names, vec!["Admin"]);
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

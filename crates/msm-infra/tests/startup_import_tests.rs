@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use msm_domain::{LoaderKind, ServerDefaults, ServerName};
 use msm_infra::config::{
@@ -10,13 +9,10 @@ use msm_infra::servers::ServerImportWorkflow;
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_startup_import", label)
-}
-
 #[test]
 fn analyzes_scripts_skips_comments_converts_units_and_keeps_helper_scripts() {
-    let dir = make_temp_dir("analyze");
+    let temp = common::TempTestDir::new("msm_startup_import", "analyze");
+    let dir = temp.path();
     fs::write(dir.join("server.jar"), b"fake").expect("write server.jar");
 
     // 註解行含 # -Xmx4G 不應被當成實際設定
@@ -58,7 +54,7 @@ fn analyzes_scripts_skips_comments_converts_units_and_keeps_helper_scripts() {
     )
     .expect("write launch_my_pack.bat");
 
-    let extracted = analyze_server_startup_scripts(&dir, Some("server.jar"));
+    let extracted = analyze_server_startup_scripts(dir, Some("server.jar"));
     assert_eq!(extracted.memory_max_mb, Some(6144));
     assert_eq!(extracted.memory_min_mb, Some(2048));
     assert!(extracted.jvm_args.contains(&"-XX:+UseG1GC".to_owned()));
@@ -85,13 +81,12 @@ fn analyzes_scripts_skips_comments_converts_units_and_keeps_helper_scripts() {
             .and_then(|s| s.to_str()),
         Some("launch_my_pack.bat")
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn parses_k_unit_in_shell_and_ps1_continuations() {
-    let dir = make_temp_dir("sh_ps1");
+    let temp = common::TempTestDir::new("msm_startup_import", "sh_ps1");
+    let dir = temp.path();
     fs::write(dir.join("paper-1.21.4.jar"), b"fake").expect("write paper jar");
     fs::write(
         dir.join("custom_run.sh"),
@@ -99,14 +94,14 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
     )
     .expect("write custom_run.sh");
 
-    let extracted = analyze_server_startup_scripts(&dir, Some("paper-1.21.4.jar"));
+    let extracted = analyze_server_startup_scripts(dir, Some("paper-1.21.4.jar"));
     assert_eq!(extracted.memory_max_mb, Some(4096));
     assert!(extracted.jvm_args.contains(&"-XX:+UseZGC".to_owned()));
     assert_eq!(extracted.matched_scripts.len(), 1);
 
     // 驗證失敗時不可刪除原始啟動腳本
     StartScriptWriter::write_start_bat(
-        &dir,
+        dir,
         &StartScriptParams {
             launch_target: "paper-1.21.4.jar",
             memory_max_mb: 4096,
@@ -120,7 +115,7 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
     .expect("write managed bat");
 
     let bad_verify = verify_and_cleanup_startup_scripts(
-        &dir,
+        dir,
         &extracted.matched_scripts,
         "paper-1.21.4.jar",
         1024,
@@ -133,7 +128,7 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
 
     // 驗證成功後才會移除原始啟動腳本
     let removed = verify_and_cleanup_startup_scripts(
-        &dir,
+        dir,
         &extracted.matched_scripts,
         "paper-1.21.4.jar",
         1024,
@@ -145,13 +140,12 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
     assert_eq!(removed, 1);
     assert!(!dir.join("custom_run.sh").exists());
     assert!(dir.join("start_server.bat").is_file());
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn parses_ps1_startup_script_with_block_comments_backtick_continuation_and_var() {
-    let dir = make_temp_dir("ps1_startup");
+    let temp = common::TempTestDir::new("msm_startup_import", "ps1_startup");
+    let dir = temp.path();
     fs::write(dir.join("paper-1.21.4.jar"), b"fake").expect("write paper jar");
     fs::write(
         dir.join("launch.ps1"),
@@ -168,7 +162,7 @@ fn parses_ps1_startup_script_with_block_comments_backtick_continuation_and_var()
     )
     .expect("write launch.ps1");
 
-    let extracted = analyze_server_startup_scripts(&dir, Some("paper-1.21.4.jar"));
+    let extracted = analyze_server_startup_scripts(dir, Some("paper-1.21.4.jar"));
     assert_eq!(extracted.memory_max_mb, Some(6144));
     assert_eq!(extracted.memory_min_mb, Some(2048));
     assert!(extracted.jvm_args.contains(&"-XX:+UseG1GC".to_owned()));
@@ -179,13 +173,12 @@ fn parses_ps1_startup_script_with_block_comments_backtick_continuation_and_var()
             .and_then(|s| s.to_str()),
         Some("launch.ps1")
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn import_consolidates_startup_script_without_bak_and_keeps_unrelated_scripts() {
-    let base = make_temp_dir("import_e2e");
+    let temp = common::TempTestDir::new("msm_startup_import", "import_e2e");
+    let base = temp.path();
     let src = base.join("src_srv");
     let root = base.join("servers");
     fs::create_dir_all(&src).expect("create src");
@@ -219,13 +212,12 @@ fn import_consolidates_startup_script_without_bak_and_keeps_unrelated_scripts() 
     assert!(!res.server_dir.join("start_server.bat.bak").exists());
     assert!(!res.server_dir.join("start_pack.bat").exists());
     assert!(res.server_dir.join("backup.bat").is_file());
-
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
 fn detects_shell_exec_dynamic_java_and_wrapper_scripts_and_backs_up_existing_bat() {
-    let base = make_temp_dir("round8_scripts");
+    let temp = common::TempTestDir::new("msm_startup_import", "round8_scripts");
+    let base = temp.path();
     let src = base.join("src_srv");
     let root = base.join("servers");
     fs::create_dir_all(&src).unwrap();
@@ -268,5 +260,4 @@ fn detects_shell_exec_dynamic_java_and_wrapper_scripts_and_backs_up_existing_bat
     assert!(!res.server_dir.join("run.sh").exists());
     assert!(!res.server_dir.join("start.bat").exists());
     assert!(res.server_dir.join("backup_world.bat").is_file());
-    let _ = fs::remove_dir_all(&base);
 }

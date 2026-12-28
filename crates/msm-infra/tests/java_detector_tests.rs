@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use msm_core::{JavaDetectorPort, JavaInstallerPort};
 use msm_infra::java::{
@@ -12,10 +11,6 @@ use msm_infra::{
 };
 
 mod common;
-
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_java", label)
-}
 
 fn synthetic_pe(machine: u16) -> Vec<u8> {
     let mut bytes = vec![0u8; 0x90];
@@ -80,13 +75,14 @@ fn detector_filters_shims_and_loads_compatible_cache() {
         "C:\\Program Files\\Microsoft\\jdk-21\\bin\\java.exe"
     ));
 
-    let root = make_temp_dir("cache");
+    let temp = common::TempTestDir::new("msm_java", "cache");
+    let root = temp.path();
     let fake_java = root.join("java.exe");
     fs::write(&fake_java, b"fake").unwrap();
     let meta = fs::metadata(&fake_java).unwrap();
     let ticks = system_time_to_dotnet_ticks(meta.modified().unwrap());
 
-    let detector = JavaRuntimeDetector::new(root.clone(), vec![root.clone()]);
+    let detector = JavaRuntimeDetector::new(root.to_path_buf(), vec![root.to_path_buf()]);
     let fp = detector.compute_fingerprint();
     let payload = JavaCachePayload {
         candidates: vec![JavaCacheEntry {
@@ -110,19 +106,18 @@ fn detector_filters_shims_and_loads_compatible_cache() {
     assert_eq!(hit.len(), 1);
     assert_eq!(hit[0].major_version, 21);
     assert!(detector.load_cache("wrong-fingerprint").is_none());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn detect_all_fresh_bypasses_stale_cache_and_rewrites_file() {
-    let root = make_temp_dir("fresh");
+    let temp = common::TempTestDir::new("msm_java", "fresh");
+    let root = temp.path();
     let fake_java = root.join("java.exe");
     fs::write(&fake_java, b"fake").unwrap();
     let meta = fs::metadata(&fake_java).unwrap();
     let ticks = system_time_to_dotnet_ticks(meta.modified().unwrap());
 
-    let detector = JavaRuntimeDetector::new(root.clone(), vec![root.clone()]);
+    let detector = JavaRuntimeDetector::new(root.to_path_buf(), vec![root.to_path_buf()]);
     let fp = detector.compute_fingerprint();
     let payload = JavaCachePayload {
         candidates: vec![JavaCacheEntry {
@@ -148,8 +143,6 @@ fn detect_all_fresh_bypasses_stale_cache_and_rewrites_file() {
     let updated_raw = fs::read_to_string(root.join(JAVA_CACHE_FILE_NAME)).unwrap();
     let updated: JavaCachePayload = serde_json::from_str(&updated_raw).unwrap();
     assert!(updated.candidates.is_empty());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -396,6 +396,7 @@ static PUBLIC_IP_CLIENT: std::sync::LazyLock<Option<Client>> = std::sync::LazyLo
         .https_only(true)
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(std::sync::Arc::new(crate::http::PublicIpDnsResolver))
         .timeout(Duration::from_secs(4))
         .user_agent("MinecraftServerManager/3.0")
         .build()

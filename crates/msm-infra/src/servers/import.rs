@@ -462,7 +462,6 @@ impl ServerImportWorkflow {
         manifest: &crate::servers::mrpack::MrpackManifest,
         dest_dir: &Path,
     ) -> CoreResult<usize> {
-        use msm_core::{DownloadExpectation, HashAlgorithm, HttpPort};
         use std::sync::Mutex;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::Duration;
@@ -496,6 +495,14 @@ impl ServerImportWorkflow {
         let first_error: Mutex<Option<String>> = Mutex::new(None);
         let worker_count = entries.len().min(4);
 
+        let record_err = |msg: String| {
+            if let Ok(mut g) = first_error.lock()
+                && g.is_none()
+            {
+                *g = Some(msg);
+            }
+        };
+
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
                 scope.spawn(|| {
@@ -505,11 +512,7 @@ impl ServerImportWorkflow {
                     ) {
                         Ok(client) => client,
                         Err(err) => {
-                            if let Ok(mut g) = first_error.lock()
-                                && g.is_none()
-                            {
-                                *g = Some(format!("建立 MRPack 下載用戶端失敗：{err}"));
-                            }
+                            record_err(format!("建立 MRPack 下載用戶端失敗：{err}"));
                             return;
                         }
                     };
@@ -519,94 +522,26 @@ impl ServerImportWorkflow {
                             break;
                         }
                         let entry = entries[i];
-                        let Ok(rel) = SafeFileSystem::sanitize_relative_path(&entry.path, false)
-                        else {
-                            if let Ok(mut g) = first_error.lock()
-                                && g.is_none()
-                            {
-                                *g = Some(format!("拒絕不安全的模組包路徑：{}", entry.path));
+                        match download_single_mrpack_entry(
+                            &http,
+                            entry,
+                            &stable_dest,
+                            ALLOWED_HOSTS,
+                            &total_bytes,
+                            MAX_MRPACK_SINGLE_FILE_BYTES,
+                            MAX_MRPACK_TOTAL_BYTES,
+                        ) {
+                            Ok(true) => {
+                                downloaded.fetch_add(1, Ordering::Relaxed);
                             }
-                            continue;
-                        };
-                        let target = stable_dest.join(rel);
-                        if let Some(parent) = target.parent()
-                            && let Err(err) = SafeFileSystem::resolve_stable_directory(parent, true)
-                        {
-                            if let Ok(mut g) = first_error.lock()
-                                && g.is_none()
-                            {
-                                *g = Some(err.to_string());
-                            }
-                            continue;
-                        }
-
-                        if entry.file_size > MAX_MRPACK_SINGLE_FILE_BYTES {
-                            if let Ok(mut g) = first_error.lock()
-                                && g.is_none()
-                            {
-                                *g = Some(format!(
-                                    "拒絕下載超過單檔上限 (256 MiB) 的模組包檔案：{}（{} bytes）",
-                                    entry.path, entry.file_size
-                                ));
-                            }
-                            continue;
-                        }
-                        let reserved = total_bytes.fetch_add(entry.file_size, Ordering::Relaxed);
-                        if reserved.saturating_add(entry.file_size) > MAX_MRPACK_TOTAL_BYTES {
-                            total_bytes.fetch_sub(entry.file_size, Ordering::Relaxed);
-                            if let Ok(mut g) = first_error.lock()
-                                && g.is_none()
-                            {
-                                *g = Some(
+                            Ok(false) => {
+                                record_err(
                                     "模組包累積下載大小超過安全上限 (4 GiB)，已中止下載".to_owned(),
                                 );
+                                break;
                             }
-                            break;
-                        }
-                        let max_bytes = if entry.file_size == 0 {
-                            MAX_MRPACK_SINGLE_FILE_BYTES
-                        } else {
-                            entry
-                                .file_size
-                                .saturating_add(1024)
-                                .min(MAX_MRPACK_SINGLE_FILE_BYTES)
-                        };
-                        let mut ok = false;
-                        let mut last_err = String::new();
-                        for url in &entry.downloads {
-                            if !url.starts_with("https://") {
-                                continue;
-                            }
-                            let res = http.download_verified(
-                                url,
-                                &target,
-                                ALLOWED_HOSTS,
-                                &DownloadExpectation {
-                                    algorithm: HashAlgorithm::Sha512,
-                                    expected_hex: entry.sha512.clone(),
-                                    max_bytes,
-                                },
-                            );
-                            match res {
-                                Ok(()) => {
-                                    ok = true;
-                                    downloaded.fetch_add(1, Ordering::Relaxed);
-                                    break;
-                                }
-                                Err(err) => {
-                                    last_err = err.to_string();
-                                }
-                            }
-                        }
-                        if !ok {
-                            crate::logging::AppLogger::warn(
-                                "mrpack",
-                                format!("下載 {} 失敗：{last_err}", entry.path),
-                            );
-                            if let Ok(mut g) = first_error.lock()
-                                && g.is_none()
-                            {
-                                *g = Some(format!("下載 {} 失敗：{last_err}", entry.path));
+                            Err(msg) => {
+                                record_err(msg);
                             }
                         }
                     }
@@ -626,6 +561,69 @@ impl ServerImportWorkflow {
         }
         Ok(ok_count)
     }
+}
+
+/// 下載單一 `.mrpack` 檔案條目：`Ok(true)` 成功、`Ok(false)` 觸及累積大小上限須中止、`Err(msg)` 單檔失敗。
+fn download_single_mrpack_entry(
+    http: &crate::http::HttpDownloadClient,
+    entry: &crate::servers::mrpack::MrpackFileEntry,
+    stable_dest: &Path,
+    allowed_hosts: &[&str],
+    total_bytes: &std::sync::atomic::AtomicU64,
+    max_single_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<bool, String> {
+    use msm_core::{DownloadExpectation, HashAlgorithm, HttpPort};
+    use std::sync::atomic::Ordering;
+
+    let rel = SafeFileSystem::sanitize_relative_path(&entry.path, false)
+        .map_err(|_| format!("拒絕不安全的模組包路徑：{}", entry.path))?;
+    let target = stable_dest.join(rel);
+    if let Some(parent) = target.parent() {
+        SafeFileSystem::resolve_stable_directory(parent, true).map_err(|e| e.to_string())?;
+    }
+    if entry.file_size > max_single_file_bytes {
+        return Err(format!(
+            "拒絕下載超過單檔上限 (256 MiB) 的模組包檔案：{}（{} bytes）",
+            entry.path, entry.file_size
+        ));
+    }
+    let reserved = total_bytes.fetch_add(entry.file_size, Ordering::Relaxed);
+    if reserved.saturating_add(entry.file_size) > max_total_bytes {
+        total_bytes.fetch_sub(entry.file_size, Ordering::Relaxed);
+        return Ok(false);
+    }
+    let max_bytes = if entry.file_size == 0 {
+        max_single_file_bytes
+    } else {
+        entry
+            .file_size
+            .saturating_add(1024)
+            .min(max_single_file_bytes)
+    };
+    let mut last_err = String::new();
+    for url in &entry.downloads {
+        if !url.starts_with("https://") {
+            continue;
+        }
+        match http.download_verified(
+            url,
+            &target,
+            allowed_hosts,
+            &DownloadExpectation {
+                algorithm: HashAlgorithm::Sha512,
+                expected_hex: entry.sha512.clone(),
+                max_bytes,
+            },
+        ) {
+            Ok(()) => return Ok(true),
+            Err(err) => {
+                last_err = err.to_string();
+            }
+        }
+    }
+    crate::logging::AppLogger::warn("mrpack", format!("下載 {} 失敗：{last_err}", entry.path));
+    Err(format!("下載 {} 失敗：{last_err}", entry.path))
 }
 
 fn unwrap_single_nested_dir(dir: &Path) -> PathBuf {

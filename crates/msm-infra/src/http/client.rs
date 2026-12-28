@@ -53,7 +53,7 @@ fn shared_pacer() -> &'static HostRateLimitPacer {
     SHARED_RATE_PACER.get_or_init(HostRateLimitPacer::default)
 }
 
-struct PublicIpDnsResolver;
+pub(crate) struct PublicIpDnsResolver;
 
 impl Resolve for PublicIpDnsResolver {
     fn resolve(&self, name: Name) -> Resolving {

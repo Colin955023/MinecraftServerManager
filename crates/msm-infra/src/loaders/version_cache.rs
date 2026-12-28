@@ -180,15 +180,7 @@ pub(super) fn loader_slug(loader: LoaderKind) -> &'static str {
 }
 
 pub(super) fn loader_from_slug(slug: &str) -> Option<LoaderKind> {
-    match slug.trim().to_ascii_lowercase().as_str() {
-        "paper" => Some(LoaderKind::Paper),
-        "vanilla" => Some(LoaderKind::Vanilla),
-        "fabric" => Some(LoaderKind::Fabric),
-        "quilt" => Some(LoaderKind::Quilt),
-        "forge" => Some(LoaderKind::Forge),
-        "neoforge" => Some(LoaderKind::NeoForge),
-        _ => None,
-    }
+    LoaderKind::parse(slug).filter(|k| *k != LoaderKind::Unknown)
 }
 
 /// 取得指定載入器的 MC 版本快取檔路徑。

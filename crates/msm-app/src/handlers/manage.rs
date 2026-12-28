@@ -3,50 +3,18 @@
 use crate::*;
 
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
+    register_upgrade_callbacks(ctx);
+    register_backup_callbacks(ctx);
+    register_server_list_and_lifecycle(ctx);
+    register_server_settings_callbacks(ctx);
+    register_properties_callbacks(ctx);
+}
+
+fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
-    let monitor = ctx.monitor;
-    let background_monitors = ctx.background_monitors;
     let pending_confirm = ctx.pending_confirm;
-    // 排程備份間隔與核心一鍵升級回呼
-    {
-        let state_bi = state.clone();
-        let weak_bi = window.as_weak();
-        window.on_backup_interval_changed(move |idx| {
-            let Some(w) = weak_bi.upgrade() else {
-                return;
-            };
-            let hours: u32 = match idx {
-                1 => 1,
-                2 => 3,
-                3 => 6,
-                4 => 12,
-                5 => 24,
-                _ => 0,
-            };
-            let selected = w.get_selected_server_name().to_string();
-            let root = state_bi.borrow().servers_root_path();
-            let store = ServerRegistryStore::new(&root);
-            if let Ok(Some(cfg)) = store.find_by_str(&selected) {
-                let updated = match cfg.with_backup_interval_hours(hours) {
-                    Ok(u) => u,
-                    Err(err) => {
-                        show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
-                        return;
-                    }
-                };
-                if let Err(err) = store.set(&updated) {
-                    AppLogger::warn("backup", format!("儲存排程備份間隔失敗：{err}"));
-                    show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
-                } else {
-                    let status_text = format_backup_schedule_status(hours);
-                    w.set_manage_backup_schedule_status(status_text.clone().into());
-                    AppLogger::info("backup", format!("伺服器 {selected} {status_text}"));
-                    show_toast(&w, "排程備份已更新", &status_text, ToastSeverity::Info);
-                }
-            }
-        });
-    }
+
     {
         let state_ul = state.clone();
         let weak_ul = window.as_weak();
@@ -255,495 +223,50 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
+}
 
-    // 管理頁重新整理
-    {
-        let state_refresh = state.clone();
-        let weak_refresh = window.as_weak();
-        window.on_refresh_servers_requested(move || {
-            if let Some(w) = weak_refresh.upgrade() {
-                refresh_server_list(&w, &state_refresh, None);
-            }
-        });
-    }
+fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let monitor = ctx.monitor;
+    let background_monitors = ctx.background_monitors;
+    let pending_confirm = ctx.pending_confirm;
 
-    // 根目錄遷移
+    // 排程備份間隔
     {
-        let state_reloc = state.clone();
-        let monitor_reloc = monitor.clone();
-        let bg_mon_reloc = background_monitors.clone();
-        let weak_reloc = window.as_weak();
-        window.on_relocate_root_requested(move |raw_new_root| {
-            let Some(w) = weak_reloc.upgrade() else {
+        let state_bi = state.clone();
+        let weak_bi = window.as_weak();
+        window.on_backup_interval_changed(move |idx| {
+            let Some(w) = weak_bi.upgrade() else {
                 return;
             };
-            let any_running = monitor_reloc
-                .borrow()
-                .as_ref()
-                .is_some_and(ServerMonitorSession::is_running)
-                || bg_mon_reloc
-                    .borrow()
-                    .values()
-                    .any(ServerMonitorSession::is_running);
-            if any_running {
-                show_toast(
-                    &w,
-                    "無法遷移根目錄",
-                    "尚有伺服器正在執行中，請先安全停服後再遷移。",
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            let new_trimmed = raw_new_root.trim();
-            if new_trimmed.is_empty() {
-                show_toast(
-                    &w,
-                    "請輸入路徑",
-                    "請填寫新的伺服器根目錄完整路徑。",
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            let (user_dir, old_root) = {
-                let borrowed = state_reloc.borrow();
-                (
-                    borrowed.user_data_dir().clone(),
-                    borrowed.servers_root_path(),
-                )
+            let hours: u32 = match idx {
+                1 => 1,
+                2 => 3,
+                3 => 6,
+                4 => 12,
+                5 => 24,
+                _ => 0,
             };
-            let new_root_buf = PathBuf::from(new_trimmed);
-            let state_done = state_reloc.clone();
-            spawn_ui_task(
-                &w,
-                "正在遷移伺服器根目錄...",
-                move || relocate_servers_root(&user_dir, &old_root, &new_root_buf),
-                move |w, res| match res {
-                    Ok(moved) => {
-                        let reload_err = state_done.borrow_mut().reload_settings().err();
-                        let new_root_str = state_done
-                            .borrow()
-                            .servers_root_path()
-                            .display()
-                            .to_string();
-                        w.set_servers_root_label(new_root_str.clone().into());
-                        w.set_new_root_input("".into());
-                        refresh_server_list(&w, &state_done, None);
-                        if let Some(err) = reload_err {
-                            AppLogger::warn("relocate", format!("遷移後重載設定失敗：{err}"));
-                            show_toast(
-                                &w,
-                                "遷移完成但重載設定失敗",
-                                &format!(
-                                    "已遷移 {moved} 台伺服器，但重新載入設定檔失敗：{err}。請重新啟動程式確認路徑。"
-                                ),
-                                ToastSeverity::Warning,
-                            );
-                        } else {
-                            AppLogger::info(
-                                "relocate",
-                                format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
-                            );
-                            show_toast(
-                                &w,
-                                "根目錄遷移完成",
-                                &format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
-                                ToastSeverity::Success,
-                            );
-                        }
-                    }
+            let selected = w.get_selected_server_name().to_string();
+            let root = state_bi.borrow().servers_root_path();
+            let store = ServerRegistryStore::new(&root);
+            if let Ok(Some(cfg)) = store.find_by_str(&selected) {
+                let updated = match cfg.with_backup_interval_hours(hours) {
+                    Ok(u) => u,
                     Err(err) => {
-                        AppLogger::warn("relocate", format!("根目錄遷移失敗：{err}"));
-                        show_toast(&w, "根目錄遷移失敗", &err.to_string(), ToastSeverity::Error);
+                        show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
+                        return;
                     }
-                },
-            );
-        });
-    }
-
-    // 選取伺服器（已選取同一列時略過重建 VecModel，避免中斷雙擊開啟監控）
-    {
-        let state_sel = state.clone();
-        let weak_sel = window.as_weak();
-        window.on_select_server_requested(move |name| {
-            if let Some(w) = weak_sel.upgrade() {
-                let current = w.get_selected_server_name();
-                if current.as_str().eq_ignore_ascii_case(name.as_str()) {
-                    return;
-                }
-                refresh_server_list(&w, &state_sel, Some(name.as_str()));
-            }
-        });
-    }
-
-    // 開啟指定伺服器目錄
-    {
-        let weak_srv_dir = window.as_weak();
-        window.on_open_server_dir_requested(move |path_str| {
-            if let Some(w) = weak_srv_dir.upgrade() {
-                open_dir_with_toast(&w, Path::new(path_str.as_str()));
-            }
-        });
-    }
-
-    // 管理伺服器：自動偵測 Java
-    {
-        let state_mj = state.clone();
-        let weak_mj = window.as_weak();
-        window.on_manage_auto_detect_java_requested(move || {
-            let Some(w) = weak_mj.upgrade() else {
-                return;
-            };
-            let selected = w.get_selected_server_name().to_string();
-            let (root, user_dir) = {
-                let b = state_mj.borrow();
-                (b.servers_root_path(), b.user_data_dir().clone())
-            };
-            let mc_ver = ServerRegistryStore::new(&root)
-                .find_by_str(&selected)
-                .ok()
-                .flatten()
-                .map(|c| c.minecraft_version().as_str().to_owned())
-                .unwrap_or_default();
-            spawn_ui_task(
-                &w,
-                "正在偵測相容 Java...",
-                move || auto_detect_java_for_mc(&user_dir, &mc_ver),
-                move |w, res| match res {
-                    Ok((java_path, _hint)) => {
-                        w.set_edit_java_path(java_path.into());
-                    }
-                    Err(err) => {
-                        show_toast(
-                            &w,
-                            "自動偵測 Java 失敗",
-                            &err.to_string(),
-                            ToastSeverity::Warning,
-                        );
-                    }
-                },
-            );
-        });
-    }
-
-    // 儲存伺服器設定（依「啟用系統推薦 JVM 參數」開關自動合併或僅套用自訂參數）
-    {
-        let state_save = state.clone();
-        let weak_save = window.as_weak();
-        window.on_save_server_settings_requested(move || {
-            let Some(w) = weak_save.upgrade() else {
-                return;
-            };
-            let selected = w.get_selected_server_name().to_string();
-            let (root, user_dir) = {
-                let borrowed = state_save.borrow();
-                (
-                    borrowed.servers_root_path(),
-                    borrowed.user_data_dir().clone(),
-                )
-            };
-            let (mc_ver, loader_kind) = ServerRegistryStore::new(&root)
-                .find_by_str(&selected)
-                .ok()
-                .flatten()
-                .map(|c| (c.minecraft_version().as_str().to_owned(), c.loader_type()))
-                .unwrap_or_else(|| (String::new(), LoaderKind::Paper));
-            let mem_max_str = w.get_edit_memory_max().to_string();
-            let mem_max_mb = mem_max_str.trim().parse::<u32>().unwrap_or(4096);
-            let combined_jvm = match combine_recommended_and_custom_jvm_args(
-                &user_dir,
-                &mc_ver,
-                w.get_edit_java_path().as_str(),
-                mem_max_mb,
-                loader_kind,
-                w.get_edit_use_recommended_jvm(),
-                w.get_edit_jvm_args().as_str(),
-            ) {
-                Ok(v) => v,
-                Err(err) => {
-                    show_toast(&w, "JVM 參數無效", &err.to_string(), ToastSeverity::Error);
-                    return;
-                }
-            };
-            match update_server_settings(&UpdateServerSettingsInput {
-                servers_root: &root,
-                user_data_dir: &user_dir,
-                server_name: &selected,
-                memory_max_text: &mem_max_str,
-                memory_min_text: w.get_edit_memory_min().as_str(),
-                jvm_args_text: &combined_jvm,
-                backup_path: w.get_edit_backup_path().as_str(),
-                java_path: w.get_edit_java_path().as_str(),
-            }) {
-                Ok(_) => {
-                    refresh_server_list(&w, &state_save, Some(&selected));
-                }
-                Err(err) => {
-                    show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
-                }
-            }
-        });
-    }
-
-    // 重建啟動腳本（常駐按鈕：強制依目前設定重寫 start_server.bat 與必要的 user_jvm_args.txt）
-    {
-        let state_rb = state.clone();
-        let weak_rb = window.as_weak();
-        window.on_rebuild_start_script_requested(move || {
-            let Some(w) = weak_rb.upgrade() else {
-                return;
-            };
-            let selected = w.get_selected_server_name().to_string();
-            if selected.trim().is_empty() {
-                return;
-            }
-            let (root, user_dir) = {
-                let borrowed = state_rb.borrow();
-                (
-                    borrowed.servers_root_path(),
-                    borrowed.user_data_dir().clone(),
-                )
-            };
-            match msm_app::server_pages::rebuild_server_start_scripts(&root, &user_dir, &selected) {
-                Ok(target) => {
-                    AppLogger::info(
-                        "server",
-                        format!("已重建伺服器啟動腳本：{selected}（目標：{target}）"),
-                    );
-                    refresh_server_list(&w, &state_rb, Some(&selected));
-                    show_toast(
-                        &w,
-                        "已重建啟動腳本",
-                        &format!(
-                            "已依目前設定重建「{selected}」的 start_server.bat（目標：{target}）"
-                        ),
-                        ToastSeverity::Success,
-                    );
-                }
-                Err(err) => {
-                    AppLogger::warn_with_detail(
-                        "server",
-                        format!("重建啟動腳本失敗：{selected}"),
-                        &err,
-                    );
-                    show_toast(
-                        &w,
-                        "重建啟動腳本失敗",
-                        &err.to_string(),
-                        ToastSeverity::Error,
-                    );
-                }
-            }
-        });
-    }
-
-    // 切換 Minecraft EULA 同意狀態（原子寫入 eula.txt 並立即更新警告摘要）
-    {
-        let state_eula = state.clone();
-        let weak_eula = window.as_weak();
-        window.on_toggle_eula_requested(move |accepted| {
-            let Some(w) = weak_eula.upgrade() else {
-                return;
-            };
-            let selected = w.get_selected_server_name().to_string();
-            if selected.trim().is_empty() {
-                w.set_edit_eula_accepted(false);
-                return;
-            }
-            let root = state_eula.borrow().servers_root_path();
-            match msm_app::server_pages::set_server_eula_accepted(&root, &selected, accepted) {
-                Ok(()) => {
-                    AppLogger::info(
-                        "server",
-                        format!("已更新伺服器 EULA 狀態：{selected} -> eula={accepted}"),
-                    );
-                    refresh_server_list(&w, &state_eula, Some(&selected));
-                    if accepted {
-                        show_toast(
-                            &w,
-                            "已同意 EULA",
-                            &format!("已將「{selected}」的 eula.txt 更新為 eula=true"),
-                            ToastSeverity::Success,
-                        );
-                    } else {
-                        show_toast(
-                            &w,
-                            "已取消同意 EULA",
-                            &format!("已將「{selected}」的 eula.txt 更新為 eula=false（下次啟動前需重新同意）"),
-                            ToastSeverity::Info,
-                        );
-                    }
-                }
-                Err(err) => {
-                    w.set_edit_eula_accepted(!accepted);
-                    AppLogger::warn_with_detail(
-                        "server",
-                        format!("更新 EULA 失敗：{selected}"),
-                        &err,
-                    );
-                    show_toast(&w, "更新 EULA 失敗", &err.to_string(), ToastSeverity::Error);
-                }
-            }
-        });
-    }
-
-    // 刪除伺服器（先檢查是否執行中，再顯示確認對話框）
-    {
-        let monitor_del = monitor.clone();
-        let bg_mon_del = background_monitors.clone();
-        let confirm_del = pending_confirm.clone();
-        let weak_del = window.as_weak();
-        window.on_delete_server_requested(move |name, delete_files| {
-            let Some(w) = weak_del.upgrade() else {
-                return;
-            };
-            let running = monitor_del.borrow().as_ref().is_some_and(|s| {
-                s.server_name().eq_ignore_ascii_case(name.as_str()) && s.is_running()
-            }) || bg_mon_del
-                .borrow()
-                .get(&name.as_str().to_ascii_lowercase())
-                .is_some_and(ServerMonitorSession::is_running);
-            if running {
-                show_toast(
-                    &w,
-                    "無法刪除伺服器",
-                    "伺服器正在執行中，請先安全停服再刪除。",
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            let msg = if delete_files {
-                format!("確定要移除「{name}」並永久刪除其伺服器資料夾嗎？此動作無法復原。")
-            } else {
-                format!("確定要從清單移除「{name}」嗎？（伺服器資料夾仍會保留）")
-            };
-            *confirm_del.borrow_mut() = Some(PendingConfirmAction::DeleteServer {
-                name: name.to_string(),
-                delete_files,
-            });
-            show_confirm(&w, "刪除伺服器確認", &msg, "確認刪除", true);
-        });
-    }
-
-    // 重新載入 server.properties
-    {
-        let weak_reload_prop = window.as_weak();
-        window.on_reload_properties_requested(move || {
-            let Some(w) = weak_reload_prop.upgrade() else {
-                return;
-            };
-            let dir = w.get_selected_server_path().to_string();
-            if dir.is_empty() {
-                return;
-            }
-            match load_properties_text(Path::new(&dir)) {
-                Ok(text) => {
-                    apply_visual_properties_to_ui(&w, &text);
-                    w.set_properties_text(text.into());
-                }
-                Err(err) => {
-                    show_toast(
-                        &w,
-                        "讀取 server.properties 失敗",
-                        &err.to_string(),
-                        ToastSeverity::Error,
-                    );
-                }
-            }
-        });
-    }
-
-    // 進階 server.properties 圖形化設定：單項修改與分類／關鍵字篩選
-    {
-        window.on_advanced_prop_changed(move |key, val| {
-            ADVANCED_PROPS_CACHE.with(|cell| {
-                let mut list = cell.borrow_mut();
-                if let Some(item) = list.iter_mut().find(|e| e.key == key.as_str()) {
-                    let v = val.to_string();
-                    item.value = v.clone();
-                    if item.control_kind == 1 {
-                        item.bool_value = v.eq_ignore_ascii_case("true");
-                    } else if item.control_kind == 2
-                        && let Some(idx) =
-                            item.options.iter().position(|o| o.eq_ignore_ascii_case(&v))
-                    {
-                        item.option_index = idx as i32;
-                    }
-                }
-            });
-        });
-    }
-    {
-        let weak_filter = window.as_weak();
-        window.on_advanced_prop_filter_changed(move |cat_idx, kw| {
-            let Some(w) = weak_filter.upgrade() else {
-                return;
-            };
-            ADVANCED_PROPS_CACHE.with(|cell| {
-                sync_advanced_properties_model(&w, &cell.borrow(), cat_idx, kw.as_str());
-            });
-        });
-    }
-
-    // 儲存視覺化 server.properties 表單（常用設定 + 進階圖形化設定無損合併）
-    {
-        let weak_vp = window.as_weak();
-        window.on_save_visual_properties_requested(move || {
-            let Some(w) = weak_vp.upgrade() else {
-                return;
-            };
-            let dir = w.get_selected_server_path().to_string();
-            if dir.is_empty() {
-                return;
-            }
-            let form = ServerPropertiesForm {
-                server_port: w.get_prop_port().to_string(),
-                max_players: w.get_prop_max_players().to_string(),
-                motd: w.get_prop_motd().to_string(),
-                gamemode_index: w.get_prop_gamemode_index(),
-                difficulty_index: w.get_prop_difficulty_index(),
-                online_mode: w.get_prop_online_mode(),
-                white_list: w.get_prop_white_list(),
-                pvp: w.get_prop_pvp(),
-                allow_flight: w.get_prop_allow_flight(),
-                enable_command_block: w.get_prop_enable_command_block(),
-                hardcore: w.get_prop_hardcore(),
-                view_distance: w.get_prop_view_distance().to_string(),
-                simulation_distance: w.get_prop_simulation_distance().to_string(),
-                level_name: w.get_prop_level_name().to_string(),
-                level_seed: w.get_prop_level_seed().to_string(),
-            };
-            let raw_base = w.get_properties_text().to_string();
-            let merged_common = form.apply_to_raw(&raw_base);
-            let merged = ADVANCED_PROPS_CACHE.with(|cell| {
-                apply_advanced_property_entries_to_raw(&merged_common, &cell.borrow())
-            });
-            match save_properties_text(Path::new(&dir), &merged) {
-                Ok(count) => {
-                    w.set_properties_text(merged.clone().into());
-                    let refreshed = build_advanced_property_entries(&merged);
-                    sync_advanced_properties_model(
-                        &w,
-                        &refreshed,
-                        w.get_manage_advanced_prop_category_index(),
-                        w.get_manage_advanced_prop_search().as_str(),
-                    );
-                    ADVANCED_PROPS_CACHE.with(|cell| {
-                        *cell.borrow_mut() = refreshed;
-                    });
-                    show_toast(
-                        &w,
-                        "已儲存 server.properties",
-                        &format!("設定已通過驗證並成功寫入檔案（共 {count} 項屬性）。"),
-                        ToastSeverity::Success,
-                    );
-                }
-                Err(err) => {
-                    show_toast(
-                        &w,
-                        "server.properties 驗證失敗",
-                        &err.to_string(),
-                        ToastSeverity::Error,
-                    );
+                };
+                if let Err(err) = store.set(&updated) {
+                    AppLogger::warn("backup", format!("儲存排程備份間隔失敗：{err}"));
+                    show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
+                } else {
+                    let status_text = format_backup_schedule_status(hours);
+                    w.set_manage_backup_schedule_status(status_text.clone().into());
+                    AppLogger::info("backup", format!("伺服器 {selected} {status_text}"));
+                    show_toast(&w, "排程備份已更新", &status_text, ToastSeverity::Info);
                 }
             }
         });
@@ -975,6 +498,181 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
+}
+
+fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let monitor = ctx.monitor;
+    let background_monitors = ctx.background_monitors;
+    let pending_confirm = ctx.pending_confirm;
+
+    // 管理頁重新整理
+    {
+        let state_refresh = state.clone();
+        let weak_refresh = window.as_weak();
+        window.on_refresh_servers_requested(move || {
+            if let Some(w) = weak_refresh.upgrade() {
+                refresh_server_list(&w, &state_refresh, None);
+            }
+        });
+    }
+
+    // 根目錄遷移
+    {
+        let state_reloc = state.clone();
+        let monitor_reloc = monitor.clone();
+        let bg_mon_reloc = background_monitors.clone();
+        let weak_reloc = window.as_weak();
+        window.on_relocate_root_requested(move |raw_new_root| {
+            let Some(w) = weak_reloc.upgrade() else {
+                return;
+            };
+            let any_running = monitor_reloc
+                .borrow()
+                .as_ref()
+                .is_some_and(ServerMonitorSession::is_running)
+                || bg_mon_reloc
+                    .borrow()
+                    .values()
+                    .any(ServerMonitorSession::is_running);
+            if any_running {
+                show_toast(
+                    &w,
+                    "無法遷移根目錄",
+                    "尚有伺服器正在執行中，請先安全停服後再遷移。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            let new_trimmed = raw_new_root.trim();
+            if new_trimmed.is_empty() {
+                show_toast(
+                    &w,
+                    "請輸入路徑",
+                    "請填寫新的伺服器根目錄完整路徑。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            let (user_dir, old_root) = {
+                let borrowed = state_reloc.borrow();
+                (
+                    borrowed.user_data_dir().clone(),
+                    borrowed.servers_root_path(),
+                )
+            };
+            let new_root_buf = PathBuf::from(new_trimmed);
+            let state_done = state_reloc.clone();
+            spawn_ui_task(
+                &w,
+                "正在遷移伺服器根目錄...",
+                move || relocate_servers_root(&user_dir, &old_root, &new_root_buf),
+                move |w, res| match res {
+                    Ok(moved) => {
+                        let reload_err = state_done.borrow_mut().reload_settings().err();
+                        let new_root_str = state_done
+                            .borrow()
+                            .servers_root_path()
+                            .display()
+                            .to_string();
+                        w.set_servers_root_label(new_root_str.clone().into());
+                        w.set_new_root_input("".into());
+                        refresh_server_list(&w, &state_done, None);
+                        if let Some(err) = reload_err {
+                            AppLogger::warn("relocate", format!("遷移後重載設定失敗：{err}"));
+                            show_toast(
+                                &w,
+                                "遷移完成但重載設定失敗",
+                                &format!(
+                                    "已遷移 {moved} 台伺服器，但重新載入設定檔失敗：{err}。請重新啟動程式確認路徑。"
+                                ),
+                                ToastSeverity::Warning,
+                            );
+                        } else {
+                            AppLogger::info(
+                                "relocate",
+                                format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
+                            );
+                            show_toast(
+                                &w,
+                                "根目錄遷移完成",
+                                &format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
+                                ToastSeverity::Success,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        AppLogger::warn("relocate", format!("根目錄遷移失敗：{err}"));
+                        show_toast(&w, "根目錄遷移失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+
+    // 選取伺服器（已選取同一列時略過重建 VecModel，避免中斷雙擊開啟監控）
+    {
+        let state_sel = state.clone();
+        let weak_sel = window.as_weak();
+        window.on_select_server_requested(move |name| {
+            if let Some(w) = weak_sel.upgrade() {
+                let current = w.get_selected_server_name();
+                if current.as_str().eq_ignore_ascii_case(name.as_str()) {
+                    return;
+                }
+                refresh_server_list(&w, &state_sel, Some(name.as_str()));
+            }
+        });
+    }
+
+    // 開啟指定伺服器目錄
+    {
+        let weak_srv_dir = window.as_weak();
+        window.on_open_server_dir_requested(move |path_str| {
+            if let Some(w) = weak_srv_dir.upgrade() {
+                open_dir_with_toast(&w, Path::new(path_str.as_str()));
+            }
+        });
+    }
+
+    // 刪除伺服器（先檢查是否執行中，再顯示確認對話框）
+    {
+        let monitor_del = monitor.clone();
+        let bg_mon_del = background_monitors.clone();
+        let confirm_del = pending_confirm.clone();
+        let weak_del = window.as_weak();
+        window.on_delete_server_requested(move |name, delete_files| {
+            let Some(w) = weak_del.upgrade() else {
+                return;
+            };
+            let running = monitor_del.borrow().as_ref().is_some_and(|s| {
+                s.server_name().eq_ignore_ascii_case(name.as_str()) && s.is_running()
+            }) || bg_mon_del
+                .borrow()
+                .get(&name.as_str().to_ascii_lowercase())
+                .is_some_and(ServerMonitorSession::is_running);
+            if running {
+                show_toast(
+                    &w,
+                    "無法刪除伺服器",
+                    "伺服器正在執行中，請先安全停服再刪除。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            let msg = if delete_files {
+                format!("確定要移除「{name}」並永久刪除其伺服器資料夾嗎？此動作無法復原。")
+            } else {
+                format!("確定要從清單移除「{name}」嗎？（伺服器資料夾仍會保留）")
+            };
+            *confirm_del.borrow_mut() = Some(PendingConfirmAction::DeleteServer {
+                name: name.to_string(),
+                delete_files,
+            });
+            show_confirm(&w, "刪除伺服器確認", &msg, "確認刪除", true);
+        });
+    }
 
     // 監控視窗：從管理頁開啟
     {
@@ -1150,6 +848,341 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                 },
             );
+        });
+    }
+}
+
+fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+
+    // 管理伺服器：自動偵測 Java
+    {
+        let state_mj = state.clone();
+        let weak_mj = window.as_weak();
+        window.on_manage_auto_detect_java_requested(move || {
+            let Some(w) = weak_mj.upgrade() else {
+                return;
+            };
+            let selected = w.get_selected_server_name().to_string();
+            let (root, user_dir) = {
+                let b = state_mj.borrow();
+                (b.servers_root_path(), b.user_data_dir().clone())
+            };
+            let mc_ver = ServerRegistryStore::new(&root)
+                .find_by_str(&selected)
+                .ok()
+                .flatten()
+                .map(|c| c.minecraft_version().as_str().to_owned())
+                .unwrap_or_default();
+            spawn_ui_task(
+                &w,
+                "正在偵測相容 Java...",
+                move || auto_detect_java_for_mc(&user_dir, &mc_ver),
+                move |w, res| match res {
+                    Ok((java_path, _hint)) => {
+                        w.set_edit_java_path(java_path.into());
+                    }
+                    Err(err) => {
+                        show_toast(
+                            &w,
+                            "自動偵測 Java 失敗",
+                            &err.to_string(),
+                            ToastSeverity::Warning,
+                        );
+                    }
+                },
+            );
+        });
+    }
+
+    // 儲存伺服器設定（依「啟用系統推薦 JVM 參數」開關自動合併或僅套用自訂參數）
+    {
+        let state_save = state.clone();
+        let weak_save = window.as_weak();
+        window.on_save_server_settings_requested(move || {
+            let Some(w) = weak_save.upgrade() else {
+                return;
+            };
+            let selected = w.get_selected_server_name().to_string();
+            let (root, user_dir) = {
+                let borrowed = state_save.borrow();
+                (
+                    borrowed.servers_root_path(),
+                    borrowed.user_data_dir().clone(),
+                )
+            };
+            let (mc_ver, loader_kind) = ServerRegistryStore::new(&root)
+                .find_by_str(&selected)
+                .ok()
+                .flatten()
+                .map(|c| (c.minecraft_version().as_str().to_owned(), c.loader_type()))
+                .unwrap_or_else(|| (String::new(), LoaderKind::Paper));
+            let mem_max_str = w.get_edit_memory_max().to_string();
+            let mem_max_mb = mem_max_str.trim().parse::<u32>().unwrap_or(4096);
+            let combined_jvm = match combine_recommended_and_custom_jvm_args(
+                &user_dir,
+                &mc_ver,
+                w.get_edit_java_path().as_str(),
+                mem_max_mb,
+                loader_kind,
+                w.get_edit_use_recommended_jvm(),
+                w.get_edit_jvm_args().as_str(),
+            ) {
+                Ok(v) => v,
+                Err(err) => {
+                    show_toast(&w, "JVM 參數無效", &err.to_string(), ToastSeverity::Error);
+                    return;
+                }
+            };
+            match update_server_settings(&UpdateServerSettingsInput {
+                servers_root: &root,
+                user_data_dir: &user_dir,
+                server_name: &selected,
+                memory_max_text: &mem_max_str,
+                memory_min_text: w.get_edit_memory_min().as_str(),
+                jvm_args_text: &combined_jvm,
+                backup_path: w.get_edit_backup_path().as_str(),
+                java_path: w.get_edit_java_path().as_str(),
+            }) {
+                Ok(_) => {
+                    refresh_server_list(&w, &state_save, Some(&selected));
+                }
+                Err(err) => {
+                    show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+
+    // 重建啟動腳本（常駐按鈕：強制依目前設定重寫 start_server.bat 與必要的 user_jvm_args.txt）
+    {
+        let state_rb = state.clone();
+        let weak_rb = window.as_weak();
+        window.on_rebuild_start_script_requested(move || {
+            let Some(w) = weak_rb.upgrade() else {
+                return;
+            };
+            let selected = w.get_selected_server_name().to_string();
+            if selected.trim().is_empty() {
+                return;
+            }
+            let (root, user_dir) = {
+                let borrowed = state_rb.borrow();
+                (
+                    borrowed.servers_root_path(),
+                    borrowed.user_data_dir().clone(),
+                )
+            };
+            match msm_app::server_pages::rebuild_server_start_scripts(&root, &user_dir, &selected) {
+                Ok(target) => {
+                    AppLogger::info(
+                        "server",
+                        format!("已重建伺服器啟動腳本：{selected}（目標：{target}）"),
+                    );
+                    refresh_server_list(&w, &state_rb, Some(&selected));
+                    show_toast(
+                        &w,
+                        "已重建啟動腳本",
+                        &format!(
+                            "已依目前設定重建「{selected}」的 start_server.bat（目標：{target}）"
+                        ),
+                        ToastSeverity::Success,
+                    );
+                }
+                Err(err) => {
+                    AppLogger::warn_with_detail(
+                        "server",
+                        format!("重建啟動腳本失敗：{selected}"),
+                        &err,
+                    );
+                    show_toast(
+                        &w,
+                        "重建啟動腳本失敗",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
+            }
+        });
+    }
+
+    // 切換 Minecraft EULA 同意狀態（原子寫入 eula.txt 並立即更新警告摘要）
+    {
+        let state_eula = state.clone();
+        let weak_eula = window.as_weak();
+        window.on_toggle_eula_requested(move |accepted| {
+            let Some(w) = weak_eula.upgrade() else {
+                return;
+            };
+            let selected = w.get_selected_server_name().to_string();
+            if selected.trim().is_empty() {
+                w.set_edit_eula_accepted(false);
+                return;
+            }
+            let root = state_eula.borrow().servers_root_path();
+            match msm_app::server_pages::set_server_eula_accepted(&root, &selected, accepted) {
+                Ok(()) => {
+                    AppLogger::info(
+                        "server",
+                        format!("已更新伺服器 EULA 狀態：{selected} -> eula={accepted}"),
+                    );
+                    refresh_server_list(&w, &state_eula, Some(&selected));
+                    if accepted {
+                        show_toast(
+                            &w,
+                            "已同意 EULA",
+                            &format!("已將「{selected}」的 eula.txt 更新為 eula=true"),
+                            ToastSeverity::Success,
+                        );
+                    } else {
+                        show_toast(
+                            &w,
+                            "已取消同意 EULA",
+                            &format!("已將「{selected}」的 eula.txt 更新為 eula=false（下次啟動前需重新同意）"),
+                            ToastSeverity::Info,
+                        );
+                    }
+                }
+                Err(err) => {
+                    w.set_edit_eula_accepted(!accepted);
+                    AppLogger::warn_with_detail(
+                        "server",
+                        format!("更新 EULA 失敗：{selected}"),
+                        &err,
+                    );
+                    show_toast(&w, "更新 EULA 失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        });
+    }
+}
+
+fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+
+    // 重新載入 server.properties
+    {
+        let weak_reload_prop = window.as_weak();
+        window.on_reload_properties_requested(move || {
+            let Some(w) = weak_reload_prop.upgrade() else {
+                return;
+            };
+            let dir = w.get_selected_server_path().to_string();
+            if dir.is_empty() {
+                return;
+            }
+            match load_properties_text(Path::new(&dir)) {
+                Ok(text) => {
+                    apply_visual_properties_to_ui(&w, &text);
+                    w.set_properties_text(text.into());
+                }
+                Err(err) => {
+                    show_toast(
+                        &w,
+                        "讀取 server.properties 失敗",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
+            }
+        });
+    }
+
+    // 進階 server.properties 圖形化設定：單項修改與分類／關鍵字篩選
+    {
+        window.on_advanced_prop_changed(move |key, val| {
+            ADVANCED_PROPS_CACHE.with(|cell| {
+                let mut list = cell.borrow_mut();
+                if let Some(item) = list.iter_mut().find(|e| e.key == key.as_str()) {
+                    let v = val.to_string();
+                    item.value = v.clone();
+                    if item.control_kind == 1 {
+                        item.bool_value = v.eq_ignore_ascii_case("true");
+                    } else if item.control_kind == 2
+                        && let Some(idx) =
+                            item.options.iter().position(|o| o.eq_ignore_ascii_case(&v))
+                    {
+                        item.option_index = idx as i32;
+                    }
+                }
+            });
+        });
+    }
+    {
+        let weak_filter = window.as_weak();
+        window.on_advanced_prop_filter_changed(move |cat_idx, kw| {
+            let Some(w) = weak_filter.upgrade() else {
+                return;
+            };
+            ADVANCED_PROPS_CACHE.with(|cell| {
+                sync_advanced_properties_model(&w, &cell.borrow(), cat_idx, kw.as_str());
+            });
+        });
+    }
+
+    // 儲存視覺化 server.properties 表單（常用設定 + 進階圖形化設定無損合併）
+    {
+        let weak_vp = window.as_weak();
+        window.on_save_visual_properties_requested(move || {
+            let Some(w) = weak_vp.upgrade() else {
+                return;
+            };
+            let dir = w.get_selected_server_path().to_string();
+            if dir.is_empty() {
+                return;
+            }
+            let form = ServerPropertiesForm {
+                server_port: w.get_prop_port().to_string(),
+                max_players: w.get_prop_max_players().to_string(),
+                motd: w.get_prop_motd().to_string(),
+                gamemode_index: w.get_prop_gamemode_index(),
+                difficulty_index: w.get_prop_difficulty_index(),
+                online_mode: w.get_prop_online_mode(),
+                white_list: w.get_prop_white_list(),
+                pvp: w.get_prop_pvp(),
+                allow_flight: w.get_prop_allow_flight(),
+                enable_command_block: w.get_prop_enable_command_block(),
+                hardcore: w.get_prop_hardcore(),
+                view_distance: w.get_prop_view_distance().to_string(),
+                simulation_distance: w.get_prop_simulation_distance().to_string(),
+                level_name: w.get_prop_level_name().to_string(),
+                level_seed: w.get_prop_level_seed().to_string(),
+            };
+            let raw_base = w.get_properties_text().to_string();
+            let merged_common = form.apply_to_raw(&raw_base);
+            let merged = ADVANCED_PROPS_CACHE.with(|cell| {
+                apply_advanced_property_entries_to_raw(&merged_common, &cell.borrow())
+            });
+            match save_properties_text(Path::new(&dir), &merged) {
+                Ok(count) => {
+                    w.set_properties_text(merged.clone().into());
+                    let refreshed = build_advanced_property_entries(&merged);
+                    sync_advanced_properties_model(
+                        &w,
+                        &refreshed,
+                        w.get_manage_advanced_prop_category_index(),
+                        w.get_manage_advanced_prop_search().as_str(),
+                    );
+                    ADVANCED_PROPS_CACHE.with(|cell| {
+                        *cell.borrow_mut() = refreshed;
+                    });
+                    show_toast(
+                        &w,
+                        "已儲存 server.properties",
+                        &format!("設定已通過驗證並成功寫入檔案（共 {count} 項屬性）。"),
+                        ToastSeverity::Success,
+                    );
+                }
+                Err(err) => {
+                    show_toast(
+                        &w,
+                        "server.properties 驗證失敗",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
+            }
         });
     }
 }

@@ -1,7 +1,6 @@
 use std::fs;
 use std::io::Cursor;
 use std::net::IpAddr;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use msm_core::{DownloadExpectation, HashAlgorithm};
@@ -12,10 +11,6 @@ use msm_infra::http::{
 use reqwest::header::{HeaderMap, HeaderValue};
 
 mod common;
-
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_http", label)
-}
 
 #[test]
 fn trusted_host_policy_enforces_https_default_port_and_allowlist() {
@@ -131,7 +126,8 @@ fn rate_limiter_paces_when_remaining_is_low_and_caps_backoff() {
 
 #[test]
 fn copy_stream_verified_checks_sha256_sha512_and_cleans_up_on_mismatch() {
-    let root = make_temp_dir("verify");
+    let temp = common::TempTestDir::new("msm_http", "verify");
+    let root = temp.path();
     let data = b"minecraft-server-verified-payload";
     let sha256 = compute_hex_digest(HashAlgorithm::Sha256, data);
     let sha512 = compute_hex_digest(HashAlgorithm::Sha512, data);
@@ -176,7 +172,5 @@ fn copy_stream_verified_checks_sha256_sha512_and_cleans_up_on_mismatch() {
         .is_err()
     );
     assert!(!bad.exists());
-    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
-
-    let _ = fs::remove_dir_all(&root);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }

@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use msm_infra::java::IMAGE_FILE_MACHINE_AMD64;
 use msm_infra::servers::{
@@ -9,10 +8,6 @@ use msm_infra::servers::{
 use msm_infra::updater::{AppUpdateService, GitHubReleaseTrustPolicy};
 
 mod common;
-
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_upd", label)
-}
 
 fn synthetic_pe(machine: u16) -> Vec<u8> {
     let mut bytes = vec![0u8; 0x90];
@@ -26,7 +21,8 @@ fn synthetic_pe(machine: u16) -> Vec<u8> {
 
 #[test]
 fn player_config_store_round_trips_and_preserves_corrupt_files() {
-    let root = make_temp_dir("players");
+    let temp = common::TempTestDir::new("msm_upd", "players");
+    let root = temp.path();
     let bundle = ServerPlayerConfigBundle {
         user_cache: Vec::new(),
         operators: vec![ServerOperatorEntry {
@@ -55,18 +51,16 @@ fn player_config_store_round_trips_and_preserves_corrupt_files() {
             reason: "spam".to_owned(),
         }],
     };
-    ServerPlayerConfigStore::save_bundle(&root, &bundle).unwrap();
-    let loaded = ServerPlayerConfigStore::load_bundle(&root).unwrap();
+    ServerPlayerConfigStore::save_bundle(root, &bundle).unwrap();
+    let loaded = ServerPlayerConfigStore::load_bundle(root).unwrap();
     assert_eq!(loaded.operators.len(), 1);
     assert_eq!(loaded.whitelist[0].name, "Steve");
     assert_eq!(loaded.banned_ips[0].ip, "198.51.100.10");
 
     // 損毀 ops.json 應另存 .bad 並回傳錯誤
     fs::write(root.join("ops.json"), "{broken").unwrap();
-    assert!(ServerPlayerConfigStore::load_bundle(&root).is_err());
+    assert!(ServerPlayerConfigStore::load_bundle(root).is_err());
     assert!(root.join("ops.json.bad").exists());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -127,7 +121,8 @@ fn github_updater_enforces_immutable_trust_sha256_and_pe_validation() {
     assert_eq!(sha.len(), 64);
 
     // 驗證真實 PE + SHA-256 替換成功，非 PE 內容拒絕且保留原檔
-    let root = make_temp_dir("exe");
+    let temp = common::TempTestDir::new("msm_upd", "exe");
+    let root = temp.path();
     let target_exe = root.join("MinecraftServerManager.exe");
     let old_pe = synthetic_pe(IMAGE_FILE_MACHINE_AMD64);
     fs::write(&target_exe, &old_pe).unwrap();
@@ -146,13 +141,12 @@ fn github_updater_enforces_immutable_trust_sha256_and_pe_validation() {
     fs::write(&new_pe_path, &new_pe).unwrap();
     AppUpdateService::apply_verified_executable_from_path(&target_exe, &new_pe_path).unwrap();
     assert_eq!(fs::read(&target_exe).unwrap(), new_pe);
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn cleanup_stale_backup_removes_leftover_old_executable() {
-    let root = make_temp_dir("cleanup_old");
+    let temp = common::TempTestDir::new("msm_upd", "cleanup_old");
+    let root = temp.path();
     let exe = root.join("MinecraftServerManager.exe");
     let old = AppUpdateService::stale_backup_path(&exe);
     fs::write(&exe, b"new").unwrap();
@@ -162,8 +156,6 @@ fn cleanup_stale_backup_removes_leftover_old_executable() {
     AppUpdateService::cleanup_stale_backup(&exe);
     assert!(!old.exists());
     assert!(exe.is_file());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -229,10 +229,10 @@ impl MrpackPackageReader {
         })
     }
 
-    /// 安全提取 .mrpack 的 overrides/ 與 server-overrides/ 到伺服器目錄（單次開啟緩衝讀取、父目錄快取，建立檔案直寫免逐檔 sync_all）。
+    /// 安全提取 .mrpack 的 overrides/ 與 server-overrides/ 到伺服器目錄（單次開啟緩衝讀取、父目錄快取，統一經暫存檔＋`sync_all`＋原子改名寫入）。
     pub fn extract_overrides(mrpack_path: &Path, server_dir: &Path) -> CoreResult<usize> {
         use std::collections::HashSet;
-        use std::io::{BufReader, Read};
+        use std::io::BufReader;
 
         let stable_archive = SafeFileSystem::resolve_stable_path(mrpack_path, false)?;
         let dest_root = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
@@ -254,178 +254,206 @@ impl MrpackPackageReader {
             )));
         }
         // 先於單次 archive 內掃描是否試圖覆寫受保護檔案，避免寫入部分檔案後才中止。
-        let mut override_indices = Vec::new();
-        for i in 0..archive.len() {
-            let entry = archive
-                .by_index(i)
-                .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
-            let entry_name = entry
-                .name()
-                .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
-            let raw = entry_name.as_ref();
-            if raw.starts_with(['/', '\\']) {
-                return Err(CoreError::validation(format!(
-                    "拒絕 .mrpack 內的絕對路徑成員：{raw}"
-                )));
-            }
-            let Some(rel_raw) = strip_override_prefix(raw) else {
-                continue;
-            };
-            if entry.is_dir() || rel_raw.is_empty() || rel_raw.ends_with(['/', '\\']) {
-                continue;
-            }
-            if is_protected_override_path(rel_raw, manifest.loader_type) {
-                return Err(CoreError::validation(format!("拒絕覆寫受保護檔案：{raw}")));
-            }
-            override_indices.push(i);
-        }
+        let override_indices = collect_override_indices(&mut archive, manifest.loader_type)?;
 
         let mut verified_parents: HashSet<std::path::PathBuf> = HashSet::new();
         verified_parents.insert(dest_root.clone());
-        let mut seen_override_paths: HashSet<String> = HashSet::new();
-        const MAX_OVERRIDE_FILE_BYTES: u64 = 256 * 1024 * 1024;
-        const MAX_OVERRIDE_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-        const MAX_OVERRIDE_RATIO: f64 = 200.0;
-        let mut total_extracted_bytes: u64 = 0;
+        let mut state = OverrideExtractState {
+            dest_root: &dest_root,
+            archive_len,
+            total_extracted_bytes: 0,
+            verified_parents,
+            seen_override_paths: HashSet::new(),
+            copy_buf: vec![0u8; 64 * 1024],
+        };
         let mut extracted = 0usize;
-        let mut copy_buf = vec![0u8; 64 * 1024];
         for i in override_indices {
-            let mut entry = archive
-                .by_index(i)
-                .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
-            if is_link_or_special_node(&entry) {
-                return Err(CoreError::validation(
-                    "拒絕解壓縮 .mrpack 內的符號連結或特殊檔案",
-                ));
+            if state.extract_entry(&mut archive, i)? {
+                extracted += 1;
             }
-            let entry_name = entry
-                .name()
-                .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
-            let compressed_size = entry.compressed_size();
-            if entry.size() > 0 && compressed_size == 0 {
-                return Err(CoreError::archive(format!(
-                    "覆寫檔 {entry_name} 壓縮大小無效（疑似異常或偽造壓縮檔）"
-                )));
-            }
-            if entry.size() > MAX_OVERRIDE_FILE_BYTES {
-                return Err(CoreError::archive(format!(
-                    "覆寫檔 {entry_name} 大小超過單檔上限（256 MB）"
-                )));
-            }
-            let raw = entry_name.trim_start_matches(['/', '\\']).to_owned();
-            let Some(rel_raw) = strip_override_prefix(&raw) else {
-                continue;
-            };
-            let rel = SafeFileSystem::sanitize_relative_path(rel_raw, false)?;
-            let collision_key = rel
-                .to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase();
-            if !seen_override_paths.insert(collision_key) {
-                return Err(CoreError::validation(format!(
-                    ".mrpack 覆寫區包含重複或大小寫碰撞路徑：{raw}"
-                )));
-            }
-            let target = dest_root.join(rel);
-            if !SafeFileSystem::is_same_or_descendant(&target, &dest_root) {
-                return Err(CoreError::validation(format!(
-                    "覆寫檔路徑超出伺服器目錄：{raw}"
-                )));
-            }
-            if target.exists() && msm_win32::is_reparse_point(&target).unwrap_or(true) {
-                return Err(CoreError::validation(format!(
-                    "拒絕透過符號連結或 Junction 覆寫檔案：{raw}"
-                )));
-            }
-            if let Some(parent) = target.parent()
-                && !verified_parents.contains(parent)
-            {
-                SafeFileSystem::resolve_stable_directory(parent, true)?;
-                verified_parents.insert(parent.to_path_buf());
-            }
-            let remaining = MAX_OVERRIDE_TOTAL_BYTES.saturating_sub(total_extracted_bytes);
-            let file_limit = remaining.min(MAX_OVERRIDE_FILE_BYTES);
-            let mut copy_bounded = |out: &mut File,
-                                    entry: &mut zip::read::ZipFile<'_, BufReader<File>>|
-             -> CoreResult<u64> {
-                let mut reader = entry.take(file_limit.saturating_add(1));
-                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, out);
-                let mut copied = 0u64;
-                loop {
-                    let n = reader
-                        .read(&mut copy_buf)
-                        .map_err(|e| CoreError::archive(format!("讀取覆寫檔失敗：{e}")))?;
-                    if n == 0 {
-                        break;
-                    }
-                    copied = copied.saturating_add(n as u64);
-                    if copied > file_limit {
-                        return Err(CoreError::archive(
-                            "覆寫檔實際解壓縮大小超過安全上限（疑似壓縮炸彈）",
-                        ));
-                    }
-                    let next_total = total_extracted_bytes.saturating_add(copied);
-                    if (copied > 64 * 1024 * 1024
-                        && compressed_size > 0
-                        && (copied as f64) / (compressed_size as f64) > MAX_OVERRIDE_RATIO)
-                        || (next_total > 64 * 1024 * 1024
-                            && archive_len > 0
-                            && (next_total as f64) / (archive_len as f64) > MAX_OVERRIDE_RATIO)
-                    {
-                        return Err(CoreError::archive(
-                            "覆寫檔壓縮比超過安全上限（疑似壓縮炸彈）",
-                        ));
-                    }
-                    writer
-                        .write_all(&copy_buf[..n])
-                        .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
-                }
-                writer
-                    .flush()
-                    .map_err(|e| CoreError::archive(format!("重新整理覆寫檔失敗：{e}")))?;
-                Ok(copied)
-            };
-            let copied_bytes = if target.exists() {
-                let temp = SafeFileSystem::create_temp_sibling_path(&target);
-                let copy_res = (|| -> CoreResult<u64> {
-                    let mut out = File::create(&temp)
-                        .map_err(|e| CoreError::archive(format!("建立暫存檔失敗：{e}")))?;
-                    copy_bounded(&mut out, &mut entry)
-                })();
-                let copied = match copy_res {
-                    Ok(n) => n,
-                    Err(err) => {
-                        SafeFileSystem::try_delete_file(&temp);
-                        return Err(err);
-                    }
-                };
-                msm_win32::fs_handle::replace_file_atomic(&target, &temp).map_err(|e| {
-                    SafeFileSystem::try_delete_file(&temp);
-                    CoreError::archive(format!("替換覆寫檔失敗：{e}"))
-                })?;
-                copied
-            } else {
-                let copy_res = (|| -> CoreResult<u64> {
-                    let mut out = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&target)
-                        .map_err(|e| CoreError::archive(format!("建立覆寫檔失敗：{e}")))?;
-                    copy_bounded(&mut out, &mut entry)
-                })();
-                match copy_res {
-                    Ok(n) => n,
-                    Err(err) => {
-                        SafeFileSystem::try_delete_file(&target);
-                        return Err(err);
-                    }
-                }
-            };
-            total_extracted_bytes = total_extracted_bytes.saturating_add(copied_bytes);
-            extracted += 1;
         }
         Ok(extracted)
     }
+}
+
+struct OverrideExtractState<'a> {
+    dest_root: &'a Path,
+    archive_len: u64,
+    total_extracted_bytes: u64,
+    verified_parents: std::collections::HashSet<std::path::PathBuf>,
+    seen_override_paths: std::collections::HashSet<String>,
+    copy_buf: Vec<u8>,
+}
+
+impl OverrideExtractState<'_> {
+    fn extract_entry(
+        &mut self,
+        archive: &mut ZipArchive<std::io::BufReader<File>>,
+        index: usize,
+    ) -> CoreResult<bool> {
+        use std::io::{BufReader, Read};
+
+        const MAX_OVERRIDE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+        const MAX_OVERRIDE_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+        const MAX_OVERRIDE_RATIO: f64 = 200.0;
+
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
+        if is_link_or_special_node(&entry) {
+            return Err(CoreError::validation(
+                "拒絕解壓縮 .mrpack 內的符號連結或特殊檔案",
+            ));
+        }
+        let entry_name = entry
+            .name()
+            .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
+        let compressed_size = entry.compressed_size();
+        if entry.size() > 0 && compressed_size == 0 {
+            return Err(CoreError::archive(format!(
+                "覆寫檔 {entry_name} 壓縮大小無效（疑似異常或偽造壓縮檔）"
+            )));
+        }
+        if entry.size() > MAX_OVERRIDE_FILE_BYTES {
+            return Err(CoreError::archive(format!(
+                "覆寫檔 {entry_name} 大小超過單檔上限（256 MB）"
+            )));
+        }
+        let raw = entry_name.trim_start_matches(['/', '\\']).to_owned();
+        let Some(rel_raw) = strip_override_prefix(&raw) else {
+            return Ok(false);
+        };
+        let rel = SafeFileSystem::sanitize_relative_path(rel_raw, false)?;
+        let collision_key = rel
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        if !self.seen_override_paths.insert(collision_key) {
+            return Err(CoreError::validation(format!(
+                ".mrpack 覆寫區包含重複或大小寫碰撞路徑：{raw}"
+            )));
+        }
+        let target = self.dest_root.join(rel);
+        if !SafeFileSystem::is_same_or_descendant(&target, self.dest_root) {
+            return Err(CoreError::validation(format!(
+                "覆寫檔路徑超出伺服器目錄：{raw}"
+            )));
+        }
+        if target.exists() && msm_win32::is_reparse_point(&target).unwrap_or(true) {
+            return Err(CoreError::validation(format!(
+                "拒絕透過符號連結或 Junction 覆寫檔案：{raw}"
+            )));
+        }
+        if let Some(parent) = target.parent()
+            && !self.verified_parents.contains(parent)
+        {
+            SafeFileSystem::resolve_stable_directory(parent, true)?;
+            self.verified_parents.insert(parent.to_path_buf());
+        }
+        let remaining = MAX_OVERRIDE_TOTAL_BYTES.saturating_sub(self.total_extracted_bytes);
+        let file_limit = remaining.min(MAX_OVERRIDE_FILE_BYTES);
+        let temp = SafeFileSystem::create_temp_sibling_path(&target);
+        let base_total = self.total_extracted_bytes;
+        let archive_len = self.archive_len;
+        let copy_buf = &mut self.copy_buf;
+        let copy_res = (|| -> CoreResult<u64> {
+            let out = File::create(&temp)
+                .map_err(|e| CoreError::archive(format!("建立暫存檔失敗：{e}")))?;
+            let mut reader = (&mut entry as &mut zip::read::ZipFile<'_, BufReader<File>>)
+                .take(file_limit.saturating_add(1));
+            let mut writer = std::io::BufWriter::with_capacity(64 * 1024, out);
+            let mut copied = 0u64;
+            loop {
+                let n = reader
+                    .read(copy_buf)
+                    .map_err(|e| CoreError::archive(format!("讀取覆寫檔失敗：{e}")))?;
+                if n == 0 {
+                    break;
+                }
+                copied = copied.saturating_add(n as u64);
+                if copied > file_limit {
+                    return Err(CoreError::archive(
+                        "覆寫檔實際解壓縮大小超過安全上限（疑似壓縮炸彈）",
+                    ));
+                }
+                let next_total = base_total.saturating_add(copied);
+                if (copied > 64 * 1024 * 1024
+                    && compressed_size > 0
+                    && (copied as f64) / (compressed_size as f64) > MAX_OVERRIDE_RATIO)
+                    || (next_total > 64 * 1024 * 1024
+                        && archive_len > 0
+                        && (next_total as f64) / (archive_len as f64) > MAX_OVERRIDE_RATIO)
+                {
+                    return Err(CoreError::archive(
+                        "覆寫檔壓縮比超過安全上限（疑似壓縮炸彈）",
+                    ));
+                }
+                writer
+                    .write_all(&copy_buf[..n])
+                    .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
+            }
+            writer
+                .flush()
+                .map_err(|e| CoreError::archive(format!("重新整理覆寫檔失敗：{e}")))?;
+            let out = writer
+                .into_inner()
+                .map_err(|e| CoreError::archive(format!("寫入暫存檔失敗：{}", e.error())))?;
+            out.sync_all()
+                .map_err(|e| CoreError::archive(format!("同步暫存檔失敗：{e}")))?;
+            Ok(copied)
+        })();
+        let copied = match copy_res {
+            Ok(n) => n,
+            Err(err) => {
+                SafeFileSystem::try_delete_file(&temp);
+                return Err(err);
+            }
+        };
+        msm_win32::fs_handle::replace_file_atomic(&target, &temp).map_err(|e| {
+            SafeFileSystem::try_delete_file(&temp);
+            CoreError::archive(format!("寫入覆寫檔失敗：{e}"))
+        })?;
+        self.total_extracted_bytes = self.total_extracted_bytes.saturating_add(copied);
+        Ok(true)
+    }
+}
+
+fn collect_override_indices(
+    archive: &mut ZipArchive<std::io::BufReader<File>>,
+    loader_type: LoaderKind,
+) -> CoreResult<Vec<usize>> {
+    const MAX_MRPACK_MEMBERS: usize = 100_000;
+    if archive.len() > MAX_MRPACK_MEMBERS {
+        return Err(CoreError::archive(format!(
+            ".mrpack 成員數量超過上限（{MAX_MRPACK_MEMBERS}）"
+        )));
+    }
+    let mut override_indices = Vec::new();
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
+        let entry_name = entry
+            .name()
+            .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
+        let raw = entry_name.as_ref();
+        if raw.starts_with(['/', '\\']) {
+            return Err(CoreError::validation(format!(
+                "拒絕 .mrpack 內的絕對路徑成員：{raw}"
+            )));
+        }
+        let Some(rel_raw) = strip_override_prefix(raw) else {
+            continue;
+        };
+        if entry.is_dir() || rel_raw.is_empty() || rel_raw.ends_with(['/', '\\']) {
+            continue;
+        }
+        if is_protected_override_path(rel_raw, loader_type) {
+            return Err(CoreError::validation(format!("拒絕覆寫受保護檔案：{raw}")));
+        }
+        override_indices.push(i);
+    }
+    Ok(override_indices)
 }
 
 fn strip_override_prefix(raw: &str) -> Option<&str> {

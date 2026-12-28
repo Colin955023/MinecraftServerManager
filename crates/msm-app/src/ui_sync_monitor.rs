@@ -3,6 +3,7 @@
 use crate::*;
 
 thread_local! {
+    static MONITOR_META_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MONITOR_META_UI_REF: RefCell<Option<Rc<RefCell<Option<ServerMonitorSession>>>>> =
         const { RefCell::new(None) };
 }

@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use msm_app::app_shell::{
     AppShellState, CloseRequestDecision, NavPage, cleanup_trial_dirs, decide_close_request,
@@ -9,13 +8,10 @@ use msm_infra::SettingsManager;
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_app_shell", label)
-}
-
 #[test]
 fn bootstrap_and_persist_visual_preferences() {
-    let dir = make_temp_dir("persist");
+    let temp = common::TempTestDir::new("msm_app_shell", "persist");
+    let dir = temp.path().to_path_buf();
     {
         let mut shell = AppShellState::bootstrap(&dir).expect("bootstrap shell");
         assert_eq!(shell.active_page(), NavPage::Create);
@@ -59,8 +55,6 @@ fn bootstrap_and_persist_visual_preferences() {
         (mw.width, mw.height, mw.x, mw.y, mw.maximized),
         (1280, 760, Some(120), Some(80), true)
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -101,7 +95,8 @@ fn decide_close_request_prioritizes_confirmed_close_over_trial_and_guards() {
 
 #[test]
 fn trial_cleanup_removes_dirs_while_confirmed_close_breaks_reprompt_loop() {
-    let orig_dir = make_temp_dir("trial_orig");
+    let temp = common::TempTestDir::new("msm_app_shell", "trial_orig");
+    let orig_dir = temp.path().to_path_buf();
     let mut shell = AppShellState::bootstrap(&orig_dir).expect("bootstrap shell");
     let servers_root = shell.enter_trial_mode().expect("enter trial mode");
     let (trial_dir, official_dir) = shell.trial_cleanup_targets();

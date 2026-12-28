@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use msm_core::ServerRegistryPort;
 use msm_domain::{LoaderKind, MinecraftVersion, ServerName};
@@ -13,10 +13,6 @@ use msm_infra::loaders::{
 use msm_infra::servers::ServerInspector;
 
 mod common;
-
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_loaders", label)
-}
 
 fn write_test_jar(path: &Path, entries: &[(&str, &str)]) {
     if let Some(parent) = path.parent() {
@@ -68,11 +64,11 @@ fn mojang_json_java_requirement_defaults_to_java_8_when_omitted() {
         Some("0.25.0")
     );
 
-    let root = make_temp_dir("java_req");
-    let svc = MinecraftJavaRequirementService::new(&root);
+    let temp = common::TempTestDir::new("msm_loaders", "java_req");
+    let root = temp.path();
+    let svc = MinecraftJavaRequirementService::new(root);
     assert_eq!(svc.record_from_version_json("1.21.4", mc121).unwrap(), 21);
     assert_eq!(svc.get_cached("1.21.4"), Some(21));
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -89,9 +85,10 @@ fn five_loaders_allowlists_and_creation_workflow_work() {
     }
     assert!(!LoaderKind::Unknown.descriptor().supports_creation);
 
-    let root = make_temp_dir("create");
+    let temp = common::TempTestDir::new("msm_loaders", "create");
+    let root = temp.path();
     let result = ServerCreationWorkflow::initialize_server(
-        &root,
+        root,
         CreateServerRequest {
             name: ServerName::parse("PaperMain").unwrap(),
             minecraft_version: MinecraftVersion::parse("1.21.4").unwrap(),
@@ -130,20 +127,19 @@ fn five_loaders_allowlists_and_creation_workflow_work() {
     assert!(ok.is_valid, "missing: {:?}", ok.missing_items);
     assert_eq!(ok.launch_target.as_deref(), Some("paper-1.21.4-130.jar"));
 
-    let store = ServerRegistryStore::new(&root);
+    let store = ServerRegistryStore::new(root);
     assert!(
         store
             .find(&ServerName::parse("PaperMain").unwrap())
             .unwrap()
             .is_some()
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn forge_strict_integrity_and_paper_priority_detection() {
-    let root = make_temp_dir("strict_forge");
+    let temp = common::TempTestDir::new("msm_loaders", "strict_forge");
+    let root = temp.path();
     let forge_dir = root.join("ForgeStrict");
     let ver_dir = forge_dir.join("libraries/net/minecraftforge/forge/1.20.1-47.3.0");
     let mc_lib_dir = forge_dir.join("libraries/net/minecraft/server/1.20.1");
@@ -220,13 +216,12 @@ fn forge_strict_integrity_and_paper_priority_detection() {
     assert!(!is_eula_accepted(&paper_bundled));
     fs::write(paper_bundled.join("eula.txt"), "eula=true\r\n").unwrap();
     assert!(is_eula_accepted(&paper_bundled));
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn forge_win_args_windows_drive_colon_classpath_is_not_split() {
-    let root = make_temp_dir("win_args_colon");
+    let temp = common::TempTestDir::new("msm_loaders", "win_args_colon");
+    let root = temp.path();
     let forge_dir = root.join("ForgeAbsCp");
     let ver_dir = forge_dir.join("libraries/net/minecraftforge/forge/1.20.1-47.3.0");
     let mc_lib_dir = forge_dir.join("libraries/net/minecraft/server/1.20.1");
@@ -245,13 +240,12 @@ fn forge_win_args_windows_drive_colon_classpath_is_not_split() {
 
     let report = ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge);
     assert!(report.is_valid, "missing: {:?}", report.missing_items);
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn inspector_detects_year_based_mc_version_and_properties_falls_back_latin1() {
-    let root = make_temp_dir("mc26_and_latin1");
+    let temp = common::TempTestDir::new("msm_loaders", "mc26_and_latin1");
+    let root = temp.path();
     let paper_dir = root.join("Paper26");
     fs::create_dir_all(&paper_dir).unwrap();
     fs::write(paper_dir.join("paper-26.2-12.jar"), b"jar").unwrap();
@@ -261,13 +255,12 @@ fn inspector_detects_year_based_mc_version_and_properties_falls_back_latin1() {
     fs::write(paper_dir.join("server.properties"), b"motd=caf\xe9\n").unwrap();
     let props = msm_infra::ServerPropertiesStore::load(&paper_dir).unwrap();
     assert_eq!(props.get("motd").map(String::as_str), Some("café"));
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn integrity_checker_supports_all_six_server_types_across_eras() {
-    let root = make_temp_dir("six_loaders_eras");
+    let temp = common::TempTestDir::new("msm_loaders", "six_loaders_eras");
+    let root = temp.path();
 
     // 1. Vanilla < 1.18 fat JAR & 1.18+ bundler（未解壓 -> 警告但有效；已解壓缺檔 -> 無效）
     let van_legacy = root.join("Vanilla112");
@@ -491,6 +484,4 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
         LoaderKind::NeoForge
     );
     assert!(ServerIntegrityService::inspect(&neo_26, LoaderKind::NeoForge).is_valid);
-
-    let _ = fs::remove_dir_all(&root);
 }

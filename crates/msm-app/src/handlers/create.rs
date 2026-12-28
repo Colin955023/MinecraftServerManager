@@ -165,11 +165,16 @@ fn spawn_init_boot_pump(
 }
 
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
+    register_catalog_callbacks(ctx);
+    register_create_form_callbacks(ctx);
+    register_create_submit(ctx);
+    register_import_submit(ctx);
+}
+
+fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
-    let monitor = ctx.monitor;
-    let background_monitors = ctx.background_monitors;
-    let pending_confirm = ctx.pending_confirm;
+
     // 建立伺服器：單獨重新比對並更新目前載入器與 MC 版本的建置清單
     {
         let state_rl = state.clone();
@@ -234,47 +239,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
-
-    // 外部 HTTPS 超連結開啟（例如 Minecraft EULA 官方頁面）
-    let weak_url = window.as_weak();
-    window.on_open_url_requested(move |raw_url| {
-        let url = raw_url.trim();
-        let Some(w) = weak_url.upgrade() else {
-            return;
-        };
-        if url.chars().any(char::is_control) {
-            show_toast(
-                &w,
-                "無法開啟連結",
-                "已拒絕開啟含控制字元的外部 URL",
-                ToastSeverity::Warning,
-            );
-            return;
-        }
-        match msm_infra::http::TrustedHostPolicy::parse_external_https(url) {
-            Ok(parsed) => {
-                if let Err(err) = Command::new("rundll32")
-                    .args(["url.dll,FileProtocolHandler", parsed.as_str()])
-                    .spawn()
-                {
-                    show_toast(
-                        &w,
-                        "開啟外部連結失敗",
-                        &format!("無法啟動瀏覽器開啟連結：{err}"),
-                        ToastSeverity::Warning,
-                    );
-                }
-            }
-            Err(err) => {
-                show_toast(
-                    &w,
-                    "已拒絕開啟外部連結",
-                    &err.to_string(),
-                    ToastSeverity::Warning,
-                );
-            }
-        }
-    });
 
     // 建立伺服器：僅強制重整 Minecraft 版本清單（不覆蓋載入器版本快取與筆數通知）
     {
@@ -351,6 +315,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
+
     {
         let state_lc = state.clone();
         let weak_lc = window.as_weak();
@@ -488,6 +453,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
+
     {
         let state_mc = state.clone();
         let weak_mc = window.as_weak();
@@ -543,6 +509,53 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
+}
+
+fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let pending_confirm = ctx.pending_confirm;
+
+    // 外部 HTTPS 超連結開啟（例如 Minecraft EULA 官方頁面）
+    let weak_url = window.as_weak();
+    window.on_open_url_requested(move |raw_url| {
+        let url = raw_url.trim();
+        let Some(w) = weak_url.upgrade() else {
+            return;
+        };
+        if url.chars().any(char::is_control) {
+            show_toast(
+                &w,
+                "無法開啟連結",
+                "已拒絕開啟含控制字元的外部 URL",
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        match msm_infra::http::TrustedHostPolicy::parse_external_https(url) {
+            Ok(parsed) => {
+                if let Err(err) = Command::new("rundll32")
+                    .args(["url.dll,FileProtocolHandler", parsed.as_str()])
+                    .spawn()
+                {
+                    show_toast(
+                        &w,
+                        "開啟外部連結失敗",
+                        &format!("無法啟動瀏覽器開啟連結：{err}"),
+                        ToastSeverity::Warning,
+                    );
+                }
+            }
+            Err(err) => {
+                show_toast(
+                    &w,
+                    "已拒絕開啟外部連結",
+                    &err.to_string(),
+                    ToastSeverity::Warning,
+                );
+            }
+        }
+    });
 
     // 建立伺服器：自動偵測 Java 與即時更新推薦 JVM 參數預覽
     {
@@ -608,395 +621,414 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         let user_dir_init = state.borrow().user_data_dir().clone();
         refresh_create_jvm_preview(window, &user_dir_init);
     }
+}
+
+fn register_create_submit(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let monitor = ctx.monitor;
+    let background_monitors = ctx.background_monitors;
 
     // 建立伺服器提交（背景下載並安裝 5 大載入器核心＋Mojang 官方 Java 檢查）
-    {
-        let state_create = state.clone();
-        let monitor_create = monitor.clone();
-        let bg_mon_create = background_monitors.clone();
-        let weak_create = window.as_weak();
-        window.on_create_server_submitted(move || {
-            let Some(w) = weak_create.upgrade() else {
+    let state_create = state.clone();
+    let monitor_create = monitor.clone();
+    let bg_mon_create = background_monitors.clone();
+    let weak_create = window.as_weak();
+    window.on_create_server_submitted(move || {
+        let Some(w) = weak_create.upgrade() else {
+            return;
+        };
+        let (root, user_dir) = {
+            let borrowed = state_create.borrow();
+            (
+                borrowed.servers_root_path(),
+                borrowed.user_data_dir().clone(),
+            )
+        };
+        let loader_idx = w.get_create_loader_index();
+        let loader_kind = match loader_from_index(loader_idx) {
+            Ok(kind) => kind,
+            Err(err) => {
+                show_toast(&w, "表單驗證失敗", &err.to_string(), ToastSeverity::Warning);
                 return;
-            };
-            let (root, user_dir) = {
-                let borrowed = state_create.borrow();
-                (
-                    borrowed.servers_root_path(),
-                    borrowed.user_data_dir().clone(),
-                )
-            };
-            let loader_idx = w.get_create_loader_index();
-            let loader_kind = match loader_from_index(loader_idx) {
-                Ok(kind) => kind,
+            }
+        };
+        let name_raw = w.get_create_name().to_string();
+        let name_trimmed = name_raw.trim();
+        if name_trimmed.is_empty() {
+            show_toast(
+                &w,
+                "表單驗證失敗",
+                "請輸入伺服器名稱。",
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        if let Err(err) = msm_domain::ServerName::parse(name_trimmed) {
+            show_toast(
+                &w,
+                "表單驗證失敗",
+                &format!("伺服器名稱無效：{err}"),
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        if ServerRegistryStore::new(&root)
+            .find_by_str(name_trimmed)
+            .ok()
+            .flatten()
+            .is_some()
+            || root.join(name_trimmed).exists()
+        {
+            show_toast(
+                &w,
+                "表單驗證失敗",
+                &format!("伺服器名稱或目錄「{name_trimmed}」已存在，請更換名稱。"),
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        let mc_ver_str = w.get_create_mc_version().to_string();
+        if mc_ver_str.trim().is_empty() {
+            show_toast(
+                &w,
+                "表單驗證失敗",
+                "請先選擇 Minecraft 版本。",
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        if let Err(err) = msm_domain::MinecraftVersion::parse(mc_ver_str.trim()) {
+            show_toast(
+                &w,
+                "表單驗證失敗",
+                &format!("Minecraft 版本無效：{err}"),
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        let java_path_str = w.get_create_java_path().to_string();
+        if !java_path_str.trim().is_empty() && !Path::new(java_path_str.trim()).is_file() {
+            show_toast(
+                &w,
+                "表單驗證失敗",
+                &format!("指定的 Java 路徑不存在：{}", java_path_str.trim()),
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        let mem_max = w.get_create_memory_max().to_string();
+        let mem_min_raw = w.get_create_memory_min().to_string();
+        let (mem_max_mb, mem_min_opt) =
+            match msm_app::server_pages::parse_memory_pair(&mem_max, &mem_min_raw) {
+                Ok(pair) => pair,
                 Err(err) => {
                     show_toast(&w, "表單驗證失敗", &err.to_string(), ToastSeverity::Warning);
                     return;
                 }
             };
-            let name_raw = w.get_create_name().to_string();
-            let name_trimmed = name_raw.trim();
-            if name_trimmed.is_empty() {
-                show_toast(
-                    &w,
-                    "表單驗證失敗",
-                    "請輸入伺服器名稱。",
-                    ToastSeverity::Warning,
-                );
+        if let Err(err) =
+            msm_app::server_pages::validate_memory_against_system(mem_max_mb, mem_min_opt)
+        {
+            show_toast(&w, "記憶體設定無效", &err.to_string(), ToastSeverity::Error);
+            return;
+        }
+        if !w.get_create_accept_eula() {
+            show_toast(
+                &w,
+                "表單驗證失敗",
+                "請先閱讀並同意 Minecraft EULA，未同意前無法建立伺服器。",
+                ToastSeverity::Warning,
+            );
+            return;
+        }
+        let combined_jvm = match combine_recommended_and_custom_jvm_args(
+            &user_dir,
+            &mc_ver_str,
+            &java_path_str,
+            mem_max_mb,
+            loader_kind,
+            w.get_create_use_recommended_jvm(),
+            w.get_create_jvm_args().as_str(),
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                show_toast(&w, "JVM 參數無效", &err.to_string(), ToastSeverity::Error);
                 return;
             }
-            if let Err(err) = msm_domain::ServerName::parse(name_trimmed) {
-                show_toast(
-                    &w,
-                    "表單驗證失敗",
-                    &format!("伺服器名稱無效：{err}"),
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            if ServerRegistryStore::new(&root)
-                .find_by_str(name_trimmed)
-                .ok()
-                .flatten()
-                .is_some()
-                || root.join(name_trimmed).exists()
-            {
-                show_toast(
-                    &w,
-                    "表單驗證失敗",
-                    &format!("伺服器名稱或目錄「{name_trimmed}」已存在，請更換名稱。"),
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            let mc_ver_str = w.get_create_mc_version().to_string();
-            if mc_ver_str.trim().is_empty() {
-                show_toast(
-                    &w,
-                    "表單驗證失敗",
-                    "請先選擇 Minecraft 版本。",
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            if let Err(err) = msm_domain::MinecraftVersion::parse(mc_ver_str.trim()) {
-                show_toast(
-                    &w,
-                    "表單驗證失敗",
-                    &format!("Minecraft 版本無效：{err}"),
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            let java_path_str = w.get_create_java_path().to_string();
-            if !java_path_str.trim().is_empty() && !Path::new(java_path_str.trim()).is_file() {
-                show_toast(
-                    &w,
-                    "表單驗證失敗",
-                    &format!("指定的 Java 路徑不存在：{}", java_path_str.trim()),
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            let mem_max = w.get_create_memory_max().to_string();
-            let mem_min_raw = w.get_create_memory_min().to_string();
-            let (mem_max_mb, mem_min_opt) =
-                match msm_app::server_pages::parse_memory_pair(&mem_max, &mem_min_raw) {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        show_toast(&w, "表單驗證失敗", &err.to_string(), ToastSeverity::Warning);
-                        return;
-                    }
-                };
-            if let Err(err) =
-                msm_app::server_pages::validate_memory_against_system(mem_max_mb, mem_min_opt)
-            {
-                show_toast(&w, "記憶體設定無效", &err.to_string(), ToastSeverity::Error);
-                return;
-            }
-            if !w.get_create_accept_eula() {
-                show_toast(
-                    &w,
-                    "表單驗證失敗",
-                    "請先閱讀並同意 Minecraft EULA，未同意前無法建立伺服器。",
-                    ToastSeverity::Warning,
-                );
-                return;
-            }
-            let combined_jvm = match combine_recommended_and_custom_jvm_args(
-                &user_dir,
-                &mc_ver_str,
-                &java_path_str,
-                mem_max_mb,
-                loader_kind,
-                w.get_create_use_recommended_jvm(),
-                w.get_create_jvm_args().as_str(),
-            ) {
-                Ok(v) => v,
-                Err(err) => {
-                    show_toast(&w, "JVM 參數無效", &err.to_string(), ToastSeverity::Error);
-                    return;
-                }
-            };
-            let input = CreateServerFormInput {
-                name: w.get_create_name().to_string(),
-                minecraft_version: mc_ver_str,
-                loader_index: loader_idx,
-                loader_version: msm_infra::loaders::strip_loader_version_label(
-                    w.get_create_loader_version().as_str(),
-                )
-                .to_owned(),
-                memory_max_mb_text: mem_max,
-                memory_min_mb_text: w.get_create_memory_min().to_string(),
-                jvm_args_text: combined_jvm,
-                java_path: java_path_str,
-                backup_path: String::new(),
-                accept_eula: w.get_create_accept_eula(),
-            };
-            let Some(create_reset) = BG_TASKS.create_or_import.try_acquire() else {
-                show_toast(
-                    &w,
-                    "建立／匯入進行中",
-                    "已有伺服器正在建立或匯入中，請待完成後再試。",
-                    ToastSeverity::Warning,
-                );
-                return;
-            };
-            let state_done = state_create.clone();
-            let weak_stage = w.as_weak();
-            let stage_target = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(48));
-            let stage_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let anim_timer_slot: Rc<RefCell<Option<Timer>>> = Rc::new(RefCell::new(None));
-            w.set_busy_message("步驟 1/3：正在驗證 Java 並下載安裝載入器核心...".into());
-            w.set_busy_progress(5);
-            {
-                let weak_anim = w.as_weak();
-                let target_anim = stage_target.clone();
-                let done_anim = stage_done.clone();
-                let timer_stop = Rc::downgrade(&anim_timer_slot);
-                let ticks = std::cell::Cell::new(0u32);
-                let anim_timer = Timer::default();
-                anim_timer.start(TimerMode::Repeated, Duration::from_millis(80), move || {
-                    let count = ticks.get().saturating_add(1);
-                    ticks.set(count);
-                    if count >= 3750 || done_anim.load(std::sync::atomic::Ordering::Acquire) {
-                        if let Some(slot) = timer_stop.upgrade()
-                            && let Some(t) = slot.borrow_mut().take()
-                        {
-                            t.stop();
-                        }
-                        return;
-                    }
-                    if let Some(win) = weak_anim.upgrade() {
-                        let cur = win.get_busy_progress();
-                        let tgt = target_anim.load(std::sync::atomic::Ordering::Acquire);
-                        if cur >= 0 && cur < tgt {
-                            let step = ((tgt - cur) / 8).max(1);
-                            win.set_busy_progress((cur + step).min(tgt));
-                        }
-                    } else if let Some(slot) = timer_stop.upgrade()
+        };
+        let input = CreateServerFormInput {
+            name: w.get_create_name().to_string(),
+            minecraft_version: mc_ver_str,
+            loader_index: loader_idx,
+            loader_version: msm_infra::loaders::strip_loader_version_label(
+                w.get_create_loader_version().as_str(),
+            )
+            .to_owned(),
+            memory_max_mb_text: mem_max,
+            memory_min_mb_text: w.get_create_memory_min().to_string(),
+            jvm_args_text: combined_jvm,
+            java_path: java_path_str,
+            backup_path: String::new(),
+            accept_eula: w.get_create_accept_eula(),
+        };
+        let Some(create_reset) = BG_TASKS.create_or_import.try_acquire() else {
+            show_toast(
+                &w,
+                "建立／匯入進行中",
+                "已有伺服器正在建立或匯入中，請待完成後再試。",
+                ToastSeverity::Warning,
+            );
+            return;
+        };
+        let state_done = state_create.clone();
+        let weak_stage = w.as_weak();
+        let stage_target = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(48));
+        let stage_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let anim_timer_slot: Rc<RefCell<Option<Timer>>> = Rc::new(RefCell::new(None));
+        w.set_busy_message("步驟 1/3：正在驗證 Java 並下載安裝載入器核心...".into());
+        w.set_busy_progress(5);
+        {
+            let weak_anim = w.as_weak();
+            let target_anim = stage_target.clone();
+            let done_anim = stage_done.clone();
+            let timer_stop = Rc::downgrade(&anim_timer_slot);
+            let ticks = std::cell::Cell::new(0u32);
+            let anim_timer = Timer::default();
+            anim_timer.start(TimerMode::Repeated, Duration::from_millis(80), move || {
+                let count = ticks.get().saturating_add(1);
+                ticks.set(count);
+                if count >= 3750 || done_anim.load(std::sync::atomic::Ordering::Acquire) {
+                    if let Some(slot) = timer_stop.upgrade()
                         && let Some(t) = slot.borrow_mut().take()
                     {
                         t.stop();
                     }
-                });
-                *anim_timer_slot.borrow_mut() = Some(anim_timer);
-            }
-            let target_cb = stage_target;
-            let done_cb = stage_done;
-            let anim_hold = anim_timer_slot;
-            let (boot_tx, drain_boot) =
-                spawn_init_boot_pump(&w, &state_create, &monitor_create, &bg_mon_create);
-            spawn_ui_task(
-                &w,
-                "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
-                move || {
-                    let _create_reset = create_reset;
-                    create_server_online_and_verify_with_events(
-                        &root,
-                        &user_dir,
-                        &input,
-                        |stage| {
-                            let (base_pct, ceil_pct) = if stage.starts_with("步驟 3/") {
-                                (82, 98)
-                            } else if stage.starts_with("步驟 2/") {
-                                (50, 80)
-                            } else {
-                                (10, 48)
-                            };
-                            target_cb.store(ceil_pct, std::sync::atomic::Ordering::Release);
-                            let msg = stage.to_owned();
-                            let weak_s = weak_stage.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(win) = weak_s.upgrade() {
-                                    win.set_busy_message(msg.into());
-                                    let cur = win.get_busy_progress();
-                                    if cur < base_pct {
-                                        win.set_busy_progress(base_pct);
-                                    }
-                                }
-                            });
-                        },
-                        move |ev| {
-                            let _ = boot_tx.send(ev);
-                        },
-                    )
-                },
-                move |w, res| {
-                    done_cb.store(true, std::sync::atomic::Ordering::Release);
-                    if let Some(t) = anim_hold.borrow_mut().take() {
-                        t.stop();
-                    }
-                    drain_boot(&w);
-                    match res {
-                        Ok((created, init_report)) => {
-                            let created_name = created.config.name().as_str().to_owned();
-                            let go_manage = init_report.verified_ready || init_report.skipped;
-                            if go_manage {
-                                w.set_create_name("".into());
-                                w.set_create_loader_version("".into());
-                                w.set_create_jvm_args("".into());
-                                w.invoke_navigate_requested(NavPage::Manage.as_index());
-                            }
-                            refresh_server_list(&w, &state_done, Some(&created_name));
-                            let (toast_title, sev) = if go_manage {
-                                AppLogger::info(
-                                    "create",
-                                    format!("建立伺服器 {created_name}：{}", init_report.summary),
-                                );
-                                ("已建立伺服器", ToastSeverity::Success)
-                            } else {
-                                AppLogger::warn(
-                                    "create",
-                                    format!("建立伺服器 {created_name}：{}", init_report.summary),
-                                );
-                                ("已建立伺服器（初始化未就緒）", ToastSeverity::Error)
-                            };
-                            show_toast(
-                                &w,
-                                toast_title,
-                                &format!("{created_name}：{}", init_report.summary),
-                                sev,
-                            );
-                        }
-                        Err(err) => {
-                            AppLogger::warn_with_detail("create", "建立伺服器失敗", &err);
-                            show_toast(
-                                &w,
-                                "建立伺服器失敗",
-                                &err.to_string(),
-                                ToastSeverity::Error,
-                            );
-                        }
-                    }
-                },
-            );
-        });
-    }
-
-    // 匯入伺服器提交
-    {
-        let state_import = state.clone();
-        let monitor_import = monitor.clone();
-        let bg_mon_import = background_monitors.clone();
-        let confirm_import = pending_confirm.clone();
-        let weak_import = window.as_weak();
-        window.on_import_server_submitted(move || {
-            let Some(w) = weak_import.upgrade() else {
-                return;
-            };
-            let (root, user_dir) = {
-                let borrowed = state_import.borrow();
-                (
-                    borrowed.servers_root_path(),
-                    borrowed.user_data_dir().clone(),
-                )
-            };
-            let raw_source = w.get_import_source_path().to_string();
-            let raw_name = w.get_import_server_name().to_string();
-            let src_kind = ImportSourceKind::from_index(w.get_import_source_kind());
-            let resolved_name = if raw_name.trim().is_empty() && !raw_source.trim().is_empty() {
-                suggest_import_server_name(
-                    Path::new(raw_source.trim()),
-                    matches!(src_kind, ImportSourceKind::Mrpack),
-                )
-                .unwrap_or(raw_name)
-            } else {
-                raw_name
-            };
-            let transfer_mode = if w.get_import_transfer_mode() == 1 {
-                ImportTransferMode::Move
-            } else {
-                ImportTransferMode::Copy
-            };
-            let input = ImportServerFormInput {
-                source_kind: src_kind,
-                source_path: raw_source.clone(),
-                name: resolved_name.clone(),
-                minecraft_version: w.get_import_mc_version().to_string(),
-                loader_override_index: w.get_import_loader_override_index(),
-                transfer_mode,
-            };
-            if transfer_mode == ImportTransferMode::Move {
-                if w.get_confirm_visible() || confirm_import.borrow().is_some() {
-                    show_toast(
-                        &w,
-                        "請先處理目前對話框",
-                        "目前仍有未關閉的確認視窗，請先完成後再執行遷移匯入。",
-                        ToastSeverity::Warning,
-                    );
                     return;
                 }
-                let confirm_msg = format!(
-                    "您選擇了「遷移模式」，匯入完成並驗證後將刪除原始來源：\n{}\n\n確定要繼續嗎？",
-                    raw_source.trim()
-                );
-                let state_c = state_import.clone();
-                let monitor_c = monitor_import.clone();
-                let bg_c = bg_mon_import.clone();
-                let confirm_c = confirm_import.clone();
-                *confirm_import.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
-                    on_accept: Box::new(move |win| {
-                        start_import_server_task(
-                            win, root, user_dir, input, state_c, monitor_c, bg_c, confirm_c,
+                if let Some(win) = weak_anim.upgrade() {
+                    let cur = win.get_busy_progress();
+                    let tgt = target_anim.load(std::sync::atomic::Ordering::Acquire);
+                    if cur >= 0 && cur < tgt {
+                        let step = ((tgt - cur) / 8).max(1);
+                        win.set_busy_progress((cur + step).min(tgt));
+                    }
+                } else if let Some(slot) = timer_stop.upgrade()
+                    && let Some(t) = slot.borrow_mut().take()
+                {
+                    t.stop();
+                }
+            });
+            *anim_timer_slot.borrow_mut() = Some(anim_timer);
+        }
+        let target_cb = stage_target;
+        let done_cb = stage_done;
+        let anim_hold = anim_timer_slot;
+        let (boot_tx, drain_boot) =
+            spawn_init_boot_pump(&w, &state_create, &monitor_create, &bg_mon_create);
+        spawn_ui_task(
+            &w,
+            "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
+            move || {
+                let _create_reset = create_reset;
+                create_server_online_and_verify_with_events(
+                    &root,
+                    &user_dir,
+                    &input,
+                    |stage| {
+                        let (base_pct, ceil_pct) = if stage.starts_with("步驟 3/") {
+                            (82, 98)
+                        } else if stage.starts_with("步驟 2/") {
+                            (50, 80)
+                        } else {
+                            (10, 48)
+                        };
+                        target_cb.store(ceil_pct, std::sync::atomic::Ordering::Release);
+                        let msg = stage.to_owned();
+                        let weak_s = weak_stage.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(win) = weak_s.upgrade() {
+                                win.set_busy_message(msg.into());
+                                let cur = win.get_busy_progress();
+                                if cur < base_pct {
+                                    win.set_busy_progress(base_pct);
+                                }
+                            }
+                        });
+                    },
+                    move |ev| {
+                        let _ = boot_tx.send(ev);
+                    },
+                )
+            },
+            move |w, res| {
+                done_cb.store(true, std::sync::atomic::Ordering::Release);
+                if let Some(t) = anim_hold.borrow_mut().take() {
+                    t.stop();
+                }
+                drain_boot(&w);
+                match res {
+                    Ok((created, init_report)) => {
+                        let created_name = created.config.name().as_str().to_owned();
+                        let go_manage = init_report.verified_ready || init_report.skipped;
+                        if go_manage {
+                            w.set_create_name("".into());
+                            w.set_create_loader_version("".into());
+                            w.set_create_jvm_args("".into());
+                            w.invoke_navigate_requested(NavPage::Manage.as_index());
+                        }
+                        refresh_server_list(&w, &state_done, Some(&created_name));
+                        let (toast_title, sev) = if go_manage {
+                            AppLogger::info(
+                                "create",
+                                format!("建立伺服器 {created_name}：{}", init_report.summary),
+                            );
+                            ("已建立伺服器", ToastSeverity::Success)
+                        } else {
+                            AppLogger::warn(
+                                "create",
+                                format!("建立伺服器 {created_name}：{}", init_report.summary),
+                            );
+                            ("已建立伺服器（初始化未就緒）", ToastSeverity::Error)
+                        };
+                        show_toast(
+                            &w,
+                            toast_title,
+                            &format!("{created_name}：{}", init_report.summary),
+                            sev,
                         );
-                    }),
-                    on_cancel: None,
-                });
-                show_confirm(&w, "確認遷移匯入", &confirm_msg, "確認遷移", true);
-                return;
-            }
-            AppLogger::info(
-                "import",
-                format!(
-                    "開始匯入伺服器：kind={src_kind:?}, mode={transfer_mode:?}, name={resolved_name}"
-                ),
-            );
-            start_import_server_task(
-                &w,
-                root,
-                user_dir,
-                input,
-                state_import.clone(),
-                monitor_import.clone(),
-                bg_mon_import.clone(),
-                confirm_import.clone(),
-            );
-        });
-    }
+                    }
+                    Err(err) => {
+                        AppLogger::warn_with_detail("create", "建立伺服器失敗", &err);
+                        show_toast(&w, "建立伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                }
+            },
+        );
+    });
 }
 
-#[allow(clippy::too_many_arguments)]
+fn register_import_submit(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let monitor = ctx.monitor;
+    let background_monitors = ctx.background_monitors;
+    let pending_confirm = ctx.pending_confirm;
+
+    // 匯入伺服器提交
+    let state_import = state.clone();
+    let monitor_import = monitor.clone();
+    let bg_mon_import = background_monitors.clone();
+    let confirm_import = pending_confirm.clone();
+    let weak_import = window.as_weak();
+    window.on_import_server_submitted(move || {
+        let Some(w) = weak_import.upgrade() else {
+            return;
+        };
+        let (root, user_dir) = {
+            let borrowed = state_import.borrow();
+            (
+                borrowed.servers_root_path(),
+                borrowed.user_data_dir().clone(),
+            )
+        };
+        let raw_source = w.get_import_source_path().to_string();
+        let raw_name = w.get_import_server_name().to_string();
+        let src_kind = ImportSourceKind::from_index(w.get_import_source_kind());
+        let resolved_name = if raw_name.trim().is_empty() && !raw_source.trim().is_empty() {
+            suggest_import_server_name(
+                Path::new(raw_source.trim()),
+                matches!(src_kind, ImportSourceKind::Mrpack),
+            )
+            .unwrap_or(raw_name)
+        } else {
+            raw_name
+        };
+        let transfer_mode = if w.get_import_transfer_mode() == 1 {
+            ImportTransferMode::Move
+        } else {
+            ImportTransferMode::Copy
+        };
+        let input = ImportServerFormInput {
+            source_kind: src_kind,
+            source_path: raw_source.clone(),
+            name: resolved_name.clone(),
+            minecraft_version: w.get_import_mc_version().to_string(),
+            loader_override_index: w.get_import_loader_override_index(),
+            transfer_mode,
+        };
+        if transfer_mode == ImportTransferMode::Move {
+            if w.get_confirm_visible() || confirm_import.borrow().is_some() {
+                show_toast(
+                    &w,
+                    "請先處理目前對話框",
+                    "目前仍有未關閉的確認視窗，請先完成後再執行遷移匯入。",
+                    ToastSeverity::Warning,
+                );
+                return;
+            }
+            let confirm_msg = format!(
+                "您選擇了「遷移模式」，匯入完成並驗證後將刪除原始來源：\n{}\n\n確定要繼續嗎？",
+                raw_source.trim()
+            );
+            let state_c = state_import.clone();
+            let monitor_c = monitor_import.clone();
+            let bg_c = bg_mon_import.clone();
+            let confirm_c = confirm_import.clone();
+            let followup_ctx = ImportFollowupCtx {
+                state: state_c,
+                monitor: monitor_c,
+                bg_monitors: bg_c,
+                pending_confirm: confirm_c,
+            };
+            *confirm_import.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
+                on_accept: Box::new(move |win| {
+                    start_import_server_task(win, root, user_dir, input, followup_ctx);
+                }),
+                on_cancel: None,
+            });
+            show_confirm(&w, "確認遷移匯入", &confirm_msg, "確認遷移", true);
+            return;
+        }
+        AppLogger::info(
+            "import",
+            format!(
+                "開始匯入伺服器：kind={src_kind:?}, mode={transfer_mode:?}, name={resolved_name}"
+            ),
+        );
+        start_import_server_task(
+            &w,
+            root,
+            user_dir,
+            input,
+            ImportFollowupCtx {
+                state: state_import.clone(),
+                monitor: monitor_import.clone(),
+                bg_monitors: bg_mon_import.clone(),
+                pending_confirm: confirm_import.clone(),
+            },
+        );
+    });
+}
+
+#[derive(Clone)]
+struct ImportFollowupCtx {
+    state: Rc<RefCell<AppShellState>>,
+    monitor: Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg_monitors: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    pending_confirm: Rc<RefCell<Option<PendingConfirmAction>>>,
+}
+
 fn start_import_server_task(
     w: &MainWindow,
     root: PathBuf,
     user_dir: PathBuf,
     input: ImportServerFormInput,
-    state_done: Rc<RefCell<AppShellState>>,
-    monitor_done: Rc<RefCell<Option<ServerMonitorSession>>>,
-    bg_mon_done: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
-    confirm_done: Rc<RefCell<Option<PendingConfirmAction>>>,
+    ctx: ImportFollowupCtx,
 ) {
+    let state_done = ctx.state.clone();
+    let monitor_done = ctx.monitor.clone();
+    let bg_mon_done = ctx.bg_monitors.clone();
     let Some(import_reset) = BG_TASKS.create_or_import.try_acquire() else {
         show_toast(
             w,
@@ -1072,10 +1104,7 @@ fn start_import_server_task(
                     }
 
                     let weak_follow = w.as_weak();
-                    let state_follow = state_done.clone();
-                    let mon_follow = monitor_done.clone();
-                    let bg_follow = bg_mon_done.clone();
-                    let confirm_follow = confirm_done;
+                    let followup_ctx = ctx;
                     Timer::single_shot(Duration::from_millis(80), move || {
                         let Some(w) = weak_follow.upgrade() else {
                             return;
@@ -1084,10 +1113,7 @@ fn start_import_server_task(
                             &w,
                             outcome,
                             selected_row.as_ref(),
-                            state_follow,
-                            mon_follow,
-                            bg_follow,
-                            &confirm_follow,
+                            followup_ctx,
                         );
                     });
                 }
@@ -1100,16 +1126,14 @@ fn start_import_server_task(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn handle_post_import_followups(
     w: &MainWindow,
     outcome: msm_app::server_pages::ImportServerOutcome,
     selected_row: Option<&msm_app::server_pages::ServerSummaryRow>,
-    state_follow: Rc<RefCell<AppShellState>>,
-    mon_follow: Rc<RefCell<Option<ServerMonitorSession>>>,
-    bg_follow: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
-    confirm_follow: &Rc<RefCell<Option<PendingConfirmAction>>>,
+    ctx: ImportFollowupCtx,
 ) {
+    let state_follow = ctx.state.clone();
+    let confirm_follow = ctx.pending_confirm.clone();
     let matched_row = selected_row.filter(|r| r.name.eq_ignore_ascii_case(&outcome.server_name));
     let (mem_info, missing_java) = if let Some(row) = matched_row {
         (
@@ -1146,16 +1170,11 @@ fn handle_post_import_followups(
                 outcome.server_name, mem_max_mb, sys_total_mb, suggested
             );
             let outcome_ok = outcome.clone();
-            let state_ok = state_follow.clone();
-            let mon_ok = mon_follow.clone();
-            let bg_ok = bg_follow.clone();
-            let confirm_ok = confirm_follow.clone();
+            let ctx_ok = ctx.clone();
+            let state_ok = ctx_ok.state.clone();
 
             let outcome_cancel = outcome.clone();
-            let state_cancel = state_follow;
-            let mon_cancel = mon_follow;
-            let bg_cancel = bg_follow;
-            let confirm_cancel = confirm_follow.clone();
+            let ctx_cancel = ctx;
 
             *confirm_follow.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
                 on_accept: Box::new(move |win| {
@@ -1236,16 +1255,7 @@ fn handle_post_import_followups(
                             );
                         }
                     }
-                    prompt_import_eula_or_java(
-                        win,
-                        outcome_ok,
-                        missing_java,
-                        defer_eula,
-                        state_ok,
-                        mon_ok,
-                        bg_ok,
-                        &confirm_ok,
-                    );
+                    prompt_import_eula_or_java(win, outcome_ok, missing_java, defer_eula, ctx_ok);
                 }),
                 on_cancel: Some(Box::new(move |win| {
                     prompt_import_eula_or_java(
@@ -1253,10 +1263,7 @@ fn handle_post_import_followups(
                         outcome_cancel,
                         missing_java,
                         false,
-                        state_cancel,
-                        mon_cancel,
-                        bg_cancel,
-                        &confirm_cancel,
+                        ctx_cancel,
                     );
                 })),
             });
@@ -1274,29 +1281,20 @@ fn handle_post_import_followups(
         );
     }
 
-    prompt_import_eula_or_java(
-        w,
-        outcome,
-        missing_java,
-        false,
-        state_follow,
-        mon_follow,
-        bg_follow,
-        confirm_follow,
-    );
+    prompt_import_eula_or_java(w, outcome, missing_java, false, ctx);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn prompt_import_eula_or_java(
     w: &MainWindow,
     outcome: msm_app::server_pages::ImportServerOutcome,
     missing_java: Option<u32>,
     defer_eula_init: bool,
-    state_follow: Rc<RefCell<AppShellState>>,
-    mon_follow: Rc<RefCell<Option<ServerMonitorSession>>>,
-    bg_follow: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
-    confirm_follow: &Rc<RefCell<Option<PendingConfirmAction>>>,
+    ctx: ImportFollowupCtx,
 ) {
+    let state_follow = ctx.state;
+    let mon_follow = ctx.monitor;
+    let bg_follow = ctx.bg_monitors;
+    let confirm_follow = &ctx.pending_confirm;
     if !defer_eula_init && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
         if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
             let eula_prompt = format!(

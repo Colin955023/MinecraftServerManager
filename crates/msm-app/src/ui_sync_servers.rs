@@ -4,6 +4,11 @@ use msm_core::{JavaDetectorPort, ServerRegistryPort};
 
 use crate::*;
 
+thread_local! {
+    static EDIT_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static BACKUP_LIST_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn to_ui_server_item(row: &msm_app::server_pages::ServerSummaryRow) -> UiServerItem {
     UiServerItem {
         name: row.name.clone().into(),
@@ -34,34 +39,7 @@ pub(crate) fn refresh_server_list(
     };
     window.set_servers_root_label(root.display().to_string().into());
 
-    let rows = if root.as_os_str().is_empty() {
-        Vec::new()
-    } else {
-        SERVER_SIZE_CACHE.with(|cache| {
-            let store = ServerRegistryStore::new(&root);
-            let list = match list_servers_with_size_cache(&user_dir, &root, &cache.borrow()) {
-                Ok(list) => list,
-                Err(err) => {
-                    show_toast(
-                        window,
-                        "讀取伺服器清單失敗",
-                        &err.to_string(),
-                        ToastSeverity::Error,
-                    );
-                    Vec::new()
-                }
-            };
-            if let Some(warn_msg) = store.take_last_warning() {
-                show_toast(
-                    window,
-                    "伺服器清單損毀警告",
-                    &warn_msg,
-                    ToastSeverity::Error,
-                );
-            }
-            list
-        })
-    };
+    let rows = load_server_rows_with_cache(window, &user_dir, &root);
     let running_count = rows.iter().filter(|r| r.is_running).count();
     state
         .borrow_mut()
@@ -69,6 +47,48 @@ pub(crate) fn refresh_server_list(
     window.set_server_count(rows.len() as i32);
     window.set_running_count(running_count as i32);
 
+    sync_server_items_model(window, &rows);
+    spawn_server_size_scan(window, &rows);
+    spawn_server_runtime_refresh(window, &user_dir, &root);
+
+    sync_selected_server_panel(window, &user_dir, &root, &rows, preferred_selection)
+}
+
+fn load_server_rows_with_cache(
+    window: &MainWindow,
+    user_dir: &Path,
+    root: &Path,
+) -> Vec<msm_app::server_pages::ServerSummaryRow> {
+    if root.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    SERVER_SIZE_CACHE.with(|cache| {
+        let store = ServerRegistryStore::new(root);
+        let list = match list_servers_with_size_cache(user_dir, root, &cache.borrow()) {
+            Ok(list) => list,
+            Err(err) => {
+                show_toast(
+                    window,
+                    "讀取伺服器清單失敗",
+                    &err.to_string(),
+                    ToastSeverity::Error,
+                );
+                Vec::new()
+            }
+        };
+        if let Some(warn_msg) = store.take_last_warning() {
+            show_toast(
+                window,
+                "伺服器清單損毀警告",
+                &warn_msg,
+                ToastSeverity::Error,
+            );
+        }
+        list
+    })
+}
+
+fn sync_server_items_model(window: &MainWindow, rows: &[msm_app::server_pages::ServerSummaryRow]) {
     let ui_items: Vec<UiServerItem> = rows.iter().map(to_ui_server_item).collect();
     let existing_model = window.get_server_items();
     if existing_model.row_count() == ui_items.len() {
@@ -80,132 +100,146 @@ pub(crate) fn refresh_server_list(
     } else {
         window.set_server_items(to_model(ui_items));
     }
+}
 
-    if !rows.is_empty()
-        && let Some(size_reset) = BG_TASKS.server_size_scan.try_acquire()
-    {
-        let paths_to_measure: Vec<(String, PathBuf)> = rows
-            .iter()
-            .map(|r| (r.path.to_ascii_lowercase(), PathBuf::from(&r.path)))
+fn spawn_server_size_scan(window: &MainWindow, rows: &[msm_app::server_pages::ServerSummaryRow]) {
+    if rows.is_empty() {
+        return;
+    }
+    let Some(size_reset) = BG_TASKS.server_size_scan.try_acquire() else {
+        return;
+    };
+    let paths_to_measure: Vec<(String, PathBuf)> = rows
+        .iter()
+        .map(|r| (r.path.to_ascii_lowercase(), PathBuf::from(&r.path)))
+        .collect();
+    let weak_sz = window.as_weak();
+    std::thread::spawn(move || {
+        let _reset = size_reset;
+        let computed: Vec<(String, String)> = paths_to_measure
+            .into_iter()
+            .map(|(key, dir)| {
+                let label = msm_infra::servers::format_size_bytes(
+                    msm_infra::servers::calculate_directory_size_bytes(&dir),
+                );
+                (key, label)
+            })
             .collect();
-        let weak_sz = window.as_weak();
-        std::thread::spawn(move || {
-            let _reset = size_reset;
-            let computed: Vec<(String, String)> = paths_to_measure
-                .into_iter()
-                .map(|(key, dir)| {
-                    let label = msm_infra::servers::format_size_bytes(
-                        msm_infra::servers::calculate_directory_size_bytes(&dir),
-                    );
-                    (key, label)
-                })
-                .collect();
-            let _ = slint::invoke_from_event_loop(move || {
-                SERVER_SIZE_CACHE.with(|cache| {
-                    let mut map = cache.borrow_mut();
-                    for (k, v) in &computed {
-                        if map.len() >= 256
-                            && !map.contains_key(k)
-                            && let Some(evict) = map.keys().next().cloned()
-                        {
-                            map.remove(&evict);
-                        }
-                        map.insert(k.clone(), v.clone());
+        let _ = slint::invoke_from_event_loop(move || {
+            SERVER_SIZE_CACHE.with(|cache| {
+                let mut map = cache.borrow_mut();
+                for (k, v) in &computed {
+                    if map.len() >= 256
+                        && !map.contains_key(k)
+                        && let Some(evict) = map.keys().next().cloned()
+                    {
+                        map.remove(&evict);
                     }
-                });
-                if let Some(w) = weak_sz.upgrade() {
-                    let lookup: HashMap<String, String> = computed.into_iter().collect();
-                    let current = w.get_server_items();
-                    for i in 0..current.row_count() {
-                        if let Some(mut item) = current.row_data(i) {
-                            let key = item.path.as_str().to_ascii_lowercase();
-                            if let Some(label) = lookup.get(&key)
-                                && item.size_label.as_str() != label.as_str()
-                            {
-                                item.size_label = label.clone().into();
-                                current.set_row_data(i, item);
-                            }
-                        }
-                    }
+                    map.insert(k.clone(), v.clone());
                 }
             });
-        });
-    }
-
-    // 背景更新 Java 偵測快取與執行中孤兒名稱（避免在 UI 主執行緒呼叫 java.exe -version 或 find_orphans）
-    if !root.as_os_str().is_empty()
-        && let Some(rt_reset) = BG_TASKS.server_runtime_refresh.try_acquire()
-    {
-        let user_bg = user_dir.clone();
-        let root_bg = root.clone();
-        let weak_rt = window.as_weak();
-        std::thread::spawn(move || {
-            let _reset = rt_reset;
-            let cache_dir = user_bg.join("Cache").join("versions");
-            let javas = msm_infra::JavaRuntimeDetector::with_system_defaults(cache_dir)
-                .detect_all()
-                .unwrap_or_default();
-            let running_names: std::collections::BTreeSet<String> =
-                msm_infra::RunningServerRegistry::with_win32(&user_bg)
-                    .find_orphans()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|e| e.server_name.to_ascii_lowercase())
-                    .collect();
-            msm_app::server_pages::set_cached_running_names(running_names.clone());
-            let configs = ServerRegistryStore::new(&root_bg)
-                .get_all()
-                .unwrap_or_default();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(w) = weak_rt.upgrade() else {
-                    return;
-                };
-                let running_cnt = configs
-                    .iter()
-                    .filter(|c| running_names.contains(&c.name().as_str().to_ascii_lowercase()))
-                    .count();
-                w.set_running_count(running_cnt as i32);
+            if let Some(w) = weak_sz.upgrade() {
+                let lookup: HashMap<String, String> = computed.into_iter().collect();
                 let current = w.get_server_items();
                 for i in 0..current.row_count() {
                     if let Some(mut item) = current.row_data(i) {
-                        let key = item.name.as_str().to_ascii_lowercase();
-                        let now_running = running_names.contains(&key);
-                        let mut changed = item.is_running != now_running;
-                        if changed {
-                            item.is_running = now_running;
-                        }
-                        if let Some(cfg) = configs
-                            .iter()
-                            .find(|c| c.name().as_str().eq_ignore_ascii_case(item.name.as_str()))
+                        let key = item.path.as_str().to_ascii_lowercase();
+                        if let Some(label) = lookup.get(&key)
+                            && item.size_label.as_str() != label.as_str()
                         {
-                            let req =
-                                msm_app::server_pages::resolve_required_java_major_cached_only(
-                                    &user_bg,
-                                    cfg.minecraft_version().as_str(),
-                                );
-                            let custom_java = cfg.java_path().trim();
-                            let (ready, label) = msm_app::server_pages::evaluate_java_status(
-                                custom_java,
-                                req,
-                                true,
-                                &javas,
-                            );
-                            if item.java_ready != ready || item.java_status_label.as_str() != label
-                            {
-                                item.java_ready = ready;
-                                item.java_status_label = label.into();
-                                changed = true;
-                            }
-                        }
-                        if changed {
+                            item.size_label = label.clone().into();
                             current.set_row_data(i, item);
                         }
                     }
                 }
-            });
+            }
         });
-    }
+    });
+}
 
+fn spawn_server_runtime_refresh(window: &MainWindow, user_dir: &Path, root: &Path) {
+    // 背景更新 Java 偵測快取與執行中孤兒名稱（避免在 UI 主執行緒呼叫 java.exe -version 或 find_orphans）
+    if root.as_os_str().is_empty() {
+        return;
+    }
+    let Some(rt_reset) = BG_TASKS.server_runtime_refresh.try_acquire() else {
+        return;
+    };
+    let user_bg = user_dir.to_path_buf();
+    let root_bg = root.to_path_buf();
+    let weak_rt = window.as_weak();
+    std::thread::spawn(move || {
+        let _reset = rt_reset;
+        let cache_dir = user_bg.join("Cache").join("versions");
+        let javas = msm_infra::JavaRuntimeDetector::with_system_defaults(cache_dir)
+            .detect_all()
+            .unwrap_or_default();
+        let running_names: std::collections::BTreeSet<String> =
+            msm_infra::RunningServerRegistry::with_win32(&user_bg)
+                .find_orphans()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|e| e.server_name.to_ascii_lowercase())
+                .collect();
+        msm_app::server_pages::set_cached_running_names(running_names.clone());
+        let configs = ServerRegistryStore::new(&root_bg)
+            .get_all()
+            .unwrap_or_default();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(w) = weak_rt.upgrade() else {
+                return;
+            };
+            let running_cnt = configs
+                .iter()
+                .filter(|c| running_names.contains(&c.name().as_str().to_ascii_lowercase()))
+                .count();
+            w.set_running_count(running_cnt as i32);
+            let current = w.get_server_items();
+            for i in 0..current.row_count() {
+                if let Some(mut item) = current.row_data(i) {
+                    let key = item.name.as_str().to_ascii_lowercase();
+                    let now_running = running_names.contains(&key);
+                    let mut changed = item.is_running != now_running;
+                    if changed {
+                        item.is_running = now_running;
+                    }
+                    if let Some(cfg) = configs
+                        .iter()
+                        .find(|c| c.name().as_str().eq_ignore_ascii_case(item.name.as_str()))
+                    {
+                        let req = msm_app::server_pages::resolve_required_java_major_cached_only(
+                            &user_bg,
+                            cfg.minecraft_version().as_str(),
+                        );
+                        let custom_java = cfg.java_path().trim();
+                        let (ready, label) = msm_app::server_pages::evaluate_java_status(
+                            custom_java,
+                            req,
+                            true,
+                            &javas,
+                        );
+                        if item.java_ready != ready || item.java_status_label.as_str() != label {
+                            item.java_ready = ready;
+                            item.java_status_label = label.into();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        current.set_row_data(i, item);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn sync_selected_server_panel(
+    window: &MainWindow,
+    user_dir: &Path,
+    root: &Path,
+    rows: &[msm_app::server_pages::ServerSummaryRow],
+    preferred_selection: Option<&str>,
+) -> Option<msm_app::server_pages::ServerSummaryRow> {
     let target_name = preferred_selection
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -219,66 +253,7 @@ pub(crate) fn refresh_server_list(
         .and_then(|name| rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)))
         .or_else(|| rows.first());
 
-    if let Some(row) = selected_row {
-        window.set_selected_server_name(row.name.clone().into());
-        window.set_selected_server_path(row.path.clone().into());
-        let status = if row.is_running {
-            format!("執行中  ｜  {}", row.integrity_summary)
-        } else {
-            format!("已停止  ｜  {}", row.integrity_summary)
-        };
-        window.set_selected_server_status(status.into());
-        window.set_edit_memory_max(row.memory_max_mb.to_string().into());
-        window.set_edit_memory_min(
-            row.memory_min_mb
-                .map(|m| m.to_string())
-                .unwrap_or_default()
-                .into(),
-        );
-        window.set_edit_java_path(row.java_path.clone().into());
-        window.set_edit_backup_path(row.backup_path.clone().into());
-        window.set_edit_use_recommended_jvm(false);
-        window.set_edit_jvm_args(row.jvm_args_joined.clone().into());
-        window.set_edit_eula_accepted(msm_infra::loaders::is_eula_accepted(Path::new(&row.path)));
-
-        let props = match load_properties_text(Path::new(&row.path)) {
-            Ok(text) => text,
-            Err(err) => {
-                show_toast(
-                    window,
-                    "讀取 server.properties 失敗",
-                    &format!("{}：{err}", row.name),
-                    ToastSeverity::Warning,
-                );
-                String::new()
-            }
-        };
-        apply_visual_properties_to_ui(window, &props);
-        window.set_properties_text(props.into());
-        refresh_edit_jvm_preview(
-            window,
-            user_dir.clone(),
-            row.name.clone(),
-            row.minecraft_version.clone(),
-            row.java_path.clone(),
-            row.memory_max_mb,
-        );
-        let interval_hours = row.backup_interval_hours;
-        let interval_idx = match interval_hours {
-            1 => 1,
-            3 => 2,
-            6 => 3,
-            12 => 4,
-            24 => 5,
-            _ => 0,
-        };
-        window.set_manage_backup_interval_index(interval_idx);
-        window.set_manage_backup_schedule_status(
-            format_backup_schedule_status(interval_hours).into(),
-        );
-        refresh_backups_for(window, &root, &user_dir, &row.name);
-        Some(row.clone())
-    } else {
+    let Some(row) = selected_row else {
         window.set_selected_server_name("".into());
         window.set_selected_server_path("".into());
         window.set_selected_server_status("".into());
@@ -289,8 +264,65 @@ pub(crate) fn refresh_server_list(
         window.set_backup_sizes(to_empty_model::<SharedString>());
         window.set_backup_created_times(to_empty_model::<SharedString>());
         window.set_selected_backup_file("".into());
-        None
-    }
+        return None;
+    };
+
+    window.set_selected_server_name(row.name.clone().into());
+    window.set_selected_server_path(row.path.clone().into());
+    let status = if row.is_running {
+        format!("執行中  ｜  {}", row.integrity_summary)
+    } else {
+        format!("已停止  ｜  {}", row.integrity_summary)
+    };
+    window.set_selected_server_status(status.into());
+    window.set_edit_memory_max(row.memory_max_mb.to_string().into());
+    window.set_edit_memory_min(
+        row.memory_min_mb
+            .map(|m| m.to_string())
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_edit_java_path(row.java_path.clone().into());
+    window.set_edit_backup_path(row.backup_path.clone().into());
+    window.set_edit_use_recommended_jvm(false);
+    window.set_edit_jvm_args(row.jvm_args_joined.clone().into());
+    window.set_edit_eula_accepted(msm_infra::loaders::is_eula_accepted(Path::new(&row.path)));
+
+    let props = match load_properties_text(Path::new(&row.path)) {
+        Ok(text) => text,
+        Err(err) => {
+            show_toast(
+                window,
+                "讀取 server.properties 失敗",
+                &format!("{}：{err}", row.name),
+                ToastSeverity::Warning,
+            );
+            String::new()
+        }
+    };
+    apply_visual_properties_to_ui(window, &props);
+    window.set_properties_text(props.into());
+    refresh_edit_jvm_preview(
+        window,
+        user_dir.to_path_buf(),
+        row.name.clone(),
+        row.minecraft_version.clone(),
+        row.java_path.clone(),
+        row.memory_max_mb,
+    );
+    let interval_hours = row.backup_interval_hours;
+    let interval_idx = match interval_hours {
+        1 => 1,
+        3 => 2,
+        6 => 3,
+        12 => 4,
+        24 => 5,
+        _ => 0,
+    };
+    window.set_manage_backup_interval_index(interval_idx);
+    window.set_manage_backup_schedule_status(format_backup_schedule_status(interval_hours).into());
+    refresh_backups_for(window, root, user_dir, &row.name);
+    Some(row.clone())
 }
 
 fn refresh_edit_jvm_preview(

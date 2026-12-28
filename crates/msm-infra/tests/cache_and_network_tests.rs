@@ -2,7 +2,6 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use msm_core::{
@@ -43,10 +42,6 @@ use zip::write::SimpleFileOptions;
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_cache_net", label)
-}
-
 #[test]
 fn version_cache_helpers_roundtrip_and_filtering() {
     assert_eq!(compare_version_desc("1.21.4", "1.20.1"), Ordering::Less);
@@ -76,9 +71,10 @@ fn version_cache_helpers_roundtrip_and_filtering() {
     assert_eq!(strip_loader_version_label(&display), "47.2.0");
     assert_eq!(strip_loader_version_label(" 0.16.10 "), "0.16.10");
 
-    let dir = make_temp_dir("vc_roundtrip");
+    let temp = common::TempTestDir::new("msm_cache_net", "vc_roundtrip");
+    let dir = temp.path();
     write_mc_versions_cache(
-        &dir,
+        dir,
         LoaderKind::Paper,
         &[
             CachedLoaderVersion {
@@ -95,8 +91,8 @@ fn version_cache_helpers_roundtrip_and_filtering() {
             entry,
         ],
     );
-    assert!(mc_versions_cache_path(&dir, LoaderKind::Paper).is_file());
-    let loaded = read_mc_versions_cache(&dir, LoaderKind::Paper, false).expect("fresh cache");
+    assert!(mc_versions_cache_path(dir, LoaderKind::Paper).is_file());
+    let loaded = read_mc_versions_cache(dir, LoaderKind::Paper, false).expect("fresh cache");
     assert_eq!(loaded.len(), 2);
 
     // Fabric 跨 MC 版本通用快取
@@ -111,12 +107,12 @@ fn version_cache_helpers_roundtrip_and_filtering() {
         channel: None,
     };
     write_loader_build_entries_memory(
-        &dir,
+        dir,
         LoaderKind::Fabric,
         "1.21.4",
         &[make_entry("0.16.9"), make_entry("0.16.10")],
     );
-    let fab: Vec<String> = read_loader_build_entries_memory(&dir, LoaderKind::Fabric, "1.20.1")
+    let fab: Vec<String> = read_loader_build_entries_memory(dir, LoaderKind::Fabric, "1.20.1")
         .expect("universal fabric cache hit")
         .into_iter()
         .map(|e| e.version)
@@ -124,17 +120,17 @@ fn version_cache_helpers_roundtrip_and_filtering() {
     assert_eq!(fab, vec!["0.16.10", "0.16.9"]);
 
     // Paper 依 MC 版本分開快取
-    write_loader_build_entries_memory(&dir, LoaderKind::Paper, "1.21.4", &[make_entry("120")]);
-    assert!(read_loader_build_entries_memory(&dir, LoaderKind::Paper, "1.20.1").is_none());
-    let stale = read_loader_build_entries_stale(&dir, LoaderKind::Paper, "1.21.4")
+    write_loader_build_entries_memory(dir, LoaderKind::Paper, "1.21.4", &[make_entry("120")]);
+    assert!(read_loader_build_entries_memory(dir, LoaderKind::Paper, "1.20.1").is_none());
+    let stale = read_loader_build_entries_stale(dir, LoaderKind::Paper, "1.21.4")
         .expect("stale paper cache");
     assert_eq!(stale[0].version, "120");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn version_cache_migration_consolidates_legacy_files_and_flattens_fabric() {
-    let dir = make_temp_dir("vc_migrate");
+    let temp = common::TempTestDir::new("msm_cache_net", "vc_migrate");
+    let dir = temp.path();
     // 形式 A：舊版 schema v2 單一載入器合併檔（Fabric）
     let legacy_fabric = serde_json::json!({
         "schema_version": 2,
@@ -160,8 +156,8 @@ fn version_cache_migration_consolidates_legacy_files_and_flattens_fabric() {
     )
     .unwrap();
 
-    consolidate_all_legacy_loader_caches(&dir);
-    let unified_path = unified_loader_builds_cache_path(&dir);
+    consolidate_all_legacy_loader_caches(dir);
+    let unified_path = unified_loader_builds_cache_path(dir);
     assert!(unified_path.is_file());
     assert!(!legacy_a.exists());
     assert!(!legacy_b.exists());
@@ -177,7 +173,6 @@ fn version_cache_migration_consolidates_legacy_files_and_flattens_fabric() {
         .as_array()
         .expect("paper bucket preserved");
     assert_eq!(paper_vers[0]["version"].as_str(), Some("105"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -231,7 +226,8 @@ fn mrpack_manifest_validation_and_override_extraction_edge_cases() {
     assert_eq!(manifest.files[0].path, "mods/srv.jar");
 
     // overrides 與 server-overrides 解壓縮 + 原子覆蓋既有檔案
-    let dir = make_temp_dir("mrpack_ext");
+    let temp = common::TempTestDir::new("msm_cache_net", "mrpack_ext");
+    let dir = temp.path();
     let mrpack_path = dir.join("pack.mrpack");
     let srv_dir = dir.join("srv");
     fs::create_dir_all(srv_dir.join("config")).unwrap();
@@ -272,7 +268,6 @@ fn mrpack_manifest_validation_and_override_extraction_edge_cases() {
         zip.finish().unwrap();
     }
     assert!(MrpackPackageReader::extract_overrides(&bad_pack, &srv_dir).is_err());
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -289,8 +284,9 @@ fn java_requirement_parsing_and_cache_persistence() {
     assert_eq!(urls.len(), 1);
     assert!(urls.contains_key("1.21.4"));
 
-    let dir = make_temp_dir("java_req");
-    let svc = MinecraftJavaRequirementService::new(&dir);
+    let temp = common::TempTestDir::new("msm_cache_net", "java_req");
+    let dir = temp.path();
+    let svc = MinecraftJavaRequirementService::new(dir);
     assert_eq!(
         svc.record_from_version_json("1.20.4", r#"{"javaVersion":{"majorVersion":17}}"#)
             .unwrap(),
@@ -314,7 +310,6 @@ fn java_requirement_parsing_and_cache_persistence() {
     // 快取檔刪除後應清空行程內狀態
     fs::remove_file(&java_req_cache_path).unwrap();
     assert!(svc.load_cache().unwrap().is_empty());
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -552,7 +547,8 @@ fn server_inspector_detects_loaders_versions_sizes_and_scans_root() {
     assert_eq!(format_size_bytes(3 * 1024 * 1024), "3.0 MB");
     assert_eq!(format_size_bytes(2 * 1024 * 1024 * 1024), "2.00 GB");
 
-    let root = make_temp_dir("srv_inspect");
+    let temp = common::TempTestDir::new("msm_cache_net", "srv_inspect");
+    let root = temp.path();
 
     // 1. Paper server.jar（內含 META-INF/main-class -> paperclip）與 logs/latest.log 版本推斷
     let paper_dir = root.join("PaperSrv");
@@ -630,14 +626,14 @@ fn server_inspector_detects_loaders_versions_sizes_and_scans_root() {
     fs::create_dir_all(root.join("bad name!")).unwrap();
 
     // 首次掃描補登有效伺服器，二次掃描辨識為已納管
-    let first = ServerInspector::scan_servers_root(&root).unwrap();
+    let first = ServerInspector::scan_servers_root(root).unwrap();
     assert_eq!(first.already_managed, 0);
     assert!(first.newly_added.contains(&"PaperSrv".to_owned()));
     assert!(first.newly_added.contains(&"VanillaSrv".to_owned()));
     assert!(first.skipped.iter().any(|s| s.contains("EmptyFolder")));
     assert!(first.skipped.iter().any(|s| s.contains("bad name!")));
 
-    let second = ServerInspector::scan_servers_root(&root).unwrap();
+    let second = ServerInspector::scan_servers_root(root).unwrap();
     assert_eq!(second.already_managed, first.newly_added.len());
     assert!(second.newly_added.is_empty());
 
@@ -647,7 +643,6 @@ fn server_inspector_detects_loaders_versions_sizes_and_scans_root() {
             .newly_added
             .is_empty()
     );
-    let _ = fs::remove_dir_all(&root);
 }
 
 struct FakeProcessInspector {
@@ -691,13 +686,14 @@ impl ProcessInspectorPort for FakeProcessInspector {
 
 #[test]
 fn running_server_registry_tracks_orphans_and_termination() {
-    let dir = make_temp_dir("run_reg");
+    let temp = common::TempTestDir::new("msm_cache_net", "run_reg");
+    let dir = temp.path();
     let inspector = Arc::new(FakeProcessInspector::new(vec![
         (100, ProcessStartTimeStatus::Found(50_000_000)),
         (200, ProcessStartTimeStatus::Found(80_000_000)),
         (300, ProcessStartTimeStatus::AccessDenied),
     ]));
-    let reg = RunningServerRegistry::new(&dir, inspector.clone());
+    let reg = RunningServerRegistry::new(dir, inspector.clone());
     assert!(reg.find_orphans().unwrap().is_empty());
 
     // 記錄執行中行程並切換 live_backup_active 旗標
@@ -756,7 +752,7 @@ fn running_server_registry_tracks_orphans_and_termination() {
     fs::write(&reg_path, serde_json::to_vec(&payload).unwrap()).unwrap();
 
     // 以全新登記實例跨實例切換 live_backup_active，並掃描孤兒行程
-    let fresh_reg = RunningServerRegistry::new(&dir, inspector.clone());
+    let fresh_reg = RunningServerRegistry::new(dir, inspector.clone());
     fresh_reg
         .set_live_backup_active("AliveOrphan", true)
         .unwrap();
@@ -794,17 +790,17 @@ fn running_server_registry_tracks_orphans_and_termination() {
     assert_eq!(*inspector.killed.lock().unwrap(), vec![200]);
 
     reg.remove("Alpha").unwrap();
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn running_registry_preserves_corrupt_file_and_refuses_overwrite() {
-    let dir = make_temp_dir("corrupt_running");
+    let temp = common::TempTestDir::new("msm_cache_net", "corrupt_running");
+    let dir = temp.path();
     let inspector = Arc::new(FakeProcessInspector::new(vec![(
         999,
         ProcessStartTimeStatus::Found(100),
     )]));
-    let reg = RunningServerRegistry::new(&dir, inspector);
+    let reg = RunningServerRegistry::new(dir, inspector);
     fs::write(
         dir.join(RunningServerRegistry::FILE_NAME),
         b"{not valid json",
@@ -813,7 +809,7 @@ fn running_registry_preserves_corrupt_file_and_refuses_overwrite() {
 
     let res = reg.find_orphans();
     assert!(res.is_err());
-    let has_bad = fs::read_dir(&dir)
+    let has_bad = fs::read_dir(dir)
         .unwrap()
         .flatten()
         .any(|e| e.file_name().to_string_lossy().contains(".bad"));
@@ -822,8 +818,6 @@ fn running_registry_preserves_corrupt_file_and_refuses_overwrite() {
         reg.record("NewSrv", 999).is_err(),
         "讀取損毀時不可覆寫既有 running_servers.json"
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

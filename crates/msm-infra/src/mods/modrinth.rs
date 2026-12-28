@@ -233,10 +233,20 @@ pub fn parse_modrinth_versions(json: &str) -> CoreResult<Vec<ModrinthVersionInfo
 }
 
 /// URL query 元件編碼（複用 `url::form_urlencoded`，空白統一轉為 `%20`）。
-fn encode_query_component(raw: &str) -> String {
+pub fn encode_query_component(raw: &str) -> String {
     url::form_urlencoded::byte_serialize(raw.as_bytes())
         .collect::<String>()
         .replace('+', "%20")
+}
+
+/// 多層遞迴必裝相依解析請求參數。
+pub struct DependencyResolutionRequest<'a> {
+    pub root_project_id: &'a str,
+    pub root_version: &'a ModrinthVersionInfo,
+    pub loader_slug: &'a str,
+    pub mc_version: &'a str,
+    pub max_depth: usize,
+    pub max_nodes: usize,
 }
 
 /// Modrinth 專案分頁搜尋請求參數。
@@ -866,18 +876,20 @@ impl ModrinthClient {
     }
 
     /// 具共用 `visited`、總節點上限 `max_nodes` 與提早取消回呼的多層遞迴相依解析。
-    #[allow(clippy::too_many_arguments)]
     pub fn resolve_required_dependencies_recursive_bounded(
         &self,
-        root_project_id: &str,
-        root_version: &ModrinthVersionInfo,
-        loader_slug: &str,
-        mc_version: &str,
-        max_depth: usize,
-        max_nodes: usize,
+        req: &DependencyResolutionRequest<'_>,
         visited: &mut HashSet<String>,
         should_cancel: &dyn Fn() -> bool,
     ) -> Vec<(String, ModrinthVersionInfo)> {
+        let DependencyResolutionRequest {
+            root_project_id,
+            root_version,
+            loader_slug,
+            mc_version,
+            max_depth,
+            max_nodes,
+        } = *req;
         visited.insert(root_project_id.to_ascii_lowercase());
         let mut resolved = Vec::new();
         let mut frontier: Vec<(String, Option<String>, usize)> = root_version
@@ -901,12 +913,7 @@ impl ModrinthClient {
                     .map(str::to_owned)
             })
             .collect();
-        if !initial_pinned.is_empty()
-            && !should_cancel()
-            && let Ok(fetched) = self.get_versions_by_ids_cached(&initial_pinned)
-        {
-            pinned_cache.extend(fetched);
-        }
+        self.prefetch_pinned_versions(&initial_pinned, &mut pinned_cache, should_cancel);
 
         while let Some((dep_id, pinned_ver_id, depth)) = frontier.pop() {
             if should_cancel() || resolved.len() >= max_nodes {
@@ -916,93 +923,121 @@ impl ModrinthClient {
             if depth > max_depth || !visited.insert(dep_key) {
                 continue;
             }
-            let trimmed_vid = pinned_ver_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty());
-            let best_opt: Option<ModrinthVersionInfo> = if let Some(vid) = trimmed_vid {
-                if let Some(hit) = pinned_cache.get(vid) {
-                    Some((**hit).clone())
-                } else {
-                    let by_id = match self.get_versions_by_ids_cached(&[vid.to_owned()]) {
-                        Ok(fetched) => fetched.get(vid).cloned(),
-                        Err(err) => {
-                            crate::logging::AppLogger::warn_with_detail(
-                                "modrinth_deps",
-                                format!(
-                                    "查詢指定依賴版本 {vid}（專案 {dep_id}）失敗，改查相容清單"
-                                ),
-                                &err,
-                            );
-                            None
-                        }
-                    };
-                    if let Some(hit) = by_id {
-                        pinned_cache.insert(vid.to_owned(), std::sync::Arc::clone(&hit));
-                        Some((*hit).clone())
-                    } else {
-                        match self.get_project_versions_shared(&dep_id, loader_slug, mc_version) {
-                            Ok(versions) => versions
-                                .iter()
-                                .find(|v| v.id == vid)
-                                .cloned()
-                                .or_else(|| versions.first().cloned()),
-                            Err(err) => {
-                                crate::logging::AppLogger::warn_with_detail(
-                                    "modrinth_deps",
-                                    format!("查詢遞移依賴 {dep_id} 相容版本失敗"),
-                                    &err,
-                                );
-                                None
-                            }
-                        }
-                    }
-                }
-            } else {
-                match self.get_project_versions_shared(&dep_id, loader_slug, mc_version) {
-                    Ok(versions) => versions.first().cloned(),
-                    Err(err) => {
-                        crate::logging::AppLogger::warn_with_detail(
-                            "modrinth_deps",
-                            format!("查詢遞移依賴 {dep_id} 相容版本失敗"),
-                            &err,
-                        );
-                        None
-                    }
-                }
-            };
+            let best_opt = self.resolve_single_dependency_version(
+                &dep_id,
+                pinned_ver_id.as_deref(),
+                loader_slug,
+                mc_version,
+                &mut pinned_cache,
+            );
             if let Some(best) = best_opt {
                 if depth < max_depth && resolved.len() + 1 < max_nodes {
-                    let mut next_pinned = Vec::new();
-                    for sub in &best.dependencies {
-                        let sub_key = sub.project_id.to_ascii_lowercase();
-                        if sub.dependency_type == DependencyKind::Required
-                            && !visited.contains(&sub_key)
-                        {
-                            if let Some(ref sv) = sub.version_id
-                                && !sv.trim().is_empty()
-                                && !pinned_cache.contains_key(sv.trim())
-                            {
-                                next_pinned.push(sv.trim().to_owned());
-                            }
-                            frontier.push((
-                                sub.project_id.clone(),
-                                sub.version_id.clone(),
-                                depth + 1,
-                            ));
-                        }
-                    }
-                    if !next_pinned.is_empty()
-                        && !should_cancel()
-                        && let Ok(fetched) = self.get_versions_by_ids_cached(&next_pinned)
-                    {
-                        pinned_cache.extend(fetched);
-                    }
+                    self.enqueue_sub_dependencies(
+                        &best,
+                        depth + 1,
+                        visited,
+                        &mut frontier,
+                        &mut pinned_cache,
+                        should_cancel,
+                    );
                 }
                 resolved.push((dep_id, best));
             }
         }
         resolved
+    }
+
+    fn prefetch_pinned_versions(
+        &self,
+        version_ids: &[String],
+        pinned_cache: &mut std::collections::HashMap<String, std::sync::Arc<ModrinthVersionInfo>>,
+        should_cancel: &dyn Fn() -> bool,
+    ) {
+        if !version_ids.is_empty()
+            && !should_cancel()
+            && let Ok(fetched) = self.get_versions_by_ids_cached(version_ids)
+        {
+            pinned_cache.extend(fetched);
+        }
+    }
+
+    fn resolve_single_dependency_version(
+        &self,
+        dep_id: &str,
+        pinned_ver_id: Option<&str>,
+        loader_slug: &str,
+        mc_version: &str,
+        pinned_cache: &mut std::collections::HashMap<String, std::sync::Arc<ModrinthVersionInfo>>,
+    ) -> Option<ModrinthVersionInfo> {
+        let Some(vid) = pinned_ver_id.map(str::trim).filter(|v| !v.is_empty()) else {
+            return self.resolve_compatible_project_version(dep_id, None, loader_slug, mc_version);
+        };
+        if let Some(hit) = pinned_cache.get(vid) {
+            return Some((**hit).clone());
+        }
+        let by_id = match self.get_versions_by_ids_cached(&[vid.to_owned()]) {
+            Ok(fetched) => fetched.get(vid).cloned(),
+            Err(err) => {
+                crate::logging::AppLogger::warn_with_detail(
+                    "modrinth_deps",
+                    format!("查詢指定依賴版本 {vid}（專案 {dep_id}）失敗，改查相容清單"),
+                    &err,
+                );
+                None
+            }
+        };
+        if let Some(hit) = by_id {
+            pinned_cache.insert(vid.to_owned(), std::sync::Arc::clone(&hit));
+            return Some((*hit).clone());
+        }
+        self.resolve_compatible_project_version(dep_id, Some(vid), loader_slug, mc_version)
+    }
+
+    fn resolve_compatible_project_version(
+        &self,
+        dep_id: &str,
+        preferred_vid: Option<&str>,
+        loader_slug: &str,
+        mc_version: &str,
+    ) -> Option<ModrinthVersionInfo> {
+        match self.get_project_versions_shared(dep_id, loader_slug, mc_version) {
+            Ok(versions) => preferred_vid
+                .and_then(|vid| versions.iter().find(|v| v.id == vid).cloned())
+                .or_else(|| versions.first().cloned()),
+            Err(err) => {
+                crate::logging::AppLogger::warn_with_detail(
+                    "modrinth_deps",
+                    format!("查詢遞移依賴 {dep_id} 相容版本失敗"),
+                    &err,
+                );
+                None
+            }
+        }
+    }
+
+    fn enqueue_sub_dependencies(
+        &self,
+        best: &ModrinthVersionInfo,
+        next_depth: usize,
+        visited: &HashSet<String>,
+        frontier: &mut Vec<(String, Option<String>, usize)>,
+        pinned_cache: &mut std::collections::HashMap<String, std::sync::Arc<ModrinthVersionInfo>>,
+        should_cancel: &dyn Fn() -> bool,
+    ) {
+        let mut next_pinned = Vec::new();
+        for sub in &best.dependencies {
+            let sub_key = sub.project_id.to_ascii_lowercase();
+            if sub.dependency_type == DependencyKind::Required && !visited.contains(&sub_key) {
+                if let Some(ref sv) = sub.version_id
+                    && !sv.trim().is_empty()
+                    && !pinned_cache.contains_key(sv.trim())
+                {
+                    next_pinned.push(sv.trim().to_owned());
+                }
+                frontier.push((sub.project_id.clone(), sub.version_id.clone(), next_depth));
+            }
+        }
+        self.prefetch_pinned_versions(&next_pinned, pinned_cache, should_cancel);
     }
 }
 

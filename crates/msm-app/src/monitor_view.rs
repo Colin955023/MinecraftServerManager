@@ -862,66 +862,7 @@ impl ServerMonitorSession {
 
         if !drained.is_empty() {
             let texts: Vec<String> = drained.into_iter().map(|l| l.text).collect();
-            self.ingest_lines(&texts);
-            delta.raw_output_lines.extend(texts);
-            delta.console_changed = true;
-            let disp = self.log_buffer.displayed_entries();
-            let raw_len = delta.raw_output_lines.len();
-            if self.log_buffer.is_unfiltered()
-                && disp.len() >= prev_displayed_len
-                && disp.len() < DEFAULT_HIGH_WATERMARK
-            {
-                delta.appended_rows = disp
-                    .iter()
-                    .skip(prev_displayed_len)
-                    .map(|entry| {
-                        let severity = match entry.level {
-                            LogLevel::Info => 0,
-                            LogLevel::Warn => 1,
-                            LogLevel::Error => 2,
-                            LogLevel::System => 3,
-                        };
-                        (
-                            entry.level.tag().to_owned(),
-                            entry.text.to_string(),
-                            severity,
-                        )
-                    })
-                    .collect();
-            } else if self.log_buffer.is_unfiltered()
-                && prev_displayed_len > 0
-                && raw_len <= disp.len()
-                && raw_len <= 256
-            {
-                let tail_start = disp.len().saturating_sub(raw_len);
-                let removed = prev_displayed_len.saturating_sub(tail_start);
-                if removed <= prev_displayed_len
-                    && disp.len() == prev_displayed_len + raw_len - removed
-                {
-                    delta.removed_head_count = removed;
-                    delta.appended_rows = disp
-                        .iter()
-                        .skip(tail_start)
-                        .map(|entry| {
-                            let severity = match entry.level {
-                                LogLevel::Info => 0,
-                                LogLevel::Warn => 1,
-                                LogLevel::Error => 2,
-                                LogLevel::System => 3,
-                            };
-                            (
-                                entry.level.tag().to_owned(),
-                                entry.text.to_string(),
-                                severity,
-                            )
-                        })
-                        .collect();
-                } else {
-                    delta.full_console_rebuild = true;
-                }
-            } else {
-                delta.full_console_rebuild = true;
-            }
+            self.apply_drained_log_lines(texts, prev_displayed_len, &mut delta);
         }
 
         if self.is_ready != prev_ready {
@@ -931,96 +872,158 @@ impl ServerMonitorSession {
             delta.players_changed = true;
         }
 
+        self.sample_process_resources(pid, &mut delta);
+
+        if let Some(exit_code) = exit_status {
+            self.handle_process_exit(exit_code, user_data_dir, &mut delta);
+        }
+
+        delta
+    }
+
+    fn apply_drained_log_lines(
+        &mut self,
+        texts: Vec<String>,
+        prev_displayed_len: usize,
+        delta: &mut MonitorPollDelta,
+    ) {
+        self.ingest_lines(&texts);
+        delta.raw_output_lines.extend(texts);
+        delta.console_changed = true;
+        let disp = self.log_buffer.displayed_entries();
+        let raw_len = delta.raw_output_lines.len();
+        let to_row = |entry: &crate::console_log::LogEntry| {
+            let severity = match entry.level {
+                LogLevel::Info => 0,
+                LogLevel::Warn => 1,
+                LogLevel::Error => 2,
+                LogLevel::System => 3,
+            };
+            (
+                entry.level.tag().to_owned(),
+                entry.text.to_string(),
+                severity,
+            )
+        };
+        if self.log_buffer.is_unfiltered()
+            && disp.len() >= prev_displayed_len
+            && disp.len() < DEFAULT_HIGH_WATERMARK
+        {
+            delta.appended_rows = disp.iter().skip(prev_displayed_len).map(to_row).collect();
+        } else if self.log_buffer.is_unfiltered()
+            && prev_displayed_len > 0
+            && raw_len <= disp.len()
+            && raw_len <= 256
+        {
+            let tail_start = disp.len().saturating_sub(raw_len);
+            let removed = prev_displayed_len.saturating_sub(tail_start);
+            if removed <= prev_displayed_len && disp.len() == prev_displayed_len + raw_len - removed
+            {
+                delta.removed_head_count = removed;
+                delta.appended_rows = disp.iter().skip(tail_start).map(to_row).collect();
+            } else {
+                delta.full_console_rebuild = true;
+            }
+        } else {
+            delta.full_console_rebuild = true;
+        }
+    }
+
+    fn sample_process_resources(&mut self, pid: u32, delta: &mut MonitorPollDelta) {
         let now = Instant::now();
         let should_sample_stats = self
             .last_stats_tick
             .is_none_or(|prev| now.duration_since(prev) >= std::time::Duration::from_secs(1));
-        if should_sample_stats {
-            self.last_stats_tick = Some(now);
-            let inspector = Win32ProcessInspector::new();
-            match inspector.query_resources(pid) {
-                Ok(snapshot) => {
-                    self.last_stats_error_logged = false;
-                    let mem_bytes = if snapshot.private_working_set_bytes > 0 {
-                        snapshot.private_working_set_bytes
-                    } else if snapshot.private_bytes > 0 {
-                        snapshot.private_bytes
-                    } else {
-                        snapshot.working_set_bytes
-                    };
-                    self.memory_mb = mem_bytes / (1024 * 1024);
-                    let total_100ns = snapshot
-                        .kernel_time_100ns
-                        .saturating_add(snapshot.user_time_100ns);
-                    if let Some((prev_100ns, prev_at)) = self.last_cpu_sample {
-                        let elapsed_100ns = now.duration_since(prev_at).as_nanos() as f64 / 100.0;
-                        if elapsed_100ns >= 100_000.0 {
-                            let logical_cores = cached_logical_cpu_cores();
-                            let diff = total_100ns.saturating_sub(prev_100ns) as f64;
-                            let pct = ((diff / (elapsed_100ns * logical_cores)) * 100.0)
-                                .clamp(0.0, 100.0);
-                            self.cpu_percent_tenths = (pct * 10.0).round() as u32;
-                            self.last_cpu_sample = Some((total_100ns, now));
-                        }
-                    } else {
+        if !should_sample_stats {
+            return;
+        }
+        self.last_stats_tick = Some(now);
+        let inspector = Win32ProcessInspector::new();
+        match inspector.query_resources(pid) {
+            Ok(snapshot) => {
+                self.last_stats_error_logged = false;
+                let mem_bytes = if snapshot.private_working_set_bytes > 0 {
+                    snapshot.private_working_set_bytes
+                } else if snapshot.private_bytes > 0 {
+                    snapshot.private_bytes
+                } else {
+                    snapshot.working_set_bytes
+                };
+                self.memory_mb = mem_bytes / (1024 * 1024);
+                let total_100ns = snapshot
+                    .kernel_time_100ns
+                    .saturating_add(snapshot.user_time_100ns);
+                if let Some((prev_100ns, prev_at)) = self.last_cpu_sample {
+                    let elapsed_100ns = now.duration_since(prev_at).as_nanos() as f64 / 100.0;
+                    if elapsed_100ns >= 100_000.0 {
+                        let logical_cores = cached_logical_cpu_cores();
+                        let diff = total_100ns.saturating_sub(prev_100ns) as f64;
+                        let pct =
+                            ((diff / (elapsed_100ns * logical_cores)) * 100.0).clamp(0.0, 100.0);
+                        self.cpu_percent_tenths = (pct * 10.0).round() as u32;
                         self.last_cpu_sample = Some((total_100ns, now));
                     }
-                }
-                Err(err) => {
-                    if !self.last_stats_error_logged {
-                        self.last_stats_error_logged = true;
-                        msm_infra::AppLogger::warn_with_detail(
-                            "monitor",
-                            format!("讀取伺服器「{}」(PID {pid}) 資源快照失敗", self.server_name),
-                            &err,
-                        );
-                    }
+                } else {
+                    self.last_cpu_sample = Some((total_100ns, now));
                 }
             }
-            delta.stats_changed = true;
-        }
-
-        if let Some(exit_code) = exit_status {
-            if let Some(finished) = self.process.take() {
-                if !finished.join_output_readers_timeout(std::time::Duration::from_secs(3)) {
-                    msm_infra::AppLogger::warn(
+            Err(err) => {
+                if !self.last_stats_error_logged {
+                    self.last_stats_error_logged = true;
+                    msm_infra::AppLogger::warn_with_detail(
                         "monitor",
-                        format!(
-                            "等待伺服器「{}」輸出讀取執行緒結束逾時，略過阻塞等待",
-                            self.server_name
-                        ),
+                        format!("讀取伺服器「{}」(PID {pid}) 資源快照失敗", self.server_name),
+                        &err,
                     );
                 }
-                let tail = finished.drain_output_lines();
-                if !tail.is_empty() {
-                    let texts: Vec<String> = tail.into_iter().map(|l| l.text).collect();
-                    self.ingest_lines(&texts);
-                    delta.raw_output_lines.extend(texts);
-                }
             }
-            self.is_ready = false;
-            self.memory_mb = 0;
-            self.cpu_percent_tenths = 0;
-            self.last_cpu_sample = None;
-            self.last_stats_tick = None;
-            self.started_at = None;
-            self.players.clear();
-
-            let running = RunningServerRegistry::with_win32(user_data_dir);
-            if let Err(err) = running.remove(&self.server_name) {
-                let msg = format!("移除執行中登記表失敗 ({})：{err}", self.server_name);
-                msm_infra::AppLogger::warn("monitor", &msg);
-                self.pending_warnings.push(msg);
-            }
-            self.ingest_lines(&[format!("[System] 伺服器已停止（結束代碼 {exit_code}）")]);
-            delta.state_changed = true;
-            delta.players_changed = true;
-            delta.console_changed = true;
-            delta.full_console_rebuild = true;
-            delta.appended_rows.clear();
         }
+        delta.stats_changed = true;
+    }
 
-        delta
+    fn handle_process_exit(
+        &mut self,
+        exit_code: i32,
+        user_data_dir: &Path,
+        delta: &mut MonitorPollDelta,
+    ) {
+        if let Some(finished) = self.process.take() {
+            if !finished.join_output_readers_timeout(std::time::Duration::from_secs(3)) {
+                msm_infra::AppLogger::warn(
+                    "monitor",
+                    format!(
+                        "等待伺服器「{}」輸出讀取執行緒結束逾時，略過阻塞等待",
+                        self.server_name
+                    ),
+                );
+            }
+            let tail = finished.drain_output_lines();
+            if !tail.is_empty() {
+                let texts: Vec<String> = tail.into_iter().map(|l| l.text).collect();
+                self.ingest_lines(&texts);
+                delta.raw_output_lines.extend(texts);
+            }
+        }
+        self.is_ready = false;
+        self.memory_mb = 0;
+        self.cpu_percent_tenths = 0;
+        self.last_cpu_sample = None;
+        self.last_stats_tick = None;
+        self.started_at = None;
+        self.players.clear();
+
+        let running = RunningServerRegistry::with_win32(user_data_dir);
+        if let Err(err) = running.remove(&self.server_name) {
+            let msg = format!("移除執行中登記表失敗 ({})：{err}", self.server_name);
+            msm_infra::AppLogger::warn("monitor", &msg);
+            self.pending_warnings.push(msg);
+        }
+        self.ingest_lines(&[format!("[System] 伺服器已停止（結束代碼 {exit_code}）")]);
+        delta.state_changed = true;
+        delta.players_changed = true;
+        delta.console_changed = true;
+        delta.full_console_rebuild = true;
+        delta.appended_rows.clear();
     }
 }
 

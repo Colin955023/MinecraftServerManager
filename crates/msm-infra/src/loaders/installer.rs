@@ -429,6 +429,14 @@ fn obtain_cached_installer(
 /// 5 大載入器核心 JAR／安裝器下載與安裝執行器。
 pub struct LoaderInstallerService;
 
+struct JavaInstallerArgs<'a> {
+    loader: LoaderKind,
+    stable_dir: &'a Path,
+    mc: &'a str,
+    effective_loader_ver: &'a str,
+    java_exe: &'a Path,
+}
+
 impl LoaderInstallerService {
     /// 下載並安裝指定載入器核心，並透過 `on_progress(percent, message)` 回報安裝進度。
     pub fn install_loader_with_progress<F>(
@@ -489,11 +497,13 @@ impl LoaderInstallerService {
                 Self::install_via_java_installer(
                     &http,
                     hosts,
-                    loader,
-                    &stable_dir,
-                    &mc,
-                    &effective_loader_ver,
-                    java_exe,
+                    &JavaInstallerArgs {
+                        loader,
+                        stable_dir: &stable_dir,
+                        mc: &mc,
+                        effective_loader_ver: &effective_loader_ver,
+                        java_exe,
+                    },
                     &on_progress,
                 )
             }
@@ -579,17 +589,19 @@ impl LoaderInstallerService {
         Ok(ServerDefaults::SERVER_JAR_FILE.to_owned())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn install_via_java_installer(
         http: &HttpDownloadClient,
         hosts: &[&str],
-        loader: LoaderKind,
-        stable_dir: &Path,
-        mc: &str,
-        effective_loader_ver: &str,
-        java_exe: &Path,
+        args: &JavaInstallerArgs<'_>,
         on_progress: &dyn Fn(i32, &str),
     ) -> CoreResult<String> {
+        let &JavaInstallerArgs {
+            loader,
+            stable_dir,
+            mc,
+            effective_loader_ver,
+            java_exe,
+        } = args;
         let (file_name, dl_url, label, missing_msg) = match loader {
             LoaderKind::Quilt => {
                 on_progress(10, "正在查詢 Quilt 安裝器版本...");

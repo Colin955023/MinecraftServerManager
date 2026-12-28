@@ -2,13 +2,34 @@
 
 use crate::*;
 
+thread_local! {
+    static MONITOR_FILTER_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static PLAYER_REFRESH_TIMER_600: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static PLAYER_REFRESH_TIMER_1500: RefCell<Option<Timer>> = const { RefCell::new(None) };
+}
+
 pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
+    register_network_callbacks(ctx);
+    register_lifecycle_callbacks(ctx);
+    register_console_callbacks(ctx);
+    register_players_and_crashes_callbacks(ctx);
+
+    // 排程自動備份狀態（觸發時接入 PENDING_LIVE_BACKUPS，由 poll_timer 統一等待存檔完成後執行備份與 save-on）
+    let scheduled_next_runs: Rc<RefCell<HashMap<String, SystemTime>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let scheduled_in_flight: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
+
+    let poll_timer = spawn_monitor_poll_timer(ctx, scheduled_in_flight.clone());
+    let scheduled_backup_timer =
+        spawn_scheduled_backup_timer(ctx, scheduled_next_runs, scheduled_in_flight);
+
+    vec![poll_timer, scheduled_backup_timer]
+}
+
+fn register_network_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
-    let state = ctx.state;
     let monitor = ctx.monitor;
-    let background_monitors = ctx.background_monitors;
-    let pending_confirm = ctx.pending_confirm;
-    let restored_bounds = ctx.restored_bounds;
+
     // 監控視窗：網路與通訊埠重新探測、複製連線位址、複製玩家名稱
     {
         let monitor_net = monitor.clone();
@@ -78,6 +99,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             }
         });
     }
+}
+
+fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let monitor = ctx.monitor;
+    let background_monitors = ctx.background_monitors;
+    let pending_confirm = ctx.pending_confirm;
 
     // 監控視窗：啟動伺服器
     {
@@ -211,13 +240,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             if !auto_backup {
                 spawn_start_server_task(
                     &w,
-                    root,
-                    user_dir,
-                    srv_name,
-                    monitor_start.clone(),
-                    bg_mon_start.clone(),
-                    state_start.clone(),
-                    "已送出啟動伺服器指令",
+                    StartServerTaskCtx {
+                        root,
+                        user_dir,
+                        srv_name,
+                        monitor: monitor_start.clone(),
+                        bg_mon: bg_mon_start.clone(),
+                        state: state_start.clone(),
+                        log_prefix: "已送出啟動伺服器指令",
+                    },
                 );
                 return;
             }
@@ -291,13 +322,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                                     on_accept: Box::new(move |win| {
                                         spawn_start_server_task(
                                             win,
-                                            root_c,
-                                            user_dir_c,
-                                            srv_c,
-                                            mon_c,
-                                            bg_c,
-                                            state_c,
-                                            "已略過失敗的啟動前備份並送出啟動指令",
+                                            StartServerTaskCtx {
+                                                root: root_c,
+                                                user_dir: user_dir_c,
+                                                srv_name: srv_c,
+                                                monitor: mon_c,
+                                                bg_mon: bg_c,
+                                                state: state_c,
+                                                log_prefix: "已略過失敗的啟動前備份並送出啟動指令",
+                                            },
                                         );
                                     }),
                                     on_cancel: None,
@@ -317,13 +350,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                     // 備份期間可能有其他伺服器佔用相同通訊埠，於背景重新準備啟動規格與 Java 解析
                     spawn_start_server_task(
                         &w,
-                        root.clone(),
-                        user_dir.clone(),
-                        srv_name.clone(),
-                        monitor_done.clone(),
-                        bg_mon_done.clone(),
-                        state_done,
-                        "啟動前備份完成並已送出啟動指令",
+                        StartServerTaskCtx {
+                            root: root.clone(),
+                            user_dir: user_dir.clone(),
+                            srv_name: srv_name.clone(),
+                            monitor: monitor_done.clone(),
+                            bg_mon: bg_mon_done.clone(),
+                            state: state_done,
+                            log_prefix: "啟動前備份完成並已送出啟動指令",
+                        },
                     );
                 },
             );
@@ -404,6 +439,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             );
         });
     }
+}
+
+fn register_console_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let monitor = ctx.monitor;
+
     // 監控視窗：切換回主控台分頁時延遲一幀強制捲動至最新底部輸出
     {
         let weak_tab = window.as_weak();
@@ -584,6 +625,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             }
         });
     }
+}
+
+fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let monitor = ctx.monitor;
+    let pending_confirm = ctx.pending_confirm;
 
     // 監控視窗：新增／移除玩家名單（執行中直接送出遊戲指令 op/deop/whitelist/ban/pardon/ban-ip/pardon-ip）
     {
@@ -770,556 +817,556 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             );
         });
     }
+}
 
-    // 排程自動備份狀態（觸發時接入 PENDING_LIVE_BACKUPS，由 poll_timer 統一等待存檔完成後執行備份與 save-on）
-    let scheduled_next_runs: Rc<RefCell<HashMap<String, SystemTime>>> =
-        Rc::new(RefCell::new(HashMap::new()));
-    let scheduled_in_flight: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
-
+fn spawn_monitor_poll_timer(
+    ctx: &super::AppContext<'_>,
+    scheduled_in_flight: Rc<RefCell<HashSet<String>>>,
+) -> Timer {
     // 定時輪詢執行中伺服器主控台與資源狀態（250ms）
     let poll_timer = Timer::default();
     let last_minimized = Rc::new(Cell::new(false));
-    {
-        let state_poll = state.clone();
-        let monitor_poll = monitor.clone();
-        let bg_mon_poll = background_monitors.clone();
-        let bounds_poll = restored_bounds.clone();
-        let last_min_poll = last_minimized;
-        let in_flight_poll = scheduled_in_flight.clone();
-        let idle_tick = Cell::new(0u8);
-        let weak_poll = window.as_weak();
-        poll_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-            let user_dir = state_poll.borrow().user_data_dir().clone();
-            let prev_fg_running = monitor_poll
-                .borrow()
-                .as_ref()
-                .is_some_and(ServerMonitorSession::is_running);
-            let prev_fg_ready = monitor_poll
-                .borrow()
-                .as_ref()
-                .is_some_and(ServerMonitorSession::is_ready);
-            let mut poll_warnings: Vec<String> = Vec::new();
-            let poll_delta = monitor_poll
-                .borrow_mut()
-                .as_mut()
-                .map(|session| {
-                    let d = session.poll_process_detailed(&user_dir);
-                    poll_warnings.extend(session.take_warnings());
-                    d
-                })
-                .unwrap_or_default();
-            let (now_fg_running, now_fg_ready, ready_info) = {
-                let guard = monitor_poll.borrow();
-                match guard.as_ref() {
-                    Some(s) => (
-                        s.is_running(),
-                        s.is_ready(),
-                        Some((s.server_name().to_owned(), s.server_dir().to_path_buf())),
-                    ),
-                    None => (false, false, None),
+    let state_poll = ctx.state.clone();
+    let monitor_poll = ctx.monitor.clone();
+    let bg_mon_poll = ctx.background_monitors.clone();
+    let bounds_poll = ctx.restored_bounds.clone();
+    let last_min_poll = last_minimized;
+    let in_flight_poll = scheduled_in_flight;
+    let idle_tick = Cell::new(0u8);
+    let weak_poll = ctx.window.as_weak();
+    poll_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+        let user_dir = state_poll.borrow().user_data_dir().clone();
+        let prev_fg_running = monitor_poll
+            .borrow()
+            .as_ref()
+            .is_some_and(ServerMonitorSession::is_running);
+        let prev_fg_ready = monitor_poll
+            .borrow()
+            .as_ref()
+            .is_some_and(ServerMonitorSession::is_ready);
+        let mut poll_warnings: Vec<String> = Vec::new();
+        let poll_delta = monitor_poll
+            .borrow_mut()
+            .as_mut()
+            .map(|session| {
+                let d = session.poll_process_detailed(&user_dir);
+                poll_warnings.extend(session.take_warnings());
+                d
+            })
+            .unwrap_or_default();
+        let (now_fg_running, now_fg_ready, ready_info) = {
+            let guard = monitor_poll.borrow();
+            match guard.as_ref() {
+                Some(s) => (
+                    s.is_running(),
+                    s.is_ready(),
+                    Some((s.server_name().to_owned(), s.server_dir().to_path_buf())),
+                ),
+                None => (false, false, None),
+            }
+        };
+        let mut bg_raw_lines: HashMap<String, Vec<String>> = HashMap::new();
+        let bg_stopped = {
+            let mut bg = bg_mon_poll.borrow_mut();
+            let before = bg.len();
+            for (key, session) in bg.iter_mut() {
+                let d = session.poll_process_detailed(&user_dir);
+                poll_warnings.extend(session.take_warnings());
+                if !d.raw_output_lines.is_empty() {
+                    bg_raw_lines.insert(key.clone(), d.raw_output_lines);
                 }
-            };
-            let mut bg_raw_lines: HashMap<String, Vec<String>> = HashMap::new();
-            let bg_stopped = {
-                let mut bg = bg_mon_poll.borrow_mut();
-                let before = bg.len();
-                for (key, session) in bg.iter_mut() {
-                    let d = session.poll_process_detailed(&user_dir);
-                    poll_warnings.extend(session.take_warnings());
-                    if !d.raw_output_lines.is_empty() {
-                        bg_raw_lines.insert(key.clone(), d.raw_output_lines);
-                    }
+            }
+            bg.retain(|_, s| s.is_running());
+            bg.len() < before
+        };
+        let any_running = now_fg_running || !bg_mon_poll.borrow().is_empty();
+        let run_win_check = if any_running {
+            idle_tick.set(0);
+            true
+        } else {
+            let next = idle_tick.get().wrapping_add(1) % 4;
+            idle_tick.set(next);
+            next == 0
+        };
+        if let Some(w) = weak_poll.upgrade() {
+            for warn_msg in poll_warnings {
+                show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+            }
+            if run_win_check && let Some(hwnd) = window_hwnd(&w) {
+                let max_now = is_window_maximized(hwnd);
+                let min_now = is_window_minimized(hwnd);
+                if min_now != last_min_poll.get() {
+                    last_min_poll.set(min_now);
+                    let _ = set_current_process_eco_qos(min_now);
                 }
-                bg.retain(|_, s| s.is_running());
-                bg.len() < before
-            };
-            let any_running = now_fg_running || !bg_mon_poll.borrow().is_empty();
-            let run_win_check = if any_running {
-                idle_tick.set(0);
-                true
-            } else {
-                let next = idle_tick.get().wrapping_add(1) % 4;
-                idle_tick.set(next);
-                next == 0
-            };
-            if let Some(w) = weak_poll.upgrade() {
-                for warn_msg in poll_warnings {
-                    show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                if max_now != w.get_window_maximized() {
+                    w.set_window_maximized(max_now);
                 }
-                if run_win_check && let Some(hwnd) = window_hwnd(&w) {
-                    let max_now = is_window_maximized(hwnd);
-                    let min_now = is_window_minimized(hwnd);
-                    if min_now != last_min_poll.get() {
-                        last_min_poll.set(min_now);
-                        let _ = set_current_process_eco_qos(min_now);
-                    }
-                    if max_now != w.get_window_maximized() {
-                        w.set_window_maximized(max_now);
-                    }
-                    if !max_now
-                        && !min_now
-                        && let Some(rect) = get_window_rect_px(hwnd)
-                    {
-                        *bounds_poll.borrow_mut() = Some(rect);
-                    }
-                }
-                if poll_delta.any_changed() {
-                    sync_monitor_ui_delta(&w, &monitor_poll, false, Some(&poll_delta));
-                }
-                if !prev_fg_ready
-                    && now_fg_ready
-                    && let Some((srv_name, srv_dir)) = ready_info
+                if !max_now
+                    && !min_now
+                    && let Some(rect) = get_window_rect_px(hwnd)
                 {
-                    let port = read_server_bind_endpoint(&srv_dir).1;
-                    show_toast(
-                        &w,
-                        &format!("伺服器啟動成功 — {srv_name}"),
-                        &format!("伺服器 {srv_name} 啟動完成！已在通訊埠 {port} 開啟服務。"),
-                        ToastSeverity::Success,
-                    );
-                    trigger_monitor_network_probe(&w, &srv_dir);
-                    sync_monitor_ui(&w, &monitor_poll, true);
+                    *bounds_poll.borrow_mut() = Some(rect);
                 }
-                if (prev_fg_running && !now_fg_running) || bg_stopped {
-                    refresh_server_list(&w, &state_poll, None);
+            }
+            if poll_delta.any_changed() {
+                sync_monitor_ui_delta(&w, &monitor_poll, false, Some(&poll_delta));
+            }
+            if !prev_fg_ready
+                && now_fg_ready
+                && let Some((srv_name, srv_dir)) = ready_info
+            {
+                let port = read_server_bind_endpoint(&srv_dir).1;
+                show_toast(
+                    &w,
+                    &format!("伺服器啟動成功 — {srv_name}"),
+                    &format!("伺服器 {srv_name} 啟動完成！已在通訊埠 {port} 開啟服務。"),
+                    ToastSeverity::Success,
+                );
+                trigger_monitor_network_probe(&w, &srv_dir);
+                sync_monitor_ui(&w, &monitor_poll, true);
+            }
+            if (prev_fg_running && !now_fg_running) || bg_stopped {
+                refresh_server_list(&w, &state_poll, None);
+            }
+            enum LiveBackupTickAction {
+                SendCmd {
+                    server_name: String,
+                    cmd: &'static str,
+                },
+                FinishWithToast {
+                    scheduled_key: Option<String>,
+                    title: &'static str,
+                    message: String,
+                    severity: ToastSeverity,
+                },
+                StartArchive(PendingLiveBackup),
+            }
+            let tick_actions: Vec<LiveBackupTickAction> = PENDING_LIVE_BACKUPS.with(|slot| {
+                let mut pending = slot.borrow_mut();
+                if pending.is_empty() {
+                    return Vec::new();
                 }
-                enum LiveBackupTickAction {
-                    SendCmd {
-                        server_name: String,
-                        cmd: &'static str,
-                    },
-                    FinishWithToast {
-                        scheduled_key: Option<String>,
-                        title: &'static str,
-                        message: String,
-                        severity: ToastSeverity,
-                    },
-                    StartArchive(PendingLiveBackup),
-                }
-                let tick_actions: Vec<LiveBackupTickAction> = PENDING_LIVE_BACKUPS.with(|slot| {
-                    let mut pending = slot.borrow_mut();
-                    if pending.is_empty() {
-                        return Vec::new();
-                    }
-                    let mut actions = Vec::new();
-                    let now = std::time::Instant::now();
-                    let fg_name_lower = monitor_poll
-                        .borrow()
-                        .as_ref()
-                        .map(|s| s.server_name().to_ascii_lowercase());
-                    let shutting_down = is_shutdown_in_flight();
-                    let mut idx = 0;
-                    while idx < pending.len() {
-                        let srv_name = pending[idx].server_name.clone();
-                        let srv_key = srv_name.to_ascii_lowercase();
-                        let still_running =
-                            is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name);
-                        if !still_running {
-                            if shutting_down {
-                                idx += 1;
-                                continue;
-                            }
-                            let mut removed = pending.remove(idx);
-                            ACTIVE_LIVE_BACKUPS.with(|s| {
-                                s.borrow_mut().remove(&srv_key);
-                            });
-                            let _ = removed.coordinator.begin_resume_save();
-                            removed.coordinator.finish_resume();
-                            actions.push(LiveBackupTickAction::FinishWithToast {
-                                scheduled_key: removed.scheduled_key,
-                                title: "即時熱備份已取消",
-                                message: format!("伺服器「{srv_name}」已停止運作。"),
-                                severity: ToastSeverity::Warning,
-                            });
-                            continue;
-                        }
-                        let lines: &[String] = if fg_name_lower.as_deref() == Some(srv_key.as_str()) {
-                            &poll_delta.raw_output_lines
-                        } else {
-                            bg_raw_lines.get(&srv_key).map(Vec::as_slice).unwrap_or(&[])
-                        };
-                        let mut saved = false;
-                        let mut unknown = false;
-                        for line in lines {
-                            let clean = msm_app::console_log::strip_ansi_codes(line);
-                            match msm_core::LiveBackupCoordinator::classify_output_line(&clean) {
-                                msm_core::SaveOutputSignal::WorldSaved => saved = true,
-                                msm_core::SaveOutputSignal::UnknownCommand => unknown = true,
-                                _ => {}
-                            }
-                        }
-                        if saved {
-                            let mut job = pending.remove(idx);
-                            let _ = job.coordinator.mark_saved_and_begin_archiving();
-                            actions.push(LiveBackupTickAction::StartArchive(job));
-                            continue;
-                        }
-                        if unknown && !pending[idx].fell_back_save_all {
-                            pending[idx].fell_back_save_all = true;
-                            if let Some(cmd) = pending[idx].coordinator.fallback_flush_command() {
-                                actions.push(LiveBackupTickAction::SendCmd {
-                                    server_name: srv_name,
-                                    cmd,
-                                });
-                            }
+                let mut actions = Vec::new();
+                let now = std::time::Instant::now();
+                let fg_name_lower = monitor_poll
+                    .borrow()
+                    .as_ref()
+                    .map(|s| s.server_name().to_ascii_lowercase());
+                let shutting_down = is_shutdown_in_flight();
+                let mut idx = 0;
+                while idx < pending.len() {
+                    let srv_name = pending[idx].server_name.clone();
+                    let srv_key = srv_name.to_ascii_lowercase();
+                    let still_running =
+                        is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name);
+                    if !still_running {
+                        if shutting_down {
                             idx += 1;
                             continue;
                         }
-                        if unknown || now >= pending[idx].deadline {
-                            let mut removed = pending.remove(idx);
-                            ACTIVE_LIVE_BACKUPS.with(|s| {
-                                s.borrow_mut().remove(&srv_key);
-                            });
-                            if let Some(resume_cmd) = removed.coordinator.begin_resume_save() {
-                                actions.push(LiveBackupTickAction::SendCmd {
-                                    server_name: srv_name.clone(),
-                                    cmd: resume_cmd,
-                                });
-                                removed.coordinator.finish_resume();
-                            }
-                            actions.push(LiveBackupTickAction::FinishWithToast {
-                                scheduled_key: removed.scheduled_key,
-                                title: "即時熱備份前置存檔失敗",
-                                message: format!("伺服器「{srv_name}」未於 30 秒內完成存檔或指令不支援，已中止備份。"),
-                                severity: ToastSeverity::Warning,
-                            });
-                            continue;
-                        }
-                        idx += 1;
-                    }
-                    actions
-                });
-                // 先重試上一 tick 送出失敗的 save-on，避免本 tick 剛失敗就立即重複寫入。
-                let retry_names: Vec<String> = PENDING_SAVE_ON_RETRY.with(|slot| {
-                    let mut list = slot.borrow_mut();
-                    std::mem::take(&mut *list)
-                });
-                let mut still_pending_save_on = Vec::new();
-                for srv_name in retry_names {
-                    if !is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name) {
+                        let mut removed = pending.remove(idx);
+                        ACTIVE_LIVE_BACKUPS.with(|s| {
+                            s.borrow_mut().remove(&srv_key);
+                        });
+                        let _ = removed.coordinator.begin_resume_save();
+                        removed.coordinator.finish_resume();
+                        actions.push(LiveBackupTickAction::FinishWithToast {
+                            scheduled_key: removed.scheduled_key,
+                            title: "即時熱備份已取消",
+                            message: format!("伺服器「{srv_name}」已停止運作。"),
+                            severity: ToastSeverity::Warning,
+                        });
                         continue;
                     }
-                    if send_command_to_running_session(
-                        &monitor_poll,
-                        &bg_mon_poll,
-                        &srv_name,
-                        "save-on",
-                    ) {
-                        let user_dir = state_poll.borrow().user_data_dir().clone();
-                        set_live_backup_active_logged(&user_dir, &srv_name, false);
-                        AppLogger::info(
-                            "backup",
-                            format!("已自動重試並成功送出 save-on 至伺服器：{srv_name}"),
-                        );
-                        show_toast(
-                            &w,
-                            "已恢復自動存檔",
-                            &format!("已成功對「{srv_name}」補送 `save-on` 指令。"),
-                            ToastSeverity::Success,
-                        );
+                    let lines: &[String] = if fg_name_lower.as_deref() == Some(srv_key.as_str()) {
+                        &poll_delta.raw_output_lines
                     } else {
-                        still_pending_save_on.push(srv_name);
-                    }
-                }
-                if !still_pending_save_on.is_empty() {
-                    PENDING_SAVE_ON_RETRY.with(|slot| {
-                        let mut list = slot.borrow_mut();
-                        for name in still_pending_save_on {
-                            if !list.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                                list.push(name);
-                            }
+                        bg_raw_lines.get(&srv_key).map(Vec::as_slice).unwrap_or(&[])
+                    };
+                    let mut saved = false;
+                    let mut unknown = false;
+                    for line in lines {
+                        let clean = msm_app::console_log::strip_ansi_codes(line);
+                        match msm_core::LiveBackupCoordinator::classify_output_line(&clean) {
+                            msm_core::SaveOutputSignal::WorldSaved => saved = true,
+                            msm_core::SaveOutputSignal::UnknownCommand => unknown = true,
+                            _ => {}
                         }
-                    });
-                }
-
-                // 釋放 PENDING_LIVE_BACKUPS 借用後再執行指令與 UI 更新，防止重入 RefCell panic。
-                let mut ready_backups: Vec<PendingLiveBackup> = Vec::new();
-                for act in tick_actions {
-                    match act {
-                        LiveBackupTickAction::SendCmd { server_name, cmd } => {
-                            if send_command_to_running_session(
-                                &monitor_poll,
-                                &bg_mon_poll,
-                                &server_name,
+                    }
+                    if saved {
+                        let mut job = pending.remove(idx);
+                        let _ = job.coordinator.mark_saved_and_begin_archiving();
+                        actions.push(LiveBackupTickAction::StartArchive(job));
+                        continue;
+                    }
+                    if unknown && !pending[idx].fell_back_save_all {
+                        pending[idx].fell_back_save_all = true;
+                        if let Some(cmd) = pending[idx].coordinator.fallback_flush_command() {
+                            actions.push(LiveBackupTickAction::SendCmd {
+                                server_name: srv_name,
                                 cmd,
+                            });
+                        }
+                        idx += 1;
+                        continue;
+                    }
+                    if unknown || now >= pending[idx].deadline {
+                        let mut removed = pending.remove(idx);
+                        ACTIVE_LIVE_BACKUPS.with(|s| {
+                            s.borrow_mut().remove(&srv_key);
+                        });
+                        if let Some(resume_cmd) = removed.coordinator.begin_resume_save() {
+                            actions.push(LiveBackupTickAction::SendCmd {
+                                server_name: srv_name.clone(),
+                                cmd: resume_cmd,
+                            });
+                            removed.coordinator.finish_resume();
+                        }
+                        actions.push(LiveBackupTickAction::FinishWithToast {
+                            scheduled_key: removed.scheduled_key,
+                            title: "即時熱備份前置存檔失敗",
+                            message: format!("伺服器「{srv_name}」未於 30 秒內完成存檔或指令不支援，已中止備份。"),
+                            severity: ToastSeverity::Warning,
+                        });
+                        continue;
+                    }
+                    idx += 1;
+                }
+                actions
+            });
+            // 先重試上一 tick 送出失敗的 save-on，避免本 tick 剛失敗就立即重複寫入。
+            let retry_names: Vec<String> = PENDING_SAVE_ON_RETRY.with(|slot| {
+                let mut list = slot.borrow_mut();
+                std::mem::take(&mut *list)
+            });
+            let mut still_pending_save_on = Vec::new();
+            for srv_name in retry_names {
+                if !is_server_running_in_monitors(&monitor_poll, &bg_mon_poll, &srv_name) {
+                    continue;
+                }
+                if send_command_to_running_session(
+                    &monitor_poll,
+                    &bg_mon_poll,
+                    &srv_name,
+                    "save-on",
+                ) {
+                    let user_dir = state_poll.borrow().user_data_dir().clone();
+                    set_live_backup_active_logged(&user_dir, &srv_name, false);
+                    AppLogger::info(
+                        "backup",
+                        format!("已自動重試並成功送出 save-on 至伺服器：{srv_name}"),
+                    );
+                    show_toast(
+                        &w,
+                        "已恢復自動存檔",
+                        &format!("已成功對「{srv_name}」補送 `save-on` 指令。"),
+                        ToastSeverity::Success,
+                    );
+                } else {
+                    still_pending_save_on.push(srv_name);
+                }
+            }
+            if !still_pending_save_on.is_empty() {
+                PENDING_SAVE_ON_RETRY.with(|slot| {
+                    let mut list = slot.borrow_mut();
+                    for name in still_pending_save_on {
+                        if !list.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                            list.push(name);
+                        }
+                    }
+                });
+            }
+
+            // 釋放 PENDING_LIVE_BACKUPS 借用後再執行指令與 UI 更新，防止重入 RefCell panic。
+            let mut ready_backups: Vec<PendingLiveBackup> = Vec::new();
+            for act in tick_actions {
+                match act {
+                    LiveBackupTickAction::SendCmd { server_name, cmd } => {
+                        if send_command_to_running_session(
+                            &monitor_poll,
+                            &bg_mon_poll,
+                            &server_name,
+                            cmd,
+                        ) {
+                            if cmd == "save-on" {
+                                let user_dir = state_poll.borrow().user_data_dir().clone();
+                                set_live_backup_active_logged(&user_dir, &server_name, false);
+                            }
+                        } else {
+                            if cmd == "save-on" {
+                                PENDING_SAVE_ON_RETRY.with(|slot| {
+                                    let mut list = slot.borrow_mut();
+                                    if !list.iter().any(|n| n.eq_ignore_ascii_case(&server_name))
+                                    {
+                                        list.push(server_name.clone());
+                                    }
+                                });
+                            }
+                            AppLogger::warn(
+                                "backup",
+                                format!(
+                                    "即時備份流程無法送出指令 `{cmd}` 至執行中伺服器：{server_name}"
+                                ),
+                            );
+                        }
+                    }
+                    LiveBackupTickAction::FinishWithToast {
+                        scheduled_key,
+                        title,
+                        message,
+                        severity,
+                    } => {
+                        if let Some(key) = scheduled_key {
+                            in_flight_poll.borrow_mut().remove(&key);
+                        }
+                        w.set_busy_message("".into());
+                        show_toast(&w, title, &message, severity);
+                    }
+                    LiveBackupTickAction::StartArchive(job) => ready_backups.push(job),
+                }
+            }
+
+            for job in ready_backups {
+                let selected = job.server_name;
+                let root_bg = job.root;
+                let user_bg = job.user_dir;
+                let retention = job.retention;
+                let sched_key = job.scheduled_key;
+                let state_done = state_poll.clone();
+                let monitor_done = monitor_poll.clone();
+                let bg_mon_done = bg_mon_poll.clone();
+                let in_flight_done = in_flight_poll.clone();
+                let mut coordinator = job.coordinator;
+                let selected_for_resume = selected.clone();
+                let busy_label = if sched_key.is_some() {
+                    format!("正在建立 {selected} 排程自動備份（已暫停自動存檔）...")
+                } else {
+                    format!("正在建立 {selected} 即時熱備份（已暫停自動存檔）...")
+                };
+                let user_dir_resume = user_bg.clone();
+                spawn_ui_task(
+                    &w,
+                    &busy_label,
+                    move || {
+                        create_backup_with_mode(
+                            &root_bg,
+                            &user_bg,
+                            &selected,
+                            retention,
+                            msm_core::BackupMode::Live,
+                        )
+                        .map(|r| (selected, r))
+                    },
+                    move |w, res| {
+                        ACTIVE_LIVE_BACKUPS.with(|s| {
+                            s.borrow_mut()
+                                .remove(&selected_for_resume.to_ascii_lowercase());
+                        });
+                        if let Some(key_done) = sched_key {
+                            in_flight_done.borrow_mut().remove(&key_done);
+                        }
+                        let mut save_on_failed = false;
+                        if let Some(resume_cmd) = coordinator.begin_resume_save() {
+                            if send_command_to_running_session(
+                                &monitor_done,
+                                &bg_mon_done,
+                                &selected_for_resume,
+                                resume_cmd,
                             ) {
-                                if cmd == "save-on" {
-                                    let user_dir = state_poll.borrow().user_data_dir().clone();
-                                    set_live_backup_active_logged(&user_dir, &server_name, false);
-                                }
+                                coordinator.finish_resume();
+                                set_live_backup_active_logged(
+                                    &user_dir_resume,
+                                    &selected_for_resume,
+                                    false,
+                                );
                             } else {
-                                if cmd == "save-on" {
-                                    PENDING_SAVE_ON_RETRY.with(|slot| {
-                                        let mut list = slot.borrow_mut();
-                                        if !list.iter().any(|n| n.eq_ignore_ascii_case(&server_name))
-                                        {
-                                            list.push(server_name.clone());
-                                        }
-                                    });
-                                }
+                                save_on_failed = true;
+                                coordinator.abort_keeping_recovery_flag();
+                                PENDING_SAVE_ON_RETRY.with(|slot| {
+                                    let mut list = slot.borrow_mut();
+                                    if !list
+                                        .iter()
+                                        .any(|n| n.eq_ignore_ascii_case(&selected_for_resume))
+                                    {
+                                        list.push(selected_for_resume.clone());
+                                    }
+                                });
                                 AppLogger::warn(
                                     "backup",
                                     format!(
-                                        "即時備份流程無法送出指令 `{cmd}` 至執行中伺服器：{server_name}"
+                                        "即時備份後無法送出 save-on 至執行中伺服器：{selected_for_resume}（已加入自動重試佇列）"
                                     ),
                                 );
                             }
                         }
-                        LiveBackupTickAction::FinishWithToast {
-                            scheduled_key,
-                            title,
-                            message,
-                            severity,
-                        } => {
-                            if let Some(key) = scheduled_key {
-                                in_flight_poll.borrow_mut().remove(&key);
-                            }
-                            w.set_busy_message("".into());
-                            show_toast(&w, title, &message, severity);
-                        }
-                        LiveBackupTickAction::StartArchive(job) => ready_backups.push(job),
-                    }
-                }
-
-                for job in ready_backups {
-                    let selected = job.server_name;
-                    let root_bg = job.root;
-                    let user_bg = job.user_dir;
-                    let retention = job.retention;
-                    let sched_key = job.scheduled_key;
-                    let state_done = state_poll.clone();
-                    let monitor_done = monitor_poll.clone();
-                    let bg_mon_done = bg_mon_poll.clone();
-                    let in_flight_done = in_flight_poll.clone();
-                    let mut coordinator = job.coordinator;
-                    let selected_for_resume = selected.clone();
-                    let busy_label = if sched_key.is_some() {
-                        format!("正在建立 {selected} 排程自動備份（已暫停自動存檔）...")
-                    } else {
-                        format!("正在建立 {selected} 即時熱備份（已暫停自動存檔）...")
-                    };
-                    let user_dir_resume = user_bg.clone();
-                    spawn_ui_task(
-                        &w,
-                        &busy_label,
-                        move || {
-                            create_backup_with_mode(
-                                &root_bg,
-                                &user_bg,
-                                &selected,
-                                retention,
-                                msm_core::BackupMode::Live,
-                            )
-                            .map(|r| (selected, r))
-                        },
-                        move |w, res| {
-                            ACTIVE_LIVE_BACKUPS.with(|s| {
-                                s.borrow_mut()
-                                    .remove(&selected_for_resume.to_ascii_lowercase());
-                            });
-                            if let Some(key_done) = sched_key {
-                                in_flight_done.borrow_mut().remove(&key_done);
-                            }
-                            let mut save_on_failed = false;
-                            if let Some(resume_cmd) = coordinator.begin_resume_save() {
-                                if send_command_to_running_session(
-                                    &monitor_done,
-                                    &bg_mon_done,
-                                    &selected_for_resume,
-                                    resume_cmd,
-                                ) {
-                                    coordinator.finish_resume();
-                                    set_live_backup_active_logged(
-                                        &user_dir_resume,
-                                        &selected_for_resume,
-                                        false,
-                                    );
-                                } else {
-                                    save_on_failed = true;
-                                    coordinator.abort_keeping_recovery_flag();
-                                    PENDING_SAVE_ON_RETRY.with(|slot| {
-                                        let mut list = slot.borrow_mut();
-                                        if !list
-                                            .iter()
-                                            .any(|n| n.eq_ignore_ascii_case(&selected_for_resume))
-                                        {
-                                            list.push(selected_for_resume.clone());
-                                        }
-                                    });
-                                    AppLogger::warn(
-                                        "backup",
-                                        format!(
-                                            "即時備份後無法送出 save-on 至執行中伺服器：{selected_for_resume}（已加入自動重試佇列）"
-                                        ),
-                                    );
-                                }
-                            }
-                            match res {
-                                Ok((srv, result)) => {
-                                    let (cur_root, cur_user) = {
-                                        let b = state_done.borrow();
-                                        (b.servers_root_path(), b.user_data_dir().clone())
-                                    };
-                                    refresh_backups_for(&w, &cur_root, &cur_user, &srv);
-                                    AppLogger::info(
-                                        "backup",
-                                        format!(
-                                            "建立即時備份完成：{}（{} 檔）",
-                                            result.file_name, result.summary.entry_count
-                                        ),
-                                    );
-                                    if save_on_failed {
-                                        show_toast(
-                                            &w,
-                                            "即時熱備份已建立（請手動執行 save-on）",
-                                            &format!(
-                                                "已建立 {}，但無法自動送出 `save-on` 恢復自動存檔。請至伺服器主控台手動輸入 `save-on`，以免世界停止自動存檔。",
-                                                result.file_name
-                                            ),
-                                            ToastSeverity::Warning,
-                                        );
-                                    } else if !result.critical_skipped.is_empty() {
-                                        show_toast(
-                                            &w,
-                                            "即時熱備份完成（有警告）",
-                                            &format!(
-                                                "已建立 {}，但略過 {} 個重要檔案（未輪替舊備份）：{}",
-                                                result.file_name,
-                                                result.critical_skipped.len(),
-                                                result.critical_skipped.join(", ")
-                                            ),
-                                            ToastSeverity::Warning,
-                                        );
-                                    } else {
-                                        show_toast(
-                                            &w,
-                                            "即時熱備份完成",
-                                            &format!(
-                                                "已建立 {}（{} 檔）",
-                                                result.file_name, result.summary.entry_count
-                                            ),
-                                            ToastSeverity::Success,
-                                        );
-                                    }
-                                }
-                                Err(err) => {
-                                    let msg = if save_on_failed {
-                                        format!("{err}\n（另無法自動送出 `save-on`，請至主控台手動輸入 `save-on` 恢復自動存檔）")
-                                    } else {
-                                        err.to_string()
-                                    };
+                        match res {
+                            Ok((srv, result)) => {
+                                let (cur_root, cur_user) = {
+                                    let b = state_done.borrow();
+                                    (b.servers_root_path(), b.user_data_dir().clone())
+                                };
+                                refresh_backups_for(&w, &cur_root, &cur_user, &srv);
+                                AppLogger::info(
+                                    "backup",
+                                    format!(
+                                        "建立即時備份完成：{}（{} 檔）",
+                                        result.file_name, result.summary.entry_count
+                                    ),
+                                );
+                                if save_on_failed {
                                     show_toast(
                                         &w,
-                                        "建立備份失敗",
-                                        &msg,
-                                        ToastSeverity::Error,
+                                        "即時熱備份已建立（請手動執行 save-on）",
+                                        &format!(
+                                            "已建立 {}，但無法自動送出 `save-on` 恢復自動存檔。請至伺服器主控台手動輸入 `save-on`，以免世界停止自動存檔。",
+                                            result.file_name
+                                        ),
+                                        ToastSeverity::Warning,
+                                    );
+                                } else if !result.critical_skipped.is_empty() {
+                                    show_toast(
+                                        &w,
+                                        "即時熱備份完成（有警告）",
+                                        &format!(
+                                            "已建立 {}，但略過 {} 個重要檔案（未輪替舊備份）：{}",
+                                            result.file_name,
+                                            result.critical_skipped.len(),
+                                            result.critical_skipped.join(", ")
+                                        ),
+                                        ToastSeverity::Warning,
+                                    );
+                                } else {
+                                    show_toast(
+                                        &w,
+                                        "即時熱備份完成",
+                                        &format!(
+                                            "已建立 {}（{} 檔）",
+                                            result.file_name, result.summary.entry_count
+                                        ),
+                                        ToastSeverity::Success,
                                     );
                                 }
                             }
-                        },
-                    );
-                }
-            }
-        });
-    }
-
-    // 排程自動備份計時器（每 60 秒依 ScheduledBackupPolicy 檢查執行中且就緒的伺服器）
-    let scheduled_backup_timer = Timer::default();
-    {
-        let state_sched = state.clone();
-        let monitor_sched = monitor.clone();
-        let bg_mon_sched = background_monitors.clone();
-        let next_runs = scheduled_next_runs;
-        let in_flight = scheduled_in_flight;
-        scheduled_backup_timer.start(TimerMode::Repeated, Duration::from_secs(60), move || {
-            let (root, user_dir, retention) = {
-                let b = state_sched.borrow();
-                (
-                    b.servers_root_path(),
-                    b.user_data_dir().clone(),
-                    b.settings().backup_retention_count,
-                )
-            };
-            let snapshot = match ServerRegistryStore::new(&root).snapshot() {
-                Ok(s) => s,
-                Err(err) => {
-                    AppLogger::warn_with_detail("backup", "排程備份讀取伺服器清單失敗", &err);
-                    return;
-                }
-            };
-            let now = SystemTime::now();
-            for cfg in snapshot.into_values().filter_map(|p| p.to_domain(&root)) {
-                let name = cfg.name().as_str().to_owned();
-                let key = name.to_ascii_lowercase();
-                if !cfg.is_scheduled_backup_enabled() {
-                    next_runs.borrow_mut().remove(&key);
-                    continue;
-                }
-                let ready = monitor_sched.borrow().as_ref().is_some_and(|s| {
-                    s.server_name().eq_ignore_ascii_case(&name) && s.is_running() && s.is_ready()
-                }) || bg_mon_sched
-                    .borrow()
-                    .get(&key)
-                    .is_some_and(|s| s.is_running() && s.is_ready());
-                if !ready {
-                    next_runs.borrow_mut().remove(&key);
-                    continue;
-                }
-                let scheduled_at = {
-                    let mut map = next_runs.borrow_mut();
-                    let entry = map.entry(key.clone()).or_insert_with(|| {
-                        ScheduledBackupPolicy::next_run_time(&cfg, now).unwrap_or(now)
-                    });
-                    Some(*entry)
-                };
-                let is_busy = in_flight.borrow().contains(&key)
-                    || ACTIVE_LIVE_BACKUPS.with(|slot| slot.borrow().contains(&key))
-                    || PENDING_LIVE_BACKUPS.with(|slot| {
-                        slot.borrow()
-                            .iter()
-                            .any(|p| p.server_name.eq_ignore_ascii_case(&name))
-                    });
-                if !ScheduledBackupPolicy::should_trigger(&cfg, ready, is_busy, now, scheduled_at) {
-                    continue;
-                }
-                if let Some(next_at) = ScheduledBackupPolicy::next_run_time(&cfg, now) {
-                    next_runs.borrow_mut().insert(key.clone(), next_at);
-                }
-                in_flight.borrow_mut().insert(key.clone());
-                let (job, init_cmds) = PendingLiveBackup::new(
-                    name.clone(),
-                    root.clone(),
-                    user_dir.clone(),
-                    retention,
-                    Some(key.clone()),
+                            Err(err) => {
+                                let msg = if save_on_failed {
+                                    format!("{err}\n（另無法自動送出 `save-on`，請至主控台手動輸入 `save-on` 恢復自動存檔）")
+                                } else {
+                                    err.to_string()
+                                };
+                                show_toast(
+                                    &w,
+                                    "建立備份失敗",
+                                    &msg,
+                                    ToastSeverity::Error,
+                                );
+                            }
+                        }
+                    },
                 );
-                if !send_live_backup_init_cmds(
-                    &monitor_sched,
-                    &bg_mon_sched,
-                    &job.user_dir,
-                    &name,
-                    &init_cmds,
-                    "排程熱備份",
-                ) {
-                    in_flight.borrow_mut().remove(&key);
-                    continue;
-                }
-                ACTIVE_LIVE_BACKUPS.with(|slot| {
-                    slot.borrow_mut().insert(key.clone());
-                });
-                PENDING_LIVE_BACKUPS.with(|slot| {
-                    slot.borrow_mut().push(job);
-                });
             }
-        });
-    }
-
-    vec![poll_timer, scheduled_backup_timer]
+        }
+    });
+    poll_timer
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_start_server_task(
-    w: &MainWindow,
+fn spawn_scheduled_backup_timer(
+    ctx: &super::AppContext<'_>,
+    scheduled_next_runs: Rc<RefCell<HashMap<String, SystemTime>>>,
+    scheduled_in_flight: Rc<RefCell<HashSet<String>>>,
+) -> Timer {
+    // 排程自動備份計時器（每 60 秒依 ScheduledBackupPolicy 檢查執行中且就緒的伺服器）
+    let scheduled_backup_timer = Timer::default();
+    let state_sched = ctx.state.clone();
+    let monitor_sched = ctx.monitor.clone();
+    let bg_mon_sched = ctx.background_monitors.clone();
+    let next_runs = scheduled_next_runs;
+    let in_flight = scheduled_in_flight;
+    scheduled_backup_timer.start(TimerMode::Repeated, Duration::from_secs(60), move || {
+        let (root, user_dir, retention) = {
+            let b = state_sched.borrow();
+            (
+                b.servers_root_path(),
+                b.user_data_dir().clone(),
+                b.settings().backup_retention_count,
+            )
+        };
+        let snapshot = match ServerRegistryStore::new(&root).snapshot() {
+            Ok(s) => s,
+            Err(err) => {
+                AppLogger::warn_with_detail("backup", "排程備份讀取伺服器清單失敗", &err);
+                return;
+            }
+        };
+        let now = SystemTime::now();
+        for cfg in snapshot.into_values().filter_map(|p| p.to_domain(&root)) {
+            let name = cfg.name().as_str().to_owned();
+            let key = name.to_ascii_lowercase();
+            if !cfg.is_scheduled_backup_enabled() {
+                next_runs.borrow_mut().remove(&key);
+                continue;
+            }
+            let ready = monitor_sched.borrow().as_ref().is_some_and(|s| {
+                s.server_name().eq_ignore_ascii_case(&name) && s.is_running() && s.is_ready()
+            }) || bg_mon_sched
+                .borrow()
+                .get(&key)
+                .is_some_and(|s| s.is_running() && s.is_ready());
+            if !ready {
+                next_runs.borrow_mut().remove(&key);
+                continue;
+            }
+            let scheduled_at = {
+                let mut map = next_runs.borrow_mut();
+                let entry = map.entry(key.clone()).or_insert_with(|| {
+                    ScheduledBackupPolicy::next_run_time(&cfg, now).unwrap_or(now)
+                });
+                Some(*entry)
+            };
+            let is_busy = in_flight.borrow().contains(&key)
+                || ACTIVE_LIVE_BACKUPS.with(|slot| slot.borrow().contains(&key))
+                || PENDING_LIVE_BACKUPS.with(|slot| {
+                    slot.borrow()
+                        .iter()
+                        .any(|p| p.server_name.eq_ignore_ascii_case(&name))
+                });
+            if !ScheduledBackupPolicy::should_trigger(&cfg, ready, is_busy, now, scheduled_at) {
+                continue;
+            }
+            if let Some(next_at) = ScheduledBackupPolicy::next_run_time(&cfg, now) {
+                next_runs.borrow_mut().insert(key.clone(), next_at);
+            }
+            in_flight.borrow_mut().insert(key.clone());
+            let (job, init_cmds) = PendingLiveBackup::new(
+                name.clone(),
+                root.clone(),
+                user_dir.clone(),
+                retention,
+                Some(key.clone()),
+            );
+            if !send_live_backup_init_cmds(
+                &monitor_sched,
+                &bg_mon_sched,
+                &job.user_dir,
+                &name,
+                &init_cmds,
+                "排程熱備份",
+            ) {
+                in_flight.borrow_mut().remove(&key);
+                continue;
+            }
+            ACTIVE_LIVE_BACKUPS.with(|slot| {
+                slot.borrow_mut().insert(key.clone());
+            });
+            PENDING_LIVE_BACKUPS.with(|slot| {
+                slot.borrow_mut().push(job);
+            });
+        }
+    });
+    scheduled_backup_timer
+}
+
+struct StartServerTaskCtx {
     root: PathBuf,
     user_dir: PathBuf,
     srv_name: String,
@@ -1327,7 +1374,18 @@ fn spawn_start_server_task(
     bg_mon: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
     state: Rc<RefCell<AppShellState>>,
     log_prefix: &'static str,
-) {
+}
+
+fn spawn_start_server_task(w: &MainWindow, ctx: StartServerTaskCtx) {
+    let StartServerTaskCtx {
+        root,
+        user_dir,
+        srv_name,
+        monitor,
+        bg_mon,
+        state,
+        log_prefix,
+    } = ctx;
     let root_bg = root;
     let user_bg = user_dir.clone();
     let srv_bg = srv_name.clone();

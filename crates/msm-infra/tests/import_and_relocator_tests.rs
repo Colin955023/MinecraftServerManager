@@ -1,6 +1,5 @@
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
 
 use msm_core::ServerRegistryPort;
 use msm_domain::{LoaderKind, MinecraftVersion, ServerName};
@@ -11,13 +10,10 @@ use zip::write::SimpleFileOptions;
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_servers", label)
-}
-
 #[test]
 fn imports_directory_and_nested_zip_and_relocates_root() {
-    let root = make_temp_dir("import");
+    let temp = common::TempTestDir::new("msm_servers", "import");
+    let root = temp.path();
     let src_dir = root.join("raw_server");
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(src_dir.join("paper-1.21.4-100.jar"), b"jar").unwrap();
@@ -94,8 +90,6 @@ fn imports_directory_and_nested_zip_and_relocates_root() {
         SettingsManager::new(&data_dir).load().unwrap().servers_root,
         expected_root.to_string_lossy()
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -119,7 +113,8 @@ fn mrpack_reader_validates_manifest_and_blocks_protected_overrides() {
     assert_eq!(parsed.loader_type, LoaderKind::Fabric);
     assert_eq!(parsed.files.len(), 1);
 
-    let root = make_temp_dir("mrpack");
+    let temp = common::TempTestDir::new("msm_servers", "mrpack");
+    let root = temp.path();
     let bad_pack = root.join("bad.mrpack");
     {
         let mut w = ZipWriter::new(File::create(&bad_pack).unwrap());
@@ -146,8 +141,6 @@ fn mrpack_reader_validates_manifest_and_blocks_protected_overrides() {
         w.finish().unwrap();
     }
     assert!(MrpackPackageReader::inspect(&utf8_pack).is_ok());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -167,7 +160,8 @@ fn mrpack_extract_overrides_rejects_case_collision_and_relocator_keeps_corrupt_j
   }}]
 }}"#
     );
-    let root = make_temp_dir("mrpack_collision");
+    let temp = common::TempTestDir::new("msm_servers", "mrpack_collision");
+    let root = temp.path();
     let collision_pack = root.join("col.mrpack");
     {
         let mut w = ZipWriter::new(File::create(&collision_pack).unwrap());
@@ -185,13 +179,12 @@ fn mrpack_extract_overrides_rejects_case_collision_and_relocator_keeps_corrupt_j
     let out_dir = root.join("out");
     fs::create_dir_all(&out_dir).unwrap();
     assert!(MrpackPackageReader::extract_overrides(&collision_pack, &out_dir).is_err());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn relocate_retains_old_servers_json_when_invalid_entry_exists() {
-    let root = make_temp_dir("reloc_invalid_json");
+    let temp = common::TempTestDir::new("msm_servers", "reloc_invalid_json");
+    let root = temp.path();
     let user_dir = root.join("user");
     let old_root = root.join("old/servers");
     let new_root = root.join("new/servers");
@@ -209,18 +202,12 @@ fn relocate_retains_old_servers_json_when_invalid_entry_exists() {
         old_root.join("servers.json").is_file(),
         "舊 servers.json 含未遷移或無法解析條目時必須保留"
     );
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn relocate_deletes_old_root_when_only_registry_remains() {
-    let base = std::env::temp_dir().join(format!(
-        "msm-reloc-clean-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp_base = common::TempTestDir::new("msm_servers", "reloc_clean");
+    let base = temp_base.path();
     let user_dir = base.join("user");
     let old_root = base.join("old/servers");
     let new_root = base.join("new/servers");
@@ -235,18 +222,12 @@ fn relocate_deletes_old_root_when_only_registry_remains() {
         !old_root.exists(),
         "僅剩 servers.json 時應移除原 servers 目錄"
     );
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
 fn relocate_preserves_old_root_when_unregistered_file_remains() {
-    let base = std::env::temp_dir().join(format!(
-        "msm-reloc-keep-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp_base = common::TempTestDir::new("msm_servers", "reloc_keep");
+    let base = temp_base.path();
     let user_dir = base.join("user");
     let old_root = base.join("old/servers");
     let new_root = base.join("new/servers");
@@ -259,18 +240,12 @@ fn relocate_preserves_old_root_when_unregistered_file_remains() {
         .unwrap();
     assert!(old_root.exists(), "仍有未登記檔案時應保留原 servers 目錄");
     assert!(old_root.join("custom.txt").is_file());
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
 fn relocate_reads_settings_before_moving_dirs() {
-    let base = std::env::temp_dir().join(format!(
-        "msm-reloc-order-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp_base = common::TempTestDir::new("msm_servers", "reloc_order");
+    let base = temp_base.path();
     let user_dir = base.join("user");
     let old_root = base.join("old/servers");
     let new_root = base.join("new/servers");
@@ -285,5 +260,4 @@ fn relocate_reads_settings_before_moving_dirs() {
     let res = msm_infra::servers::ServersRootRelocator::relocate(&user_dir, &old_root, &new_root);
     assert!(res.is_err());
     assert!(srv_dir.is_dir(), "設定檔讀取失敗時不應搬移原伺服器目錄");
-    let _ = std::fs::remove_dir_all(&base);
 }

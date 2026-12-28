@@ -352,89 +352,16 @@ impl ServerBackupService {
             Ok(())
         })();
 
-        let diag_preserve_failed = result
-            .as_ref()
-            .err()
-            .is_some_and(|e| e.to_string().contains("保留現場診斷暫存目錄"));
-        let mut rollback_succeeded = true;
-        if result.is_err() && snapshot_started && !diag_preserve_failed {
-            if staging_move_started {
-                remove_restored_leftovers(&stable_server);
-            }
-            if move_children(
-                &rollback_dir,
-                &stable_server,
-                Some(ServerDefaults::BACKUPS_DIR),
-            )
-            .is_err()
-            {
-                rollback_succeeded = false;
-                crate::AppLogger::error(
-                    "backup",
-                    format!(
-                        "還原失敗後嘗試復原現場檔案時發生錯誤，保留快照目錄供人工復原：{}",
-                        rollback_dir.display()
-                    ),
-                );
-            }
-        }
-
-        let rollback_empty = !rollback_dir.is_dir()
-            || fs::read_dir(&rollback_dir)
-                .map(|mut d| d.next().is_none())
-                .unwrap_or(false);
-        if rollback_succeeded && (!snapshot_started || rollback_empty || result.is_ok()) {
-            if rollback_dir.exists()
-                && let Err(err) = fs::remove_dir_all(&rollback_dir)
-            {
-                crate::AppLogger::warn_with_detail(
-                    "backup",
-                    format!("清理還原回滾暫存目錄失敗 ({})", rollback_dir.display()),
-                    &err,
-                );
-            }
-            if result.is_err()
-                && !server_existed
-                && stable_server.is_dir()
-                && fs::read_dir(&stable_server)
-                    .map(|mut d| d.next().is_none())
-                    .unwrap_or(false)
-                && let Err(err) = fs::remove_dir(&stable_server)
-            {
-                crate::AppLogger::warn_with_detail(
-                    "backup",
-                    format!("清理空伺服器目錄失敗 ({})", stable_server.display()),
-                    &err,
-                );
-            }
-        } else if rollback_dir.is_dir() && result.is_err() {
-            crate::AppLogger::error(
-                "backup",
-                format!(
-                    "還原快照目錄仍有檔案，保留供人工確認：{}",
-                    rollback_dir.display()
-                ),
-            );
-        }
-        if staging_dir.exists()
-            && let Err(err) = fs::remove_dir_all(&staging_dir)
-        {
-            crate::AppLogger::warn_with_detail(
-                "backup",
-                format!("清理還原解壓暫存目錄失敗 ({})", staging_dir.display()),
-                &err,
-            );
-        }
-        if !diag_preserve_failed
-            && preserved_dir.exists()
-            && let Err(err) = fs::remove_dir_all(&preserved_dir)
-        {
-            crate::AppLogger::warn_with_detail(
-                "backup",
-                format!("清理診斷日誌暫存目錄失敗 ({})", preserved_dir.display()),
-                &err,
-            );
-        }
+        let work = RestoreWorkContext {
+            stable_server: &stable_server,
+            server_existed,
+            staging_dir: &staging_dir,
+            rollback_dir: &rollback_dir,
+            preserved_dir: &preserved_dir,
+            snapshot_started,
+            staging_move_started,
+        };
+        cleanup_and_rollback_restore(&result, &work);
 
         result
     }
@@ -549,6 +476,109 @@ fn clear_readonly_recursive(dir: &Path) {
             }
             clear_readonly_attribute(&entry.full_path);
         }
+    }
+}
+
+struct RestoreWorkContext<'a> {
+    stable_server: &'a Path,
+    server_existed: bool,
+    staging_dir: &'a Path,
+    rollback_dir: &'a Path,
+    preserved_dir: &'a Path,
+    snapshot_started: bool,
+    staging_move_started: bool,
+}
+
+fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkContext<'_>) {
+    let stable_server = work.stable_server;
+    let server_existed = work.server_existed;
+    let staging_dir = work.staging_dir;
+    let rollback_dir = work.rollback_dir;
+    let preserved_dir = work.preserved_dir;
+    let snapshot_started = work.snapshot_started;
+    let staging_move_started = work.staging_move_started;
+    let diag_preserve_failed = result
+        .as_ref()
+        .err()
+        .is_some_and(|e| e.to_string().contains("保留現場診斷暫存目錄"));
+    let mut rollback_succeeded = true;
+    if result.is_err() && snapshot_started && !diag_preserve_failed {
+        if staging_move_started {
+            remove_restored_leftovers(stable_server);
+        }
+        if move_children(
+            rollback_dir,
+            stable_server,
+            Some(ServerDefaults::BACKUPS_DIR),
+        )
+        .is_err()
+        {
+            rollback_succeeded = false;
+            crate::AppLogger::error(
+                "backup",
+                format!(
+                    "還原失敗後嘗試復原現場檔案時發生錯誤，保留快照目錄供人工復原：{}",
+                    rollback_dir.display()
+                ),
+            );
+        }
+    }
+
+    let rollback_empty = !rollback_dir.is_dir()
+        || fs::read_dir(rollback_dir)
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(false);
+    if rollback_succeeded && (!snapshot_started || rollback_empty || result.is_ok()) {
+        if rollback_dir.exists()
+            && let Err(err) = fs::remove_dir_all(rollback_dir)
+        {
+            crate::AppLogger::warn_with_detail(
+                "backup",
+                format!("清理還原回滾暫存目錄失敗 ({})", rollback_dir.display()),
+                &err,
+            );
+        }
+        if result.is_err()
+            && !server_existed
+            && stable_server.is_dir()
+            && fs::read_dir(stable_server)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false)
+            && let Err(err) = fs::remove_dir(stable_server)
+        {
+            crate::AppLogger::warn_with_detail(
+                "backup",
+                format!("清理空伺服器目錄失敗 ({})", stable_server.display()),
+                &err,
+            );
+        }
+    } else if rollback_dir.is_dir() && result.is_err() {
+        crate::AppLogger::error(
+            "backup",
+            format!(
+                "還原快照目錄仍有檔案，保留供人工確認：{}",
+                rollback_dir.display()
+            ),
+        );
+    }
+    if staging_dir.exists()
+        && let Err(err) = fs::remove_dir_all(staging_dir)
+    {
+        crate::AppLogger::warn_with_detail(
+            "backup",
+            format!("清理還原解壓暫存目錄失敗 ({})", staging_dir.display()),
+            &err,
+        );
+    }
+    if !diag_preserve_failed
+        && preserved_dir.exists()
+        && let Err(err) = fs::remove_dir_all(preserved_dir)
+    {
+        crate::AppLogger::warn_with_detail(
+            "backup",
+            format!("清理診斷日誌暫存目錄失敗 ({})", preserved_dir.display()),
+            &err,
+        );
     }
 }
 

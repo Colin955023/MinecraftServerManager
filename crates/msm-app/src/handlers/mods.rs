@@ -2,6 +2,13 @@
 
 use crate::*;
 
+thread_local! {
+    static MODRINTH_SEARCH_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
+        const { RefCell::new((String::new(), Vec::new())) };
+    static MODS_FILTER_DEBOUNCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn target_content_term(w: &MainWindow, root: &Path) -> &'static str {
     let srv = w.get_mods_target_server().to_string();
     ServerRegistryStore::new(root)
@@ -13,11 +20,19 @@ fn target_content_term(w: &MainWindow, root: &Path) -> &'static str {
 }
 
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
+    register_local_mods_callbacks(ctx);
+    register_install_queue_callbacks(ctx);
+    register_modrinth_search_callbacks(ctx);
+    register_modrinth_update_callbacks(ctx);
+}
+
+fn register_local_mods_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
     let mods_queue = ctx.mods_queue;
     let mods_keyword = ctx.mods_keyword;
     let pending_confirm = ctx.pending_confirm;
+
     // 模組管理回呼
     {
         let state_ms = state.clone();
@@ -266,6 +281,215 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             }
         });
     }
+    // 模組管理：勾選單一模組與全選／全不選（原地更新 VecModel，避免重複掃描磁碟與重建元件樹）
+    {
+        let weak_msel = window.as_weak();
+        window.on_mods_toggle_selected_requested(move |file_name, checked| {
+            let Some(w) = weak_msel.upgrade() else {
+                return;
+            };
+            let key = file_name.to_string().to_ascii_lowercase();
+            let updated_count = SELECTED_MOD_FILES.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if checked {
+                    guard.1.insert(key.clone());
+                } else {
+                    guard.1.remove(&key);
+                }
+                guard.1.len() as i32
+            });
+            MODS_ITEMS_MODEL.with(|m_slot| {
+                let guard = m_slot.borrow();
+                let Some(model) = guard.as_ref() else {
+                    return;
+                };
+                for i in 0..model.row_count() {
+                    if let Some(mut row) = model.row_data(i)
+                        && row.file_name.eq_ignore_ascii_case(file_name.as_str())
+                    {
+                        row.selected = checked;
+                        model.set_row_data(i, row);
+                        break;
+                    }
+                }
+            });
+            w.set_mods_selected_count(updated_count);
+        });
+    }
+    {
+        let weak_mall = window.as_weak();
+        window.on_mods_select_all_requested(move |select_all| {
+            let Some(w) = weak_mall.upgrade() else {
+                return;
+            };
+            let srv = w.get_mods_target_server().to_string();
+            let updated_count = MODS_ITEMS_MODEL.with(|m_slot| {
+                let guard = m_slot.borrow();
+                let Some(model) = guard.as_ref() else {
+                    return 0i32;
+                };
+                let mut selected_keys = std::collections::HashSet::new();
+                let mut count = 0i32;
+                for i in 0..model.row_count() {
+                    if let Some(mut row) = model.row_data(i) {
+                        if row.selected != select_all {
+                            row.selected = select_all;
+                            model.set_row_data(i, row.clone());
+                        }
+                        if select_all {
+                            selected_keys.insert(row.file_name.to_string().to_ascii_lowercase());
+                            count += 1;
+                        }
+                    }
+                }
+                SELECTED_MOD_FILES.with(|slot| {
+                    let mut sel = slot.borrow_mut();
+                    sel.0 = srv.to_ascii_lowercase();
+                    sel.1 = selected_keys;
+                });
+                count
+            });
+            w.set_mods_selected_count(updated_count);
+        });
+    }
+    // 模組管理：全部啟用／全部停用
+    {
+        let state_bt = state.clone();
+        let q_bt = mods_queue.clone();
+        let kw_bt = mods_keyword.clone();
+        let weak_bt = window.as_weak();
+        window.on_mods_batch_toggle_requested(move |enable| {
+            let Some(w) = weak_bt.upgrade() else {
+                return;
+            };
+            let content_dir = w.get_mods_content_dir().to_string();
+            if content_dir.is_empty() {
+                return;
+            }
+            let state_done = state_bt.clone();
+            let q_done = q_bt.clone();
+            let kw_done = kw_bt.clone();
+            let action = if enable { "啟用" } else { "停用" };
+            spawn_ui_task(
+                &w,
+                &format!("正在批次{action}項目..."),
+                move || batch_set_mods_enabled(Path::new(&content_dir), enable),
+                move |w, res| match res {
+                    Ok((changed, failed)) => {
+                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
+                        if !failed.is_empty() {
+                            let names: Vec<&str> =
+                                failed.iter().take(3).map(|(n, _)| n.as_str()).collect();
+                            show_toast(
+                                &w,
+                                &format!("批次{action}部分失敗"),
+                                &format!(
+                                    "已{action} {changed} 項，但有 {} 項失敗（{}）。請確認檔案是否被佔用。",
+                                    failed.len(),
+                                    names.join("、")
+                                ),
+                                ToastSeverity::Warning,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        show_toast(&w, "批次切換失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+    // 模組操作：在檔案總管中顯示、複製模組資訊、開啟模組網頁
+    {
+        let weak_rv = window.as_weak();
+        window.on_mods_reveal_mod_requested(move |file_name| {
+            let Some(w) = weak_rv.upgrade() else {
+                return;
+            };
+            let dir = w.get_mods_content_dir().to_string();
+            let safe_name = match msm_infra::fs::SafeFileSystem::sanitize_single_file_name(
+                file_name.as_str(),
+            ) {
+                Ok(name) => name,
+                Err(err) => {
+                    AppLogger::warn_with_detail("mods", "拒絕定位不安全的模組檔名", &err);
+                    show_toast(&w, "開啟失敗", &err.to_string(), ToastSeverity::Warning);
+                    return;
+                }
+            };
+            let path = PathBuf::from(dir).join(safe_name);
+            if let Err(err) = crate::ui_helpers::reveal_file_in_explorer(&path) {
+                AppLogger::warn("mods", &err);
+                show_toast(&w, "開啟失敗", &err, ToastSeverity::Warning);
+            }
+        });
+    }
+    {
+        let weak_cp = window.as_weak();
+        window.on_mods_copy_mod_info_requested(move |file_name| {
+            let Some(w) = weak_cp.upgrade() else {
+                return;
+            };
+            let Some(row) = find_mod_row_by_file_name(file_name.as_str()) else {
+                return;
+            };
+            let info = format!(
+                "名稱：{}\n版本：{}\nID：{}\n作者：{}\n檔名：{}\n載入器：{}\n大小：{}\n描述：{}",
+                row.name,
+                row.version,
+                row.mod_id,
+                row.authors,
+                row.file_name,
+                row.loader_hint,
+                row.size_label,
+                row.description
+            );
+            if copy_text_to_clipboard(&info) {
+                let term = if w
+                    .get_mods_content_dir()
+                    .as_str()
+                    .to_ascii_lowercase()
+                    .ends_with("plugins")
+                {
+                    "外掛"
+                } else {
+                    "模組"
+                };
+                show_toast(
+                    &w,
+                    "已複製",
+                    &format!("已複製「{}」{term}資訊", row.name),
+                    ToastSeverity::Info,
+                );
+            } else {
+                AppLogger::warn("mods", "寫入系統剪貼簿失敗");
+                show_toast(&w, "複製失敗", "無法寫入系統剪貼簿", ToastSeverity::Warning);
+            }
+        });
+    }
+    {
+        let weak_op = window.as_weak();
+        window.on_mods_open_mod_page_requested(move |file_name| {
+            let Some(w) = weak_op.upgrade() else {
+                return;
+            };
+            let Some(row) = find_mod_row_by_file_name(file_name.as_str()) else {
+                return;
+            };
+            let query = row.name.to_string();
+            let encoded = msm_infra::mods::encode_query_component(&query);
+            let url = format!("https://modrinth.com/mods?q={encoded}");
+            w.invoke_open_url_requested(url.into());
+        });
+    }
+}
+
+fn register_install_queue_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let mods_queue = ctx.mods_queue;
+    let mods_keyword = ctx.mods_keyword;
+
     {
         let state_mq = state.clone();
         let q_enq = mods_queue.clone();
@@ -409,6 +633,47 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             }
         });
     }
+    // 模組管理：從 Modrinth 搜尋或版本選擇器加入安裝佇列，並背景執行低消耗相容／相依檢查
+    {
+        let state_mq = state.clone();
+        let q_mq = mods_queue.clone();
+        let kw_mq = mods_keyword.clone();
+        let weak_mq = window.as_weak();
+        window.on_mods_enqueue_modrinth_requested(move |project_id, version_id, title| {
+            let Some(w) = weak_mq.upgrade() else {
+                return;
+            };
+            let enq_res = q_mq.borrow_mut().enqueue_modrinth_project(
+                project_id.as_str(),
+                version_id.as_str(),
+                title.as_str(),
+            );
+            match enq_res {
+                Ok((_, replaced)) => {
+                    refresh_mods_ui(&w, &state_mq, &q_mq, &kw_mq, None);
+                    trigger_queue_compat_check(&w, &state_mq, &q_mq, &kw_mq);
+                    let msg = if replaced {
+                        format!("已將佇列中的「{title}」替換為所選版本")
+                    } else {
+                        format!("已將「{title}」加入安裝佇列")
+                    };
+                    show_toast(&w, "安裝佇列已更新", &msg, ToastSeverity::Info);
+                }
+                Err(err) => {
+                    AppLogger::warn_with_detail("mods", "加入 Modrinth 專案至佇列失敗", &err);
+                    show_toast(&w, "加入佇列失敗", &err.to_string(), ToastSeverity::Warning);
+                }
+            }
+        });
+    }
+}
+
+fn register_modrinth_search_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let mods_queue = ctx.mods_queue;
+    let mods_keyword = ctx.mods_keyword;
+
     // 模組管理：Modrinth 線上搜尋
     {
         let state_msearch = state.clone();
@@ -658,77 +923,14 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             }
         });
     }
-    // 模組管理：勾選單一模組與全選／全不選（原地更新 VecModel，避免重複掃描磁碟與重建元件樹）
-    {
-        let weak_msel = window.as_weak();
-        window.on_mods_toggle_selected_requested(move |file_name, checked| {
-            let Some(w) = weak_msel.upgrade() else {
-                return;
-            };
-            let key = file_name.to_string().to_ascii_lowercase();
-            let updated_count = SELECTED_MOD_FILES.with(|slot| {
-                let mut guard = slot.borrow_mut();
-                if checked {
-                    guard.1.insert(key.clone());
-                } else {
-                    guard.1.remove(&key);
-                }
-                guard.1.len() as i32
-            });
-            MODS_ITEMS_MODEL.with(|m_slot| {
-                let guard = m_slot.borrow();
-                let Some(model) = guard.as_ref() else {
-                    return;
-                };
-                for i in 0..model.row_count() {
-                    if let Some(mut row) = model.row_data(i)
-                        && row.file_name.eq_ignore_ascii_case(file_name.as_str())
-                    {
-                        row.selected = checked;
-                        model.set_row_data(i, row);
-                        break;
-                    }
-                }
-            });
-            w.set_mods_selected_count(updated_count);
-        });
-    }
-    {
-        let weak_mall = window.as_weak();
-        window.on_mods_select_all_requested(move |select_all| {
-            let Some(w) = weak_mall.upgrade() else {
-                return;
-            };
-            let srv = w.get_mods_target_server().to_string();
-            let updated_count = MODS_ITEMS_MODEL.with(|m_slot| {
-                let guard = m_slot.borrow();
-                let Some(model) = guard.as_ref() else {
-                    return 0i32;
-                };
-                let mut selected_keys = std::collections::HashSet::new();
-                let mut count = 0i32;
-                for i in 0..model.row_count() {
-                    if let Some(mut row) = model.row_data(i) {
-                        if row.selected != select_all {
-                            row.selected = select_all;
-                            model.set_row_data(i, row.clone());
-                        }
-                        if select_all {
-                            selected_keys.insert(row.file_name.to_string().to_ascii_lowercase());
-                            count += 1;
-                        }
-                    }
-                }
-                SELECTED_MOD_FILES.with(|slot| {
-                    let mut sel = slot.borrow_mut();
-                    sel.0 = srv.to_ascii_lowercase();
-                    sel.1 = selected_keys;
-                });
-                count
-            });
-            w.set_mods_selected_count(updated_count);
-        });
-    }
+}
+
+fn register_modrinth_update_callbacks(ctx: &super::AppContext<'_>) {
+    let window = ctx.window;
+    let state = ctx.state;
+    let mods_queue = ctx.mods_queue;
+    let mods_keyword = ctx.mods_keyword;
+
     // 模組管理：針對已勾選模組檢查 Modrinth 更新（SHA-512），並以全部本地模組比對相容性與相依性
     {
         let state_mcu = state.clone();
@@ -837,87 +1039,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                 },
             );
-        });
-    }
-    // 模組管理：全部啟用／全部停用
-    {
-        let state_bt = state.clone();
-        let q_bt = mods_queue.clone();
-        let kw_bt = mods_keyword.clone();
-        let weak_bt = window.as_weak();
-        window.on_mods_batch_toggle_requested(move |enable| {
-            let Some(w) = weak_bt.upgrade() else {
-                return;
-            };
-            let content_dir = w.get_mods_content_dir().to_string();
-            if content_dir.is_empty() {
-                return;
-            }
-            let state_done = state_bt.clone();
-            let q_done = q_bt.clone();
-            let kw_done = kw_bt.clone();
-            let action = if enable { "啟用" } else { "停用" };
-            spawn_ui_task(
-                &w,
-                &format!("正在批次{action}項目..."),
-                move || batch_set_mods_enabled(Path::new(&content_dir), enable),
-                move |w, res| match res {
-                    Ok((changed, failed)) => {
-                        refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
-                        if !failed.is_empty() {
-                            let names: Vec<&str> =
-                                failed.iter().take(3).map(|(n, _)| n.as_str()).collect();
-                            show_toast(
-                                &w,
-                                &format!("批次{action}部分失敗"),
-                                &format!(
-                                    "已{action} {changed} 項，但有 {} 項失敗（{}）。請確認檔案是否被佔用。",
-                                    failed.len(),
-                                    names.join("、")
-                                ),
-                                ToastSeverity::Warning,
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        show_toast(&w, "批次切換失敗", &err.to_string(), ToastSeverity::Error);
-                    }
-                },
-            );
-        });
-    }
-
-    // 模組管理：從 Modrinth 搜尋或版本選擇器加入安裝佇列，並背景執行低消耗相容／相依檢查
-    {
-        let state_mq = state.clone();
-        let q_mq = mods_queue.clone();
-        let kw_mq = mods_keyword.clone();
-        let weak_mq = window.as_weak();
-        window.on_mods_enqueue_modrinth_requested(move |project_id, version_id, title| {
-            let Some(w) = weak_mq.upgrade() else {
-                return;
-            };
-            let enq_res = q_mq.borrow_mut().enqueue_modrinth_project(
-                project_id.as_str(),
-                version_id.as_str(),
-                title.as_str(),
-            );
-            match enq_res {
-                Ok((_, replaced)) => {
-                    refresh_mods_ui(&w, &state_mq, &q_mq, &kw_mq, None);
-                    trigger_queue_compat_check(&w, &state_mq, &q_mq, &kw_mq);
-                    let msg = if replaced {
-                        format!("已將佇列中的「{title}」替換為所選版本")
-                    } else {
-                        format!("已將「{title}」加入安裝佇列")
-                    };
-                    show_toast(&w, "安裝佇列已更新", &msg, ToastSeverity::Info);
-                }
-                Err(err) => {
-                    AppLogger::warn_with_detail("mods", "加入 Modrinth 專案至佇列失敗", &err);
-                    show_toast(&w, "加入佇列失敗", &err.to_string(), ToastSeverity::Warning);
-                }
-            }
         });
     }
 
@@ -1111,99 +1232,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                 },
             );
-        });
-    }
-
-    // 模組操作：在檔案總管中顯示、複製模組資訊、開啟模組網頁
-    {
-        let weak_rv = window.as_weak();
-        window.on_mods_reveal_mod_requested(move |file_name| {
-            let Some(w) = weak_rv.upgrade() else {
-                return;
-            };
-            let dir = w.get_mods_content_dir().to_string();
-            let safe_name = match msm_infra::fs::SafeFileSystem::sanitize_single_file_name(
-                file_name.as_str(),
-            ) {
-                Ok(name) => name,
-                Err(err) => {
-                    AppLogger::warn_with_detail("mods", "拒絕定位不安全的模組檔名", &err);
-                    show_toast(&w, "開啟失敗", &err.to_string(), ToastSeverity::Warning);
-                    return;
-                }
-            };
-            let path = PathBuf::from(dir).join(safe_name);
-            if let Err(err) = crate::ui_helpers::reveal_file_in_explorer(&path) {
-                AppLogger::warn("mods", &err);
-                show_toast(&w, "開啟失敗", &err, ToastSeverity::Warning);
-            }
-        });
-    }
-    {
-        let weak_cp = window.as_weak();
-        window.on_mods_copy_mod_info_requested(move |file_name| {
-            let Some(w) = weak_cp.upgrade() else {
-                return;
-            };
-            let Some(row) = find_mod_row_by_file_name(file_name.as_str()) else {
-                return;
-            };
-            let info = format!(
-                "名稱：{}\n版本：{}\nID：{}\n作者：{}\n檔名：{}\n載入器：{}\n大小：{}\n描述：{}",
-                row.name,
-                row.version,
-                row.mod_id,
-                row.authors,
-                row.file_name,
-                row.loader_hint,
-                row.size_label,
-                row.description
-            );
-            if copy_text_to_clipboard(&info) {
-                let term = if w
-                    .get_mods_content_dir()
-                    .as_str()
-                    .to_ascii_lowercase()
-                    .ends_with("plugins")
-                {
-                    "外掛"
-                } else {
-                    "模組"
-                };
-                show_toast(
-                    &w,
-                    "已複製",
-                    &format!("已複製「{}」{term}資訊", row.name),
-                    ToastSeverity::Info,
-                );
-            } else {
-                AppLogger::warn("mods", "寫入系統剪貼簿失敗");
-                show_toast(&w, "複製失敗", "無法寫入系統剪貼簿", ToastSeverity::Warning);
-            }
-        });
-    }
-    {
-        let weak_op = window.as_weak();
-        window.on_mods_open_mod_page_requested(move |file_name| {
-            let Some(w) = weak_op.upgrade() else {
-                return;
-            };
-            let Some(row) = find_mod_row_by_file_name(file_name.as_str()) else {
-                return;
-            };
-            let query = row.name.to_string();
-            let encoded: String = query
-                .bytes()
-                .map(|b| match b {
-                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                        (b as char).to_string()
-                    }
-                    b' ' => "+".to_owned(),
-                    _ => format!("%{b:02X}"),
-                })
-                .collect();
-            let url = format!("https://modrinth.com/mods?q={encoded}");
-            w.invoke_open_url_requested(url.into());
         });
     }
 }

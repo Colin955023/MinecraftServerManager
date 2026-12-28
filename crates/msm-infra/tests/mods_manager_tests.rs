@@ -13,10 +13,6 @@ use zip::write::SimpleFileOptions;
 
 mod common;
 
-fn make_temp_dir(label: &str) -> PathBuf {
-    common::make_temp_dir("msm_mods", label)
-}
-
 fn write_jar(path: &PathBuf, entry_name: &str, content: &str) {
     let mut w = ZipWriter::new(File::create(path).unwrap());
     w.start_file(entry_name, SimpleFileOptions::default())
@@ -27,7 +23,8 @@ fn write_jar(path: &PathBuf, entry_name: &str, content: &str) {
 
 #[test]
 fn scans_jars_toggles_enabled_and_exports_four_formats() {
-    let root = make_temp_dir("scan");
+    let temp = common::TempTestDir::new("msm_mods", "scan");
+    let root = temp.path();
     let mods_dir = root.join("mods");
     fs::create_dir_all(&mods_dir).unwrap();
 
@@ -98,21 +95,20 @@ fn scans_jars_toggles_enabled_and_exports_four_formats() {
 
     let mut xlsx = ZipArchive::new(File::open(&out_xlsx).unwrap()).unwrap();
     assert!(xlsx.by_name("xl/worksheets/sheet1.xml").is_ok());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn modcache_and_dependency_planner_work() {
-    let root = make_temp_dir("cache");
-    let mut cache = ModIndexPersistence::open(&root).unwrap();
+    let temp = common::TempTestDir::new("msm_mods", "cache");
+    let root = temp.path();
+    let mut cache = ModIndexPersistence::open(root).unwrap();
     let mut meta = BTreeMap::new();
     meta.insert("name".to_owned(), "Sodium".to_owned());
     cache.put_metadata("sodium.jar", meta, 1024, 999);
     cache.put_hash("sodium.jar", "sha512", "abc", 1024, 999);
     cache.save().unwrap();
 
-    let mut reloaded = ModIndexPersistence::open(&root).unwrap();
+    let mut reloaded = ModIndexPersistence::open(root).unwrap();
     assert_eq!(
         reloaded.get_hash("sodium.jar", "sha512", 1024, 999),
         Some("abc")
@@ -148,13 +144,12 @@ fn modcache_and_dependency_planner_work() {
     assert_eq!(plan.required_to_install, vec!["fabric-api"]);
     assert_eq!(plan.optional_suggestions, vec!["modmenu"]);
     assert_eq!(plan.conflicts, vec!["bad-mod"]);
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn scanner_resolves_forge_jar_version_ignores_dependencies_and_nested_yaml() {
-    let root = make_temp_dir("toml_yaml");
+    let temp = common::TempTestDir::new("msm_mods", "toml_yaml");
+    let root = temp.path();
 
     // Forge mods.toml 使用 ${file.jarVersion} 並含 [[dependencies]] 與行尾註解
     let forge_jar = root.join("create-1.21.jar");
@@ -209,7 +204,7 @@ version: "2.21.0" # 正式版
         w.finish().unwrap();
     }
 
-    let items = LocalModScanner::scan_directory(&root).unwrap();
+    let items = LocalModScanner::scan_directory(root).unwrap();
     let forge = items
         .iter()
         .find(|m| m.file_name == "create-1.21.jar")
@@ -226,8 +221,6 @@ version: "2.21.0" # 正式版
     assert_eq!(paper.name, "EssentialsX");
     assert_eq!(paper.version, "2.21.0");
     assert_eq!(paper.loader_hint, "Paper");
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -248,7 +241,8 @@ fn modrinth_effective_loaders_unifies_quilt_with_fabric() {
 
 #[test]
 fn scanner_parses_inline_commented_mods_header_and_top_level_authors() {
-    let root = make_temp_dir("inline_comment");
+    let temp = common::TempTestDir::new("msm_mods", "inline_comment");
+    let root = temp.path();
     let jar = root.join("fastfurnace.jar");
     write_jar(
         &jar,
@@ -263,7 +257,7 @@ displayName="FastFurnace" #mandatory
 description='''Furnacing things faster, performance-wise'''
 "#,
     );
-    let items = LocalModScanner::scan_directory(&root).unwrap();
+    let items = LocalModScanner::scan_directory(root).unwrap();
     let ff = items
         .iter()
         .find(|m| m.file_name == "fastfurnace.jar")
@@ -279,8 +273,6 @@ description='''Furnacing things faster, performance-wise'''
             .file_attributes();
         assert_ne!(attrs & 0x2, 0, ".modcache 必須具有 Windows 隱藏屬性");
     }
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -310,7 +302,8 @@ fn parse_modrinth_versions_preserves_pinned_dependency_version_id() {
 
 #[test]
 fn scanner_extracts_forge_minecraft_version_range_from_dependencies() {
-    let root = make_temp_dir("forge_mc_ver");
+    let temp = common::TempTestDir::new("msm_mods", "forge_mc_ver");
+    let root = temp.path();
     let jar_path = root.join("sample-forge.jar");
     let toml = r#"
 [[mods]]
@@ -332,16 +325,15 @@ versionRange="[1.20.1,1.21)"
 "#;
     write_jar(&jar_path, "META-INF/mods.toml", toml);
 
-    let items = LocalModScanner::scan_directory(&root).expect("scan forge jar");
+    let items = LocalModScanner::scan_directory(root).expect("scan forge jar");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].minecraft_version, "[1.20.1,1.21)");
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn scanner_handles_fabric_array_mc_version_and_toml_multiline_brackets() {
-    let root = make_temp_dir("fabric_arr_toml_ml");
+    let temp = common::TempTestDir::new("msm_mods", "fabric_arr_toml_ml");
+    let root = temp.path();
     let fabric_jar = root.join("fabric-arr.jar");
     let fabric_json = r#"{
         "schemaVersion": 1,
@@ -372,7 +364,7 @@ versionRange="[1.20.1,1.21)"
 "#;
     write_jar(&forge_jar, "META-INF/mods.toml", forge_toml);
 
-    let items = LocalModScanner::scan_directory(&root).expect("scan jars");
+    let items = LocalModScanner::scan_directory(root).expect("scan jars");
     let fabric = items
         .iter()
         .find(|m| m.id == "arrmod")
@@ -380,8 +372,6 @@ versionRange="[1.20.1,1.21)"
     assert_eq!(fabric.minecraft_version, "1.20.1 || 1.20.2");
     let forge = items.iter().find(|m| m.id == "mlmod").expect("forge item");
     assert_eq!(forge.minecraft_version, "[1.20.1,1.21)");
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -403,12 +393,14 @@ fn recursive_dep_resolution_respects_max_nodes_and_cancel() {
     };
     let mut visited = std::collections::HashSet::new();
     let bounded = client.resolve_required_dependencies_recursive_bounded(
-        "root-proj",
-        &root_ver,
-        "fabric",
-        "1.21.4",
-        3,
-        0,
+        &msm_infra::mods::DependencyResolutionRequest {
+            root_project_id: "root-proj",
+            root_version: &root_ver,
+            loader_slug: "fabric",
+            mc_version: "1.21.4",
+            max_depth: 3,
+            max_nodes: 0,
+        },
         &mut visited,
         &|| false,
     );
@@ -417,12 +409,14 @@ fn recursive_dep_resolution_respects_max_nodes_and_cancel() {
 
     let mut visited_cancel = std::collections::HashSet::new();
     let cancelled = client.resolve_required_dependencies_recursive_bounded(
-        "root-proj",
-        &root_ver,
-        "fabric",
-        "1.21.4",
-        3,
-        64,
+        &msm_infra::mods::DependencyResolutionRequest {
+            root_project_id: "root-proj",
+            root_version: &root_ver,
+            loader_slug: "fabric",
+            mc_version: "1.21.4",
+            max_depth: 3,
+            max_nodes: 64,
+        },
         &mut visited_cancel,
         &|| true,
     );
@@ -436,7 +430,8 @@ fn scanner_extracts_jarjar_embedded_ids_and_modrinth_facets_and_major_jump() {
     };
     use std::io::Write as _;
 
-    let root = make_temp_dir("jarjar_embed");
+    let temp = common::TempTestDir::new("msm_mods", "jarjar_embed");
+    let root = temp.path();
     let jar_path = root.join("create-mock.jar");
     let file = fs::File::create(&jar_path).expect("create jar");
     let mut zip = zip::ZipWriter::new(file);
@@ -460,7 +455,7 @@ fn scanner_extracts_jarjar_embedded_ids_and_modrinth_facets_and_major_jump() {
     .expect("write jarjar metadata");
     zip.finish().expect("finish jar");
 
-    let items = LocalModScanner::scan_directory(&root).expect("scan jar");
+    let items = LocalModScanner::scan_directory(root).expect("scan jar");
     assert_eq!(items.len(), 1);
     assert!(items[0].embedded_ids.contains(&"flywheel".to_owned()));
     assert!(items[0].embedded_ids.contains(&"mixinextras".to_owned()));
@@ -481,17 +476,15 @@ fn scanner_extracts_jarjar_embedded_ids_and_modrinth_facets_and_major_jump() {
     )
     .expect("parse hits");
     assert_eq!(hits[0].server_side, "unsupported");
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn scanning_empty_directory_does_not_create_modcache() {
-    let root = make_temp_dir("empty_no_cache");
-    let items = LocalModScanner::scan_directory(&root).expect("scan empty dir");
+    let temp = common::TempTestDir::new("msm_mods", "empty_no_cache");
+    let root = temp.path();
+    let items = LocalModScanner::scan_directory(root).expect("scan empty dir");
     assert!(items.is_empty());
     assert!(!root.join(".modcache").exists());
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -104,17 +104,7 @@ thread_local! {
     static MODS_LIST_CACHE: RefCell<Option<ModsListCacheEntry>> = const { RefCell::new(None) };
     static CREATE_CATALOG_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static CREATE_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static EDIT_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static BACKUP_LIST_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static MONITOR_META_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static MODRINTH_SEARCH_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static MONITOR_FILTER_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
-    static PLAYER_REFRESH_TIMER_600: RefCell<Option<Timer>> = const { RefCell::new(None) };
-    static PLAYER_REFRESH_TIMER_1500: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static INSTANCE_GUARD: RefCell<Option<SingleInstanceGuard>> = const { RefCell::new(None) };
-    static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
-        const { RefCell::new((String::new(), Vec::new())) };
-    static MODS_FILTER_DEBOUNCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
@@ -380,8 +370,8 @@ fn run_gui(
     attach_embedded_app_icon(&window);
     let state = Rc::new(RefCell::new(shell));
     let monitor: Rc<RefCell<Option<ServerMonitorSession>>> = Rc::new(RefCell::new(None));
-    let background_monitors: Rc<RefCell<std::collections::BTreeMap<String, ServerMonitorSession>>> =
-        Rc::new(RefCell::new(std::collections::BTreeMap::new()));
+    let background_monitors: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>> =
+        Rc::new(RefCell::new(BTreeMap::new()));
     let mods_queue: Rc<RefCell<ModInstallQueue>> = Rc::new(RefCell::new(ModInstallQueue::new()));
     let mods_keyword: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let pending_confirm: Rc<RefCell<Option<PendingConfirmAction>>> = Rc::new(RefCell::new(None));
@@ -389,11 +379,57 @@ fn run_gui(
         std::sync::Arc::new(std::sync::Mutex::new(None));
     let restored_bounds: Rc<RefCell<Option<RectPx>>> = Rc::new(RefCell::new(None));
 
+    init_gui_state_and_theme(&window, &state, caps, backend_name);
+    check_and_prompt_orphan_servers(&window, &state, &pending_confirm);
+    let _startup_update_timer =
+        spawn_startup_update_check(&window, &state, &pending_update, &pending_confirm);
+
+    register_initial_setup_callbacks(&window, &state, &pending_confirm);
+    register_browse_callbacks(&window);
+    register_navigation_callbacks(&window, &state, &mods_queue, &mods_keyword);
+    register_shell_preference_callbacks(&window, &state, &pending_confirm, caps);
+    spawn_startup_version_prewarm(&window, &state);
+
+    let ctx = handlers::AppContext {
+        window: &window,
+        state: &state,
+        monitor: &monitor,
+        background_monitors: &background_monitors,
+        mods_queue: &mods_queue,
+        mods_keyword: &mods_keyword,
+        pending_confirm: &pending_confirm,
+        pending_update: &pending_update,
+        restored_bounds: &restored_bounds,
+        caps,
+    };
+    let _timers = handlers::register_all(&ctx);
+
+    register_window_chrome_and_close_callbacks(
+        &window,
+        &state,
+        &monitor,
+        &background_monitors,
+        &pending_confirm,
+        &restored_bounds,
+    );
+    let _init_timer = show_and_restore_main_window(&window, &state, &restored_bounds, caps)?;
+
+    slint::run_event_loop()?;
+    Ok(())
+}
+
+/// 初始化主視窗主題、靜態中繼資料、偏好設定與伺服器清單。
+fn init_gui_state_and_theme(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    caps: WindowVisualCapabilities,
+    backend_name: &str,
+) {
     {
         let borrowed = state.borrow();
         let resolved = resolve_current_theme(&borrowed);
-        sync_static_metadata(&window, &borrowed, backend_name);
-        apply_theme_to_ui(&window, &resolved, &caps);
+        sync_static_metadata(window, &borrowed, backend_name);
+        apply_theme_to_ui(window, &resolved, &caps);
         window.set_active_page(borrowed.active_page().as_index());
         window.set_ui_scale_index(match borrowed.ui_scale() {
             Some(90) => 1,
@@ -432,200 +468,205 @@ fn run_gui(
                 .into(),
         );
     }
-    refresh_server_list(&window, &state, None);
+    refresh_server_list(window, state, None);
 
     if let Some(settings_warn) = msm_infra::config::take_settings_load_warning() {
         show_toast(
-            &window,
+            window,
             "設定檔損毀警告",
             &settings_warn,
             ToastSeverity::Warning,
         );
     }
+}
 
-    // 啟動時偵測殘留的孤兒伺服器行程並警示使用者
-    {
-        let user_dir_orphan = state.borrow().user_data_dir().clone();
-        match msm_infra::RunningServerRegistry::with_win32(&user_dir_orphan).find_orphans() {
-            Ok(orphans) if !orphans.is_empty() => {
-                let bullet_list = orphans
-                    .iter()
-                    .map(|o| format!("• {}（PID {}）", o.server_name, o.pid))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let interrupted_backups: Vec<String> = orphans
-                    .iter()
-                    .filter(|o| o.live_backup_active)
-                    .map(|o| format!("「{}」", o.server_name))
-                    .collect();
-                let backup_note = if interrupted_backups.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "\n\n{}的備份中斷，自動存檔可能仍是關閉狀態，建議結束伺服器後重新啟動。",
-                        interrupted_backups.join("、")
-                    )
-                };
-                AppLogger::warn(
-                    "startup",
-                    format!(
-                        "偵測到先前未關閉的伺服器行程：{}",
-                        orphans
-                            .iter()
-                            .map(|o| format!(
-                                "{} (PID {}, live_backup_active={})",
-                                o.server_name, o.pid, o.live_backup_active
-                            ))
-                            .collect::<Vec<_>>()
-                            .join("、")
-                    ),
-                );
-                if !window.get_needs_initial_setup()
-                    && !window.get_confirm_visible()
-                    && pending_confirm.borrow().is_none()
-                {
-                    let message = format!(
-                        "偵測到上次程式未正常結束時遺留的伺服器行程，仍在背景執行且無法從本程式控制：\n{bullet_list}\n\n強制終止可能導致尚未寫入的世界資料遺失；若暫不處理，這些伺服器在行程結束前無法再次啟動。{backup_note}"
-                    );
-                    *pending_confirm.borrow_mut() =
-                        Some(PendingConfirmAction::TerminateOrphanServers { orphans });
-                    show_confirm(
-                        &window,
-                        "偵測到遺留的伺服器行程",
-                        &message,
-                        "強制終止",
-                        true,
-                    );
-                    window.set_confirm_cancel_text("暫不處理".into());
-                } else {
-                    let summary = orphans
+/// 啟動時偵測殘留的孤兒伺服器行程並警示使用者。
+fn check_and_prompt_orphan_servers(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
+) {
+    let user_dir_orphan = state.borrow().user_data_dir().clone();
+    match msm_infra::RunningServerRegistry::with_win32(&user_dir_orphan).find_orphans() {
+        Ok(orphans) if !orphans.is_empty() => {
+            let bullet_list = orphans
+                .iter()
+                .map(|o| format!("• {}（PID {}）", o.server_name, o.pid))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let interrupted_backups: Vec<String> = orphans
+                .iter()
+                .filter(|o| o.live_backup_active)
+                .map(|o| format!("「{}」", o.server_name))
+                .collect();
+            let backup_note = if interrupted_backups.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\n\n{}的備份中斷，自動存檔可能仍是關閉狀態，建議結束伺服器後重新啟動。",
+                    interrupted_backups.join("、")
+                )
+            };
+            AppLogger::warn(
+                "startup",
+                format!(
+                    "偵測到先前未關閉的伺服器行程：{}",
+                    orphans
                         .iter()
-                        .map(|o| format!("{} (PID {})", o.server_name, o.pid))
+                        .map(|o| format!(
+                            "{} (PID {}, live_backup_active={})",
+                            o.server_name, o.pid, o.live_backup_active
+                        ))
                         .collect::<Vec<_>>()
-                        .join("、");
-                    show_toast(
-                        &window,
-                        "偵測到執行中殘留伺服器",
-                        &format!("{summary}{backup_note}"),
-                        ToastSeverity::Warning,
-                    );
-                }
-            }
-            Ok(_) => {}
-            Err(err) => {
-                AppLogger::warn_with_detail("startup", "檢查殘留孤兒伺服器行程失敗", &err);
+                        .join("、")
+                ),
+            );
+            if !window.get_needs_initial_setup()
+                && !window.get_confirm_visible()
+                && pending_confirm.borrow().is_none()
+            {
+                let message = format!(
+                    "偵測到上次程式未正常結束時遺留的伺服器行程，仍在背景執行且無法從本程式控制：\n{bullet_list}\n\n強制終止可能導致尚未寫入的世界資料遺失；若暫不處理，這些伺服器在行程結束前無法再次啟動。{backup_note}"
+                );
+                *pending_confirm.borrow_mut() =
+                    Some(PendingConfirmAction::TerminateOrphanServers { orphans });
+                show_confirm(window, "偵測到遺留的伺服器行程", &message, "強制終止", true);
+                window.set_confirm_cancel_text("暫不處理".into());
+            } else {
+                let summary = orphans
+                    .iter()
+                    .map(|o| format!("{} (PID {})", o.server_name, o.pid))
+                    .collect::<Vec<_>>()
+                    .join("、");
                 show_toast(
-                    &window,
-                    "檢查殘留伺服器失敗",
-                    &err.to_string(),
+                    window,
+                    "偵測到執行中殘留伺服器",
+                    &format!("{summary}{backup_note}"),
                     ToastSeverity::Warning,
                 );
             }
         }
+        Ok(_) => {}
+        Err(err) => {
+            AppLogger::warn_with_detail("startup", "檢查殘留孤兒伺服器行程失敗", &err);
+            show_toast(
+                window,
+                "檢查殘留伺服器失敗",
+                &err.to_string(),
+                ToastSeverity::Warning,
+            );
+        }
     }
+}
 
-    // 啟動時依設定背景自動檢查更新（開啟自動更新時自動觸發，關閉時不主動檢查）
-    let mut _startup_update_timer: Option<Rc<RefCell<Option<Timer>>>> = None;
-    if state.borrow().settings().auto_update_enabled
-        && let Some(update_guard) = BG_TASKS.update_check.try_acquire()
-    {
-        window.set_update_check_status("正在檢查更新...".into());
-        window.set_update_status_kind(0);
-        let weak_upd = window.as_weak();
-        let pending_upd = pending_update.clone();
-        let confirm_upd = pending_confirm.clone();
-        let current_ver = env!("CARGO_PKG_VERSION");
-        let (upd_tx, upd_rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _update_reset = update_guard;
-            let res = fetch_latest_release_status(current_ver);
-            let _ = upd_tx.send(res);
-        });
-        let upd_timer_slot: Rc<RefCell<Option<Timer>>> = Rc::new(RefCell::new(None));
-        let upd_timer_weak = Rc::downgrade(&upd_timer_slot);
-        let upd_timer = Timer::default();
-        upd_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
-            let res = match upd_rx.try_recv() {
-                Ok(r) => r,
-                Err(std::sync::mpsc::TryRecvError::Empty) => return,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    if let Some(slot) = upd_timer_weak.upgrade()
-                        && let Some(t) = slot.borrow_mut().take()
-                    {
-                        t.stop();
-                    }
-                    let msg = "自動檢查更新失敗：背景檢查異常中止";
-                    AppLogger::warn("updater", msg);
-                    if let Some(w) = weak_upd.upgrade() {
-                        w.set_update_check_status(msg.into());
-                        w.set_update_status_kind(0);
-                    }
-                    return;
+/// 啟動時依設定背景自動檢查更新（開啟自動更新時自動觸發，關閉時不主動檢查）。
+fn spawn_startup_update_check(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    pending_update: &std::sync::Arc<std::sync::Mutex<Option<AvailableUpdateInfo>>>,
+    pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
+) -> Option<Rc<RefCell<Option<Timer>>>> {
+    if !state.borrow().settings().auto_update_enabled {
+        return None;
+    }
+    let update_guard = BG_TASKS.update_check.try_acquire()?;
+    window.set_update_check_status("正在檢查更新...".into());
+    window.set_update_status_kind(0);
+    let weak_upd = window.as_weak();
+    let pending_upd = pending_update.clone();
+    let confirm_upd = pending_confirm.clone();
+    let current_ver = env!("CARGO_PKG_VERSION");
+    let (upd_tx, upd_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _update_reset = update_guard;
+        let res = fetch_latest_release_status(current_ver);
+        let _ = upd_tx.send(res);
+    });
+    let upd_timer_slot: Rc<RefCell<Option<Timer>>> = Rc::new(RefCell::new(None));
+    let upd_timer_weak = Rc::downgrade(&upd_timer_slot);
+    let upd_timer = Timer::default();
+    upd_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+        let res = match upd_rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                if let Some(slot) = upd_timer_weak.upgrade()
+                    && let Some(t) = slot.borrow_mut().take()
+                {
+                    t.stop();
                 }
-            };
-            if let Some(slot) = upd_timer_weak.upgrade()
-                && let Some(t) = slot.borrow_mut().take()
-            {
-                t.stop();
-            }
-            let Some(w) = weak_upd.upgrade() else {
-                return;
-            };
-            match res {
-                Ok(UpdateCheckStatus::UpToDate) => {
-                    if let Ok(mut slot) = pending_upd.lock() {
-                        *slot = None;
-                    }
-                    let msg = format!("目前已是最新版本（v{current_ver}）");
-                    w.set_update_available(false);
-                    w.set_update_check_status(msg.clone().into());
-                    w.set_update_status_kind(1);
-                    AppLogger::info("updater", &msg);
-                }
-                Ok(UpdateCheckStatus::UpdateAvailable(info)) => {
-                    let tag = info.tag_name.clone();
-                    let info_for_dialog = info.clone();
-                    if let Ok(mut slot) = pending_upd.lock() {
-                        *slot = Some(info);
-                    }
-                    w.set_update_available(true);
-                    w.set_update_check_status(format!("發現新版本 {tag}（不可變正式版）").into());
-                    w.set_update_status_kind(2);
-                    AppLogger::info("updater", format!("發現新版本 {tag}"));
-                    if w.get_confirm_visible()
-                        || confirm_upd.borrow().is_some()
-                        || w.get_needs_initial_setup()
-                    {
-                        show_toast(
-                            &w,
-                            "發現新版本",
-                            &format!("{tag} 已發布，請至「設定與關於」檢視更新說明並進行更新"),
-                            ToastSeverity::Info,
-                        );
-                    } else {
-                        show_update_available_dialog(
-                            &w,
-                            &confirm_upd,
-                            current_ver,
-                            &info_for_dialog,
-                        );
-                    }
-                }
-                Err(err) => {
-                    let msg = format!("自動檢查更新失敗：{err}");
-                    w.set_update_check_status(msg.clone().into());
+                let msg = "自動檢查更新失敗：背景檢查異常中止";
+                AppLogger::warn("updater", msg);
+                if let Some(w) = weak_upd.upgrade() {
+                    w.set_update_check_status(msg.into());
                     w.set_update_status_kind(0);
-                    AppLogger::warn("updater", &msg);
+                }
+                return;
+            }
+        };
+        if let Some(slot) = upd_timer_weak.upgrade()
+            && let Some(t) = slot.borrow_mut().take()
+        {
+            t.stop();
+        }
+        let Some(w) = weak_upd.upgrade() else {
+            return;
+        };
+        match res {
+            Ok(UpdateCheckStatus::UpToDate) => {
+                if let Ok(mut slot) = pending_upd.lock() {
+                    *slot = None;
+                }
+                let msg = format!("目前已是最新版本（v{current_ver}）");
+                w.set_update_available(false);
+                w.set_update_check_status(msg.clone().into());
+                w.set_update_status_kind(1);
+                AppLogger::info("updater", &msg);
+            }
+            Ok(UpdateCheckStatus::UpdateAvailable(info)) => {
+                let tag = info.tag_name.clone();
+                let info_for_dialog = info.clone();
+                if let Ok(mut slot) = pending_upd.lock() {
+                    *slot = Some(info);
+                }
+                w.set_update_available(true);
+                w.set_update_check_status(format!("發現新版本 {tag}（不可變正式版）").into());
+                w.set_update_status_kind(2);
+                AppLogger::info("updater", format!("發現新版本 {tag}"));
+                if w.get_confirm_visible()
+                    || confirm_upd.borrow().is_some()
+                    || w.get_needs_initial_setup()
+                {
+                    show_toast(
+                        &w,
+                        "發現新版本",
+                        &format!("{tag} 已發布，請至「設定與關於」檢視更新說明並進行更新"),
+                        ToastSeverity::Info,
+                    );
+                } else {
+                    show_update_available_dialog(&w, &confirm_upd, current_ver, &info_for_dialog);
                 }
             }
-        });
-        *upd_timer_slot.borrow_mut() = Some(upd_timer);
-        _startup_update_timer = Some(upd_timer_slot);
-    }
+            Err(err) => {
+                let msg = format!("自動檢查更新失敗：{err}");
+                w.set_update_check_status(msg.clone().into());
+                w.set_update_status_kind(0);
+                AppLogger::warn("updater", &msg);
+            }
+        }
+    });
+    *upd_timer_slot.borrow_mut() = Some(upd_timer);
+    Some(upd_timer_slot)
+}
 
-    // 初次啟動伺服器存放位置引導回呼
+/// 註冊初次啟動伺服器存放位置引導與試用模式回呼。
+fn register_initial_setup_callbacks(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
+) {
     bind_pick_path(
-        &window,
+        window,
         MainWindow::on_initial_setup_browse_requested,
         |hwnd, _| pick_folder(hwnd, "選擇 Minecraft 伺服器存放主資料夾"),
         MainWindow::set_initial_setup_path,
@@ -699,12 +740,14 @@ fn run_gui(
             }
         });
     }
+}
 
-    // 原生檔案／資料夾瀏覽按鈕回呼（共用 helper）
+/// 註冊原生檔案與資料夾瀏覽按鈕回呼。
+fn register_browse_callbacks(window: &MainWindow) {
     const JAVA_FILTERS: &[(&str, &str)] = &[("Java 執行檔", "java.exe"), ("所有檔案", "*.*")];
     const BACKUP_TITLE: &str = "選擇外部備份目錄";
     bind_pick_path(
-        &window,
+        window,
         MainWindow::on_browse_create_java_requested,
         |hwnd, _| pick_open_file(hwnd, "選擇 java.exe", JAVA_FILTERS),
         MainWindow::set_create_java_path,
@@ -741,118 +784,130 @@ fn run_gui(
         });
     }
     bind_pick_path(
-        &window,
+        window,
         MainWindow::on_browse_new_root_requested,
         |hwnd, _| pick_folder(hwnd, "選擇新的伺服器根目錄"),
         MainWindow::set_new_root_input,
     );
     bind_pick_path(
-        &window,
+        window,
         MainWindow::on_browse_manage_java_requested,
         |hwnd, _| pick_open_file(hwnd, "選擇 java.exe", JAVA_FILTERS),
         MainWindow::set_edit_java_path,
     );
     bind_pick_path(
-        &window,
+        window,
         MainWindow::on_browse_manage_backup_requested,
         |hwnd, _| pick_folder(hwnd, BACKUP_TITLE),
         MainWindow::set_edit_backup_path,
     );
     bind_pick_path(
-        &window,
+        window,
         MainWindow::on_browse_mod_jar_requested,
         |hwnd, _| pick_open_file(hwnd, "選擇模組或外掛 JAR 檔案", &[("JAR 檔案", "*.jar")]),
         MainWindow::set_mods_local_jar_input,
     );
+}
 
-    // 導覽切換
-    {
-        const MAX_NAV_HISTORY: usize = 32;
-        let nav_back: Rc<RefCell<Vec<NavPage>>> = Rc::new(RefCell::new(Vec::new()));
-        let nav_forward: Rc<RefCell<Vec<NavPage>>> = Rc::new(RefCell::new(Vec::new()));
-        let sync_page = {
-            let state_sync = state.clone();
-            let mods_q_sync = mods_queue.clone();
-            let mods_kw_sync = mods_keyword.clone();
-            move |w: &MainWindow, page: NavPage| {
-                state_sync.borrow_mut().set_active_page(page);
-                w.set_active_page(page.as_index());
-                if page == NavPage::Manage {
-                    refresh_server_list(w, &state_sync, None);
-                } else if page == NavPage::Mods {
-                    refresh_mods_ui(w, &state_sync, &mods_q_sync, &mods_kw_sync, None);
-                } else if page == NavPage::Java {
-                    let user_dir = state_sync.borrow().user_data_dir().clone();
-                    let _ =
-                        handlers::java_settings::refresh_java_install_versions(w, &user_dir, None);
-                    spawn_java_scan(w, &state_sync, false);
-                } else if page == NavPage::AboutPreferences {
-                    let user_dir = state_sync.borrow().user_data_dir().clone();
-                    spawn_data_dir_sizes_refresh(w, &user_dir);
-                }
+/// 註冊主導覽列切換與上/下一頁歷史紀錄回呼。
+fn register_navigation_callbacks(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    mods_queue: &Rc<RefCell<ModInstallQueue>>,
+    mods_keyword: &Rc<RefCell<String>>,
+) {
+    const MAX_NAV_HISTORY: usize = 32;
+    let nav_back: Rc<RefCell<Vec<NavPage>>> = Rc::new(RefCell::new(Vec::new()));
+    let nav_forward: Rc<RefCell<Vec<NavPage>>> = Rc::new(RefCell::new(Vec::new()));
+    let sync_page = {
+        let state_sync = state.clone();
+        let mods_q_sync = mods_queue.clone();
+        let mods_kw_sync = mods_keyword.clone();
+        move |w: &MainWindow, page: NavPage| {
+            state_sync.borrow_mut().set_active_page(page);
+            w.set_active_page(page.as_index());
+            if page == NavPage::Manage {
+                refresh_server_list(w, &state_sync, None);
+            } else if page == NavPage::Mods {
+                refresh_mods_ui(w, &state_sync, &mods_q_sync, &mods_kw_sync, None);
+            } else if page == NavPage::Java {
+                let user_dir = state_sync.borrow().user_data_dir().clone();
+                let _ = handlers::java_settings::refresh_java_install_versions(w, &user_dir, None);
+                spawn_java_scan(w, &state_sync, false);
+            } else if page == NavPage::AboutPreferences {
+                let user_dir = state_sync.borrow().user_data_dir().clone();
+                spawn_data_dir_sizes_refresh(w, &user_dir);
             }
+        }
+    };
+
+    let state_nav = state.clone();
+    let back_nav = nav_back.clone();
+    let fwd_nav = nav_forward.clone();
+    let sync_nav = sync_page.clone();
+    let weak_nav = window.as_weak();
+    window.on_navigate_requested(move |index| {
+        let target = NavPage::from_index(index);
+        let current = state_nav.borrow().active_page();
+        if target != current {
+            let mut back = back_nav.borrow_mut();
+            if back.len() >= MAX_NAV_HISTORY {
+                back.remove(0);
+            }
+            back.push(current);
+            fwd_nav.borrow_mut().clear();
+        }
+        if let Some(w) = weak_nav.upgrade() {
+            w.set_can_go_back(!back_nav.borrow().is_empty());
+            w.set_can_go_forward(!fwd_nav.borrow().is_empty());
+            sync_nav(&w, target);
+        }
+    });
+
+    let state_back = state.clone();
+    let back_cb = nav_back.clone();
+    let fwd_cb = nav_forward.clone();
+    let sync_back = sync_page.clone();
+    let weak_back = window.as_weak();
+    window.on_nav_back_requested(move || {
+        let Some(prev) = back_cb.borrow_mut().pop() else {
+            return;
         };
+        let current = state_back.borrow().active_page();
+        fwd_cb.borrow_mut().push(current);
+        if let Some(w) = weak_back.upgrade() {
+            w.set_can_go_back(!back_cb.borrow().is_empty());
+            w.set_can_go_forward(!fwd_cb.borrow().is_empty());
+            sync_back(&w, prev);
+        }
+    });
 
-        let state_nav = state.clone();
-        let back_nav = nav_back.clone();
-        let fwd_nav = nav_forward.clone();
-        let sync_nav = sync_page.clone();
-        let weak_nav = window.as_weak();
-        window.on_navigate_requested(move |index| {
-            let target = NavPage::from_index(index);
-            let current = state_nav.borrow().active_page();
-            if target != current {
-                let mut back = back_nav.borrow_mut();
-                if back.len() >= MAX_NAV_HISTORY {
-                    back.remove(0);
-                }
-                back.push(current);
-                fwd_nav.borrow_mut().clear();
-            }
-            if let Some(w) = weak_nav.upgrade() {
-                w.set_can_go_back(!back_nav.borrow().is_empty());
-                w.set_can_go_forward(!fwd_nav.borrow().is_empty());
-                sync_nav(&w, target);
-            }
-        });
+    let state_fwd = state.clone();
+    let back_f = nav_back;
+    let fwd_f = nav_forward;
+    let sync_fwd = sync_page;
+    let weak_fwd = window.as_weak();
+    window.on_nav_forward_requested(move || {
+        let Some(next) = fwd_f.borrow_mut().pop() else {
+            return;
+        };
+        let current = state_fwd.borrow().active_page();
+        back_f.borrow_mut().push(current);
+        if let Some(w) = weak_fwd.upgrade() {
+            w.set_can_go_back(!back_f.borrow().is_empty());
+            w.set_can_go_forward(!fwd_f.borrow().is_empty());
+            sync_fwd(&w, next);
+        }
+    });
+}
 
-        let state_back = state.clone();
-        let back_cb = nav_back.clone();
-        let fwd_cb = nav_forward.clone();
-        let sync_back = sync_page.clone();
-        let weak_back = window.as_weak();
-        window.on_nav_back_requested(move || {
-            let Some(prev) = back_cb.borrow_mut().pop() else {
-                return;
-            };
-            let current = state_back.borrow().active_page();
-            fwd_cb.borrow_mut().push(current);
-            if let Some(w) = weak_back.upgrade() {
-                w.set_can_go_back(!back_cb.borrow().is_empty());
-                w.set_can_go_forward(!fwd_cb.borrow().is_empty());
-                sync_back(&w, prev);
-            }
-        });
-
-        let state_fwd = state.clone();
-        let back_f = nav_back;
-        let fwd_f = nav_forward;
-        let sync_fwd = sync_page.clone();
-        let weak_fwd = window.as_weak();
-        window.on_nav_forward_requested(move || {
-            let Some(next) = fwd_f.borrow_mut().pop() else {
-                return;
-            };
-            let current = state_fwd.borrow().active_page();
-            back_f.borrow_mut().push(current);
-            if let Some(w) = weak_fwd.upgrade() {
-                w.set_can_go_back(!back_f.borrow().is_empty());
-                w.set_can_go_forward(!fwd_f.borrow().is_empty());
-                sync_fwd(&w, next);
-            }
-        });
-    }
-
+/// 註冊外殼快捷開啟目錄、主題、縮放倍率、強調色與提示音設定回呼。
+fn register_shell_preference_callbacks(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
+    caps: WindowVisualCapabilities,
+) {
     // 快捷動作：開啟伺服器根目錄
     {
         let state_folder = state.clone();
@@ -1030,112 +1085,101 @@ fn run_gui(
             }
         });
     }
+}
 
-    // 啟動時於背景預熱版本快取
-    {
-        let user_dir_prewarm = state.borrow().user_data_dir().clone();
-        let initial_loader_idx = window.get_create_loader_index();
-        if let Some(cached_mc) = try_read_cached_mc_versions(&user_dir_prewarm, initial_loader_idx)
+/// 啟動時於背景預熱版本與官方 Java 需求快取。
+fn spawn_startup_version_prewarm(window: &MainWindow, state: &Rc<RefCell<AppShellState>>) {
+    let user_dir_prewarm = state.borrow().user_data_dir().clone();
+    let initial_loader_idx = window.get_create_loader_index();
+    if let Some(cached_mc) = try_read_cached_mc_versions(&user_dir_prewarm, initial_loader_idx) {
+        let picked = cached_mc.first().cloned().unwrap_or_default();
+        let mc_model: Vec<SharedString> = cached_mc.into_iter().map(Into::into).collect();
+        window.set_create_mc_versions(to_model(mc_model));
+        if !picked.is_empty() {
+            window.set_create_mc_version(picked.clone().into());
+            if window.get_create_name().trim().is_empty() {
+                window.set_create_name(default_server_name_for(initial_loader_idx, &picked).into());
+            }
+        }
+    } else if window.get_create_name().trim().is_empty() {
+        window.set_create_name(
+            default_server_name_for(initial_loader_idx, window.get_create_mc_version().as_str())
+                .into(),
+        );
+    }
+    let weak_prewarm = window.as_weak();
+    let user_dir_prewarm_ui = user_dir_prewarm.clone();
+    let weak_java_req = window.as_weak();
+    let user_dir_java_req = user_dir_prewarm.clone();
+    std::thread::spawn(move || {
+        let versions_cache_dir = user_dir_java_req.join("Cache").join("versions");
+        let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(&versions_cache_dir);
+        if let Ok(added) = svc.preload_all_stable_requirements()
+            && added > 0
         {
-            let picked = cached_mc.first().cloned().unwrap_or_default();
-            let mc_model: Vec<SharedString> = cached_mc.into_iter().map(Into::into).collect();
-            window.set_create_mc_versions(to_model(mc_model));
-            if !picked.is_empty() {
-                window.set_create_mc_version(picked.clone().into());
-                if window.get_create_name().trim().is_empty() {
-                    window.set_create_name(
-                        default_server_name_for(initial_loader_idx, &picked).into(),
+            AppLogger::info(
+                "java_req",
+                format!("背景預載完成，新增 {added} 筆官方 Java 版本需求快取"),
+            );
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak_java_req.upgrade() {
+                    refresh_create_jvm_preview(&w, &user_dir_java_req);
+                    let _ = handlers::java_settings::refresh_java_install_versions(
+                        &w,
+                        &user_dir_java_req,
+                        None,
                     );
                 }
-            }
-        } else if window.get_create_name().trim().is_empty() {
-            window.set_create_name(
-                default_server_name_for(
-                    initial_loader_idx,
-                    window.get_create_mc_version().as_str(),
-                )
-                .into(),
-            );
+            });
         }
-        let weak_prewarm = window.as_weak();
-        let user_dir_prewarm_ui = user_dir_prewarm.clone();
-        let weak_java_req = window.as_weak();
-        let user_dir_java_req = user_dir_prewarm.clone();
-        std::thread::spawn(move || {
-            let versions_cache_dir = user_dir_java_req.join("Cache").join("versions");
-            let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(&versions_cache_dir);
-            if let Ok(added) = svc.preload_all_stable_requirements()
-                && added > 0
-            {
-                AppLogger::info(
-                    "java_req",
-                    format!("背景預載完成，新增 {added} 筆官方 Java 版本需求快取"),
-                );
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak_java_req.upgrade() {
-                        refresh_create_jvm_preview(&w, &user_dir_java_req);
-                        let _ = handlers::java_settings::refresh_java_install_versions(
-                            &w,
-                            &user_dir_java_req,
-                            None,
-                        );
-                    }
-                });
-            }
-        });
-        std::thread::spawn(move || {
-            prewarm_version_caches(&user_dir_prewarm);
-            let mc_opt = try_read_cached_mc_versions(&user_dir_prewarm, initial_loader_idx);
-            if let Some(mc_list) = mc_opt
-                && !mc_list.is_empty()
-            {
-                let picked = mc_list.first().cloned().unwrap_or_default();
-                let lv = fetch_loader_versions_for_mc_cached(
-                    &user_dir_prewarm,
-                    initial_loader_idx,
-                    &picked,
-                    false,
-                )
-                .unwrap_or_default();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak_prewarm.upgrade() {
-                        let current_idx = w.get_create_loader_index();
-                        if current_idx == initial_loader_idx {
-                            let mc_model: Vec<SharedString> =
-                                mc_list.into_iter().map(Into::into).collect();
-                            let lv_model: Vec<SharedString> =
-                                lv.iter().cloned().map(Into::into).collect();
-                            w.set_create_mc_versions(to_model(mc_model));
-                            if !picked.is_empty() {
-                                w.set_create_mc_version_index(0);
-                                w.set_create_mc_version(picked.clone().into());
-                                maybe_apply_default_server_name(&w, initial_loader_idx, &picked);
-                            }
-                            w.set_create_loader_versions(to_model(lv_model));
-                            w.set_create_loader_version(
-                                lv.first().cloned().unwrap_or_default().into(),
-                            );
-                            refresh_create_jvm_preview(&w, &user_dir_prewarm_ui);
+    });
+    std::thread::spawn(move || {
+        prewarm_version_caches(&user_dir_prewarm);
+        let mc_opt = try_read_cached_mc_versions(&user_dir_prewarm, initial_loader_idx);
+        if let Some(mc_list) = mc_opt
+            && !mc_list.is_empty()
+        {
+            let picked = mc_list.first().cloned().unwrap_or_default();
+            let lv = fetch_loader_versions_for_mc_cached(
+                &user_dir_prewarm,
+                initial_loader_idx,
+                &picked,
+                false,
+            )
+            .unwrap_or_default();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak_prewarm.upgrade() {
+                    let current_idx = w.get_create_loader_index();
+                    if current_idx == initial_loader_idx {
+                        let mc_model: Vec<SharedString> =
+                            mc_list.into_iter().map(Into::into).collect();
+                        let lv_model: Vec<SharedString> =
+                            lv.iter().cloned().map(Into::into).collect();
+                        w.set_create_mc_versions(to_model(mc_model));
+                        if !picked.is_empty() {
+                            w.set_create_mc_version_index(0);
+                            w.set_create_mc_version(picked.clone().into());
+                            maybe_apply_default_server_name(&w, initial_loader_idx, &picked);
                         }
+                        w.set_create_loader_versions(to_model(lv_model));
+                        w.set_create_loader_version(lv.first().cloned().unwrap_or_default().into());
+                        refresh_create_jvm_preview(&w, &user_dir_prewarm_ui);
                     }
-                });
-            }
-        });
-    }
+                }
+            });
+        }
+    });
+}
 
-    let ctx = handlers::AppContext {
-        window: &window,
-        state: &state,
-        monitor: &monitor,
-        background_monitors: &background_monitors,
-        mods_queue: &mods_queue,
-        mods_keyword: &mods_keyword,
-        pending_confirm: &pending_confirm,
-        pending_update: &pending_update,
-        restored_bounds: &restored_bounds,
-        caps,
-    };
-    let _timers = handlers::register_all(&ctx);
+/// 註冊標題列原生拖曳/縮放/最大化與視窗關閉及 Toast 關閉回呼。
+fn register_window_chrome_and_close_callbacks(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+    background_monitors: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
+    restored_bounds: &Rc<RefCell<Option<RectPx>>>,
+) {
     // 標題列原生控制回呼（支援 Win10 / Win11 拖曳、Aero Snap、最大化與關閉）
     {
         let weak_drag = window.as_weak();
@@ -1239,81 +1283,89 @@ fn run_gui(
         });
     }
 
-    fn handle_close_request(
-        w: &MainWindow,
-        state: &Rc<RefCell<AppShellState>>,
-        monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
-        bg_mon: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
-        confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
-    ) -> bool {
-        let is_running = monitor
-            .borrow()
-            .as_ref()
-            .is_some_and(ServerMonitorSession::is_running)
-            || bg_mon
-                .borrow()
-                .values()
-                .any(ServerMonitorSession::is_running);
-        match msm_app::app_shell::decide_close_request(
-            CLOSE_CONFIRMED.with(std::cell::Cell::get),
-            is_shutdown_in_flight(),
-            msm_app::server_pages::has_active_init_verification(),
-            state.borrow().is_trial_mode(),
-            is_running,
-        ) {
-            msm_app::app_shell::CloseRequestDecision::AllowClose => true,
-            msm_app::app_shell::CloseRequestDecision::BlockShutdownInFlight => {
-                show_toast(
-                    w,
-                    "正在安全關閉中",
-                    "伺服器正在存檔與安全停止中，請稍候完成，避免強制終止導致資料損毀。",
-                    ToastSeverity::Warning,
-                );
-                false
-            }
-            msm_app::app_shell::CloseRequestDecision::BlockInitVerification => {
-                show_toast(
-                    w,
-                    "正在初始化伺服器",
-                    "伺服器正在進行初次啟動驗證，請等待完成後再關閉程式，避免留下半套檔案。",
-                    ToastSeverity::Warning,
-                );
-                false
-            }
-            msm_app::app_shell::CloseRequestDecision::PromptTrialClose => {
-                *confirm_slot.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
-                w.set_confirm_title("結束試用模式".into());
-                w.set_confirm_message(
-                    "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
-                        .into(),
-                );
-                w.set_confirm_ok_text("清除並關閉".into());
-                w.set_confirm_secondary_text("保留並關閉".into());
-                w.set_confirm_cancel_text("取消".into());
-                w.set_confirm_danger(true);
-                w.set_confirm_visible(true);
-                false
-            }
-            msm_app::app_shell::CloseRequestDecision::PromptRunningServers => {
-                *confirm_slot.borrow_mut() = Some(PendingConfirmAction::ShutdownWithRunningServers);
-                show_confirm(
-                    w,
-                    "尚有伺服器執行中",
-                    "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？",
-                    "停服並關閉",
-                    true,
-                );
-                false
-            }
-        }
-    }
-
     window.on_dismiss_toast(|| {
         TOAST_TIMER.with(|slot| {
             slot.borrow_mut().take();
         });
     });
+}
 
+fn handle_close_request(
+    w: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg_mon: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
+) -> bool {
+    let is_running = monitor
+        .borrow()
+        .as_ref()
+        .is_some_and(ServerMonitorSession::is_running)
+        || bg_mon
+            .borrow()
+            .values()
+            .any(ServerMonitorSession::is_running);
+    match msm_app::app_shell::decide_close_request(
+        CLOSE_CONFIRMED.with(std::cell::Cell::get),
+        is_shutdown_in_flight(),
+        msm_app::server_pages::has_active_init_verification(),
+        state.borrow().is_trial_mode(),
+        is_running,
+    ) {
+        msm_app::app_shell::CloseRequestDecision::AllowClose => true,
+        msm_app::app_shell::CloseRequestDecision::BlockShutdownInFlight => {
+            show_toast(
+                w,
+                "正在安全關閉中",
+                "伺服器正在存檔與安全停止中，請稍候完成，避免強制終止導致資料損毀。",
+                ToastSeverity::Warning,
+            );
+            false
+        }
+        msm_app::app_shell::CloseRequestDecision::BlockInitVerification => {
+            show_toast(
+                w,
+                "正在初始化伺服器",
+                "伺服器正在進行初次啟動驗證，請等待完成後再關閉程式，避免留下半套檔案。",
+                ToastSeverity::Warning,
+            );
+            false
+        }
+        msm_app::app_shell::CloseRequestDecision::PromptTrialClose => {
+            *confirm_slot.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
+            w.set_confirm_title("結束試用模式".into());
+            w.set_confirm_message(
+                "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
+                    .into(),
+            );
+            w.set_confirm_ok_text("清除並關閉".into());
+            w.set_confirm_secondary_text("保留並關閉".into());
+            w.set_confirm_cancel_text("取消".into());
+            w.set_confirm_danger(true);
+            w.set_confirm_visible(true);
+            false
+        }
+        msm_app::app_shell::CloseRequestDecision::PromptRunningServers => {
+            *confirm_slot.borrow_mut() = Some(PendingConfirmAction::ShutdownWithRunningServers);
+            show_confirm(
+                w,
+                "尚有伺服器執行中",
+                "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？",
+                "停服並關閉",
+                true,
+            );
+            false
+        }
+    }
+}
+
+/// 顯示主視窗、啟動單一實例喚醒監聽，並套用圖示、還原大小位置與 DWM 樣式。
+fn show_and_restore_main_window(
+    window: &MainWindow,
+    state: &Rc<RefCell<AppShellState>>,
+    restored_bounds: &Rc<RefCell<Option<RectPx>>>,
+    caps: WindowVisualCapabilities,
+) -> Result<Option<Rc<Timer>>, slint::PlatformError> {
     // 先在 show() 前設定明確的實體尺寸與位置，讓 winit 標記 has_explicit_size=true，
     // 避免建窗時先以 preferred-width/height 在預設 (128,128) 顯示後再覆寫還原矩形。
     let saved_mw = state
@@ -1356,115 +1408,108 @@ fn run_gui(
             });
         });
     }
-    let _init_timer = {
-        // 在 i-slint-backend-winit 中，window.show() 僅排程建窗，HWND 要等到 run_event_loop() 啟動後才會建立；
-        // 因此若當下 window_hwnd() 為 None，則透過 event loop 計時器重試直到取得 HWND 再套用圖示、SetWindowPlacement 與 DWM 樣式。
-        let init_done = Rc::new(std::cell::Cell::new(false));
-        let init_attempts = Rc::new(std::cell::Cell::new(0u32));
-        let weak_init = window.as_weak();
-        let state_init = state.clone();
-        let bounds_init = restored_bounds.clone();
-        let expected_max = saved_mw.maximized;
-        let saved_x = saved_mw.x;
-        let saved_y = saved_mw.y;
-        let saved_w = saved_mw.width;
-        let saved_h = saved_mw.height;
-        let apply_when_ready = Rc::new(move |w: &MainWindow| -> bool {
-            let Some(hwnd) = window_hwnd(w) else {
-                return false;
-            };
-            if init_done.replace(true) {
-                return true;
-            }
-            apply_window_icon_from_resource(hwnd, 1);
-            let placement_ok = apply_window_placement(hwnd, initial_bounds, expected_max);
-            if !placement_ok {
-                msm_win32::apply_window_bounds(hwnd, initial_bounds);
-                if expected_max {
-                    msm_win32::maximize_window(hwnd);
-                }
-            }
-            *bounds_init.borrow_mut() = Some(initial_bounds);
-            let actual_wp = get_window_normal_placement(hwnd);
-            let zoomed_now = is_window_maximized(hwnd);
-            let dpi_now = get_window_dpi_scale(hwnd).unwrap_or(initial_scale);
-            w.set_window_maximized(zoomed_now);
-            let resolved = {
-                let borrowed = state_init.borrow();
-                resolve_current_theme(&borrowed)
-            };
-            apply_win32_window_style(w, &resolved, &caps);
-            AppLogger::info(
-                "window",
-                format!(
-                    "啟動還原主視窗：saved=({saved_x:?}, {saved_y:?}, {saved_w}x{saved_h} DIP, max={expected_max}), target=({}, {}, {}x{} px, used_saved={used_saved_bounds}), placement_ok={placement_ok}, actual_normal={actual_wp:?}, zoomed={zoomed_now}, dpi_scale={dpi_now:.2}",
-                    initial_bounds.x, initial_bounds.y, initial_bounds.width, initial_bounds.height,
-                ),
-            );
-            // 首拍事件處理完後再次核對，防止 winit 初始化事件覆寫最大化狀態或還原矩形。
-            let weak_verify = w.as_weak();
-            Timer::single_shot(Duration::from_millis(60), move || {
-                if let Some(wv) = weak_verify.upgrade()
-                    && let Some(h) = window_hwnd(&wv)
-                {
-                    let z = is_window_maximized(h);
-                    let cur_wp = get_window_normal_placement(h);
-                    let needs_max_fix = expected_max && !z;
-                    let needs_rect_fix = !expected_max
-                        && cur_wp.is_some_and(|(r, _)| {
-                            (r.x - initial_bounds.x).abs() > 24
-                                || (r.y - initial_bounds.y).abs() > 24
-                                || (r.width - initial_bounds.width).abs() > 24
-                                || (r.height - initial_bounds.height).abs() > 24
-                        });
-                    if needs_max_fix || needs_rect_fix {
-                        let reapplied = apply_window_placement(h, initial_bounds, expected_max);
-                        let z_after = is_window_maximized(h);
-                        wv.set_window_maximized(z_after);
-                        AppLogger::info(
-                            "window",
-                            format!(
-                                "首拍校正主視窗：before={cur_wp:?}/zoomed={z}, reapplied={reapplied}, after_zoomed={z_after}"
-                            ),
-                        );
-                    } else {
-                        wv.set_window_maximized(z);
-                        AppLogger::info(
-                            "window",
-                            format!("首拍核對主視窗一致：actual={cur_wp:?}, zoomed={z}"),
-                        );
-                    }
-                }
-            });
-            true
-        });
 
-        if !apply_when_ready(&window) {
-            let init_timer = Rc::new(Timer::default());
-            let timer_ref = init_timer.clone();
-            let cb = apply_when_ready.clone();
-            init_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
-                let n = init_attempts.get().saturating_add(1);
-                init_attempts.set(n);
-                let done = weak_init.upgrade().is_none_or(|w| cb(&w));
-                if done || n >= 120 {
-                    if !done {
-                        AppLogger::warn(
-                            "window",
-                            "啟動後逾時仍未取得 HWND，跳過視窗還原與 DWM 套用",
-                        );
-                    }
-                    timer_ref.stop();
-                }
-            });
-            Some(init_timer)
-        } else {
-            None
+    // 在 i-slint-backend-winit 中，window.show() 僅排程建窗，HWND 要等到 run_event_loop() 啟動後才會建立；
+    // 因此若當下 window_hwnd() 為 None，則透過 event loop 計時器重試直到取得 HWND 再套用圖示、SetWindowPlacement 與 DWM 樣式。
+    let init_done = Rc::new(std::cell::Cell::new(false));
+    let init_attempts = Rc::new(std::cell::Cell::new(0u32));
+    let weak_init = window.as_weak();
+    let state_init = state.clone();
+    let bounds_init = restored_bounds.clone();
+    let expected_max = saved_mw.maximized;
+    let saved_x = saved_mw.x;
+    let saved_y = saved_mw.y;
+    let saved_w = saved_mw.width;
+    let saved_h = saved_mw.height;
+    let apply_when_ready = Rc::new(move |w: &MainWindow| -> bool {
+        let Some(hwnd) = window_hwnd(w) else {
+            return false;
+        };
+        if init_done.replace(true) {
+            return true;
         }
-    };
+        apply_window_icon_from_resource(hwnd, 1);
+        let placement_ok = apply_window_placement(hwnd, initial_bounds, expected_max);
+        if !placement_ok {
+            msm_win32::apply_window_bounds(hwnd, initial_bounds);
+            if expected_max {
+                msm_win32::maximize_window(hwnd);
+            }
+        }
+        *bounds_init.borrow_mut() = Some(initial_bounds);
+        let actual_wp = get_window_normal_placement(hwnd);
+        let zoomed_now = is_window_maximized(hwnd);
+        let dpi_now = get_window_dpi_scale(hwnd).unwrap_or(initial_scale);
+        w.set_window_maximized(zoomed_now);
+        let resolved = {
+            let borrowed = state_init.borrow();
+            resolve_current_theme(&borrowed)
+        };
+        apply_win32_window_style(w, &resolved, &caps);
+        AppLogger::info(
+            "window",
+            format!(
+                "啟動還原主視窗：saved=({saved_x:?}, {saved_y:?}, {saved_w}x{saved_h} DIP, max={expected_max}), target=({}, {}, {}x{} px, used_saved={used_saved_bounds}), placement_ok={placement_ok}, actual_normal={actual_wp:?}, zoomed={zoomed_now}, dpi_scale={dpi_now:.2}",
+                initial_bounds.x, initial_bounds.y, initial_bounds.width, initial_bounds.height,
+            ),
+        );
+        // 首拍事件處理完後再次核對，防止 winit 初始化事件覆寫最大化狀態或還原矩形。
+        let weak_verify = w.as_weak();
+        Timer::single_shot(Duration::from_millis(60), move || {
+            if let Some(wv) = weak_verify.upgrade()
+                && let Some(h) = window_hwnd(&wv)
+            {
+                let z = is_window_maximized(h);
+                let cur_wp = get_window_normal_placement(h);
+                let needs_max_fix = expected_max && !z;
+                let needs_rect_fix = !expected_max
+                    && cur_wp.is_some_and(|(r, _)| {
+                        (r.x - initial_bounds.x).abs() > 24
+                            || (r.y - initial_bounds.y).abs() > 24
+                            || (r.width - initial_bounds.width).abs() > 24
+                            || (r.height - initial_bounds.height).abs() > 24
+                    });
+                if needs_max_fix || needs_rect_fix {
+                    let reapplied = apply_window_placement(h, initial_bounds, expected_max);
+                    let z_after = is_window_maximized(h);
+                    wv.set_window_maximized(z_after);
+                    AppLogger::info(
+                        "window",
+                        format!(
+                            "首拍校正主視窗：before={cur_wp:?}/zoomed={z}, reapplied={reapplied}, after_zoomed={z_after}"
+                        ),
+                    );
+                } else {
+                    wv.set_window_maximized(z);
+                    AppLogger::info(
+                        "window",
+                        format!("首拍核對主視窗一致：actual={cur_wp:?}, zoomed={z}"),
+                    );
+                }
+            }
+        });
+        true
+    });
 
-    slint::run_event_loop()?;
-    Ok(())
+    if !apply_when_ready(window) {
+        let init_timer = Rc::new(Timer::default());
+        let timer_ref = init_timer.clone();
+        let cb = apply_when_ready;
+        init_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            let n = init_attempts.get().saturating_add(1);
+            init_attempts.set(n);
+            let done = weak_init.upgrade().is_none_or(|w| cb(&w));
+            if done || n >= 120 {
+                if !done {
+                    AppLogger::warn("window", "啟動後逾時仍未取得 HWND，跳過視窗還原與 DWM 套用");
+                }
+                timer_ref.stop();
+            }
+        });
+        Ok(Some(init_timer))
+    } else {
+        Ok(None)
+    }
 }
 
 fn maybe_apply_default_server_name(window: &MainWindow, loader_idx: i32, mc_version: &str) {
