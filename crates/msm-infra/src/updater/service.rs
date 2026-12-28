@@ -53,7 +53,7 @@ pub struct AvailableUpdateInfo {
     pub immutable: bool,
 }
 
-/// 清理遠端 Release 說明文字（對齊 C# CleanReleaseNotes：移除 `===` 分隔行、去頭尾空行、最多 15 行）。
+/// 清理遠端 Release 說明文字。
 pub fn clean_release_notes(notes: &str) -> String {
     if notes.trim().is_empty() {
         return "（無更新紀錄）".to_owned();

@@ -50,11 +50,11 @@ tests/
 | R5 | 檔案 I/O 與防符號連結 | 讀寫／邊界驗證統一經 `SafeFileSystem`（`read_bytes_bounded`、`write_atomic`、`resolve_stable_*`、`sanitize_*`）；防重剖析開檔用 `msm_win32::open_file_no_reparse`；目錄屬性用 `fs::symlink_metadata`；`FILE_ATTRIBUTE_REPARSE_POINT` 常數唯一來源為 `msm_win32::FILE_ATTRIBUTE_REPARSE_POINT` | 自動（常數與 `ZipArchive::extract`） | `msm-win32/src/fs_handle.rs`、`msm-infra/src/fs/safe_fs.rs`、`msm-infra/src/logging.rs`（`session.marker`） |
 | R6 | ZIP / JAR 安全 | 禁止 `ZipArchive::extract(`（防 `RUSTSEC-2026-0546` / CVE-2026-115909）；解壓統一複用 `SafeZipArchive`（含 `is_link_or_special_node` 與壓縮炸彈檢查）；JAR MANIFEST 解析統一用 `integrity_jar::parse_manifest_headers`（支援 RFC 續行） | 自動 | `SafeZipArchive`、`mrpack.rs`（共用 `is_link_or_special_node`） |
 | R7 | 外部行程安全 | 禁止 `cmd.exe /c` 或 `cmd /c`；直接呼叫 `CreateProcessW` 或 `ProcessRunner`（短命工具綁定 `JobObject`） | 自動 | 無 |
-| R8 | HTTP 與重導向安全 | 統一經 `HttpDownloadClient` + `TrustedHostPolicy` + `resolve_redirect_url`；強制 TLS 1.2/1.3、逐跳驗證公開 IP 與主機白名單 | 審查／整合測試 | 無 |
+| R8 | HTTP 與重導向安全 | 統一經 `HttpDownloadClient` + `TrustedHostPolicy` + `resolve_redirect_url`；強制 TLS 1.2/1.3、逐跳驗證公開 IP 與主機白名單 | 審查／整合測試 | `msm-infra/src/network.rs` `PUBLIC_IP_CLIENT`（公網 IP 探測，強制 HTTPS/TLS 1.2+、禁止重導向、4 秒逾時） |
 | R9 | 載入器規則單一來源 | 載入器解析、檔案配置與 Modrinth 查詢清單統一經 `LoaderKind::parse`、`LoaderKind::descriptor()`、`LoaderKind::layout()` | 審查／單元測試 | `modrinth.rs`（額外支援 `spigot`/`purpur`/`velocity`/`waterfall`/`bungeecord`） |
 | R10 | 外部 JSON 防護 | 外部可能為 `null` 之欄位須搭配 `#[serde(default, deserialize_with = "crate::deserialize_null_default")]` | 審查 | 無 |
-| R11 | UI 任務與旗標 | `msm-app` 背景 UI 任務與 panic-safe 互斥旗標統一經 `ui_task::{spawn_ui_task, AtomicFlagGuard}`，禁止他處重複定義 `AtomicFlagGuard`／`ResetFlag`／`ResetQueueFlag` | 自動 | `crates/msm-app/src/ui_task.rs` |
-| R12 | Slint 共用元件 | 記憶體警告統一用 `MemoryWarningBanner`；確認彈窗優先用 Slint `ConfirmDialog` | 審查 | 少數既有 `confirm_yes_no` 待後續收斂 |
+| R11 | UI 任務與旗標 | `msm-app` 背景 UI 任務與 panic-safe 互斥旗標統一經 `ui_task::{spawn_ui_task, AtomicFlagGuard}` 與 `app_context::{BG_TASKS, PendingTaskSlot}`（單一 `AtomicU8` 狀態機＋消費型守衛），禁止他處重複定義 `AtomicFlagGuard`／`ResetFlag`／`ResetQueueFlag` | 自動 | `crates/msm-app/src/ui_task.rs`、`crates/msm-app/src/app_context.rs` |
+| R12 | Slint 共用元件 | 記憶體警告統一用 `MemoryWarningBanner`；確認彈窗統一用 Slint `ConfirmDialog` | 審查 | 無 |
 | R13 | PowerShell 腳本規範 | `scripts/` 下所有 `.ps1` 必須為 UTF-8 with BOM 且首行 `#Requires -Version 7.1` | 自動 | 無 |
 | R14 | 測試暫存目錄衛生 | 測試暫存目錄優先使用 `tests/common/mod.rs` 的 `TempTestDir`（RAII 自動清理 + PID + 原子序號） | 審查 | 既有測試逐步遷移 |
 

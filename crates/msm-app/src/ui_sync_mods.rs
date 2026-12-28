@@ -25,6 +25,21 @@ pub(crate) fn refresh_mods_ui(
     refresh_mods_ui_filtered(window, state, queue, keyword, status_idx, preferred_server);
 }
 
+fn clear_mods_items_model(window: &MainWindow) {
+    window.set_mods_content_dir("".into());
+    window.set_mods_selected_count(0);
+    let existing = MODS_ITEMS_MODEL.with(|slot| slot.borrow().clone());
+    if let Some(model) = existing {
+        if model.row_count() > 0 {
+            model.set_vec(Vec::new());
+        }
+    } else {
+        let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
+        MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
+        window.set_mods_items(ModelRc::from(empty_model));
+    }
+}
+
 pub(crate) fn refresh_mods_ui_filtered(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -41,25 +56,6 @@ pub(crate) fn refresh_mods_ui_filtered(
         status_filter,
         preferred_server,
         false,
-    );
-}
-
-pub(crate) fn refresh_mods_ui_filtered_cached(
-    window: &MainWindow,
-    state: &Rc<RefCell<AppShellState>>,
-    queue: &Rc<RefCell<ModInstallQueue>>,
-    keyword: &Rc<RefCell<String>>,
-    status_filter: i32,
-    preferred_server: Option<&str>,
-) {
-    refresh_mods_ui_filtered_inner(
-        window,
-        state,
-        queue,
-        keyword,
-        status_filter,
-        preferred_server,
-        true,
     );
 }
 
@@ -168,13 +164,14 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
                                 None,
                             );
                         } else {
-                            refresh_mods_ui_filtered_cached(
+                            refresh_mods_ui_filtered_inner(
                                 &w,
                                 &state_scan,
                                 &q_scan,
                                 &kw_scan,
                                 w.get_mods_status_filter_index(),
                                 Some(&name_scan),
+                                true,
                             );
                         }
                     });
@@ -261,33 +258,11 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
                 window.set_mods_items(ModelRc::from(model));
             }
         } else {
-            window.set_mods_content_dir("".into());
-            window.set_mods_selected_count(0);
-            let existing = MODS_ITEMS_MODEL.with(|slot| slot.borrow().clone());
-            if let Some(model) = existing {
-                if model.row_count() > 0 {
-                    model.set_vec(Vec::new());
-                }
-            } else {
-                let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
-                MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
-                window.set_mods_items(ModelRc::from(empty_model));
-            }
+            clear_mods_items_model(window);
         }
     } else {
         window.set_mods_target_server("".into());
-        window.set_mods_content_dir("".into());
-        window.set_mods_selected_count(0);
-        let existing = MODS_ITEMS_MODEL.with(|slot| slot.borrow().clone());
-        if let Some(model) = existing {
-            if model.row_count() > 0 {
-                model.set_vec(Vec::new());
-            }
-        } else {
-            let empty_model = Rc::new(VecModel::from(Vec::<UiModItem>::new()));
-            MODS_ITEMS_MODEL.with(|slot| *slot.borrow_mut() = Some(empty_model.clone()));
-            window.set_mods_items(ModelRc::from(empty_model));
-        }
+        clear_mods_items_model(window);
     }
 
     let ui_queue: Vec<UiModQueueItem> = queue

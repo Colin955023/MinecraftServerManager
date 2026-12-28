@@ -1,10 +1,10 @@
 //! 伺服器備份、還原、輪替與外部備份目錄嚴格檢查邏輯。
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use msm_core::{BackupMode, CoreError, CoreResult};
 use msm_domain::{ServerConfig, ServerConfigParams};
+use msm_infra::SafeFileSystem;
 use msm_infra::config::ServerRegistryStore;
 use msm_infra::servers::{BackupResult, ServerBackupService};
 
@@ -74,7 +74,7 @@ pub fn delete_server_backups_for(
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            fs::remove_file(&target)
+            SafeFileSystem::remove_file_checked(&target)
                 .map_err(|e| CoreError::io(format!("刪除備份檔案失敗 ({label})：{e}")))?;
             removed += 1;
         }

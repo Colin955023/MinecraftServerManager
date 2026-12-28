@@ -172,7 +172,12 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             spawn_ui_task(
                 &w,
                 &busy,
-                move || upgrade_java_package(&pkg).map(|()| pkg),
+                move || {
+                    use msm_core::JavaInstallerPort;
+                    msm_infra::java::JavaWingetInstaller::new()
+                        .upgrade_package(&pkg)
+                        .map(|()| pkg)
+                },
                 move |w, res| match res {
                     Ok(pkg) => {
                         spawn_java_scan(&w, &state_done, true);
@@ -267,12 +272,21 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         w.set_update_check_status(msg.into());
                         w.set_update_status_kind(2);
                         AppLogger::info("updater", format!("發現新版本 {tag}"));
-                        show_update_available_dialog(
-                            &w,
-                            &confirm_cb,
-                            current_ver,
-                            &info_for_dialog,
-                        );
+                        if !w.get_confirm_visible() && confirm_cb.borrow().is_none() {
+                            show_update_available_dialog(
+                                &w,
+                                &confirm_cb,
+                                current_ver,
+                                &info_for_dialog,
+                            );
+                        } else {
+                            show_toast(
+                                &w,
+                                &format!("發現新版本 {}", info_for_dialog.tag_name),
+                                "可稍後於「關於與設定」頁面點擊「立即更新」。",
+                                ToastSeverity::Info,
+                            );
+                        }
                     }
                     Err(err) => {
                         let msg = format!("檢查失敗：{err}");

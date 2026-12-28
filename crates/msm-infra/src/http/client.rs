@@ -233,7 +233,7 @@ impl HttpDownloadClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(json_body.to_owned())
                 .send();
-            let mut resp = match tokio::time::timeout(self.timeout, send_fut).await {
+            let resp = match tokio::time::timeout(self.timeout, send_fut).await {
                 Ok(Ok(r)) => {
                     if is_circuit_failure_status(r.status()) {
                         self.breaker.record_failure(&host);
@@ -262,33 +262,42 @@ impl HttpDownloadClient {
                     resp.status()
                 )));
             }
-            let init_cap = resp
-                .content_length()
-                .map(|n| n.min(max_bytes).min(256 * 1024) as usize)
-                .unwrap_or(0);
-            let mut out = Vec::with_capacity(init_cap);
-            while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
-                Ok(Ok(chunk)) => chunk,
-                Ok(Err(err)) => {
-                    return Err(CoreError::http(format!("讀取 POST 回應失敗：{err}")));
-                }
-                Err(_) => {
-                    return Err(CoreError::http(format!(
-                        "讀取 POST 回應逾時（閒置超過 {} 秒未收到資料）",
-                        self.timeout.as_secs()
-                    )));
-                }
-            } {
-                if (out.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
-                    return Err(CoreError::http(format!(
-                        "回應大小超過上限 {max_bytes} 位元組"
-                    )));
-                }
-                out.extend_from_slice(&chunk);
-            }
-            String::from_utf8(out)
-                .map_err(|e| CoreError::http(format!("POST 回應非有效 UTF-8：{e}")))
+            self.read_response_text_bounded(resp, max_bytes, "POST 回應")
+                .await
         })
+    }
+
+    async fn read_response_text_bounded(
+        &self,
+        mut resp: reqwest::Response,
+        max_bytes: u64,
+        label: &str,
+    ) -> CoreResult<String> {
+        let init_cap = resp
+            .content_length()
+            .map(|n| n.min(max_bytes).min(256 * 1024) as usize)
+            .unwrap_or(0);
+        let mut out = Vec::with_capacity(init_cap);
+        while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
+            Ok(Ok(chunk)) => chunk,
+            Ok(Err(err)) => {
+                return Err(CoreError::http(format!("讀取{label}失敗：{err}")));
+            }
+            Err(_) => {
+                return Err(CoreError::http(format!(
+                    "讀取{label}逾時（閒置超過 {} 秒未收到資料）",
+                    self.timeout.as_secs()
+                )));
+            }
+        } {
+            if (out.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
+                return Err(CoreError::http(format!(
+                    "{label}大小超過上限 {max_bytes} 位元組"
+                )));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        String::from_utf8(out).map_err(|e| CoreError::http(format!("{label}非有效 UTF-8：{e}")))
     }
 
     /// 下載檔案至指定路徑（原子替換、限制大小與主機白名單；供未附雜湊之官方安裝器使用）。
@@ -409,32 +418,9 @@ impl HttpDownloadClient {
 impl HttpPort for HttpDownloadClient {
     fn get_text(&self, url: &str, allowed_hosts: &[&str], max_bytes: u64) -> CoreResult<String> {
         self.runtime.block_on(async {
-            let mut resp = self.send_get_with_redirects(url, allowed_hosts).await?;
-            let init_cap = resp
-                .content_length()
-                .map(|n| n.min(max_bytes).min(256 * 1024) as usize)
-                .unwrap_or(0);
-            let mut buf = Vec::with_capacity(init_cap);
-            while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
-                Ok(Ok(chunk)) => chunk,
-                Ok(Err(err)) => {
-                    return Err(CoreError::http(format!("讀取回應內容失敗：{err}")));
-                }
-                Err(_) => {
-                    return Err(CoreError::http(format!(
-                        "讀取回應內容逾時（閒置超過 {} 秒未收到資料）",
-                        self.timeout.as_secs()
-                    )));
-                }
-            } {
-                if (buf.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
-                    return Err(CoreError::http(format!(
-                        "回應內容超過上限 {max_bytes} 位元組"
-                    )));
-                }
-                buf.extend_from_slice(&chunk);
-            }
-            String::from_utf8(buf).map_err(|e| CoreError::http(format!("回應非有效 UTF-8：{e}")))
+            let resp = self.send_get_with_redirects(url, allowed_hosts).await?;
+            self.read_response_text_bounded(resp, max_bytes, "回應內容")
+                .await
         })
     }
 

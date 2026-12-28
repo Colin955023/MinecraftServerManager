@@ -310,8 +310,7 @@ impl LocalModScanner {
                 target.display()
             )));
         }
-        fs::rename(path, &target)
-            .map_err(|e| CoreError::io(format!("切換模組啟用狀態失敗：{e}")))?;
+        crate::fs::SafeFileSystem::rename_file_checked(path, &target)?;
         Ok(target)
     }
 }
@@ -538,7 +537,11 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
         if let Some(text) = read_zip_text(&mut archive, entry) {
             let (id, name, mut version) = parse_forge_mods_toml(&text);
             if version.eq_ignore_ascii_case("${file.jarVersion}")
-                && let Some(manifest_ver) = read_manifest_implementation_version(&mut archive)
+                && let Some(manifest) = read_zip_text(&mut archive, "META-INF/MANIFEST.MF")
+                && let Some(manifest_ver) =
+                    crate::loaders::integrity_jar::parse_manifest_headers(&manifest)
+                        .remove("implementation-version")
+                        .filter(|v| !v.is_empty())
             {
                 version = manifest_ver;
             }
@@ -584,10 +587,14 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
     }
 
     if let Some(manifest) = read_zip_text(&mut archive, "META-INF/MANIFEST.MF") {
-        let title = parse_manifest_header(&manifest, "Implementation-Title")
-            .or_else(|| parse_manifest_header(&manifest, "Specification-Title"));
-        let version = parse_manifest_header(&manifest, "Implementation-Version")
-            .or_else(|| parse_manifest_header(&manifest, "Specification-Version"));
+        let mut headers = crate::loaders::integrity_jar::parse_manifest_headers(&manifest);
+        let take_non_empty = |map: &mut std::collections::HashMap<String, String>, key: &str| {
+            map.remove(key).filter(|v| !v.is_empty())
+        };
+        let title = take_non_empty(&mut headers, "implementation-title")
+            .or_else(|| take_non_empty(&mut headers, "specification-title"));
+        let version = take_non_empty(&mut headers, "implementation-version")
+            .or_else(|| take_non_empty(&mut headers, "specification-version"));
         if let Some(name) = title {
             let clean_ver = version.unwrap_or_else(|| "unknown".to_owned());
             return Some(ParsedJarMeta {
@@ -604,12 +611,6 @@ fn read_jar_metadata(path: &Path) -> Option<ParsedJarMeta> {
     }
 
     None
-}
-
-fn parse_manifest_header(text: &str, header: &str) -> Option<String> {
-    crate::loaders::integrity_jar::parse_manifest_headers(text)
-        .remove(&header.trim().to_ascii_lowercase())
-        .filter(|v| !v.is_empty())
 }
 
 fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<String> {
@@ -778,24 +779,6 @@ fn read_zip_text<R: Read + std::io::Seek>(
     let mut text = String::new();
     entry.take(MAX_META_BYTES).read_to_string(&mut text).ok()?;
     Some(text)
-}
-
-fn read_manifest_implementation_version<R: Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-) -> Option<String> {
-    let text = read_zip_text(archive, "META-INF/MANIFEST.MF")?;
-    for raw in text.lines() {
-        let line = raw.trim();
-        if let Some((lhs, rhs)) = line.split_once(':')
-            && lhs.trim().eq_ignore_ascii_case("Implementation-Version")
-        {
-            let val = rhs.trim();
-            if !val.is_empty() {
-                return Some(val.to_owned());
-            }
-        }
-    }
-    None
 }
 
 /// 僅解析第一個 [[mods]] 區塊中的 modId、displayName、version，避免誤抓 [[dependencies.*]] 與行尾註解。

@@ -469,71 +469,128 @@ impl LoaderInstallerService {
             };
 
         match loader {
-            LoaderKind::Paper => {
-                on_progress(15, "正在查詢 Paper 下載資訊...");
-                let builds_url = format!("{PAPER_FILL_V3_PROJECT_URL}/versions/{mc}/builds");
-                let builds_json = http.get_text(&builds_url, hosts, MAX_API_JSON_BYTES)?;
-                let builds = parse_paper_fill_v3_builds(&builds_json)?;
-                let selected = if effective_loader_ver.is_empty() {
-                    builds.first().ok_or_else(|| {
-                        CoreError::http(format!("Paper {mc} 無可用的 STABLE 伺服器下載建置"))
-                    })?
-                } else {
-                    builds
-                        .iter()
-                        .find(|b| b.build_id == effective_loader_ver)
-                        .ok_or_else(|| {
-                            CoreError::http(format!(
-                                "找不到 Paper {mc} 指定的建置版本：{effective_loader_ver}"
-                            ))
-                        })?
-                };
-                let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
-                on_progress(40, "正在下載 Paper 核心 server.jar...");
-                if let Some(sha256) = selected.sha256.as_deref() {
-                    http.download_verified(
-                        &selected.download_url,
-                        &dest,
-                        hosts,
-                        &DownloadExpectation {
-                            algorithm: HashAlgorithm::Sha256,
-                            expected_hex: sha256.to_owned(),
-                            max_bytes: MAX_CORE_JAR_BYTES,
-                        },
-                    )?;
-                } else {
-                    http.download_to_file(
-                        &selected.download_url,
-                        &dest,
-                        hosts,
-                        MAX_CORE_JAR_BYTES,
-                    )?;
-                }
-                on_progress(95, "Paper 核心下載完成");
-                Ok(ServerDefaults::SERVER_JAR_FILE.to_owned())
-            }
-            LoaderKind::Fabric => {
-                on_progress(15, "正在查詢 Fabric 安裝器版本...");
-                let inst_json = http.get_text(
-                    "https://meta.fabricmc.net/v2/versions/installer",
+            LoaderKind::Paper => Self::install_paper(
+                &http,
+                hosts,
+                &stable_dir,
+                &mc,
+                &effective_loader_ver,
+                &on_progress,
+            ),
+            LoaderKind::Fabric => Self::install_fabric(
+                &http,
+                hosts,
+                &stable_dir,
+                &mc,
+                &effective_loader_ver,
+                &on_progress,
+            ),
+            LoaderKind::Quilt | LoaderKind::Forge | LoaderKind::NeoForge => {
+                Self::install_via_java_installer(
+                    &http,
                     hosts,
-                    MAX_API_JSON_BYTES,
-                )?;
-                let installer_ver = parse_fabric_loader_versions(&inst_json)?
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| CoreError::http("找不到可用的 Fabric installer 版本"))?;
-                let installer_ver =
-                    validate_safe_version_token("Fabric installer 版本", &installer_ver)?;
-                let dl_url = format!(
-                    "https://meta.fabricmc.net/v2/versions/loader/{mc}/{effective_loader_ver}/{installer_ver}/server/jar"
-                );
-                let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
-                on_progress(45, "正在下載 Fabric 核心 server.jar...");
-                http.download_to_file(&dl_url, &dest, hosts, MAX_CORE_JAR_BYTES)?;
-                on_progress(95, "Fabric 核心下載完成");
-                Ok(ServerDefaults::SERVER_JAR_FILE.to_owned())
+                    loader,
+                    &stable_dir,
+                    &mc,
+                    &effective_loader_ver,
+                    java_exe,
+                    &on_progress,
+                )
             }
+            _ => Err(CoreError::validation(format!(
+                "不支援自動安裝載入器：{}",
+                loader.descriptor().display_name
+            ))),
+        }
+    }
+
+    fn install_paper(
+        http: &HttpDownloadClient,
+        hosts: &[&str],
+        stable_dir: &Path,
+        mc: &str,
+        effective_loader_ver: &str,
+        on_progress: &dyn Fn(i32, &str),
+    ) -> CoreResult<String> {
+        on_progress(15, "正在查詢 Paper 下載資訊...");
+        let builds_url = format!("{PAPER_FILL_V3_PROJECT_URL}/versions/{mc}/builds");
+        let builds_json = http.get_text(&builds_url, hosts, MAX_API_JSON_BYTES)?;
+        let builds = parse_paper_fill_v3_builds(&builds_json)?;
+        let selected = if effective_loader_ver.is_empty() {
+            builds.first().ok_or_else(|| {
+                CoreError::http(format!("Paper {mc} 無可用的 STABLE 伺服器下載建置"))
+            })?
+        } else {
+            builds
+                .iter()
+                .find(|b| b.build_id == effective_loader_ver)
+                .ok_or_else(|| {
+                    CoreError::http(format!(
+                        "找不到 Paper {mc} 指定的建置版本：{effective_loader_ver}"
+                    ))
+                })?
+        };
+        let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
+        on_progress(40, "正在下載 Paper 核心 server.jar...");
+        if let Some(sha256) = selected.sha256.as_deref() {
+            http.download_verified(
+                &selected.download_url,
+                &dest,
+                hosts,
+                &DownloadExpectation {
+                    algorithm: HashAlgorithm::Sha256,
+                    expected_hex: sha256.to_owned(),
+                    max_bytes: MAX_CORE_JAR_BYTES,
+                },
+            )?;
+        } else {
+            http.download_to_file(&selected.download_url, &dest, hosts, MAX_CORE_JAR_BYTES)?;
+        }
+        on_progress(95, "Paper 核心下載完成");
+        Ok(ServerDefaults::SERVER_JAR_FILE.to_owned())
+    }
+
+    fn install_fabric(
+        http: &HttpDownloadClient,
+        hosts: &[&str],
+        stable_dir: &Path,
+        mc: &str,
+        effective_loader_ver: &str,
+        on_progress: &dyn Fn(i32, &str),
+    ) -> CoreResult<String> {
+        on_progress(15, "正在查詢 Fabric 安裝器版本...");
+        let inst_json = http.get_text(
+            "https://meta.fabricmc.net/v2/versions/installer",
+            hosts,
+            MAX_API_JSON_BYTES,
+        )?;
+        let installer_ver = parse_fabric_loader_versions(&inst_json)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| CoreError::http("找不到可用的 Fabric installer 版本"))?;
+        let installer_ver = validate_safe_version_token("Fabric installer 版本", &installer_ver)?;
+        let dl_url = format!(
+            "https://meta.fabricmc.net/v2/versions/loader/{mc}/{effective_loader_ver}/{installer_ver}/server/jar"
+        );
+        let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
+        on_progress(45, "正在下載 Fabric 核心 server.jar...");
+        http.download_to_file(&dl_url, &dest, hosts, MAX_CORE_JAR_BYTES)?;
+        on_progress(95, "Fabric 核心下載完成");
+        Ok(ServerDefaults::SERVER_JAR_FILE.to_owned())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_via_java_installer(
+        http: &HttpDownloadClient,
+        hosts: &[&str],
+        loader: LoaderKind,
+        stable_dir: &Path,
+        mc: &str,
+        effective_loader_ver: &str,
+        java_exe: &Path,
+        on_progress: &dyn Fn(i32, &str),
+    ) -> CoreResult<String> {
+        let (file_name, dl_url, label, missing_msg) = match loader {
             LoaderKind::Quilt => {
                 on_progress(10, "正在查詢 Quilt 安裝器版本...");
                 let meta_xml = http.get_text(
@@ -549,95 +606,62 @@ impl LoaderInstallerService {
                 let dl_url = format!(
                     "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/{installer_ver}/{file_name}"
                 );
-                let (installer_path, _guard) = obtain_cached_installer(
-                    &http,
-                    hosts,
-                    LoaderKind::Quilt,
-                    &file_name,
-                    &dl_url,
-                    &on_progress,
-                )?;
-                run_java_installer(
-                    java_exe,
-                    &stable_dir,
-                    &[
-                        "-jar".to_owned(),
-                        installer_path.to_string_lossy().into_owned(),
-                        "install".to_owned(),
-                        "server".to_owned(),
-                        mc,
-                        effective_loader_ver,
-                        "--download-server".to_owned(),
-                        "--install-dir=.".to_owned(),
-                    ],
+                (
+                    file_name,
+                    dl_url,
                     "Quilt",
-                    &on_progress,
-                )?;
-                detect_launch_target(&stable_dir, LoaderKind::Quilt)
-                    .ok_or_else(|| CoreError::process("Quilt 安裝完成後找不到核心啟動檔"))
+                    "Quilt 安裝完成後找不到核心啟動檔",
+                )
             }
             LoaderKind::Forge => {
                 let file_name = format!("forge-{mc}-{effective_loader_ver}-installer.jar");
                 let dl_url = format!(
                     "https://maven.minecraftforge.net/net/minecraftforge/forge/{mc}-{effective_loader_ver}/{file_name}"
                 );
-                let (installer_path, _guard) = obtain_cached_installer(
-                    &http,
-                    hosts,
-                    LoaderKind::Forge,
-                    &file_name,
-                    &dl_url,
-                    &on_progress,
-                )?;
-                run_java_installer(
-                    java_exe,
-                    &stable_dir,
-                    &[
-                        "-jar".to_owned(),
-                        installer_path.to_string_lossy().into_owned(),
-                        "--installServer".to_owned(),
-                    ],
+                (
+                    file_name,
+                    dl_url,
                     "Forge",
-                    &on_progress,
-                )?;
-                detect_launch_target(&stable_dir, LoaderKind::Forge).ok_or_else(|| {
-                    CoreError::process(
-                        "Forge 安裝完成後找不到啟動目標（win_args.txt 或 forge jar）",
-                    )
-                })
+                    "Forge 安裝完成後找不到啟動目標（win_args.txt 或 forge jar）",
+                )
             }
             LoaderKind::NeoForge => {
                 let file_name = format!("neoforge-{effective_loader_ver}-installer.jar");
                 let dl_url = format!(
                     "https://maven.neoforged.net/releases/net/neoforged/neoforge/{effective_loader_ver}/{file_name}"
                 );
-                let (installer_path, _guard) = obtain_cached_installer(
-                    &http,
-                    hosts,
-                    LoaderKind::NeoForge,
-                    &file_name,
-                    &dl_url,
-                    &on_progress,
-                )?;
-                run_java_installer(
-                    java_exe,
-                    &stable_dir,
-                    &[
-                        "-jar".to_owned(),
-                        installer_path.to_string_lossy().into_owned(),
-                        "--installServer".to_owned(),
-                    ],
+                (
+                    file_name,
+                    dl_url,
                     "NeoForge",
-                    &on_progress,
-                )?;
-                detect_launch_target(&stable_dir, LoaderKind::NeoForge)
-                    .ok_or_else(|| CoreError::process("NeoForge 安裝完成後找不到 win_args.txt"))
+                    "NeoForge 安裝完成後找不到 win_args.txt",
+                )
             }
-            _ => Err(CoreError::validation(format!(
-                "不支援自動安裝載入器：{}",
-                loader.descriptor().display_name
-            ))),
-        }
+            _ => unreachable!("unsupported java installer loader"),
+        };
+        let (installer_path, _guard) =
+            obtain_cached_installer(http, hosts, loader, &file_name, &dl_url, on_progress)?;
+        let installer_str = installer_path.to_string_lossy().into_owned();
+        let args = if loader == LoaderKind::Quilt {
+            vec![
+                "-jar".to_owned(),
+                installer_str,
+                "install".to_owned(),
+                "server".to_owned(),
+                mc.to_owned(),
+                effective_loader_ver.to_owned(),
+                "--download-server".to_owned(),
+                "--install-dir=.".to_owned(),
+            ]
+        } else {
+            vec![
+                "-jar".to_owned(),
+                installer_str,
+                "--installServer".to_owned(),
+            ]
+        };
+        run_java_installer(java_exe, stable_dir, &args, label, on_progress)?;
+        detect_launch_target(stable_dir, loader).ok_or_else(|| CoreError::process(missing_msg))
     }
 }
 

@@ -35,6 +35,29 @@ pub struct ImportServerResult {
 pub struct ServerImportWorkflow;
 
 impl ServerImportWorkflow {
+    fn ensure_import_target_available(
+        stable_root: &Path,
+        name: &ServerName,
+    ) -> CoreResult<PathBuf> {
+        if ServerRegistryStore::new(stable_root)
+            .find_by_str(name.as_str())?
+            .is_some()
+        {
+            return Err(CoreError::validation(format!(
+                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
+                name.as_str()
+            )));
+        }
+        let dest_dir = stable_root.join(name.as_str());
+        if dest_dir.exists() {
+            return Err(CoreError::validation(format!(
+                "伺服器目錄已存在：{}",
+                dest_dir.display()
+            )));
+        }
+        Ok(dest_dir)
+    }
+
     /// 從既有資料夾匯入伺服器並透過 `on_progress(percent, message)` 回報百分比進度。
     pub fn import_from_directory_with_progress<F>(
         servers_root: &Path,
@@ -51,22 +74,7 @@ impl ServerImportWorkflow {
         on_progress(5, "正在準備匯入環境...");
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
         let stable_source = SafeFileSystem::resolve_stable_directory(source_dir, false)?;
-        let dest_dir = stable_root.join(name.as_str());
-        if ServerRegistryStore::new(&stable_root)
-            .find_by_str(name.as_str())?
-            .is_some()
-        {
-            return Err(CoreError::validation(format!(
-                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
-                name.as_str()
-            )));
-        }
-        if dest_dir.exists() {
-            return Err(CoreError::validation(format!(
-                "伺服器目錄已存在：{}",
-                dest_dir.display()
-            )));
-        }
+        let dest_dir = Self::ensure_import_target_available(&stable_root, &name)?;
         if transfer_mode == ImportTransferMode::Move {
             if SafeFileSystem::is_same_or_descendant(&stable_root, &stable_source)
                 || SafeFileSystem::is_same_or_descendant(&dest_dir, &stable_source)
@@ -151,22 +159,7 @@ impl ServerImportWorkflow {
     {
         on_progress(5, "正在準備解壓縮環境...");
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
-        if ServerRegistryStore::new(&stable_root)
-            .find_by_str(name.as_str())?
-            .is_some()
-        {
-            return Err(CoreError::validation(format!(
-                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
-                name.as_str()
-            )));
-        }
-        let dest_dir = stable_root.join(name.as_str());
-        if dest_dir.exists() {
-            return Err(CoreError::validation(format!(
-                "伺服器目錄已存在：{}",
-                dest_dir.display()
-            )));
-        }
+        let dest_dir = Self::ensure_import_target_available(&stable_root, &name)?;
 
         let staging = stable_root.join(format!(
             "{}import-{}",
@@ -302,22 +295,7 @@ impl ServerImportWorkflow {
     ) -> CoreResult<(ImportServerResult, crate::servers::mrpack::MrpackManifest)> {
         let manifest = MrpackPackageReader::inspect(mrpack_path)?;
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
-        if ServerRegistryStore::new(&stable_root)
-            .find_by_str(name.as_str())?
-            .is_some()
-        {
-            return Err(CoreError::validation(format!(
-                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
-                name.as_str()
-            )));
-        }
-        let dest_dir = stable_root.join(name.as_str());
-        if dest_dir.exists() {
-            return Err(CoreError::validation(format!(
-                "伺服器目錄已存在：{}",
-                dest_dir.display()
-            )));
-        }
+        let dest_dir = Self::ensure_import_target_available(&stable_root, name)?;
         SafeFileSystem::resolve_stable_directory(&dest_dir, true)?;
         let res = (|| -> CoreResult<ImportServerResult> {
             MrpackPackageReader::extract_overrides(mrpack_path, &dest_dir)?;

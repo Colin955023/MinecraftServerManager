@@ -54,39 +54,44 @@ pub struct MrpackManifest {
 pub struct MrpackPackageReader;
 
 impl MrpackPackageReader {
+    fn read_manifest_from_archive(
+        archive: &mut ZipArchive<std::io::BufReader<File>>,
+    ) -> CoreResult<MrpackManifest> {
+        use std::io::Read;
+
+        let entry = archive
+            .by_name(MRPACK_INDEX_FILE)
+            .map_err(|e| CoreError::archive(format!("找不到 {MRPACK_INDEX_FILE}：{e}")))?;
+        if entry.size() > MAX_INDEX_BYTES {
+            return Err(CoreError::archive(format!(
+                "{MRPACK_INDEX_FILE} 大小超過上限 {MAX_INDEX_BYTES}"
+            )));
+        }
+        let mut index_bytes = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
+        entry
+            .take(MAX_INDEX_BYTES.saturating_add(1))
+            .read_to_end(&mut index_bytes)
+            .map_err(|e| CoreError::archive(format!("讀取 {MRPACK_INDEX_FILE} 失敗：{e}")))?;
+        if index_bytes.len() as u64 > MAX_INDEX_BYTES {
+            return Err(CoreError::archive(format!(
+                "{MRPACK_INDEX_FILE} 實際解壓縮大小超過上限 {MAX_INDEX_BYTES}"
+            )));
+        }
+        let index_text = std::str::from_utf8(&index_bytes)
+            .map_err(|e| CoreError::archive(format!("modrinth.index.json 非有效 UTF-8：{e}")))?;
+        Self::parse_manifest_json(index_text)
+    }
+
     /// 檢查並解析 .mrpack 檔案，同時確認覆寫區未嘗試取代受保護啟動檔或核心（單次開啟緩衝讀取）。
     pub fn inspect(mrpack_path: &Path) -> CoreResult<MrpackManifest> {
-        use std::io::{BufReader, Read};
+        use std::io::BufReader;
 
         let stable = SafeFileSystem::resolve_stable_path(mrpack_path, false)?;
         let file = File::open(&stable)
             .map_err(|e| CoreError::archive(format!("開啟 .mrpack 失敗：{e}")))?;
         let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
             .map_err(|e| CoreError::archive(format!(".mrpack ZIP 格式無效：{e}")))?;
-        let manifest = {
-            let entry = archive
-                .by_name(MRPACK_INDEX_FILE)
-                .map_err(|e| CoreError::archive(format!("找不到 {MRPACK_INDEX_FILE}：{e}")))?;
-            if entry.size() > MAX_INDEX_BYTES {
-                return Err(CoreError::archive(format!(
-                    "{MRPACK_INDEX_FILE} 大小超過上限 {MAX_INDEX_BYTES}"
-                )));
-            }
-            let mut index_bytes = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
-            entry
-                .take(MAX_INDEX_BYTES.saturating_add(1))
-                .read_to_end(&mut index_bytes)
-                .map_err(|e| CoreError::archive(format!("讀取 {MRPACK_INDEX_FILE} 失敗：{e}")))?;
-            if index_bytes.len() as u64 > MAX_INDEX_BYTES {
-                return Err(CoreError::archive(format!(
-                    "{MRPACK_INDEX_FILE} 實際解壓縮大小超過上限 {MAX_INDEX_BYTES}"
-                )));
-            }
-            let index_text = std::str::from_utf8(&index_bytes).map_err(|e| {
-                CoreError::archive(format!("modrinth.index.json 非有效 UTF-8：{e}"))
-            })?;
-            Self::parse_manifest_json(index_text)?
-        };
+        let manifest = Self::read_manifest_from_archive(&mut archive)?;
         for i in 0..archive.len() {
             let entry = archive
                 .by_index(i)
@@ -240,30 +245,7 @@ impl MrpackPackageReader {
         let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
             .map_err(|e| CoreError::archive(format!(".mrpack 格式無效：{e}")))?;
 
-        let manifest = {
-            let entry = archive
-                .by_name(MRPACK_INDEX_FILE)
-                .map_err(|e| CoreError::archive(format!("找不到 {MRPACK_INDEX_FILE}：{e}")))?;
-            if entry.size() > MAX_INDEX_BYTES {
-                return Err(CoreError::archive(format!(
-                    "{MRPACK_INDEX_FILE} 大小超過上限 {MAX_INDEX_BYTES}"
-                )));
-            }
-            let mut index_bytes = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
-            entry
-                .take(MAX_INDEX_BYTES.saturating_add(1))
-                .read_to_end(&mut index_bytes)
-                .map_err(|e| CoreError::archive(format!("讀取 {MRPACK_INDEX_FILE} 失敗：{e}")))?;
-            if index_bytes.len() as u64 > MAX_INDEX_BYTES {
-                return Err(CoreError::archive(format!(
-                    "{MRPACK_INDEX_FILE} 實際解壓縮大小超過上限 {MAX_INDEX_BYTES}"
-                )));
-            }
-            let index_text = std::str::from_utf8(&index_bytes).map_err(|e| {
-                CoreError::archive(format!("modrinth.index.json 非有效 UTF-8：{e}"))
-            })?;
-            Self::parse_manifest_json(index_text)?
-        };
+        let manifest = Self::read_manifest_from_archive(&mut archive)?;
 
         const MAX_MRPACK_MEMBERS: usize = 100_000;
         if archive.len() > MAX_MRPACK_MEMBERS {

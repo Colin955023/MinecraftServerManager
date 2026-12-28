@@ -10,7 +10,7 @@ use windows_sys::Win32::System::Com::{
     CoTaskMemFree, CoUninitialize,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
 };
 use windows_sys::core::{GUID, HRESULT};
 
@@ -306,20 +306,5 @@ pub fn show_error_message_box(title: &str, message: &str) {
             title_w.as_ptr(),
             MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
         );
-    }
-}
-
-/// 顯示原生「是／否」確認視窗（MessageBoxW），使用者按「是」回傳 true。
-pub fn confirm_yes_no(owner_hwnd: isize, title: &str, message: &str) -> bool {
-    let title_w = os_to_wide_null(title);
-    let msg_w = os_to_wide_null(message);
-    // Safety: 傳入 null 結尾的 UTF-16 字串指標與有效的視窗控制代碼。
-    unsafe {
-        MessageBoxW(
-            owner_hwnd as HWND,
-            msg_w.as_ptr(),
-            title_w.as_ptr(),
-            MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND,
-        ) == IDYES
     }
 }

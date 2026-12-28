@@ -221,6 +221,11 @@ impl MinecraftJavaRequirementService {
             .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
         guard.map.insert(minecraft_version.trim().to_owned(), major);
         guard.loaded = true;
+        self.save_cache_locked(&mut guard)?;
+        Ok(major)
+    }
+
+    fn save_cache_locked(&self, guard: &mut JavaReqCache) -> CoreResult<()> {
         let bytes = serde_json::to_vec(&guard.map)
             .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
         SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
@@ -228,7 +233,7 @@ impl MinecraftJavaRequirementService {
             guard.last_modified = meta.modified().ok();
             guard.last_len = meta.len();
         }
-        Ok(major)
+        Ok(())
     }
 
     /// 依 Mojang 官方 JSON 解析指定 Minecraft 版本所需之 Java 主版本（優先查快取，未命中時連線查詢並保存）。
@@ -391,13 +396,7 @@ impl MinecraftJavaRequirementService {
                 guard.map.insert(ver, major);
             }
             guard.loaded = true;
-            let bytes = serde_json::to_vec(&guard.map)
-                .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
-            SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
-            if let Ok(meta) = fs::metadata(&self.cache_path) {
-                guard.last_modified = meta.modified().ok();
-                guard.last_len = meta.len();
-            }
+            self.save_cache_locked(&mut guard)?;
             drop(guard);
             added += batch_count;
         }

@@ -256,6 +256,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
             let state_done = state_start.clone();
             let monitor_done = monitor_start.clone();
             let bg_mon_done = bg_mon_start.clone();
+            let confirm_done = confirm_start.clone();
             let busy = format!("正在執行 {srv_name} 啟動前自動備份...");
             spawn_ui_task(
                 &w,
@@ -275,19 +276,44 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                             "backup",
                             format!("啟動前自動備份失敗（{srv_name}）：{err}"),
                         );
-                        let hwnd = window_hwnd(&w).unwrap_or(0);
-                        let prompt = format!(
-                            "啟動前自動備份失敗：
-{err}
-
-是否仍要繼續啟動「{srv_name}」？"
-                        );
-                        if !confirm_yes_no(hwnd, "啟動前自動備份失敗", &prompt) {
-                            return;
+                        if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
+                            let prompt = format!(
+                                "啟動前自動備份失敗：\n{err}\n\n是否仍要繼續啟動「{srv_name}」？"
+                            );
+                            let root_c = root.clone();
+                            let user_dir_c = user_dir.clone();
+                            let srv_c = srv_name.clone();
+                            let mon_c = monitor_done.clone();
+                            let bg_c = bg_mon_done.clone();
+                            let state_c = state_done.clone();
+                            *confirm_done.borrow_mut() =
+                                Some(PendingConfirmAction::DeferredCallback {
+                                    on_accept: Box::new(move |win| {
+                                        spawn_start_server_task(
+                                            win,
+                                            root_c,
+                                            user_dir_c,
+                                            srv_c,
+                                            mon_c,
+                                            bg_c,
+                                            state_c,
+                                            "已略過失敗的啟動前備份並送出啟動指令",
+                                        );
+                                    }),
+                                    on_cancel: None,
+                                });
+                            show_confirm(&w, "啟動前自動備份失敗", &prompt, "繼續啟動", true);
+                        } else {
+                            show_toast(
+                                &w,
+                                "啟動前自動備份失敗",
+                                &format!("備份失敗，已取消啟動「{srv_name}」：{err}"),
+                                ToastSeverity::Error,
+                            );
                         }
-                    } else {
-                        refresh_backups_for(&w, &root, &user_dir, &srv_name);
+                        return;
                     }
+                    refresh_backups_for(&w, &root, &user_dir, &srv_name);
                     // 備份期間可能有其他伺服器佔用相同通訊埠，於背景重新準備啟動規格與 Java 解析
                     spawn_start_server_task(
                         &w,
@@ -682,11 +708,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
                 dir,
                 file_name: file_str.clone(),
             });
-            w.set_confirm_title("確認刪除崩潰報告".into());
-            w.set_confirm_message(format!("確定要永久刪除崩潰報告「{file_str}」嗎？").into());
-            w.set_confirm_ok_text("刪除報告".into());
-            w.set_confirm_danger(true);
-            w.set_confirm_visible(true);
+            show_confirm(
+                &w,
+                "確認刪除崩潰報告",
+                &format!("確定要永久刪除崩潰報告「{file_str}」嗎？"),
+                "刪除報告",
+                true,
+            );
         });
     }
 

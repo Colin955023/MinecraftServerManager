@@ -348,7 +348,8 @@ pub fn delete_crash_report(server_dir: &Path, file_name: &str) -> CoreResult<()>
             "找不到崩潰報告：{safe_name}"
         )));
     }
-    fs::remove_file(&target).map_err(|e| CoreError::io(format!("刪除崩潰報告失敗：{e}")))
+    SafeFileSystem::remove_file_checked(&target)
+        .map_err(|e| CoreError::io(format!("刪除崩潰報告失敗：{e}")))
 }
 
 static LOGICAL_CPU_CORES: OnceLock<f64> = OnceLock::new();
@@ -824,32 +825,7 @@ impl ServerMonitorSession {
 
     /// 檢查 server.properties 設定的 server-port（預設 25565）與 server-ip 目前是否可綁定。
     pub fn check_port_available(server_dir: &Path) -> CoreResult<u16> {
-        let (bind_ip, port) = match msm_infra::ServerPropertiesStore::load(server_dir) {
-            Ok(props) => {
-                let port = props
-                    .get("server-port")
-                    .and_then(|v| v.trim().parse::<u16>().ok())
-                    .unwrap_or(25565);
-                let ip = props
-                    .get("server-ip")
-                    .map(|v| v.trim().to_owned())
-                    .filter(|s| !s.is_empty());
-                (ip, port)
-            }
-            Err(err) => {
-                if server_dir
-                    .join(ServerDefaults::SERVER_PROPERTIES_FILE)
-                    .exists()
-                {
-                    msm_infra::AppLogger::warn_with_detail(
-                        "monitor",
-                        "檢查通訊埠時讀取 server.properties 失敗，改以預設 0.0.0.0:25565 檢查",
-                        &err,
-                    );
-                }
-                (None, 25565)
-            }
-        };
+        let (bind_ip, port) = read_server_bind_endpoint(server_dir);
         let host = bind_ip.as_deref().unwrap_or("0.0.0.0");
         std::net::TcpListener::bind((host, port)).map_err(|_| {
             CoreError::process(format!(
@@ -1275,8 +1251,18 @@ pub fn build_player_roster(server_dir: &Path, online_players: &[String]) -> Vec<
 /// 讀取指定伺服器 server.properties 的 server-ip（若未指定為 None）與 server-port（預設 25565）。
 pub fn read_server_bind_endpoint(server_dir: &Path) -> (Option<String>, u16) {
     let props_path = server_dir.join(ServerDefaults::SERVER_PROPERTIES_FILE);
-    let Ok(bytes) = SafeFileSystem::read_bytes_bounded(&props_path, 1024 * 1024) else {
-        return (None, 25565);
+    let bytes = match SafeFileSystem::read_bytes_bounded(&props_path, 1024 * 1024) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            if props_path.exists() {
+                msm_infra::AppLogger::warn_with_detail(
+                    "monitor",
+                    "讀取 server.properties 失敗，改以預設 0.0.0.0:25565",
+                    &err,
+                );
+            }
+            return (None, 25565);
+        }
     };
     let raw = String::from_utf8_lossy(&bytes);
     let doc = msm_core::PropertiesDocumentCodec::parse(&raw);

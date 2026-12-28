@@ -497,17 +497,6 @@ impl ModrinthClient {
         Ok(versions)
     }
 
-    /// 取得專案符合指定載入器與 MC 版本的版本清單（含 5 分鐘短期記憶體快取，鎖外執行 HTTP）。
-    pub fn get_project_versions(
-        &self,
-        project_id: &str,
-        loader_slug: &str,
-        mc_version: &str,
-    ) -> CoreResult<Vec<ModrinthVersionInfo>> {
-        self.get_project_versions_shared(project_id, loader_slug, mc_version)
-            .map(|arc| (*arc).clone())
-    }
-
     /// 批次查詢 Modrinth 專案名稱（`project_id -> title`，具全域記憶體快取與去重，每批最多 50 筆）。
     pub fn resolve_project_titles(
         &self,

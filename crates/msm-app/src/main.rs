@@ -11,27 +11,35 @@ use std::time::{Duration, SystemTime};
 
 mod app_context;
 mod handlers;
+mod live_backup;
 mod ui_helpers;
 mod ui_sync_mods;
 mod ui_sync_monitor;
 mod ui_sync_servers;
 mod ui_task;
+mod window_shell;
 
 pub(crate) use app_context::BG_TASKS;
-use ui_helpers::{
-    format_backup_schedule_status, open_directory_in_explorer, to_empty_model, to_model,
-    to_slint_color, to_string_model, to_ui_server_item,
+use live_backup::{
+    ACTIVE_LIVE_BACKUPS, PENDING_LIVE_BACKUPS, PENDING_SAVE_ON_RETRY, PendingLiveBackup,
+    is_server_running_in_monitors, send_command_to_running_session, set_live_backup_active_logged,
 };
+use ui_helpers::{format_backup_schedule_status, to_empty_model, to_model, to_string_model};
 use ui_sync_mods::*;
 use ui_sync_monitor::*;
 use ui_sync_servers::*;
 use ui_task::spawn_ui_task;
+use window_shell::{
+    CLOSE_CONFIRMED, SKIP_SAVE_ON_CLOSE, ShutdownFlightGuard, TOAST_TIMER, WINDOW_PLACEMENT_SAVED,
+    apply_theme_to_ui, apply_win32_window_style, is_shutdown_in_flight, open_dir_with_toast,
+    request_confirmed_close, resolve_current_theme, show_confirm, show_toast,
+    show_update_available_dialog, window_hwnd,
+};
 
 use msm_app::app_shell::{AppShellState, NavPage, SINGLE_INSTANCE_MUTEX_NAME, ToastSeverity};
 use msm_app::java_and_settings::{
     JavaCandidateRow, UpdateCheckStatus, check_java_updates_winget, detect_java_runtimes,
     download_and_apply_update, fetch_latest_release_status, install_java_major_with_vendor,
-    uninstall_java_package, upgrade_java_package,
 };
 use msm_app::mods_page::{
     ModInstallQueue, batch_set_mods_enabled, check_modrinth_updates_for_selection,
@@ -62,7 +70,7 @@ use msm_app::server_pages::{
     UpdateServerSettingsInput, redetect_single_server, save_server_backup_path,
     scan_servers_directory,
 };
-use msm_app::theme::{DEFAULT_ACCENT_HEX, ResolvedTheme, ThemeMode};
+use msm_app::theme::ThemeMode;
 use msm_core::{RunningServerRegistryPort, ScheduledBackupPolicy};
 use msm_domain::LoaderKind;
 use msm_infra::loaders::consolidate_all_legacy_loader_caches;
@@ -75,57 +83,15 @@ use msm_win32::copy_text_to_clipboard;
 use msm_win32::{
     RectPx, SingleInstanceGuard, SystemSoundKind, WindowResizeEdge, WindowVisualCapabilities,
     apply_process_mitigations, apply_window_icon_from_resource, apply_window_placement,
-    apply_window_visual_style, begin_window_drag, begin_window_resize, close_window,
-    compute_initial_window_bounds, confirm_yes_no, enumerate_displays, get_window_dpi_scale,
-    get_window_normal_placement, get_window_rect_px, is_system_dark_mode, is_window_maximized,
-    is_window_minimized, load_icon_rgba_from_resource, minimize_window, monitor_scale_for_rect,
-    notify_existing_instance, pick_folder, pick_open_file, pick_save_file, play_system_sound,
-    primary_display, restore_and_focus_window, set_current_process_eco_qos, show_error_message_box,
-    spawn_wakeup_listener, toggle_maximize_window,
+    begin_window_drag, begin_window_resize, close_window, compute_initial_window_bounds,
+    enumerate_displays, get_window_dpi_scale, get_window_normal_placement, get_window_rect_px,
+    is_window_maximized, is_window_minimized, load_icon_rgba_from_resource, minimize_window,
+    monitor_scale_for_rect, notify_existing_instance, pick_folder, pick_open_file, pick_save_file,
+    play_system_sound, primary_display, restore_and_focus_window, set_current_process_eco_qos,
+    show_error_message_box, spawn_wakeup_listener, toggle_maximize_window,
 };
 
 const SINGLE_INSTANCE_WAKEUP_PIPE: &str = r"\\.\pipe\MinecraftServerManager_Wakeup_v3";
-
-struct PendingLiveBackup {
-    server_name: String,
-    root: PathBuf,
-    user_dir: PathBuf,
-    retention: u32,
-    deadline: std::time::Instant,
-    fell_back_save_all: bool,
-    scheduled_key: Option<String>,
-    coordinator: msm_core::LiveBackupCoordinator,
-}
-
-impl PendingLiveBackup {
-    fn new(
-        server_name: String,
-        root: PathBuf,
-        user_dir: PathBuf,
-        retention: u32,
-        scheduled_key: Option<String>,
-    ) -> (Self, Vec<&'static str>) {
-        let mut coordinator = msm_core::LiveBackupCoordinator::new(Duration::from_secs(30));
-        let mut cmds = Vec::with_capacity(2);
-        if let Ok(pause_cmd) = coordinator.begin_pause_save() {
-            cmds.push(pause_cmd);
-        }
-        if let Ok(flush_cmd) = coordinator.begin_flush_save() {
-            cmds.push(flush_cmd);
-        }
-        let job = Self {
-            server_name,
-            root,
-            user_dir,
-            retention,
-            deadline: std::time::Instant::now() + coordinator.save_timeout(),
-            fell_back_save_all: false,
-            scheduled_key,
-            coordinator,
-        };
-        (job, cmds)
-    }
-}
 
 type ModsListCacheEntry = (
     String,
@@ -146,25 +112,18 @@ thread_local! {
     static PLAYER_REFRESH_TIMER_600: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static PLAYER_REFRESH_TIMER_1500: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static INSTANCE_GUARD: RefCell<Option<SingleInstanceGuard>> = const { RefCell::new(None) };
-    static SKIP_SAVE_ON_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static SHUTDOWN_IN_FLIGHT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static CLOSE_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static WINDOW_PLACEMENT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODS_UPDATE_CANDIDATES_CACHE: RefCell<(String, Vec<msm_app::mods_page::ModUpdateCandidate>)> =
         const { RefCell::new((String::new(), Vec::new())) };
     static MODS_FILTER_DEBOUNCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static PENDING_LIVE_BACKUPS: RefCell<Vec<PendingLiveBackup>> = const { RefCell::new(Vec::new()) };
-    static ACTIVE_LIVE_BACKUPS: RefCell<std::collections::HashSet<String>> =
-        RefCell::new(std::collections::HashSet::new());
-    static PENDING_SAVE_ON_RETRY: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
     TimerMode, VecModel,
 };
 
 slint::include_modules!();
+
+type ConfirmCallback = Box<dyn FnOnce(&MainWindow)>;
 
 enum PendingConfirmAction {
     DeleteServer {
@@ -220,42 +179,10 @@ enum PendingConfirmAction {
     OpenModsCheckUpdatesAfterUpgrade {
         server_name: String,
     },
-}
-
-fn send_command_to_running_session(
-    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
-    bg_monitors: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
-    server_name: &str,
-    cmd: &str,
-) -> bool {
-    if let Some(session) = monitor.borrow_mut().as_mut()
-        && session.server_name().eq_ignore_ascii_case(server_name)
-        && session.is_running()
-    {
-        return session.send_command(cmd).is_ok();
-    }
-    let key = server_name.to_ascii_lowercase();
-    if let Some(session) = bg_monitors.borrow_mut().get_mut(&key)
-        && session.is_running()
-    {
-        return session.send_command(cmd).is_ok();
-    }
-    false
-}
-
-fn is_server_running_in_monitors(
-    monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
-    bg_monitors: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
-    server_name: &str,
-) -> bool {
-    monitor
-        .borrow()
-        .as_ref()
-        .is_some_and(|s| s.server_name().eq_ignore_ascii_case(server_name) && s.is_running())
-        || bg_monitors
-            .borrow()
-            .get(&server_name.to_ascii_lowercase())
-            .is_some_and(ServerMonitorSession::is_running)
+    DeferredCallback {
+        on_accept: ConfirmCallback,
+        on_cancel: Option<ConfirmCallback>,
+    },
 }
 
 fn main() {
@@ -516,7 +443,7 @@ fn run_gui(
         );
     }
 
-    // 啟動時偵測殘留的孤兒伺服器行程並警示使用者（對齊 C#：標註備份中斷並提供強制終止／暫不處理確認）
+    // 啟動時偵測殘留的孤兒伺服器行程並警示使用者
     {
         let user_dir_orphan = state.borrow().user_data_dir().clone();
         match msm_infra::RunningServerRegistry::with_win32(&user_dir_orphan).find_orphans() {
@@ -762,16 +689,13 @@ fn run_gui(
         window.on_initial_setup_trial_requested(move || {
             if let Some(w) = weak_trial.upgrade() {
                 *confirm_trial.borrow_mut() = Some(PendingConfirmAction::EnterTrialMode);
-                w.set_confirm_title("進入試用模式確認".into());
-                w.set_confirm_message(
-                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n提醒：試用期間不支援需自動重新啟動程式的設定（例如「介面縮放倍率」）。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。"
-                        .into(),
+                show_confirm(
+                    &w,
+                    "進入試用模式確認",
+                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n提醒：試用期間不支援需自動重新啟動程式的設定（例如「介面縮放倍率」）。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。",
+                    "開始試用",
+                    false,
                 );
-                w.set_confirm_ok_text("開始試用".into());
-                w.set_confirm_secondary_text("".into());
-                w.set_confirm_cancel_text("取消".into());
-                w.set_confirm_danger(false);
-                w.set_confirm_visible(true);
             }
         });
     }
@@ -1372,14 +1296,13 @@ fn run_gui(
             }
             msm_app::app_shell::CloseRequestDecision::PromptRunningServers => {
                 *confirm_slot.borrow_mut() = Some(PendingConfirmAction::ShutdownWithRunningServers);
-                w.set_confirm_title("尚有伺服器執行中".into());
-                w.set_confirm_message(
-                    "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？".into(),
+                show_confirm(
+                    w,
+                    "尚有伺服器執行中",
+                    "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？",
+                    "停服並關閉",
+                    true,
                 );
-                w.set_confirm_ok_text("停服並關閉".into());
-                w.set_confirm_secondary_text("".into());
-                w.set_confirm_danger(true);
-                w.set_confirm_visible(true);
                 false
             }
         }
@@ -1690,49 +1613,6 @@ fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>, forc
     );
 }
 
-fn show_confirm(window: &MainWindow, title: &str, message: &str, ok_text: &str, danger: bool) {
-    window.set_confirm_title(title.into());
-    window.set_confirm_message(message.into());
-    window.set_confirm_ok_text(ok_text.into());
-    window.set_confirm_secondary_text("".into());
-    window.set_confirm_cancel_text("取消".into());
-    window.set_confirm_danger(danger);
-    window.set_confirm_visible(true);
-}
-
-fn show_update_available_dialog(
-    window: &MainWindow,
-    confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
-    current_ver: &str,
-    info: &AvailableUpdateInfo,
-) {
-    *confirm_slot.borrow_mut() = Some(PendingConfirmAction::PromptAppUpdate {
-        release_page_url: info.release_page_url.clone(),
-    });
-    window.set_confirm_title(format!("發現新版本 {}", info.tag_name).into());
-    window.set_confirm_message(
-        format!(
-            "發現新版本 {}（目前版本：v{current_ver}）！\n\n更新內容：\n{}\n\n是否立即更新主程式？",
-            info.tag_name, info.release_notes
-        )
-        .into(),
-    );
-    window.set_confirm_ok_text("立即更新".into());
-    window.set_confirm_secondary_text("前往 Release 頁面".into());
-    window.set_confirm_cancel_text("取消".into());
-    window.set_confirm_danger(false);
-    window.set_confirm_visible(true);
-}
-
-fn resolve_current_theme(shell: &AppShellState) -> ResolvedTheme {
-    let prefs = &shell.settings().window_preferences;
-    ResolvedTheme::resolve(
-        &prefs.theme_mode,
-        prefs.custom_accent_color.as_deref(),
-        is_system_dark_mode(),
-    )
-}
-
 fn sync_static_metadata(window: &MainWindow, shell: &AppShellState, backend_name: &str) {
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
     window.set_renderer_label(backend_name.into());
@@ -1743,154 +1623,12 @@ fn sync_static_metadata(window: &MainWindow, shell: &AppShellState, backend_name
     window.set_running_count(shell.running_count() as i32);
 }
 
-fn apply_theme_to_ui(
-    window: &MainWindow,
-    resolved: &ResolvedTheme,
-    caps: &WindowVisualCapabilities,
-) {
-    let theme = window.global::<AppTheme>();
-    theme.set_dark_mode(resolved.dark_mode);
-    theme.set_accent(to_slint_color(resolved.accent));
-    theme.set_accent_hover(to_slint_color(resolved.accent_hover));
-
-    let hex = resolved.accent.to_hex();
-    window.set_theme_mode_index(resolved.mode.as_index());
-    window.set_accent_hex(hex.clone().into());
-    window.set_accent_input(if hex.is_empty() {
-        DEFAULT_ACCENT_HEX.into()
-    } else {
-        hex.into()
-    });
-    window.invoke_sync_palette(resolved.dark_mode);
-
-    apply_win32_window_style(window, resolved, caps);
-}
-
-fn apply_win32_window_style(
-    window: &MainWindow,
-    resolved: &ResolvedTheme,
-    caps: &WindowVisualCapabilities,
-) {
-    if let Ok(handle) = window.window().window_handle().window_handle()
-        && let RawWindowHandle::Win32(win32) = handle.as_raw()
-    {
-        let hwnd = win32.hwnd.get();
-        apply_window_visual_style(hwnd, resolved.dark_mode, Some(resolved.caption_rgb), caps);
-    }
-}
-
 thread_local! {
-    static TOAST_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
-    static TOAST_SOUND_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static SELECTED_MOD_FILES: RefCell<(String, std::collections::HashSet<String>)> =
         RefCell::new((String::new(), std::collections::HashSet::new()));
     static SERVER_SIZE_CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static MONITOR_CONSOLE_MODEL: RefCell<Option<Rc<VecModel<UiConsoleRow>>>> =
         const { RefCell::new(None) };
-}
-
-fn set_live_backup_active_logged(user_data_dir: &Path, server_name: &str, active: bool) {
-    if let Err(err) = msm_infra::RunningServerRegistry::with_win32(user_data_dir)
-        .set_live_backup_active(server_name, active)
-    {
-        AppLogger::warn_with_detail(
-            "backup",
-            format!("更新即時備份狀態旗標失敗（server={server_name}, active={active}）"),
-            &err,
-        );
-    }
-}
-
-fn is_shutdown_in_flight() -> bool {
-    SHUTDOWN_IN_FLIGHT_COUNT.with(std::cell::Cell::get) > 0
-}
-
-/// 追蹤停服／試用清理／重啟進行中狀態的 RAII 守衛；綁定於 UI 執行緒（`!Send`），
-/// 確保背景任務 panic（unwind）或回呼提早捨棄時仍會正確釋放關窗防護旗標。
-struct ShutdownFlightGuard {
-    _not_send: std::marker::PhantomData<Rc<()>>,
-}
-
-impl ShutdownFlightGuard {
-    fn acquire() -> Self {
-        SHUTDOWN_IN_FLIGHT_COUNT.with(|c| c.set(c.get().saturating_add(1)));
-        Self {
-            _not_send: std::marker::PhantomData,
-        }
-    }
-}
-
-impl Drop for ShutdownFlightGuard {
-    fn drop(&mut self) {
-        SHUTDOWN_IN_FLIGHT_COUNT.with(|c| c.set(c.get().saturating_sub(1)));
-    }
-}
-
-fn request_confirmed_close(window: &MainWindow, skip_save: bool) {
-    if skip_save {
-        SKIP_SAVE_ON_CLOSE.with(|f| f.set(true));
-    }
-    CLOSE_CONFIRMED.with(|f| f.set(true));
-    if !window_hwnd(window).is_some_and(close_window) {
-        let _ = window.hide();
-        let _ = slint::quit_event_loop();
-    }
-}
-
-fn window_hwnd(window: &MainWindow) -> Option<isize> {
-    let win_handle = window.window().window_handle();
-    let handle = win_handle.window_handle().ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
-        _ => None,
-    }
-}
-
-fn show_toast(window: &MainWindow, title: &str, message: &str, severity: ToastSeverity) {
-    let log_line = format!("{title}：{message}");
-    let sound_kind = match severity {
-        ToastSeverity::Info => {
-            AppLogger::info("notify", &log_line);
-            SystemSoundKind::Info
-        }
-        ToastSeverity::Success => {
-            AppLogger::info("notify", &log_line);
-            SystemSoundKind::Ok
-        }
-        ToastSeverity::Warning => {
-            AppLogger::warn("notify", &log_line);
-            SystemSoundKind::Warning
-        }
-        ToastSeverity::Error => {
-            AppLogger::error("notify", &log_line);
-            SystemSoundKind::Error
-        }
-    };
-    let sound_on = window.get_sound_enabled();
-    window.set_toast_title(title.into());
-    window.set_toast_message(message.into());
-    window.set_toast_severity(severity.as_index());
-    window.set_toast_visible(true);
-
-    // 延後至下一輪事件迴圈播放系統音效，確保 Toast 橫幅已繪製後才響起，避免同步對話框或重繪造成先響後跳。
-    let sound_timer = Timer::default();
-    sound_timer.start(TimerMode::SingleShot, Duration::ZERO, move || {
-        let _ = play_system_sound(sound_kind, sound_on);
-    });
-    TOAST_SOUND_TIMER.with(|slot| {
-        *slot.borrow_mut() = Some(sound_timer);
-    });
-
-    let weak = window.as_weak();
-    let timer = Timer::default();
-    timer.start(TimerMode::SingleShot, Duration::from_secs(4), move || {
-        if let Some(w) = weak.upgrade() {
-            w.set_toast_visible(false);
-        }
-    });
-    TOAST_TIMER.with(|slot| {
-        *slot.borrow_mut() = Some(timer);
-    });
 }
 
 fn spawn_data_dir_sizes_refresh(window: &MainWindow, user_data_dir: &Path) {
@@ -1913,12 +1651,6 @@ fn spawn_data_dir_sizes_refresh(window: &MainWindow, user_data_dir: &Path) {
             }
         });
     });
-}
-
-fn open_dir_with_toast(window: &MainWindow, path: &Path) {
-    if let Err(msg) = open_directory_in_explorer(path) {
-        show_toast(window, "開啟資料夾失敗", &msg, ToastSeverity::Error);
-    }
 }
 
 fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {

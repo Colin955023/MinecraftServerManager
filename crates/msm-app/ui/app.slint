@@ -1,12 +1,9 @@
 import {
-    Button,
-    CheckBox,
     Palette,
     ScrollView,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import {
-    AccentButton,
     ConfirmDialog,
     FluentTitleBar,
     InitialSetupDialog,
@@ -25,6 +22,7 @@ import {
 } from "manage_page.slint";
 import {
     ModsPage,
+    ModsUpdateModal,
     UiModItem,
     UiModQueueItem,
     UiModUpdateItem,
@@ -1011,128 +1009,14 @@ export component MainWindow inherits Window {
         }
 
         // 全視窗模態確認對話框（置於最頂層，遮罩側邊欄、標題列與初次設定對話框，避免誤觸或無法點選）
-        if mods-update-modal-open: Rectangle {
-            background: #00000080;
-
-            TouchArea { }
-
-            Rectangle {
-                width: min(parent.width - 64px, 720px);
-                height: min(parent.height - 80px, 520px);
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                border-radius: AppTheme.radius-card;
-                border-width: 1px;
-                border-color: AppTheme.border-subtle;
-                background: AppTheme.bg-card;
-
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 12px;
-
-                    Text {
-                        text: "模組更新檢查結果（共 \{mods-update-items.length} 個可更新）";
-                        font-size: 16px;
-                        font-weight: 700;
-                        color: AppTheme.text-primary;
-                        vertical-alignment: center;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-
-                        Button {
-                            height: 30px;
-                            text: "全選";
-                            clicked => { root.mods-select-all-updates-requested(true); }
-                        }
-
-                        Button {
-                            height: 30px;
-                            text: "全不選";
-                            clicked => { root.mods-select-all-updates-requested(false); }
-                        }
-
-                        Text {
-                            text: "更新時將一併自動補齊勾選項目所缺少的必裝依賴";
-                            font-size: 12px;
-                            color: AppTheme.text-muted;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-
-                        VerticalLayout {
-                            spacing: 8px;
-
-                            for upd in mods-update-items: Rectangle {
-                                border-radius: AppTheme.radius-control;
-                                border-width: 1px;
-                                border-color: upd.has-conflict ? AppTheme.danger : (upd.is-major-upgrade ? AppTheme.warning : AppTheme.border-subtle);
-                                background: AppTheme.bg-root;
-
-                                HorizontalLayout {
-                                    padding: 10px;
-                                    spacing: 10px;
-
-                                    CheckBox {
-                                        width: 24px;
-                                        checked: upd.selected;
-                                        toggled => {
-                                            root.mods-toggle-update-selected-requested(upd.local-file-name, self.checked);
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 2px;
-
-                                        Text {
-                                            text: upd.mod-name;
-                                            font-size: 13px;
-                                            font-weight: 600;
-                                            color: AppTheme.text-primary;
-                                        }
-
-                                        Text {
-                                            text: "\{upd.current-version}  →  \{upd.latest-version}";
-                                            font-size: 12px;
-                                            color: upd.is-major-upgrade ? AppTheme.warning : AppTheme.success;
-                                        }
-
-                                        if upd.dep-summary != "": Text {
-                                            text: upd.dep-summary;
-                                            font-size: 11px;
-                                            color: upd.has-conflict ? AppTheme.danger : AppTheme.warning;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-
-                        Button {
-                            height: 30px;
-                            text: "取消";
-                            clicked => { root.mods-close-update-modal-requested(); }
-                        }
-
-                        AccentButton {
-                            text: "一鍵更新所選";
-                            enabled: mods-update-items.length > 0;
-                            clicked => { root.mods-apply-selected-updates-requested(); }
-                        }
-                    }
-                }
-            }
+        if mods-update-modal-open: ModsUpdateModal {
+            width: parent.width;
+            height: parent.height;
+            update-items: mods-update-items;
+            select-all-requested(val) => { root.mods-select-all-updates-requested(val); }
+            toggle-selected-requested(name, val) => { root.mods-toggle-update-selected-requested(name, val); }
+            close-requested => { root.mods-close-update-modal-requested(); }
+            apply-selected-requested => { root.mods-apply-selected-updates-requested(); }
         }
 
         if confirm-visible: ConfirmDialog {

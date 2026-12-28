@@ -1,39 +1,13 @@
+mod common;
+
 use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use common::TempTestDir;
 use msm_infra::{AppLogger, mask_sensitive_data};
-
-struct TempTestDir(PathBuf);
-
-impl TempTestDir {
-    fn new(label: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "msm_logging_test_{label}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&path).expect("mkdir");
-        Self(path)
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TempTestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
-    let dir = TempTestDir::new("basic");
+    let dir = TempTestDir::new("msm_logging_test", "basic");
     let log_dir = dir.path().join("Logs");
 
     let first = AppLogger::open(&log_dir).expect("open first");
@@ -72,7 +46,7 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
 
 #[test]
 fn logger_cleans_up_excess_log_files() {
-    let dir = TempTestDir::new("cleanup");
+    let dir = TempTestDir::new("msm_logging_test", "cleanup");
     let log_dir = dir.path().join("Logs");
     fs::create_dir_all(&log_dir).expect("mkdir");
     for i in 0..35 {
@@ -111,7 +85,7 @@ fn logger_cleans_up_excess_log_files() {
 
 #[test]
 fn logger_reopens_file_after_cleanup_close() {
-    let dir = TempTestDir::new("reopen");
+    let dir = TempTestDir::new("msm_logging_test", "reopen");
     let log_dir = dir.path().join("Logs");
     let logger = AppLogger::open(&log_dir).expect("open");
     let marker = log_dir.join("session.marker");

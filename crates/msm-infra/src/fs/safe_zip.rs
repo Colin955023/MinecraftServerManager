@@ -278,40 +278,6 @@ impl SafeZipArchive {
         Ok(())
     }
 
-    /// 安全讀取壓縮檔中單一成員的位元組（超過上限即拒絕）。
-    pub fn read_entry_bytes_bounded(
-        archive_path: &Path,
-        member_name: &str,
-        max_bytes: u64,
-    ) -> CoreResult<Vec<u8>> {
-        let stable_archive = SafeFileSystem::resolve_stable_path(archive_path, false)?;
-        let file = File::open(&stable_archive)
-            .map_err(|e| CoreError::archive(format!("開啟壓縮檔失敗：{e}")))?;
-        let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
-            .map_err(|e| CoreError::archive(format!("ZIP 檔案格式無效：{e}")))?;
-        let entry = archive
-            .by_name(member_name)
-            .map_err(|e| CoreError::archive(format!("找不到壓縮檔成員 {member_name}：{e}")))?;
-        validate_entry_metadata(&entry, member_name, ZipLimits::default())?;
-        if entry.size() > max_bytes {
-            return Err(CoreError::archive(format!(
-                "壓縮檔成員 {member_name} 大小超過上限 {max_bytes}"
-            )));
-        }
-
-        let mut out = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
-        let mut limited = entry.take(max_bytes.saturating_add(1));
-        limited
-            .read_to_end(&mut out)
-            .map_err(|e| CoreError::archive(format!("讀取成員內容失敗：{e}")))?;
-        if out.len() as u64 > max_bytes {
-            return Err(CoreError::archive(format!(
-                "壓縮檔成員 {member_name} 實際解壓縮大小超過上限 {max_bytes}"
-            )));
-        }
-        Ok(out)
-    }
-
     /// 建立目錄壓縮檔（原子替換目標檔；skip_locked 為 true 時排除 .lock 並略過被鎖定檔案）。
     pub fn create_directory_archive(
         source_dir: &Path,

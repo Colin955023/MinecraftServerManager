@@ -77,7 +77,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
                 if let Some(w) = weak_cb.upgrade() {
                     let status_idx = w.get_mods_status_filter_index();
-                    refresh_mods_ui_filtered_cached(&w, &state_cb, &q_cb, &kw_cb, status_idx, None);
+                    refresh_mods_ui_filtered_inner(
+                        &w, &state_cb, &q_cb, &kw_cb, status_idx, None, true,
+                    );
                 }
             });
         });
@@ -230,7 +232,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 move |w, res| match res {
                     Ok(path) => {
                         AppLogger::info("mods", format!("已匯出清單：{}", path.display()));
-                        if confirm_done.borrow().is_none() {
+                        if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
                             let prompt =
                                 format!("已匯出清單至：\n{}\n\n是否立即開啟檔案？", path.display());
                             *confirm_done.borrow_mut() =
@@ -1131,15 +1133,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 }
             };
             let path = PathBuf::from(dir).join(safe_name);
-            let spawn_res = {
-                use std::os::windows::process::CommandExt;
-                Command::new("explorer.exe")
-                    .raw_arg(format!("/select,\"{}\"", path.display()))
-                    .spawn()
-            };
-            if let Err(err) = spawn_res {
-                AppLogger::warn_with_detail("mods", "在檔案總管中顯示模組失敗", &err);
-                show_toast(&w, "開啟失敗", &err.to_string(), ToastSeverity::Warning);
+            if let Err(err) = crate::ui_helpers::reveal_file_in_explorer(&path) {
+                AppLogger::warn("mods", &err);
+                show_toast(&w, "開啟失敗", &err, ToastSeverity::Warning);
             }
         });
     }
@@ -1149,18 +1145,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_cp.upgrade() else {
                 return;
             };
-            let found = MODS_ITEMS_MODEL.with(|m_slot| {
-                let guard = m_slot.borrow();
-                let model = guard.as_ref()?;
-                (0..model.row_count())
-                    .filter_map(|i| model.row_data(i))
-                    .find(|r| {
-                        r.file_name
-                            .as_str()
-                            .eq_ignore_ascii_case(file_name.as_str())
-                    })
-            });
-            let Some(row) = found else {
+            let Some(row) = find_mod_row_by_file_name(file_name.as_str()) else {
                 return;
             };
             let info = format!(
@@ -1174,7 +1159,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 row.size_label,
                 row.description
             );
-            if msm_win32::clipboard::copy_text_to_clipboard(&info) {
+            if copy_text_to_clipboard(&info) {
                 let term = if w
                     .get_mods_content_dir()
                     .as_str()
@@ -1203,18 +1188,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_op.upgrade() else {
                 return;
             };
-            let found = MODS_ITEMS_MODEL.with(|m_slot| {
-                let guard = m_slot.borrow();
-                let model = guard.as_ref()?;
-                (0..model.row_count())
-                    .filter_map(|i| model.row_data(i))
-                    .find(|r| {
-                        r.file_name
-                            .as_str()
-                            .eq_ignore_ascii_case(file_name.as_str())
-                    })
-            });
-            let Some(row) = found else {
+            let Some(row) = find_mod_row_by_file_name(file_name.as_str()) else {
                 return;
             };
             let query = row.name.to_string();
@@ -1232,6 +1206,16 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             w.invoke_open_url_requested(url.into());
         });
     }
+}
+
+fn find_mod_row_by_file_name(file_name: &str) -> Option<UiModItem> {
+    MODS_ITEMS_MODEL.with(|m_slot| {
+        let guard = m_slot.borrow();
+        let model = guard.as_ref()?;
+        (0..model.row_count())
+            .filter_map(|i| model.row_data(i))
+            .find(|r| r.file_name.as_str().eq_ignore_ascii_case(file_name))
+    })
 }
 
 static QUEUE_COMPAT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

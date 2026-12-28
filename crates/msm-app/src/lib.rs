@@ -7,5 +7,6 @@ pub mod mods_page;
 pub mod monitor_view;
 pub mod server_pages;
 pub mod server_pages_backup;
+pub mod server_pages_init;
 pub mod server_pages_properties;
 pub mod theme;

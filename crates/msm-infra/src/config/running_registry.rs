@@ -159,6 +159,10 @@ impl RunningServerRegistry {
             merged.insert(k.clone(), v.clone());
         }
 
+        self.write_merged_map(&merged)
+    }
+
+    fn write_merged_map(&self, merged: &BTreeMap<String, TrackedServerProcess>) -> CoreResult<()> {
         let payloads: Vec<TrackedServerProcessPayload> = merged.values().map(Into::into).collect();
         let json = serde_json::to_vec(&payloads)
             .map_err(|e| CoreError::config(format!("序列化行程登記檔失敗：{e}")))?;
@@ -252,10 +256,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
             return Ok(());
         }
         entry.live_backup_active = active;
-        let payloads: Vec<TrackedServerProcessPayload> = merged.values().map(Into::into).collect();
-        let json = serde_json::to_vec(&payloads)
-            .map_err(|e| CoreError::config(format!("序列化行程登記檔失敗：{e}")))?;
-        SafeFileSystem::write_atomic(&self.file_path, &json)
+        self.write_merged_map(&merged)
     }
 
     fn remove(&self, server_name: &str) -> CoreResult<()> {
@@ -308,11 +309,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
             for (k, v) in &guard.session {
                 merged.insert(k.clone(), v.clone());
             }
-            let payloads: Vec<TrackedServerProcessPayload> =
-                merged.values().map(Into::into).collect();
-            let json = serde_json::to_vec(&payloads)
-                .map_err(|e| CoreError::config(format!("序列化行程登記檔失敗：{e}")))?;
-            SafeFileSystem::write_atomic(&self.file_path, &json)?;
+            self.write_merged_map(&merged)?;
         }
 
         Ok(survivors)

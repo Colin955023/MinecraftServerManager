@@ -929,15 +929,42 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             } else {
                 ImportTransferMode::Copy
             };
+            let input = ImportServerFormInput {
+                source_kind: src_kind,
+                source_path: raw_source.clone(),
+                name: resolved_name.clone(),
+                minecraft_version: w.get_import_mc_version().to_string(),
+                loader_override_index: w.get_import_loader_override_index(),
+                transfer_mode,
+            };
             if transfer_mode == ImportTransferMode::Move {
-                let hwnd = window_hwnd(&w).unwrap_or(0);
+                if w.get_confirm_visible() || confirm_import.borrow().is_some() {
+                    show_toast(
+                        &w,
+                        "請先處理目前對話框",
+                        "目前仍有未關閉的確認視窗，請先完成後再執行遷移匯入。",
+                        ToastSeverity::Warning,
+                    );
+                    return;
+                }
                 let confirm_msg = format!(
                     "您選擇了「遷移模式」，匯入完成並驗證後將刪除原始來源：\n{}\n\n確定要繼續嗎？",
                     raw_source.trim()
                 );
-                if !confirm_yes_no(hwnd, "確認遷移匯入", &confirm_msg) {
-                    return;
-                }
+                let state_c = state_import.clone();
+                let monitor_c = monitor_import.clone();
+                let bg_c = bg_mon_import.clone();
+                let confirm_c = confirm_import.clone();
+                *confirm_import.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
+                    on_accept: Box::new(move |win| {
+                        start_import_server_task(
+                            win, root, user_dir, input, state_c, monitor_c, bg_c, confirm_c,
+                        );
+                    }),
+                    on_cancel: None,
+                });
+                show_confirm(&w, "確認遷移匯入", &confirm_msg, "確認遷移", true);
+                return;
             }
             AppLogger::info(
                 "import",
@@ -945,440 +972,521 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     "開始匯入伺服器：kind={src_kind:?}, mode={transfer_mode:?}, name={resolved_name}"
                 ),
             );
-            let input = ImportServerFormInput {
-                source_kind: src_kind,
-                source_path: raw_source,
-                name: resolved_name,
-                minecraft_version: w.get_import_mc_version().to_string(),
-                loader_override_index: w.get_import_loader_override_index(),
-                transfer_mode,
-            };
-            let state_done = state_import.clone();
-            let monitor_done = monitor_import.clone();
-            let bg_mon_done = bg_mon_import.clone();
-            let confirm_done = confirm_import.clone();
-            let Some(import_reset) = BG_TASKS.create_or_import.try_acquire() else {
-                show_toast(
-                    &w,
-                    "建立／匯入進行中",
-                    "已有伺服器正在建立或匯入中，請待完成後再試。",
-                    ToastSeverity::Warning,
-                );
-                return;
-            };
-            let weak_imp_prog = w.as_weak();
-            let (boot_tx, drain_boot) =
-                spawn_init_boot_pump(&w, &state_import, &monitor_import, &bg_mon_import);
-            w.set_busy_progress(5);
-            spawn_ui_task(
+            start_import_server_task(
                 &w,
-                "正在準備匯入伺服器...",
-                move || {
-                    let _import_reset = import_reset;
-                    import_server_online_with_events(
-                        &root,
-                        &user_dir,
-                        &input,
-                        |pct, msg| {
-                            let msg_owned = msg.to_owned();
-                            let weak_cb = weak_imp_prog.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(win) = weak_cb.upgrade() {
-                                    win.set_busy_progress(pct.clamp(0, 100));
-                                    win.set_busy_message(msg_owned.into());
-                                }
-                            });
-                        },
-                        move |ev| {
-                            let _ = boot_tx.send(ev);
-                        },
-                    )
+                root,
+                user_dir,
+                input,
+                state_import.clone(),
+                monitor_import.clone(),
+                bg_mon_import.clone(),
+                confirm_import.clone(),
+            );
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_import_server_task(
+    w: &MainWindow,
+    root: PathBuf,
+    user_dir: PathBuf,
+    input: ImportServerFormInput,
+    state_done: Rc<RefCell<AppShellState>>,
+    monitor_done: Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg_mon_done: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    confirm_done: Rc<RefCell<Option<PendingConfirmAction>>>,
+) {
+    let Some(import_reset) = BG_TASKS.create_or_import.try_acquire() else {
+        show_toast(
+            w,
+            "建立／匯入進行中",
+            "已有伺服器正在建立或匯入中，請待完成後再試。",
+            ToastSeverity::Warning,
+        );
+        return;
+    };
+    let weak_imp_prog = w.as_weak();
+    let (boot_tx, drain_boot) = spawn_init_boot_pump(w, &state_done, &monitor_done, &bg_mon_done);
+    w.set_busy_progress(5);
+    spawn_ui_task(
+        w,
+        "正在準備匯入伺服器...",
+        move || {
+            let _import_reset = import_reset;
+            import_server_online_with_events(
+                &root,
+                &user_dir,
+                &input,
+                |pct, msg| {
+                    let msg_owned = msg.to_owned();
+                    let weak_cb = weak_imp_prog.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = weak_cb.upgrade() {
+                            win.set_busy_progress(pct.clamp(0, 100));
+                            win.set_busy_message(msg_owned.into());
+                        }
+                    });
                 },
-                move |w, res| {
-                    drain_boot(&w);
-                    match res {
-                        Ok(outcome) => {
-                            w.set_import_source_path("".into());
-                            w.set_import_server_name("".into());
-                            let init_failed = outcome.init_verified_ready == Some(false);
-                            if !init_failed {
-                                w.invoke_navigate_requested(NavPage::Manage.as_index());
-                            }
-                            let selected_row =
-                                refresh_server_list(&w, &state_done, Some(&outcome.server_name));
-                            let mut detail = if outcome.pending_mrpack_files > 0 {
+                move |ev| {
+                    let _ = boot_tx.send(ev);
+                },
+            )
+        },
+        move |w, res| {
+            drain_boot(&w);
+            match res {
+                Ok(outcome) => {
+                    w.set_import_source_path("".into());
+                    w.set_import_server_name("".into());
+                    let init_failed = outcome.init_verified_ready == Some(false);
+                    if !init_failed {
+                        w.invoke_navigate_requested(NavPage::Manage.as_index());
+                    }
+                    let selected_row =
+                        refresh_server_list(&w, &state_done, Some(&outcome.server_name));
+                    let mut detail = if outcome.pending_mrpack_files > 0 {
+                        format!(
+                            "{}（{} {}，待下載資源 {} 項）",
+                            outcome.server_name,
+                            outcome.loader_display,
+                            outcome.minecraft_version,
+                            outcome.pending_mrpack_files
+                        )
+                    } else {
+                        format!(
+                            "{}（{} {}）",
+                            outcome.server_name, outcome.loader_display, outcome.minecraft_version
+                        )
+                    };
+                    if let Some(note) = &outcome.transfer_note {
+                        detail.push('；');
+                        detail.push_str(note);
+                    }
+                    if init_failed {
+                        AppLogger::warn("import", &detail);
+                        show_toast(&w, "匯入初始化未就緒", &detail, ToastSeverity::Error);
+                    } else {
+                        AppLogger::info("import", &detail);
+                        show_toast(&w, "匯入完成", &detail, ToastSeverity::Success);
+                    }
+
+                    let weak_follow = w.as_weak();
+                    let state_follow = state_done.clone();
+                    let mon_follow = monitor_done.clone();
+                    let bg_follow = bg_mon_done.clone();
+                    let confirm_follow = confirm_done;
+                    Timer::single_shot(Duration::from_millis(80), move || {
+                        let Some(w) = weak_follow.upgrade() else {
+                            return;
+                        };
+                        handle_post_import_followups(
+                            &w,
+                            outcome,
+                            selected_row.as_ref(),
+                            state_follow,
+                            mon_follow,
+                            bg_follow,
+                            &confirm_follow,
+                        );
+                    });
+                }
+                Err(err) => {
+                    AppLogger::warn("import", format!("匯入伺服器失敗：{err}"));
+                    show_toast(&w, "匯入伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                }
+            }
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_post_import_followups(
+    w: &MainWindow,
+    outcome: msm_app::server_pages::ImportServerOutcome,
+    selected_row: Option<&msm_app::server_pages::ServerSummaryRow>,
+    state_follow: Rc<RefCell<AppShellState>>,
+    mon_follow: Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg_follow: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    confirm_follow: &Rc<RefCell<Option<PendingConfirmAction>>>,
+) {
+    let matched_row = selected_row.filter(|r| r.name.eq_ignore_ascii_case(&outcome.server_name));
+    let (mem_info, missing_java) = if let Some(row) = matched_row {
+        (
+            Some((row.memory_max_mb, row.memory_min_mb)),
+            row.required_java_major
+                .filter(|_| !row.has_exact_64bit_java),
+        )
+    } else {
+        let (srv_root, u_dir) = {
+            let b = state_follow.borrow();
+            (b.servers_root_path(), b.user_data_dir().clone())
+        };
+        let fallback_mem = ServerRegistryStore::new(&srv_root)
+            .find_by_str(&outcome.server_name)
+            .ok()
+            .flatten()
+            .map(|c| (c.memory_max_mb(), c.memory_min_mb()));
+        let fallback_java = msm_app::server_pages::resolve_required_java_major_cached_only(
+            &u_dir,
+            &outcome.minecraft_version,
+        )
+        .filter(|&req| !msm_app::server_pages::has_exact_java_runtime(&u_dir, req));
+        (fallback_mem, fallback_java)
+    };
+    let sys_total_mb = msm_win32::process_safety::query_system_total_memory_mb();
+    if let Some((mem_max_mb, mem_min_mb)) = mem_info
+        && sys_total_mb > 0
+        && u64::from(mem_max_mb) > sys_total_mb
+    {
+        let suggested = msm_app::server_pages::suggested_max_memory_mb(sys_total_mb);
+        if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
+            let prompt = format!(
+                "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即自動調整為建議值 {} MB（若最小記憶體大於建議值將同步調降），並儲存至設定檔與啟動腳本？",
+                outcome.server_name, mem_max_mb, sys_total_mb, suggested
+            );
+            let outcome_ok = outcome.clone();
+            let state_ok = state_follow.clone();
+            let mon_ok = mon_follow.clone();
+            let bg_ok = bg_follow.clone();
+            let confirm_ok = confirm_follow.clone();
+
+            let outcome_cancel = outcome.clone();
+            let state_cancel = state_follow;
+            let mon_cancel = mon_follow;
+            let bg_cancel = bg_follow;
+            let confirm_cancel = confirm_follow.clone();
+
+            *confirm_follow.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
+                on_accept: Box::new(move |win| {
+                    let (srv_root, u_dir) = {
+                        let b = state_ok.borrow();
+                        (b.servers_root_path(), b.user_data_dir().clone())
+                    };
+                    let existing_cfg = ServerRegistryStore::new(&srv_root)
+                        .find_by_str(&outcome_ok.server_name)
+                        .ok()
+                        .flatten();
+                    let next_min_text = mem_min_mb
+                        .map(|m| m.min(suggested).to_string())
+                        .unwrap_or_default();
+                    let jvm_joined = existing_cfg
+                        .as_ref()
+                        .map(|c| c.jvm_args().join(" "))
+                        .unwrap_or_default();
+                    let backup_path = existing_cfg
+                        .as_ref()
+                        .map(|c| c.backup_path().to_owned())
+                        .unwrap_or_default();
+                    let java_path = existing_cfg
+                        .as_ref()
+                        .map(|c| c.java_path().to_owned())
+                        .unwrap_or_default();
+                    let mut defer_eula = false;
+                    match update_server_settings(&UpdateServerSettingsInput {
+                        servers_root: &srv_root,
+                        user_data_dir: &u_dir,
+                        server_name: &outcome_ok.server_name,
+                        memory_max_text: &suggested.to_string(),
+                        memory_min_text: &next_min_text,
+                        jvm_args_text: &jvm_joined,
+                        backup_path: &backup_path,
+                        java_path: &java_path,
+                    }) {
+                        Ok(_) => {
+                            AppLogger::info(
+                                "import",
                                 format!(
-                                    "{}（{} {}，待下載資源 {} 項）",
-                                    outcome.server_name,
-                                    outcome.loader_display,
-                                    outcome.minecraft_version,
-                                    outcome.pending_mrpack_files
-                                )
-                            } else {
-                                format!(
-                                    "{}（{} {}）",
-                                    outcome.server_name,
-                                    outcome.loader_display,
-                                    outcome.minecraft_version
-                                )
-                            };
-                            if let Some(note) = &outcome.transfer_note {
-                                detail.push('；');
-                                detail.push_str(note);
-                            }
-                            if init_failed {
-                                AppLogger::warn("import", &detail);
-                                show_toast(&w, "匯入初始化未就緒", &detail, ToastSeverity::Error);
-                            } else {
-                                AppLogger::info("import", &detail);
-                                show_toast(&w, "匯入完成", &detail, ToastSeverity::Success);
-                            }
-
-                            // 延後至下一輪事件迴圈後再彈出 EULA／記憶體確認框，確保「匯入完成」Toast 與音效先同步呈現，
-                            // 不會被原生 MessageBoxW 阻塞在事件迴圈內。
-                            let weak_follow = w.as_weak();
-                            let state_follow = state_done.clone();
-                            let mon_follow = monitor_done.clone();
-                            let bg_follow = bg_mon_done.clone();
-                            let confirm_follow = confirm_done;
-                            Timer::single_shot(Duration::from_millis(80), move || {
-                                let Some(w) = weak_follow.upgrade() else {
-                                    return;
-                                };
-                                // 優先重用 refresh_server_list 回傳的摘要列；若清單讀取失敗或選中列不符，
-                                // 仍補查單筆設定與 Java 環境，避免靜默略過「記憶體超限」或「缺少 Java」提示。
-                                let matched_row = selected_row.as_ref().filter(|r| {
-                                    r.name.eq_ignore_ascii_case(&outcome.server_name)
-                                });
-                                let (mem_info, missing_java) = if let Some(row) = matched_row {
-                                    (
-                                        Some((row.memory_max_mb, row.memory_min_mb)),
-                                        row.required_java_major.filter(|_| !row.has_exact_64bit_java),
-                                    )
-                                } else {
-                                    let (srv_root, u_dir) = {
-                                        let b = state_follow.borrow();
-                                        (b.servers_root_path(), b.user_data_dir().clone())
-                                    };
-                                    let fallback_mem = ServerRegistryStore::new(&srv_root)
-                                        .find_by_str(&outcome.server_name)
-                                        .ok()
-                                        .flatten()
-                                        .map(|c| (c.memory_max_mb(), c.memory_min_mb()));
-                                    let fallback_java =
-                                        msm_app::server_pages::resolve_required_java_major_cached_only(
-                                            &u_dir,
-                                            &outcome.minecraft_version,
-                                        )
-                                        .filter(|&req| {
-                                            !msm_app::server_pages::has_exact_java_runtime(
-                                                &u_dir, req,
-                                            )
-                                        });
-                                    (fallback_mem, fallback_java)
-                                };
-                                let sys_total_mb =
-                                    msm_win32::process_safety::query_system_total_memory_mb();
-                                let mut defer_eula_init = false;
-                                if let Some((mem_max_mb, mem_min_mb)) = mem_info
-                                    && sys_total_mb > 0
-                                    && u64::from(mem_max_mb) > sys_total_mb
-                                {
-                                    let hwnd = window_hwnd(&w).unwrap_or(0);
-                                    let suggested = msm_app::server_pages::suggested_max_memory_mb(
-                                        sys_total_mb,
-                                    );
-                                    let prompt = format!(
-                                        "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即自動調整為建議值 {} MB（若最小記憶體大於建議值將同步調降），並儲存至設定檔與啟動腳本？",
-                                        outcome.server_name,
-                                        mem_max_mb,
-                                        sys_total_mb,
-                                        suggested
-                                    );
-                                    if confirm_yes_no(hwnd, "記憶體設定超過系統總量", &prompt) {
-                                        let (srv_root, u_dir) = {
-                                            let b = state_follow.borrow();
-                                            (b.servers_root_path(), b.user_data_dir().clone())
-                                        };
-                                        let existing_cfg = ServerRegistryStore::new(&srv_root)
-                                            .find_by_str(&outcome.server_name)
-                                            .ok()
-                                            .flatten();
-                                        let next_min_text = mem_min_mb
-                                            .map(|m| m.min(suggested).to_string())
-                                            .unwrap_or_default();
-                                        let jvm_joined = existing_cfg
-                                            .as_ref()
-                                            .map(|c| c.jvm_args().join(" "))
-                                            .unwrap_or_default();
-                                        let backup_path = existing_cfg
-                                            .as_ref()
-                                            .map(|c| c.backup_path().to_owned())
-                                            .unwrap_or_default();
-                                        let java_path = existing_cfg
-                                            .as_ref()
-                                            .map(|c| c.java_path().to_owned())
-                                            .unwrap_or_default();
-                                        match update_server_settings(&UpdateServerSettingsInput {
-                                            servers_root: &srv_root,
-                                            user_data_dir: &u_dir,
-                                            server_name: &outcome.server_name,
-                                            memory_max_text: &suggested.to_string(),
-                                            memory_min_text: &next_min_text,
-                                            jvm_args_text: &jvm_joined,
-                                            backup_path: &backup_path,
-                                            java_path: &java_path,
-                                        }) {
-                                            Ok(_) => {
-                                                AppLogger::info(
-                                                    "import",
-                                                    format!(
-                                                        "已自動調整匯入伺服器記憶體：{} -> 最大 {} MB / 最小 {} MB",
-                                                        outcome.server_name,
-                                                        suggested,
-                                                        if next_min_text.is_empty() { "未指定" } else { next_min_text.as_str() }
-                                                    ),
-                                                );
-                                                w.invoke_navigate_requested(
-                                                    NavPage::Manage.as_index(),
-                                                );
-                                                refresh_server_list(
-                                                    &w,
-                                                    &state_follow,
-                                                    Some(&outcome.server_name),
-                                                );
-                                                show_toast(
-                                                    &w,
-                                                    "已自動調整記憶體",
-                                                    &format!(
-                                                        "已將「{}」最大記憶體調整為 {} MB 並寫入設定檔與啟動腳本。",
-                                                        outcome.server_name, suggested
-                                                    ),
-                                                    ToastSeverity::Success,
-                                                );
-                                            }
-                                            Err(err) => {
-                                                defer_eula_init = true;
-                                                AppLogger::warn_with_detail(
-                                                    "import",
-                                                    format!(
-                                                        "自動調整匯入伺服器記憶體失敗：{}",
-                                                        outcome.server_name
-                                                    ),
-                                                    &err,
-                                                );
-                                                w.invoke_navigate_requested(
-                                                    NavPage::Manage.as_index(),
-                                                );
-                                                refresh_server_list(
-                                                    &w,
-                                                    &state_follow,
-                                                    Some(&outcome.server_name),
-                                                );
-                                                show_toast(
-                                                    &w,
-                                                    "自動調整記憶體失敗",
-                                                    &err.to_string(),
-                                                    ToastSeverity::Error,
-                                                );
-                                            }
-                                        }
+                                    "已自動調整匯入伺服器記憶體：{} -> 最大 {} MB / 最小 {} MB",
+                                    outcome_ok.server_name,
+                                    suggested,
+                                    if next_min_text.is_empty() {
+                                        "未指定"
+                                    } else {
+                                        next_min_text.as_str()
                                     }
-                                }
-
-                                let mut ran_eula_init = false;
-                                if !defer_eula_init
-                                    && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir)
-                                {
-                                    let hwnd = window_hwnd(&w).unwrap_or(0);
-                                    let eula_prompt = format!(
-                                        "匯入的伺服器「{}」尚未建立或同意 Minecraft EULA（eula.txt）。\n\n是否同意 Minecraft EULA 並寫入 eula=true，並立即執行初始化與結構檢查？",
-                                        outcome.server_name
-                                    );
-                                    if confirm_yes_no(hwnd, "確認 Minecraft EULA", &eula_prompt) {
-                                        let eula_path = outcome
-                                            .server_dir
-                                            .join(msm_domain::ServerDefaults::EULA_FILE);
-                                        if let Err(err) = msm_infra::SafeFileSystem::write_atomic(
-                                            &eula_path,
-                                            b"eula=true\r\n",
-                                        ) {
-                                            AppLogger::warn_with_detail(
-                                                "import",
-                                                "寫入 eula.txt 失敗",
-                                                &err,
-                                            );
-                                            show_toast(
-                                                &w,
-                                                "寫入 EULA 失敗",
-                                                &err.to_string(),
-                                                ToastSeverity::Warning,
-                                            );
-                                        } else {
-                                            ran_eula_init = true;
-                                            let (init_root, init_user_dir) = {
-                                                let b = state_follow.borrow();
-                                                (b.servers_root_path(), b.user_data_dir().clone())
-                                            };
-                                            let init_name = outcome.server_name.clone();
-                                            let init_name_done = outcome.server_name.clone();
-                                            let init_dir = outcome.server_dir.clone();
-                                            let state_init = state_follow.clone();
-                                            let weak_prog = w.as_weak();
-                                            let (init_tx, drain_init) =
-                                                spawn_init_boot_pump(
-                                                    &w,
-                                                    &state_follow,
-                                                    &mon_follow,
-                                                    &bg_follow,
-                                                );
-                                            w.set_busy_progress(10);
-                                            spawn_ui_task(
-                                                &w,
-                                                "正在補跑伺服器初始化與啟動驗證...",
-                                                move || {
-                                                    finalize_imported_server_init_with_events(
-                                                        &init_root,
-                                                        &init_user_dir,
-                                                        &init_name,
-                                                        &init_dir,
-                                                        |pct, msg| {
-                                                            let msg_owned = msg.to_owned();
-                                                            let weak_cb = weak_prog.clone();
-                                                            let _ = slint::invoke_from_event_loop(
-                                                                move || {
-                                                                    if let Some(win) =
-                                                                        weak_cb.upgrade()
-                                                                    {
-                                                                        win.set_busy_progress(pct);
-                                                                        win.set_busy_message(
-                                                                            msg_owned.into(),
-                                                                        );
-                                                                    }
-                                                                },
-                                                            );
-                                                        },
-                                                        move |ev| {
-                                                            let _ = init_tx.send(ev);
-                                                        },
-                                                    )
-                                                },
-                                                move |win, init_res| {
-                                                    drain_init(&win);
-                                                    win.set_busy_progress(-1);
-                                                    match init_res {
-                                                        Ok(report) if report.verified_ready => {
-                                                            win.invoke_navigate_requested(
-                                                                NavPage::Manage.as_index(),
-                                                            );
-                                                            refresh_server_list(
-                                                                &win,
-                                                                &state_init,
-                                                                Some(&init_name_done),
-                                                            );
-                                                            AppLogger::info(
-                                                                "import",
-                                                                &report.summary,
-                                                            );
-                                                            show_toast(
-                                                                &win,
-                                                                "初始化驗證完成",
-                                                                &report.summary,
-                                                                ToastSeverity::Success,
-                                                            );
-                                                        }
-                                                        Ok(report) => {
-                                                            refresh_server_list(
-                                                                &win,
-                                                                &state_init,
-                                                                None,
-                                                            );
-                                                            AppLogger::warn(
-                                                                "import",
-                                                                &report.summary,
-                                                            );
-                                                            show_toast(
-                                                                &win,
-                                                                "初始化驗證失敗",
-                                                                &report.summary,
-                                                                ToastSeverity::Error,
-                                                            );
-                                                        }
-                                                        Err(err) => {
-                                                            refresh_server_list(
-                                                                &win,
-                                                                &state_init,
-                                                                None,
-                                                            );
-                                                            AppLogger::warn_with_detail(
-                                                                "import",
-                                                                "補跑初始化失敗",
-                                                                &err,
-                                                            );
-                                                            show_toast(
-                                                                &win,
-                                                                "初始化驗證失敗",
-                                                                &err.to_string(),
-                                                                ToastSeverity::Error,
-                                                            );
-                                                        }
-                                                    }
-                                                },
-                                            );
-                                        }
-                                    }
-                                } else if defer_eula_init
-                                    && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir)
-                                {
-                                    show_toast(
-                                        &w,
-                                        "請先儲存記憶體設定",
-                                        "已為你帶入建議記憶體值；儲存並同意 EULA 後再啟動伺服器進行初始化。",
-                                        ToastSeverity::Info,
-                                    );
-                                }
-
-                                if let Some(required_major) = missing_java && !ran_eula_init {
-                                    *confirm_follow.borrow_mut() = Some(
-                                        PendingConfirmAction::OpenJavaPageForInstall {
-                                            required_major,
-                                        },
-                                    );
-                                    show_confirm(
-                                        &w,
-                                        &format!("缺少 Java {required_major}"),
-                                        &format!(
-                                            "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，目前本機未安裝。是否前往「Java 管理」頁面安裝？",
-                                            outcome.server_name, outcome.minecraft_version
-                                        ),
-                                        "前往 Java 管理",
-                                        false,
-                                    );
-                                } else if let Some(required_major) = missing_java {
-                                    show_toast(
-                                        &w,
-                                        &format!("缺少 Java {required_major}"),
-                                        &format!(
-                                            "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，請至「Java 管理」安裝。",
-                                            outcome.server_name, outcome.minecraft_version
-                                        ),
-                                        ToastSeverity::Warning,
-                                    );
-                                }
-                            });
+                                ),
+                            );
+                            win.invoke_navigate_requested(NavPage::Manage.as_index());
+                            refresh_server_list(win, &state_ok, Some(&outcome_ok.server_name));
+                            show_toast(
+                                win,
+                                "已自動調整記憶體",
+                                &format!(
+                                    "已將「{}」最大記憶體調整為 {} MB 並寫入設定檔與啟動腳本。",
+                                    outcome_ok.server_name, suggested
+                                ),
+                                ToastSeverity::Success,
+                            );
                         }
                         Err(err) => {
-                            AppLogger::warn("import", format!("匯入伺服器失敗：{err}"));
+                            defer_eula = true;
+                            AppLogger::warn_with_detail(
+                                "import",
+                                format!("自動調整匯入伺服器記憶體失敗：{}", outcome_ok.server_name),
+                                &err,
+                            );
+                            win.invoke_navigate_requested(NavPage::Manage.as_index());
+                            refresh_server_list(win, &state_ok, Some(&outcome_ok.server_name));
                             show_toast(
-                                &w,
-                                "匯入伺服器失敗",
+                                win,
+                                "自動調整記憶體失敗",
                                 &err.to_string(),
                                 ToastSeverity::Error,
                             );
                         }
                     }
-                },
+                    prompt_import_eula_or_java(
+                        win,
+                        outcome_ok,
+                        missing_java,
+                        defer_eula,
+                        state_ok,
+                        mon_ok,
+                        bg_ok,
+                        &confirm_ok,
+                    );
+                }),
+                on_cancel: Some(Box::new(move |win| {
+                    prompt_import_eula_or_java(
+                        win,
+                        outcome_cancel,
+                        missing_java,
+                        false,
+                        state_cancel,
+                        mon_cancel,
+                        bg_cancel,
+                        &confirm_cancel,
+                    );
+                })),
+            });
+            show_confirm(w, "記憶體設定超過系統總量", &prompt, "自動調整", false);
+            return;
+        }
+        show_toast(
+            w,
+            "記憶體設定超過系統總量",
+            &format!(
+                "「{}」最大記憶體 {} MB 超過系統總量 {} MB，建議調整為 {} MB。",
+                outcome.server_name, mem_max_mb, sys_total_mb, suggested
+            ),
+            ToastSeverity::Warning,
+        );
+    }
+
+    prompt_import_eula_or_java(
+        w,
+        outcome,
+        missing_java,
+        false,
+        state_follow,
+        mon_follow,
+        bg_follow,
+        confirm_follow,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prompt_import_eula_or_java(
+    w: &MainWindow,
+    outcome: msm_app::server_pages::ImportServerOutcome,
+    missing_java: Option<u32>,
+    defer_eula_init: bool,
+    state_follow: Rc<RefCell<AppShellState>>,
+    mon_follow: Rc<RefCell<Option<ServerMonitorSession>>>,
+    bg_follow: Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
+    confirm_follow: &Rc<RefCell<Option<PendingConfirmAction>>>,
+) {
+    if !defer_eula_init && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
+        if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
+            let eula_prompt = format!(
+                "匯入的伺服器「{}」尚未建立或同意 Minecraft EULA（eula.txt）。\n\n是否同意 Minecraft EULA 並寫入 eula=true，並立即執行初始化與結構檢查？",
+                outcome.server_name
             );
-        });
+            let outcome_ok = outcome.clone();
+            let outcome_cancel = outcome;
+            let confirm_ok = confirm_follow.clone();
+            let confirm_cancel = confirm_follow.clone();
+            *confirm_follow.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
+                on_accept: Box::new(move |win| {
+                    let eula_path = outcome_ok
+                        .server_dir
+                        .join(msm_domain::ServerDefaults::EULA_FILE);
+                    if let Err(err) =
+                        msm_infra::SafeFileSystem::write_atomic(&eula_path, b"eula=true\r\n")
+                    {
+                        AppLogger::warn_with_detail("import", "寫入 eula.txt 失敗", &err);
+                        show_toast(
+                            win,
+                            "寫入 EULA 失敗",
+                            &err.to_string(),
+                            ToastSeverity::Warning,
+                        );
+                        prompt_missing_java_after_import(
+                            win,
+                            &outcome_ok,
+                            missing_java,
+                            &confirm_ok,
+                        );
+                        return;
+                    }
+                    if let Some(required_major) = missing_java {
+                        show_toast(
+                            win,
+                            &format!("缺少 Java {required_major}"),
+                            &format!(
+                                "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，請至「Java 管理」安裝。",
+                                outcome_ok.server_name, outcome_ok.minecraft_version
+                            ),
+                            ToastSeverity::Warning,
+                        );
+                    }
+                    let (init_root, init_user_dir) = {
+                        let b = state_follow.borrow();
+                        (b.servers_root_path(), b.user_data_dir().clone())
+                    };
+                    let init_name = outcome_ok.server_name.clone();
+                    let init_name_done = outcome_ok.server_name.clone();
+                    let init_dir = outcome_ok.server_dir.clone();
+                    let state_init = state_follow.clone();
+                    let weak_prog = win.as_weak();
+                    let (init_tx, drain_init) =
+                        spawn_init_boot_pump(win, &state_follow, &mon_follow, &bg_follow);
+                    win.set_busy_progress(10);
+                    spawn_ui_task(
+                        win,
+                        "正在補跑伺服器初始化與啟動驗證...",
+                        move || {
+                            finalize_imported_server_init_with_events(
+                                &init_root,
+                                &init_user_dir,
+                                &init_name,
+                                &init_dir,
+                                |pct, msg| {
+                                    let msg_owned = msg.to_owned();
+                                    let weak_cb = weak_prog.clone();
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(w_cb) = weak_cb.upgrade() {
+                                            w_cb.set_busy_progress(pct);
+                                            w_cb.set_busy_message(msg_owned.into());
+                                        }
+                                    });
+                                },
+                                move |ev| {
+                                    let _ = init_tx.send(ev);
+                                },
+                            )
+                        },
+                        move |win_done, init_res| {
+                            drain_init(&win_done);
+                            win_done.set_busy_progress(-1);
+                            match init_res {
+                                Ok(report) if report.verified_ready => {
+                                    win_done.invoke_navigate_requested(NavPage::Manage.as_index());
+                                    refresh_server_list(
+                                        &win_done,
+                                        &state_init,
+                                        Some(&init_name_done),
+                                    );
+                                    AppLogger::info("import", &report.summary);
+                                    show_toast(
+                                        &win_done,
+                                        "初始化驗證完成",
+                                        &report.summary,
+                                        ToastSeverity::Success,
+                                    );
+                                }
+                                Ok(report) => {
+                                    refresh_server_list(&win_done, &state_init, None);
+                                    AppLogger::warn("import", &report.summary);
+                                    show_toast(
+                                        &win_done,
+                                        "初始化驗證失敗",
+                                        &report.summary,
+                                        ToastSeverity::Error,
+                                    );
+                                }
+                                Err(err) => {
+                                    refresh_server_list(&win_done, &state_init, None);
+                                    AppLogger::warn_with_detail("import", "補跑初始化失敗", &err);
+                                    show_toast(
+                                        &win_done,
+                                        "初始化驗證失敗",
+                                        &err.to_string(),
+                                        ToastSeverity::Error,
+                                    );
+                                }
+                            }
+                        },
+                    );
+                }),
+                on_cancel: Some(Box::new(move |win| {
+                    prompt_missing_java_after_import(
+                        win,
+                        &outcome_cancel,
+                        missing_java,
+                        &confirm_cancel,
+                    );
+                })),
+            });
+            show_confirm(
+                w,
+                "確認 Minecraft EULA",
+                &eula_prompt,
+                "同意並初始化",
+                false,
+            );
+            return;
+        }
+        show_toast(
+            w,
+            "尚未同意 EULA",
+            "請先於管理頁面同意 Minecraft EULA 後再啟動伺服器進行初始化。",
+            ToastSeverity::Info,
+        );
+    } else if defer_eula_init && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
+        show_toast(
+            w,
+            "請先儲存記憶體設定",
+            "已為你帶入建議記憶體值；儲存並同意 EULA 後再啟動伺服器進行初始化。",
+            ToastSeverity::Info,
+        );
+    }
+
+    prompt_missing_java_after_import(w, &outcome, missing_java, confirm_follow);
+}
+
+fn prompt_missing_java_after_import(
+    w: &MainWindow,
+    outcome: &msm_app::server_pages::ImportServerOutcome,
+    missing_java: Option<u32>,
+    confirm_follow: &Rc<RefCell<Option<PendingConfirmAction>>>,
+) {
+    let Some(required_major) = missing_java else {
+        return;
+    };
+    if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
+        *confirm_follow.borrow_mut() =
+            Some(PendingConfirmAction::OpenJavaPageForInstall { required_major });
+        show_confirm(
+            w,
+            &format!("缺少 Java {required_major}"),
+            &format!(
+                "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，目前本機未安裝。是否前往「Java 管理」頁面安裝？",
+                outcome.server_name, outcome.minecraft_version
+            ),
+            "前往 Java 管理",
+            false,
+        );
+    } else {
+        show_toast(
+            w,
+            &format!("缺少 Java {required_major}"),
+            &format!(
+                "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，請至「Java 管理」安裝。",
+                outcome.server_name, outcome.minecraft_version
+            ),
+            ToastSeverity::Warning,
+        );
     }
 }

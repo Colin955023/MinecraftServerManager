@@ -4,6 +4,7 @@ import {
     ComboBox,
     LineEdit,
     ListView,
+    ScrollView,
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import {
@@ -900,6 +901,137 @@ export component ModsPage inherits VerticalLayout {
                 height: 30px;
                 text: "↑ 回到頂部";
                 clicked => { root.scroll-top-requested(); }
+            }
+        }
+    }
+}
+
+export component ModsUpdateModal inherits Rectangle {
+    in property <[UiModUpdateItem]> update-items;
+
+    callback select-all-requested(bool);
+    callback toggle-selected-requested(string, bool);
+    callback close-requested();
+    callback apply-selected-requested();
+
+    background: #00000080;
+
+    TouchArea { }
+
+    Rectangle {
+        width: min(parent.width - 64px, 720px);
+        height: min(parent.height - 80px, 520px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: AppTheme.radius-card;
+        border-width: 1px;
+        border-color: AppTheme.border-subtle;
+        background: AppTheme.bg-card;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            Text {
+                text: "模組更新檢查結果（共 \{update-items.length} 個可更新）";
+                font-size: 16px;
+                font-weight: 700;
+                color: AppTheme.text-primary;
+                vertical-alignment: center;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                Button {
+                    height: 30px;
+                    text: "全選";
+                    clicked => { root.select-all-requested(true); }
+                }
+
+                Button {
+                    height: 30px;
+                    text: "全不選";
+                    clicked => { root.select-all-requested(false); }
+                }
+
+                Text {
+                    text: "更新時將一併自動補齊勾選項目所缺少的必裝依賴";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 8px;
+
+                    for upd in update-items: Rectangle {
+                        border-radius: AppTheme.radius-control;
+                        border-width: 1px;
+                        border-color: upd.has-conflict ? AppTheme.danger : (upd.is-major-upgrade ? AppTheme.warning : AppTheme.border-subtle);
+                        background: AppTheme.bg-root;
+
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+
+                            CheckBox {
+                                width: 24px;
+                                checked: upd.selected;
+                                toggled => {
+                                    root.toggle-selected-requested(upd.local-file-name, self.checked);
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: upd.mod-name;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-primary;
+                                }
+
+                                Text {
+                                    text: "\{upd.current-version}  →  \{upd.latest-version}";
+                                    font-size: 12px;
+                                    color: upd.is-major-upgrade ? AppTheme.warning : AppTheme.success;
+                                }
+
+                                if upd.dep-summary != "": Text {
+                                    text: upd.dep-summary;
+                                    font-size: 11px;
+                                    color: upd.has-conflict ? AppTheme.danger : AppTheme.warning;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                Button {
+                    height: 30px;
+                    text: "取消";
+                    clicked => { root.close-requested(); }
+                }
+
+                AccentButton {
+                    text: "一鍵更新所選";
+                    enabled: update-items.length > 0;
+                    clicked => { root.apply-selected-requested(); }
+                }
             }
         }
     }

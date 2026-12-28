@@ -4,6 +4,22 @@ use msm_core::{JavaDetectorPort, ServerRegistryPort};
 
 use crate::*;
 
+fn to_ui_server_item(row: &msm_app::server_pages::ServerSummaryRow) -> UiServerItem {
+    UiServerItem {
+        name: row.name.clone().into(),
+        loader_display: row.loader_display.clone().into(),
+        mc_version: row.minecraft_version.clone().into(),
+        memory_label: row.memory_label.clone().into(),
+        size_label: row.size_label.clone().into(),
+        path: row.path.clone().into(),
+        is_running: row.is_running,
+        integrity_ok: row.integrity_ok,
+        integrity_summary: row.integrity_summary.clone().into(),
+        java_ready: row.java_ready,
+        java_status_label: row.java_status_label.clone().into(),
+    }
+}
+
 pub(crate) fn refresh_server_list(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -168,29 +184,12 @@ pub(crate) fn refresh_server_list(
                                     cfg.minecraft_version().as_str(),
                                 );
                             let custom_java = cfg.java_path().trim();
-                            let (ready, label) = if !custom_java.is_empty() {
-                                if Path::new(custom_java).is_file() {
-                                    (
-                                        true,
-                                        req.map_or_else(
-                                            || "已自訂 Java".to_owned(),
-                                            |r| format!("Java {r}（已自訂）"),
-                                        ),
-                                    )
-                                } else {
-                                    (false, "自訂 Java 路徑不存在".to_owned())
-                                }
-                            } else if let Some(r) = req {
-                                if javas.iter().any(|rt| {
-                                    rt.major_version == r && Path::new(&rt.path).is_file()
-                                }) {
-                                    (true, format!("Java {r} 已就緒"))
-                                } else {
-                                    (false, format!("缺少 Java {r}"))
-                                }
-                            } else {
-                                (true, "Java 需求未快取".to_owned())
-                            };
+                            let (ready, label) = msm_app::server_pages::evaluate_java_status(
+                                custom_java,
+                                req,
+                                true,
+                                &javas,
+                            );
                             if item.java_ready != ready || item.java_status_label.as_str() != label
                             {
                                 item.java_ready = ready;

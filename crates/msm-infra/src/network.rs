@@ -139,38 +139,7 @@ impl NetworkProbeService {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let target_host = bound_raw.to_owned();
-            let port_open = tokio::task::spawn_blocking(move || {
-                is_host_port_reachable(&target_host, port, Duration::from_millis(800))
-            })
-            .await
-            .unwrap_or(false);
-
-            let port_status_label = if port_open {
-                format!("通訊埠 {port} 已開啟（指定位址可連線）")
-            } else {
-                format!("指定位址通訊埠 {port} 未開啟")
-            };
-
-            AppLogger::info(
-                "network",
-                format!(
-                    "已依 server-ip={}:{port} 單獨探測通訊埠（open={port_open}），未額外偵測其他 IP",
-                    mask_address(bound_raw)
-                ),
-            );
-
-            return ServerNetworkStatus {
-                source_label: "指定 server-ip".to_owned(),
-                masked_ip: mask_address(bound_raw),
-                ip_address: bound_raw.to_owned(),
-                port,
-                is_vpn: true,
-                local_port_open: port_open,
-                external_port_open: port_open,
-                port_status_label,
-                is_bound_ip: true,
-            };
+            return Self::probe_bound_server_ip(bound_raw, port).await;
         }
 
         // 2. 未指定 server-ip：先檢查本機 127.0.0.1:port 是否正在監聽
@@ -184,83 +153,7 @@ impl NetworkProbeService {
         .await
         .unwrap_or(false);
 
-        let adapters = enumerate_ipv4_adapters();
-        let mut candidates: Vec<CandidateEndpoint> = Vec::new();
-
-        match filter {
-            NetworkFilterMode::Auto => {
-                for a in &adapters {
-                    if a.kind == NetworkInterfaceKind::Vpn {
-                        candidates.push(CandidateEndpoint {
-                            label: a.adapter_name.clone(),
-                            ip: a.ip,
-                            is_vpn: true,
-                            is_public: false,
-                            priority: a.priority,
-                        });
-                    }
-                }
-                // 若無任何 VPN 介面或需要比對開啟通訊埠，補充公網 IP 與區網 IP 候選
-                if let Some(pub_ip) = fetch_public_ipv4().await {
-                    candidates.push(CandidateEndpoint {
-                        label: "公網 IP".to_owned(),
-                        ip: pub_ip,
-                        is_vpn: false,
-                        is_public: true,
-                        priority: 8,
-                    });
-                }
-                for a in &adapters {
-                    if a.kind == NetworkInterfaceKind::Lan {
-                        candidates.push(CandidateEndpoint {
-                            label: a.adapter_name.clone(),
-                            ip: a.ip,
-                            is_vpn: false,
-                            is_public: false,
-                            priority: a.priority.saturating_add(10),
-                        });
-                    }
-                }
-            }
-            NetworkFilterMode::VpnOnly => {
-                for a in &adapters {
-                    if a.kind == NetworkInterfaceKind::Vpn {
-                        candidates.push(CandidateEndpoint {
-                            label: a.adapter_name.clone(),
-                            ip: a.ip,
-                            is_vpn: true,
-                            is_public: false,
-                            priority: a.priority,
-                        });
-                    }
-                }
-            }
-            NetworkFilterMode::PublicOnly => {
-                if let Some(pub_ip) = fetch_public_ipv4().await {
-                    candidates.push(CandidateEndpoint {
-                        label: "公網 IP".to_owned(),
-                        ip: pub_ip,
-                        is_vpn: false,
-                        is_public: true,
-                        priority: 1,
-                    });
-                }
-            }
-            NetworkFilterMode::LanOnly => {
-                for a in &adapters {
-                    if a.kind == NetworkInterfaceKind::Lan {
-                        candidates.push(CandidateEndpoint {
-                            label: a.adapter_name.clone(),
-                            ip: a.ip,
-                            is_vpn: false,
-                            is_public: false,
-                            priority: a.priority,
-                        });
-                    }
-                }
-            }
-        }
-
+        let candidates = Self::collect_candidate_endpoints(filter).await;
         if candidates.is_empty() {
             let empty_label = match filter {
                 NetworkFilterMode::VpnOnly => "未偵測到 VPN",
@@ -287,6 +180,154 @@ impl NetworkProbeService {
         }
 
         // 3. 並行檢查所有候選 IP 的目標通訊埠開通狀態；再依優先權選取通訊埠已開啟之最高優先候選
+        let probed = Self::probe_candidates_parallel(candidates, port, local_port_open).await;
+        let Some((selected, selected_open)) = probed
+            .iter()
+            .find(|(_, open)| *open)
+            .cloned()
+            .or_else(|| probed.first().cloned())
+        else {
+            return ServerNetworkStatus {
+                source_label: "無法取得".to_owned(),
+                ip_address: String::new(),
+                masked_ip: "•••.•••.•••.•••".to_owned(),
+                port,
+                is_vpn: false,
+                local_port_open,
+                external_port_open: false,
+                port_status_label: format!("通訊埠 {port} 無法探測"),
+                is_bound_ip: false,
+            };
+        };
+
+        let ip_str = selected.ip.to_string();
+        let port_status_label =
+            Self::format_port_status_label(&selected, port, selected_open, local_port_open);
+
+        AppLogger::info(
+            "network",
+            format!(
+                "網路探測完成：filter={filter:?}, selected={} ({}:{port}), open={selected_open}, candidates={}",
+                selected.label,
+                mask_ipv4(&ip_str),
+                probed.len()
+            ),
+        );
+
+        ServerNetworkStatus {
+            source_label: selected.label,
+            masked_ip: mask_ipv4(&ip_str),
+            ip_address: ip_str,
+            port,
+            is_vpn: selected.is_vpn,
+            local_port_open,
+            external_port_open: selected_open,
+            port_status_label,
+            is_bound_ip: false,
+        }
+    }
+
+    async fn probe_bound_server_ip(bound_raw: &str, port: u16) -> ServerNetworkStatus {
+        let target_host = bound_raw.to_owned();
+        let port_open = tokio::task::spawn_blocking(move || {
+            is_host_port_reachable(&target_host, port, Duration::from_millis(800))
+        })
+        .await
+        .unwrap_or(false);
+
+        let port_status_label = if port_open {
+            format!("通訊埠 {port} 已開啟（指定位址可連線）")
+        } else {
+            format!("指定位址通訊埠 {port} 未開啟")
+        };
+
+        AppLogger::info(
+            "network",
+            format!(
+                "已依 server-ip={}:{port} 單獨探測通訊埠（open={port_open}），未額外偵測其他 IP",
+                mask_address(bound_raw)
+            ),
+        );
+
+        ServerNetworkStatus {
+            source_label: "指定 server-ip".to_owned(),
+            masked_ip: mask_address(bound_raw),
+            ip_address: bound_raw.to_owned(),
+            port,
+            is_vpn: true,
+            local_port_open: port_open,
+            external_port_open: port_open,
+            port_status_label,
+            is_bound_ip: true,
+        }
+    }
+
+    async fn collect_candidate_endpoints(filter: NetworkFilterMode) -> Vec<CandidateEndpoint> {
+        let adapters = enumerate_ipv4_adapters();
+        let mut candidates: Vec<CandidateEndpoint> = Vec::new();
+        let push_vpn = |out: &mut Vec<CandidateEndpoint>| {
+            for a in &adapters {
+                if a.kind == NetworkInterfaceKind::Vpn {
+                    out.push(CandidateEndpoint {
+                        label: a.adapter_name.clone(),
+                        ip: a.ip,
+                        is_vpn: true,
+                        is_public: false,
+                        priority: a.priority,
+                    });
+                }
+            }
+        };
+        let push_lan = |out: &mut Vec<CandidateEndpoint>, priority_offset: u8| {
+            for a in &adapters {
+                if a.kind == NetworkInterfaceKind::Lan {
+                    out.push(CandidateEndpoint {
+                        label: a.adapter_name.clone(),
+                        ip: a.ip,
+                        is_vpn: false,
+                        is_public: false,
+                        priority: a.priority.saturating_add(priority_offset),
+                    });
+                }
+            }
+        };
+
+        match filter {
+            NetworkFilterMode::Auto => {
+                push_vpn(&mut candidates);
+                if let Some(pub_ip) = fetch_public_ipv4().await {
+                    candidates.push(CandidateEndpoint {
+                        label: "公網 IP".to_owned(),
+                        ip: pub_ip,
+                        is_vpn: false,
+                        is_public: true,
+                        priority: 8,
+                    });
+                }
+                push_lan(&mut candidates, 10);
+            }
+            NetworkFilterMode::VpnOnly => push_vpn(&mut candidates),
+            NetworkFilterMode::PublicOnly => {
+                if let Some(pub_ip) = fetch_public_ipv4().await {
+                    candidates.push(CandidateEndpoint {
+                        label: "公網 IP".to_owned(),
+                        ip: pub_ip,
+                        is_vpn: false,
+                        is_public: true,
+                        priority: 1,
+                    });
+                }
+            }
+            NetworkFilterMode::LanOnly => push_lan(&mut candidates, 0),
+        }
+        candidates
+    }
+
+    async fn probe_candidates_parallel(
+        mut candidates: Vec<CandidateEndpoint>,
+        port: u16,
+        local_port_open: bool,
+    ) -> Vec<(CandidateEndpoint, bool)> {
         candidates.sort_unstable_by_key(|c| c.priority);
         let mut join_set = tokio::task::JoinSet::new();
         for (idx, cand) in candidates.into_iter().enumerate() {
@@ -317,32 +358,19 @@ impl NetworkProbeService {
             }
         }
         indexed.sort_unstable_by_key(|(idx, _, _)| *idx);
-        let probed: Vec<(CandidateEndpoint, bool)> = indexed
+        indexed
             .into_iter()
             .map(|(_, cand, open)| (cand, open))
-            .collect();
+            .collect()
+    }
 
-        let Some((selected, selected_open)) = probed
-            .iter()
-            .find(|(_, open)| *open)
-            .cloned()
-            .or_else(|| probed.first().cloned())
-        else {
-            return ServerNetworkStatus {
-                source_label: "無法取得".to_owned(),
-                ip_address: String::new(),
-                masked_ip: "•••.•••.•••.•••".to_owned(),
-                port,
-                is_vpn: false,
-                local_port_open,
-                external_port_open: false,
-                port_status_label: format!("通訊埠 {port} 無法探測"),
-                is_bound_ip: false,
-            };
-        };
-
-        let ip_str = selected.ip.to_string();
-        let port_status_label = if selected_open {
+    fn format_port_status_label(
+        selected: &CandidateEndpoint,
+        port: u16,
+        selected_open: bool,
+        local_port_open: bool,
+    ) -> String {
+        if selected_open {
             if selected.is_public {
                 format!("通訊埠 {port} 已開啟（公網可連線）")
             } else {
@@ -359,28 +387,6 @@ impl NetworkProbeService {
             }
         } else {
             format!("通訊埠 {port} 未開啟")
-        };
-
-        AppLogger::info(
-            "network",
-            format!(
-                "網路探測完成：filter={filter:?}, selected={} ({}:{port}), open={selected_open}, candidates={}",
-                selected.label,
-                mask_ipv4(&ip_str),
-                probed.len()
-            ),
-        );
-
-        ServerNetworkStatus {
-            source_label: selected.label,
-            masked_ip: mask_ipv4(&ip_str),
-            ip_address: ip_str,
-            port,
-            is_vpn: selected.is_vpn,
-            local_port_open,
-            external_port_open: selected_open,
-            port_status_label,
-            is_bound_ip: false,
         }
     }
 }

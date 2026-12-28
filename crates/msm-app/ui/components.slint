@@ -682,14 +682,14 @@ export component ConfirmDialog inherits Rectangle {
                 alignment: end;
 
                 Rectangle {
-                    width: 88px;
+                    width: max(88px, cancel-label.preferred-width + 24px);
                     height: 34px;
                     border-radius: AppTheme.radius-control;
                     border-width: 1px;
                     border-color: AppTheme.border-subtle;
                     background: cancel-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-root;
 
-                    Text {
+                    cancel-label := Text {
                         text: cancel-text;
                         font-size: 13px;
                         color: AppTheme.text-primary;
@@ -734,14 +734,14 @@ export component ConfirmDialog inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 96px;
+                    width: max(96px, ok-label.preferred-width + 24px);
                     height: 34px;
                     border-radius: AppTheme.radius-control;
                     background: danger
                         ? (ok-touch.has-hover ? #b91c1c : AppTheme.danger)
                         : (ok-touch.has-hover ? AppTheme.accent-hover : AppTheme.accent);
 
-                    Text {
+                    ok-label := Text {
                         text: confirm-text;
                         font-size: 13px;
                         font-weight: 600;

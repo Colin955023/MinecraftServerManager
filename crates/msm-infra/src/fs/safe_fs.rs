@@ -348,6 +348,58 @@ impl SafeFileSystem {
     pub fn try_delete_file(path: &Path) {
         let _ = fs::remove_file(path);
     }
+
+    /// 驗證目標及其祖先目錄皆非符號連結／Junction 後安全刪除單一檔案。
+    pub fn remove_file_checked(path: &Path) -> CoreResult<()> {
+        let stable = Self::resolve_stable_path(path, false)?;
+        if msm_win32::is_reparse_point(&stable).unwrap_or(true) {
+            return Err(CoreError::validation(format!(
+                "拒絕刪除符號連結或特殊檔案：{}",
+                stable.display()
+            )));
+        }
+        fs::remove_file(&stable).map_err(|e| CoreError::io(format!("刪除檔案失敗：{e}")))
+    }
+
+    /// 驗證目標與根目錄皆為無符號連結／Junction 之穩定路徑，且目標嚴格位於 `root` 之下後安全遞迴刪除目錄。
+    pub fn remove_dir_under_root(root: &Path, target: &Path) -> CoreResult<()> {
+        let stable_root = Self::resolve_stable_directory(root, false)?;
+        let stable_target = Self::resolve_stable_directory(target, false)?;
+        if !Self::is_strict_descendant(&stable_target, &stable_root) {
+            return Err(CoreError::validation(format!(
+                "拒絕刪除超出根目錄的目標：{}",
+                stable_target.display()
+            )));
+        }
+        if msm_win32::is_reparse_point(&stable_target).unwrap_or(true) {
+            return Err(CoreError::validation(format!(
+                "拒絕刪除符號連結或 Junction 目錄：{}",
+                stable_target.display()
+            )));
+        }
+        fs::remove_dir_all(&stable_target).map_err(|e| CoreError::io(format!("刪除目錄失敗：{e}")))
+    }
+
+    /// 驗證來源與目標路徑（含祖先目錄與失效符號連結）皆穩定且不含符號連結後安全複製單一檔案（不覆寫既有目標）。
+    pub fn copy_file_checked(src: &Path, dst: &Path) -> CoreResult<u64> {
+        let stable_src = Self::resolve_stable_path(src, false)?;
+        let stable_dst = Self::resolve_stable_path(dst, true)?;
+        if stable_dst.symlink_metadata().is_ok() {
+            return Err(CoreError::validation(format!(
+                "目標已存在同名檔案：{}",
+                stable_dst.display()
+            )));
+        }
+        fs::copy(&stable_src, &stable_dst).map_err(|e| CoreError::io(format!("複製檔案失敗：{e}")))
+    }
+
+    /// 驗證來源與目標路徑（含祖先目錄與失效符號連結）皆穩定且不含符號連結後安全改名／移動單一檔案。
+    pub fn rename_file_checked(src: &Path, dst: &Path) -> CoreResult<()> {
+        let stable_src = Self::resolve_stable_path(src, false)?;
+        let stable_dst = Self::resolve_stable_path(dst, true)?;
+        fs::rename(&stable_src, &stable_dst)
+            .map_err(|e| CoreError::io(format!("移動檔案失敗：{e}")))
+    }
 }
 
 impl FileSystemPort for SafeFileSystem {

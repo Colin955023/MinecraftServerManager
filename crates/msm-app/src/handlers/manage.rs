@@ -228,7 +228,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         );
                         if supports_mods {
                             let term = outcome.updated_config.loader_type().content_term();
-                            if confirm_done.borrow().is_none() {
+                            if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
                                 let prompt = format!(
                                     "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查{term}更新？"
                                 );
@@ -404,19 +404,24 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 .flatten()
                 .map(|c| c.minecraft_version().as_str().to_owned())
                 .unwrap_or_default();
-            match auto_detect_java_for_mc(&user_dir, &mc_ver) {
-                Ok((java_path, _hint)) => {
-                    w.set_edit_java_path(java_path.into());
-                }
-                Err(err) => {
-                    show_toast(
-                        &w,
-                        "自動偵測 Java 失敗",
-                        &err.to_string(),
-                        ToastSeverity::Warning,
-                    );
-                }
-            }
+            spawn_ui_task(
+                &w,
+                "正在偵測相容 Java...",
+                move || auto_detect_java_for_mc(&user_dir, &mc_ver),
+                move |w, res| match res {
+                    Ok((java_path, _hint)) => {
+                        w.set_edit_java_path(java_path.into());
+                    }
+                    Err(err) => {
+                        show_toast(
+                            &w,
+                            "自動偵測 Java 失敗",
+                            &err.to_string(),
+                            ToastSeverity::Warning,
+                        );
+                    }
+                },
+            );
         });
     }
 
@@ -935,13 +940,15 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 server_name: selected.clone(),
                 file_name: file_str.clone(),
             });
-            w.set_confirm_title("確認還原備份".into());
-            w.set_confirm_message(
-                format!("確定要將「{selected}」還原至備份「{file_str}」嗎？（會保留現場 logs 與 crash-reports）").into(),
+            show_confirm(
+                &w,
+                "確認還原備份",
+                &format!(
+                    "確定要將「{selected}」還原至備份「{file_str}」嗎？（會保留現場 logs 與 crash-reports）"
+                ),
+                "確認還原",
+                true,
             );
-            w.set_confirm_ok_text("確認還原".into());
-            w.set_confirm_danger(true);
-            w.set_confirm_visible(true);
         });
     }
 
@@ -959,13 +966,13 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 server_name: selected.clone(),
                 file_name: file_str.clone(),
             });
-            w.set_confirm_title("確認刪除備份".into());
-            w.set_confirm_message(
-                format!("確定要永久刪除「{selected}」的備份檔「{file_str}」嗎？").into(),
+            show_confirm(
+                &w,
+                "確認刪除備份",
+                &format!("確定要永久刪除「{selected}」的備份檔「{file_str}」嗎？"),
+                "刪除備份",
+                true,
             );
-            w.set_confirm_ok_text("刪除備份".into());
-            w.set_confirm_danger(true);
-            w.set_confirm_visible(true);
         });
     }
 

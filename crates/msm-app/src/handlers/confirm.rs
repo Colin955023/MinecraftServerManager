@@ -86,21 +86,7 @@ fn spawn_graceful_shutdown(
                 request_confirmed_close(&win, false);
                 return;
             }
-            let names: Vec<String> = still_running
-                .iter()
-                .map(|s| s.server_name().to_owned())
-                .collect();
-            let mut iter = still_running.into_iter();
-            if mon_restore.borrow().is_none()
-                && let Some(first) = iter.next()
-            {
-                *mon_restore.borrow_mut() = Some(first);
-            }
-            let mut bg_map = bg_restore.borrow_mut();
-            for s in iter {
-                bg_map.insert(s.server_name().to_ascii_lowercase(), s);
-            }
-            drop(bg_map);
+            let names = restore_running_sessions(&mon_restore, &bg_restore, still_running);
             *confirm_restore.borrow_mut() = Some(PendingConfirmAction::ConfirmForceKillShutdown);
             win.set_confirm_title("伺服器尚未完成停止".into());
             win.set_confirm_message(format!(
@@ -168,7 +154,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                                 w.set_selected_server_name("".into());
                                 refresh_server_list(&w, &state_done, None);
                                 if let Some((backup_dir, count)) = backup_info {
-                                    if confirm_done.borrow().is_none() {
+                                    if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
                                         *confirm_done.borrow_mut() =
                                             Some(PendingConfirmAction::DeleteServerBackups {
                                                 server_name: name.clone(),
@@ -611,7 +597,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     spawn_ui_task(
                         &w,
                         &busy,
-                        move || uninstall_java_package(&package_id).map(|()| package_id),
+                        move || {
+                            msm_infra::java::JavaWingetInstaller::new()
+                                .uninstall_package(&package_id)
+                                .map(|()| package_id)
+                        },
                         move |w, res| match res {
                             Ok(pkg) => {
                                 spawn_java_scan(&w, &state_done, true);
@@ -637,13 +627,8 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     );
                 }
                 PendingConfirmAction::OpenExportedFile { path } => {
-                    if let Err(err) = Command::new("explorer.exe").arg(&path).spawn() {
-                        show_toast(
-                            &w,
-                            "開啟檔案總管失敗",
-                            &format!("無法自動開啟匯出檔案（{}）：{err}", path.display()),
-                            ToastSeverity::Warning,
-                        );
+                    if let Err(err) = crate::ui_helpers::open_file_in_explorer(&path) {
+                        show_toast(&w, "開啟檔案總管失敗", &err, ToastSeverity::Warning);
                     }
                 }
                 PendingConfirmAction::OpenModsCheckUpdatesAfterUpgrade { server_name } => {
@@ -843,6 +828,9 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                         },
                     );
                 }
+                PendingConfirmAction::DeferredCallback { on_accept, .. } => {
+                    on_accept(&w);
+                }
             }
         });
     }
@@ -914,11 +902,21 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         let confirm_cancel = pending_confirm.clone();
         let weak_cancel = window.as_weak();
         window.on_confirm_cancelled(move || {
-            if let Some(PendingConfirmAction::ApplyUiScaleAndRestart { previous_index, .. }) =
-                confirm_cancel.borrow_mut().take()
-                && let Some(w) = weak_cancel.upgrade()
-            {
-                w.set_ui_scale_index(previous_index);
+            let action = confirm_cancel.borrow_mut().take();
+            let Some(w) = weak_cancel.upgrade() else {
+                return;
+            };
+            match action {
+                Some(PendingConfirmAction::ApplyUiScaleAndRestart { previous_index, .. }) => {
+                    w.set_ui_scale_index(previous_index);
+                }
+                Some(PendingConfirmAction::DeferredCallback {
+                    on_cancel: Some(cancel_fn),
+                    ..
+                }) => {
+                    cancel_fn(&w);
+                }
+                _ => {}
             }
         });
     }

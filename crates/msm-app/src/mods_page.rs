@@ -13,6 +13,13 @@ use msm_infra::mods::{
 };
 use msm_infra::{SafeFileSystem, ServerRegistryStore};
 
+fn resolve_project_title(titles: &std::collections::HashMap<String, String>, id: &str) -> String {
+    titles
+        .get(&id.to_ascii_lowercase())
+        .cloned()
+        .unwrap_or_else(|| id.to_owned())
+}
+
 /// 目標伺服器的模組／外掛目錄資訊。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModTargetServer {
@@ -80,7 +87,7 @@ pub fn delete_server_mod(content_dir: &Path, file_name: &str) -> CoreResult<()> 
             "找不到模組檔案：{file_name}"
         )));
     }
-    fs::remove_file(&file_path)
+    SafeFileSystem::remove_file_checked(&file_path)
         .map_err(|e| CoreError::io(format!("刪除模組檔案失敗 {file_name}：{e}")))
 }
 
@@ -292,16 +299,31 @@ impl ModInstallQueue {
                 outcomes.push((*id, QueueItemStatus::Failed, "來源檔案不存在".to_owned()));
                 continue;
             }
-            let dst = stable_dir.join(file_name);
+            let safe_file_name = match SafeFileSystem::sanitize_single_file_name(file_name) {
+                Ok(n) => n,
+                Err(_) => {
+                    outcomes.push((*id, QueueItemStatus::Failed, "來源檔名無效".to_owned()));
+                    continue;
+                }
+            };
+            if msm_win32::is_reparse_point(&src).unwrap_or(true) {
+                outcomes.push((
+                    *id,
+                    QueueItemStatus::Failed,
+                    "拒絕複製符號連結或特殊檔案".to_owned(),
+                ));
+                continue;
+            }
+            let dst = stable_dir.join(&safe_file_name);
             if dst.exists() {
                 outcomes.push((
                     *id,
                     QueueItemStatus::Failed,
-                    format!("目標已存在同名檔案：{file_name}"),
+                    format!("目標已存在同名檔案：{safe_file_name}"),
                 ));
                 continue;
             }
-            match fs::copy(&src, &dst) {
+            match SafeFileSystem::copy_file_checked(&src, &dst) {
                 Ok(_) => {
                     outcomes.push((
                         *id,
@@ -818,12 +840,7 @@ pub fn check_modrinth_updates_for_selection(
     }
 
     let titles = client.resolve_project_titles(&all_title_ids);
-    let resolve_name = |id: &str| -> String {
-        titles
-            .get(&id.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| id.to_owned())
-    };
+    let resolve_name = |id: &str| resolve_project_title(&titles, id);
     let mut compatibility_warnings = Vec::new();
     for (mut cand, req_ids, conflict_ids) in raw_dep_entries {
         let req_names: Vec<String> = req_ids.iter().map(|id| resolve_name(id)).collect();
@@ -922,12 +939,7 @@ pub fn list_modrinth_project_versions_with_deps(
         .as_ref()
         .map(|c| c.resolve_project_titles(&dep_ids_to_resolve))
         .unwrap_or_default();
-    let resolve_name = |id: &str| -> String {
-        titles
-            .get(&id.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| id.to_owned())
-    };
+    let resolve_name = |id: &str| resolve_project_title(&titles, id);
 
     Ok(versions
         .iter()
@@ -1004,7 +1016,7 @@ fn apply_modrinth_update_with_context(
     let downloaded_path = client.download_version_file(&file, &target.content_dir)?;
     let new_path = if target_filename != candidate.download_filename {
         let disabled_path = target.content_dir.join(&target_filename);
-        if let Err(err) = fs::rename(&downloaded_path, &disabled_path) {
+        if let Err(err) = SafeFileSystem::rename_file_checked(&downloaded_path, &disabled_path) {
             AppLogger::warn(
                 "mods",
                 format!(
@@ -1013,7 +1025,7 @@ fn apply_modrinth_update_with_context(
                     disabled_path.display()
                 ),
             );
-            if let Err(rm_err) = fs::remove_file(&downloaded_path) {
+            if let Err(rm_err) = SafeFileSystem::remove_file_checked(&downloaded_path) {
                 AppLogger::warn(
                     "mods",
                     format!(
@@ -1036,7 +1048,7 @@ fn apply_modrinth_update_with_context(
     {
         let old_path = target.content_dir.join(&candidate.local_file_name);
         if old_path.is_file()
-            && let Err(err) = fs::remove_file(&old_path)
+            && let Err(err) = SafeFileSystem::remove_file_checked(&old_path)
         {
             AppLogger::warn(
                 "mods",
@@ -1547,12 +1559,7 @@ pub fn analyze_queue_compatibility_cancellable(
     all_query_ids.extend(online_project_ids.iter().cloned());
     let titles = client.resolve_project_titles(&all_query_ids);
     let server_sides = client.resolve_project_server_sides(&online_project_ids);
-    let resolve_name = |id: &str| -> String {
-        titles
-            .get(&id.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| id.to_owned())
-    };
+    let resolve_name = |id: &str| resolve_project_title(&titles, id);
     let missing_required: Vec<(String, String)> = missing_orig_ids
         .into_iter()
         .map(|orig_id| {

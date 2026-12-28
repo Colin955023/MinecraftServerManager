@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use msm_core::{CoreResult, HttpPort, JavaDetectorPort, JavaInstallerPort};
+use msm_core::{CoreResult, HttpPort, JavaDetectorPort};
 use msm_infra::HttpDownloadClient;
 use msm_infra::java::{JavaRuntimeDetector, JavaWingetInstaller, JavaWingetPackageCatalog};
 use msm_infra::updater::{AppUpdateService, AvailableUpdateInfo, LATEST_RELEASE_API_URL};
@@ -104,16 +104,6 @@ pub fn install_java_major_with_vendor(major_version: u32, vendor: &str) -> CoreR
         JavaWingetPackageCatalog::resolve_install_package_id_with_vendor(major_version, vendor)?;
     JavaWingetInstaller::new().install_package(&pkg_id)?;
     Ok(pkg_id)
-}
-
-/// 透過 winget 解除安裝指定的 Java 套件。
-pub fn uninstall_java_package(package_id: &str) -> CoreResult<()> {
-    JavaWingetInstaller::new().uninstall_package(package_id)
-}
-
-/// 透過 winget 更新指定 Java 套件。
-pub fn upgrade_java_package(package_id: &str) -> CoreResult<()> {
-    JavaWingetInstaller::new().upgrade_package(package_id)
 }
 
 /// 自動更新檢查結果。

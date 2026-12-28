@@ -14,8 +14,7 @@ pub mod window_layout;
 
 pub use clipboard::copy_text_to_clipboard;
 pub use dialogs::{
-    confirm_yes_no, encode_dialog_filters, pick_folder, pick_open_file, pick_save_file,
-    show_error_message_box,
+    encode_dialog_filters, pick_folder, pick_open_file, pick_save_file, show_error_message_box,
 };
 pub use fs_handle::{
     FILE_ATTRIBUTE_REPARSE_POINT, clear_readonly_attribute, final_path_by_handle,
