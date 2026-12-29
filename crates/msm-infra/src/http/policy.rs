@@ -10,7 +10,7 @@ pub struct TrustedHostPolicy;
 
 impl TrustedHostPolicy {
     /// 驗證網址是否符合受信任來源條件，成功時回傳解析後之 Url。
-    pub fn parse_trusted(raw_url: &str, allowed_hosts: &[&str]) -> CoreResult<Url> {
+    pub fn validate_https_url(raw_url: &str, allowed_hosts: &[&str]) -> CoreResult<Url> {
         let trimmed = raw_url.trim();
         if trimmed.is_empty() {
             return Err(CoreError::http("網址不可為空"));
@@ -54,7 +54,7 @@ impl TrustedHostPolicy {
 
     /// 判斷網址是否受信任。
     pub fn is_trusted(raw_url: &str, allowed_hosts: &[&str]) -> bool {
-        Self::parse_trusted(raw_url, allowed_hosts).is_ok()
+        Self::validate_https_url(raw_url, allowed_hosts).is_ok()
     }
 
     /// 驗證供系統瀏覽器開啟的外部 HTTPS 網址（不含使用者資訊與控制字元）。

@@ -33,7 +33,8 @@ impl GitHubReleaseTrustPolicy {
         if tag.is_empty() {
             return false;
         }
-        let Ok(parsed) = TrustedHostPolicy::parse_trusted(raw_url, TRUSTED_DOWNLOAD_HOSTS) else {
+        let Ok(parsed) = TrustedHostPolicy::validate_https_url(raw_url, TRUSTED_DOWNLOAD_HOSTS)
+        else {
             return false;
         };
         if parsed.query().is_some() || parsed.fragment().is_some() {
@@ -60,7 +61,8 @@ impl GitHubReleaseTrustPolicy {
 
     /// 驗證網址是否為本專案官方 Release 頁面（清單或單一版本頁，禁止 query 與 fragment）。
     pub fn is_trusted_release_page_url(raw_url: &str) -> bool {
-        let Ok(parsed) = TrustedHostPolicy::parse_trusted(raw_url.trim(), TRUSTED_DOWNLOAD_HOSTS)
+        let Ok(parsed) =
+            TrustedHostPolicy::validate_https_url(raw_url.trim(), TRUSTED_DOWNLOAD_HOSTS)
         else {
             return false;
         };

@@ -228,7 +228,10 @@ fn query_connected_wifi_ssids() -> HashMap<String, String> {
 
     let mut list_ptr: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
     let enum_rc = unsafe { WlanEnumInterfaces(handle_guard.0, std::ptr::null(), &mut list_ptr) };
-    if enum_rc != ERROR_SUCCESS || list_ptr.is_null() {
+    if enum_rc != ERROR_SUCCESS {
+        return map;
+    }
+    if list_ptr.is_null() {
         return map;
     }
     let _list_guard = WlanMemGuard(list_ptr.cast());
@@ -236,8 +239,11 @@ fn query_connected_wifi_ssids() -> HashMap<String, String> {
         return map;
     }
 
-    let count = unsafe { (*list_ptr).dwNumberOfItems } as usize;
-    let items_ptr = unsafe { (*list_ptr).InterfaceInfo.as_ptr() };
+    let count = unsafe { std::ptr::addr_of!((*list_ptr).dwNumberOfItems).read() } as usize;
+    let items_ptr = unsafe {
+        std::ptr::addr_of!((*list_ptr).InterfaceInfo)
+            .cast::<windows_sys::Win32::NetworkManagement::WiFi::WLAN_INTERFACE_INFO>()
+    };
     for i in 0..count {
         let info = unsafe { &*items_ptr.add(i) };
         if info.isState != WLAN_INTERFACE_STATE_CONNECTED {
@@ -262,11 +268,11 @@ fn query_connected_wifi_ssids() -> HashMap<String, String> {
         let _data_guard = WlanMemGuard(data_ptr.cast_const());
         let attrs_ptr = data_ptr.cast::<WLAN_CONNECTION_ATTRIBUTES>();
         if (data_size as usize) < std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>()
-            || !attrs_ptr.is_aligned()
+            || attrs_ptr.is_null()
         {
             continue;
         }
-        let attrs = unsafe { &*attrs_ptr };
+        let attrs = unsafe { std::ptr::read_unaligned(attrs_ptr) };
         let ssid_raw = &attrs.wlanAssociationAttributes.dot11Ssid;
         let ssid_len = (ssid_raw.uSSIDLength as usize).min(ssid_raw.ucSSID.len());
         if ssid_len == 0 {

@@ -141,10 +141,10 @@ unsafe fn read_shell_item_path(shell_item: *mut c_void) -> Option<PathBuf> {
         return None;
     }
     let vtbl_ptr = shell_item.cast::<*const IShellItemVtbl>();
-    if !vtbl_ptr.is_aligned() {
+    if vtbl_ptr.is_null() || !vtbl_ptr.is_aligned() {
         return None;
     }
-    let vtbl = unsafe { *vtbl_ptr };
+    let vtbl = unsafe { vtbl_ptr.read() };
     if vtbl.is_null() || !vtbl.is_aligned() {
         return None;
     }
@@ -196,10 +196,10 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
 
     unsafe {
         let vtbl_ptr = dialog.cast::<*const IFileDialogVtbl>();
-        if !vtbl_ptr.is_aligned() {
+        if vtbl_ptr.is_null() || !vtbl_ptr.is_aligned() {
             return None;
         }
-        let vtbl = *vtbl_ptr;
+        let vtbl = vtbl_ptr.read();
         if vtbl.is_null() || !vtbl.is_aligned() {
             return None;
         }
@@ -245,8 +245,8 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
             if ((*vtbl).get_result)(dialog, &mut item) == S_OK && !item.is_null() {
                 let path = read_shell_item_path(item);
                 let item_vtbl_ptr = item.cast::<*const IShellItemVtbl>();
-                if item_vtbl_ptr.is_aligned() {
-                    let item_vtbl = *item_vtbl_ptr;
+                if !item_vtbl_ptr.is_null() && item_vtbl_ptr.is_aligned() {
+                    let item_vtbl = item_vtbl_ptr.read();
                     if !item_vtbl.is_null() && item_vtbl.is_aligned() {
                         ((*item_vtbl).release)(item);
                     }

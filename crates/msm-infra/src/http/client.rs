@@ -133,7 +133,7 @@ impl HttpDownloadClient {
         initial_url: &str,
         allowed_hosts: &[&str],
     ) -> CoreResult<Response> {
-        let mut current = TrustedHostPolicy::parse_trusted(initial_url, allowed_hosts)?;
+        let mut current = TrustedHostPolicy::validate_https_url(initial_url, allowed_hosts)?;
 
         for hop in 0..=MAX_REDIRECT_HOPS {
             let host = current
@@ -217,7 +217,7 @@ impl HttpDownloadClient {
         allowed_hosts: &[&str],
         max_bytes: u64,
     ) -> CoreResult<String> {
-        let parsed = TrustedHostPolicy::parse_trusted(url, allowed_hosts)?;
+        let parsed = TrustedHostPolicy::validate_https_url(url, allowed_hosts)?;
         let host = parsed
             .host_str()
             .ok_or_else(|| CoreError::http("網址缺少主機名稱"))?
@@ -608,9 +608,9 @@ pub fn resolve_redirect_url(
     location: &str,
     allowed_hosts: &[&str],
 ) -> CoreResult<Url> {
-    let base = TrustedHostPolicy::parse_trusted(current_url, allowed_hosts)?;
+    let base = TrustedHostPolicy::validate_https_url(current_url, allowed_hosts)?;
     let next = base
         .join(location)
         .map_err(|e| CoreError::http(format!("重導向網址無效：{e}")))?;
-    TrustedHostPolicy::parse_trusted(next.as_str(), allowed_hosts)
+    TrustedHostPolicy::validate_https_url(next.as_str(), allowed_hosts)
 }
