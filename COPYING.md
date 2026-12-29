@@ -20,13 +20,13 @@ whole is conveyed under GPL-3.0-only.
 
 ---
 
-## Prism Launcher (`src/MinecraftServerManager.Domain/Mods/FlexVersion.cs`)
+## Prism Launcher (`crates/msm-domain/src/flex_version.rs`)
 
-`FlexVersion.cs` is a C# translation and modification of `launcher/Version.h`
+`flex_version.rs` is a Rust translation and modification of `launcher/Version.h`
 and `launcher/Version.cpp` from Prism Launcher
 (<https://github.com/PrismLauncher/PrismLauncher>, GPL-3.0-only).
-Changes: translated from C++ to C#; module version-string normalization
-(`NormalizeModVersionString`) added.
+Changes: translated from C++ to Rust; module version-string normalization
+added.
 
     Prism Launcher - Minecraft Launcher
     Copyright (C) 2023 flowln <flowlnlnln@gmail.com>
@@ -45,22 +45,26 @@ Changes: translated from C++ to C#; module version-string normalization
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-The update-check flow (resolving only missing required dependencies of the new
-versions and treating installed dependencies as satisfied) follows the behavior
-of Prism Launcher's mod update dialog. No code was copied for it; it is
-credited here as a courtesy.
+The update-check and compatibility flow (resolving only missing required
+dependencies, treating installed and Jar-in-Jar embedded dependencies as
+satisfied, expanding Quilt queries to include Fabric, filtering client-only
+projects, and warning on major-version jumps) follows the behavior of Prism
+Launcher's mod management dialogs. No code was copied for it; it is credited
+here as a courtesy.
 
 ---
 
 ## Bundled third-party components
 
-The release ZIP (NativeAOT executable and Windows App SDK runtime files) bundles the following components,
-each distributed under its own license:
+The single-file executable statically links Rust dependencies (including Slint,
+Tokio, Reqwest/Rustls, Serde, Zip, and Windows API bindings). Key top-level
+components include:
 
 | Component | License |
 | --- | --- |
-| .NET Runtime | MIT (<https://github.com/dotnet/runtime/blob/main/LICENSE.TXT>) |
-| CommunityToolkit.Mvvm | MIT (<https://github.com/CommunityToolkit/dotnet/blob/main/License.md>) |
-| Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.DependencyInjection.Abstractions | MIT (<https://github.com/dotnet/runtime/blob/main/LICENSE.TXT>) |
-| Microsoft.Windows.CsWinRT | MIT (<https://github.com/microsoft/CsWinRT/blob/master/LICENSE>) |
-| Microsoft.WindowsAppSDK.WinUI (including transitive Windows App SDK packages) | Microsoft Software License Terms (<https://www.nuget.org/packages/Microsoft.WindowsAppSDK/License>) |
+| Slint (`slint`) | GPL-3.0-only / Royalty-free / Commercial (<https://github.com/slint-ui/slint>) |
+| Tokio (`tokio`) | MIT (<https://github.com/tokio-rs/tokio>) |
+| Reqwest / Rustls | MIT / Apache-2.0 (<https://github.com/seanmonstar/reqwest>, <https://github.com/rustls/rustls>) |
+| Serde / `serde_json` | MIT / Apache-2.0 (<https://github.com/serde-rs/serde>) |
+| `zip` | MIT (<https://github.com/zip-rs/zip2>) |
+| `windows` / `windows-sys` | MIT / Apache-2.0 (<https://github.com/microsoft/windows-rs>) |

@@ -1,0 +1,840 @@
+import {
+    Button,
+    ComboBox,
+    LineEdit,
+    ListView,
+    Switch,
+    TextEdit,
+} from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import {
+    AccentButton,
+    DangerButton,
+    SectionCard,
+    StatCard,
+    SuccessButton,
+    TabButton,
+} from "components.slint";
+
+export struct UiConsoleRow {
+    tag: string,
+    text: string,
+    severity: int, // 0=INFO, 1=WARN, 2=ERROR, 3=SYS
+}
+
+export struct UiCrashReportRow {
+    file-name: string,
+    size-label: string,
+}
+
+export struct UiMonitorPlayerRow {
+    name: string,
+    is-online: bool,
+    is-op: bool,
+    is-banned: bool,
+}
+
+component PlayerListCard inherits SectionCard {
+    in property <[string]> items: [];
+    in property <string> placeholder-text: "新增玩家名稱";
+    in property <string> add-button-text: "新增";
+    in property <string> remove-button-text: "移除";
+    in property <color> item-color: AppTheme.text-primary;
+    in property <bool> monospace: false;
+    in-out property <string> input-text: "";
+
+    callback add-item(string);
+    callback remove-item(string);
+
+    HorizontalLayout {
+        height: 30px;
+        spacing: 6px;
+
+        LineEdit {
+            horizontal-stretch: 1;
+            height: 30px;
+            placeholder-text: root.placeholder-text;
+            text <=> root.input-text;
+            accepted(val) => {
+                if val != "" {
+                    root.add-item(val);
+                    root.input-text = "";
+                }
+            }
+        }
+
+        Button {
+            height: 30px;
+            text: root.add-button-text;
+            enabled: root.input-text != "";
+            clicked => {
+                root.add-item(root.input-text);
+                root.input-text = "";
+            }
+        }
+    }
+
+    if items.length == 0: Text {
+        text: "無紀錄";
+        font-size: 12px;
+        color: AppTheme.text-muted;
+    }
+    if items.length > 0: ListView {
+        height: min(174px, items.length * 34px);
+
+        for item in items: VerticalLayout {
+            height: 34px;
+            padding-bottom: 4px;
+            padding-right: 6px;
+
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: item;
+                    font-size: 12px;
+                    font-family: root.monospace ? "Consolas" : "";
+                    color: root.item-color;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Button {
+                    height: 26px;
+                    text: root.remove-button-text;
+                    clicked => { root.remove-item(item); }
+                }
+            }
+        }
+    }
+}
+
+export component MonitorPage inherits VerticalLayout {
+    in property <string> server-name: "";
+    in property <bool> is-running: false;
+    in property <bool> is-ready: false;
+    in property <string> memory-label: "0 MB";
+    in property <string> cpu-label: "0.0%";
+    in property <string> uptime-label: "00:00:00";
+    in property <int> online-count: 0;
+    in property <[UiConsoleRow]> console-rows: [];
+    in property <int> console-scroll-tick: 0;
+    in-out property <bool> auto-scroll-enabled: true;
+    in-out property <length> console-font-size: 12px;
+
+    // 網路連線位址與通訊埠探測狀態（優先 Radmin VPN／VPN，否則顯示公網 IP，預設遮罩）
+    in property <string> network-source-label: "偵測中...";
+    in property <string> network-adapter-detail: "";
+    in property <string> network-wifi-name: "";
+    in property <string> network-ip-raw: "";
+    in property <string> network-ip-masked: "•••.•••.•••.•••";
+    in property <int> network-port: 25565;
+    in property <bool> network-is-vpn: false;
+    in property <bool> network-port-open: false;
+    in property <bool> network-local-open: false;
+    in property <string> network-port-status: "尚未探測";
+    in-out property <bool> network-ip-revealed: false;
+    in-out property <int> network-filter-index: 0; // 0=自動, 1=僅 VPN, 2=僅公網 IP, 3=僅區網
+    in property <bool> network-is-bound-ip: false;
+    in property <[string]> network-candidate-labels: [];
+    in-out property <int> network-candidate-index: 0;
+
+    in property <[UiMonitorPlayerRow]> player-roster: [];
+    in property <[string]> op-names: [];
+    in property <[string]> whitelist-names: [];
+    in property <[string]> banned-names: [];
+    in property <[string]> banned-ips: [];
+    in property <[UiCrashReportRow]> crash-reports: [];
+    in property <string> selected-crash-file: "";
+    in property <string> crash-report-content: "";
+
+    in-out property <int> active-tab: 0; // 0=主控台, 1=玩家列表與名單, 2=崩潰報告
+    in-out property <int> level-filter: 0; // 0=全部, 1=資訊, 2=警告, 3=錯誤
+    in-out property <string> keyword-filter: "";
+    in-out property <string> command-input: "";
+    in-out property <string> op-input: "";
+    in-out property <string> whitelist-input: "";
+    in-out property <string> banned-input: "";
+    in-out property <string> banned-ip-input: "";
+
+    callback start-requested();
+    callback stop-requested();
+    callback force-kill-requested();
+    callback refresh-requested();
+    callback refresh-network-requested();
+    callback network-filter-changed(int);
+    callback network-candidate-selected(int);
+    callback copy-network-address-requested();
+    callback copy-player-name-requested(string);
+    callback filter-changed(int, string);
+    callback clear-logs-requested();
+    callback copy-logs-requested();
+    callback console-tab-activated();
+    callback send-command-requested(string);
+    callback history-prev-requested();
+    callback history-next-requested();
+    callback select-crash-report-requested(string);
+    callback delete-crash-report-requested(string);
+    callback add-player-requested(int, string);
+    callback remove-player-requested(int, string);
+
+    spacing: 14px;
+
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: space-between;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+
+            Text {
+                text: server-name == "" ? "伺服器監控" : "伺服器監控：\{server-name}";
+                font-size: 24px;
+                font-weight: 700;
+                color: AppTheme.text-primary;
+            }
+
+            Text {
+                text: (is-running && is-ready) ? "狀態：● 伺服器已就緒"
+                    : (is-running ? "狀態：● 啟動執行中" : "狀態：○ 已停止");
+                font-size: 13px;
+                color: (is-running && is-ready) ? AppTheme.success
+                    : (is-running ? AppTheme.warning : AppTheme.text-muted);
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            SuccessButton {
+                text: "啟動伺服器";
+                enabled: server-name != "" && !is-running;
+                clicked => { root.start-requested(); }
+            }
+
+            DangerButton {
+                text: "停止伺服器";
+                enabled: is-running;
+                clicked => { root.stop-requested(); }
+            }
+
+            DangerButton {
+                text: "強制終止";
+                enabled: is-running;
+                clicked => { root.force-kill-requested(); }
+            }
+
+            Button {
+                height: 30px;
+                text: "重新整理";
+                clicked => { root.refresh-requested(); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 14px;
+
+        StatCard {
+            horizontal-stretch: 1;
+            label: "記憶體使用";
+            value: memory-label;
+        }
+
+        StatCard {
+            horizontal-stretch: 1;
+            label: "CPU 使用率";
+            value: cpu-label;
+        }
+
+        StatCard {
+            horizontal-stretch: 1;
+            label: "執行時間";
+            value: uptime-label;
+        }
+
+        StatCard {
+            horizontal-stretch: 1;
+            label: "線上玩家";
+            value: "\{online-count}";
+            value-color: online-count > 0 ? AppTheme.success : AppTheme.text-primary;
+        }
+    }
+
+    // 連線位址與通訊埠狀態列（優先 VPN 如 Radmin VPN，無 VPN 時以安全 HTTPS 顯示公網 IP，預設遮罩）
+    Rectangle {
+        border-radius: AppTheme.radius-card;
+        border-width: 1px;
+        border-color: AppTheme.border-subtle;
+        background: AppTheme.bg-card;
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+
+                Rectangle {
+                    border-radius: 4px;
+                    background: network-is-vpn ? AppTheme.accent : AppTheme.bg-hover;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 3px;
+                        padding-bottom: 3px;
+
+                        Text {
+                            text: network-source-label;
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: network-is-vpn ? #ffffff : AppTheme.text-primary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 4px;
+                    background: ip-copy-touch.has-hover && network-ip-raw != "" ? AppTheme.bg-hover : transparent;
+
+                    ip-copy-touch := TouchArea {
+                        enabled: network-ip-raw != "";
+                        mouse-cursor: pointer;
+                        clicked => { root.copy-network-address-requested(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 2px;
+                        padding-bottom: 2px;
+
+                        Text {
+                            text: network-ip-raw == ""
+                                ? "無法取得位址"
+                                : ((network-ip-revealed ? network-ip-raw : network-ip-masked) + ":\{network-port}");
+                            font-size: 13px;
+                            font-weight: 600;
+                            font-family: "Consolas";
+                            color: ip-copy-touch.has-hover && network-ip-raw != "" ? AppTheme.accent : AppTheme.text-primary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: "｜  " + network-port-status;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: network-port-open ? AppTheme.success
+                        : (network-local-open ? AppTheme.warning : AppTheme.danger);
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if network-adapter-detail != "" || network-wifi-name != "": Text {
+                text: network-adapter-detail
+                    + (network-wifi-name != ""
+                    ? ((network-adapter-detail != "" ? " · " : "") + "網路「" + (network-ip-revealed ? network-wifi-name : "••••") + "」")
+                    : "");
+                font-size: 11px;
+                color: AppTheme.text-muted;
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+
+                ComboBox {
+                    width: 192px;
+                    enabled: !network-is-bound-ip;
+                    model: ["自動（優先開啟埠）", "僅 VPN", "僅公網 IP", "僅區網"];
+                    current-index: network-filter-index;
+                    selected(_) => {
+                        network-filter-index = self.current-index;
+                        root.network-filter-changed(self.current-index);
+                    }
+                }
+
+                if !network-is-bound-ip && network-candidate-labels.length > 1: ComboBox {
+                    width: 280px;
+                    model: network-candidate-labels;
+                    current-index: network-candidate-index;
+                    selected(_) => {
+                        network-candidate-index = self.current-index;
+                        root.network-candidate-selected(self.current-index);
+                    }
+                }
+
+                Button {
+                    height: 30px;
+                    text: network-ip-revealed ? "隱藏 IP" : "顯示 IP";
+                    enabled: network-ip-raw != "";
+                    clicked => { network-ip-revealed = !network-ip-revealed; }
+                }
+
+                Button {
+                    height: 30px;
+                    text: "重新探測";
+                    clicked => { root.refresh-network-requested(); }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        TabButton {
+            text: "主控台";
+            active: active-tab == 0;
+            clicked => {
+                active-tab = 0;
+                root.console-tab-activated();
+            }
+        }
+
+        TabButton {
+            text: "玩家列表與名單 (\{player-roster.length})";
+            active: active-tab == 1;
+            clicked => {
+                active-tab = 1;
+                root.refresh-requested();
+            }
+        }
+
+        TabButton {
+            text: "崩潰報告 (\{crash-reports.length})";
+            active: active-tab == 2;
+            clicked => {
+                active-tab = 2;
+                root.refresh-requested();
+            }
+        }
+    }
+
+    // 子分頁 0：主控台
+    if active-tab == 0: SectionCard {
+        heading: "即時主控台";
+        subtitle: "自動捲動至最新輸出；指令欄支援鍵盤 ↑／↓ 切換歷史指令，Ctrl+＋／－ 可調整字型大小。";
+
+        HorizontalLayout {
+            spacing: 6px;
+
+            ComboBox {
+                width: 108px;
+                model: ["全部", "資訊", "警告", "錯誤"];
+                current-index: level-filter;
+                selected(_) => {
+                    level-filter = self.current-index;
+                    root.filter-changed(self.current-index, keyword-filter);
+                }
+            }
+
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: "關鍵字篩選（不分大小寫）...";
+                text <=> keyword-filter;
+                edited(val) => {
+                    root.filter-changed(level-filter, val);
+                }
+            }
+
+            Switch {
+                text: "自動捲動";
+                checked <=> auto-scroll-enabled;
+                toggled => {
+                    if auto-scroll-enabled {
+                        console-scroll.content-y = min(0px, console-scroll.height - console-scroll.content-height);
+                    }
+                }
+            }
+
+            Button {
+                height: 30px;
+                text: "複製輸出";
+                clicked => {
+                    root.copy-logs-requested();
+                }
+            }
+
+            Button {
+                height: 30px;
+                text: "清除畫面";
+                clicked => {
+                    root.clear-logs-requested();
+                }
+            }
+        }
+
+        Rectangle {
+            height: 360px;
+            background: #111318;
+            border-radius: AppTheme.radius-control;
+            clip: true;
+
+            if console-rows.length == 0: Text {
+                x: 16px;
+                y: 16px;
+                text: "尚無主控台輸出。";
+                font-size: console-font-size;
+                font-family: "Consolas";
+                color: #94a3b8;
+            }
+
+            console-scroll := ListView {
+                width: parent.width;
+                height: parent.height;
+                property <int> scroll-trigger: root.console-scroll-tick;
+                changed scroll-trigger => {
+                    if root.auto-scroll-enabled {
+                        self.content-y = min(0px, self.height - self.content-height);
+                    }
+                }
+                changed viewport-height => {
+                    if root.auto-scroll-enabled {
+                        self.content-y = min(0px, self.height - self.content-height);
+                    }
+                }
+
+                for row in console-rows: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 1px;
+                    padding-bottom: 1px;
+                    spacing: 8px;
+
+                    Text {
+                        width: 56px;
+                        text: "[\{row.tag}]";
+                        font-size: console-font-size;
+                        font-family: "Consolas";
+                        color: row.severity == 2 ? #f87171
+                            : (row.severity == 1 ? #fbbf24
+                            : (row.severity == 3 ? #67e8f9 : #94a3b8));
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: row.text;
+                        font-size: console-font-size;
+                        font-family: "Consolas";
+                        color: row.severity == 2 ? #fecaca
+                            : (row.severity == 1 ? #fde68a
+                            : (row.severity == 3 ? #cffafe : #e2e8f0));
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // 指令輸入區塊：僅支援鍵盤 ↑ / ↓ 瀏覽歷史，伺服器停止時停用
+        cmd-scope := FocusScope {
+            key-pressed(ev) => {
+                if is-running {
+                    if ev.text == Key.UpArrow {
+                        root.history-prev-requested();
+                        return accept;
+                    }
+                    if ev.text == Key.DownArrow {
+                        root.history-next-requested();
+                        return accept;
+                    }
+                }
+                reject
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                LineEdit {
+                    horizontal-stretch: 1;
+                    enabled: is-running;
+                    placeholder-text: is-running
+                        ? "輸入伺服器指令（按 ↑／↓ 切換歷史指令，Enter 送出）..."
+                        : "伺服器已停止，請先啟動伺服器後再輸入指令";
+                    text <=> command-input;
+                    accepted(val) => {
+                        if is-running {
+                            root.send-command-requested(val);
+                        }
+                    }
+                }
+
+                AccentButton {
+                    text: "送出指令";
+                    enabled: is-running;
+                    clicked => {
+                        root.send-command-requested(command-input);
+                    }
+                }
+            }
+        }
+    }
+
+    // 子分頁 1：玩家列表與名單
+    if active-tab == 1: VerticalLayout {
+        spacing: 14px;
+
+        SectionCard {
+            heading: "玩家列表（線上 \{online-count} ／ 共 \{player-roster.length}）";
+            subtitle: player-roster.length == 0
+                ? "目前尚無玩家紀錄。"
+                : "點選玩家名稱即可複製；右側按鈕可直接執行管理指令（OP、踢出、封鎖、封鎖 IP）。";
+
+            if player-roster.length > 0: ListView {
+                height: min(250px, player-roster.length * 50px);
+
+                for player in player-roster: VerticalLayout {
+                    height: 50px;
+                    padding-bottom: 6px;
+                    padding-right: 6px;
+
+                    Rectangle {
+                        height: 44px;
+                        border-radius: AppTheme.radius-control;
+                        border-width: 1px;
+                        border-color: player.is-online ? AppTheme.success : AppTheme.border-subtle;
+                        background: row-player-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-root;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            alignment: space-between;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+
+                                row-player-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.copy-player-name-requested(player.name);
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: player.is-online ? "● 線上" : "○ 離線";
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        color: player.is-online ? AppTheme.success : AppTheme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: player.name;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: AppTheme.text-primary;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if player.is-op: Text {
+                                        text: "[OP]";
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: AppTheme.accent;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if player.is-banned: Text {
+                                        text: "[已封鎖]";
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: AppTheme.danger;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+
+                                    Button {
+                                        height: 30px;
+                                        text: player.is-op ? "取消 OP" : "OP";
+                                        enabled: is-running;
+                                        clicked => {
+                                            root.send-command-requested((player.is-op ? "deop " : "op ") + player.name);
+                                        }
+                                    }
+
+                                    Button {
+                                        height: 30px;
+                                        text: "踢出";
+                                        enabled: is-running && player.is-online;
+                                        clicked => { root.send-command-requested("kick " + player.name); }
+                                    }
+
+                                    Button {
+                                        height: 30px;
+                                        text: player.is-banned ? "解除封鎖" : "封鎖";
+                                        enabled: is-running;
+                                        clicked => {
+                                            root.send-command-requested((player.is-banned ? "pardon " : "ban ") + player.name);
+                                        }
+                                    }
+
+                                    Button {
+                                        height: 30px;
+                                        text: "封鎖 IP";
+                                        enabled: is-running && player.is-online;
+                                        clicked => { root.send-command-requested("ban-ip " + player.name); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "管理員 (\{op-names.length})";
+                    items: op-names;
+                    input-text <=> root.op-input;
+                    add-item(val) => { root.add-player-requested(0, val); }
+                    remove-item(val) => { root.remove-player-requested(0, val); }
+                }
+
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "白名單 (\{whitelist-names.length})";
+                    items: whitelist-names;
+                    input-text <=> root.whitelist-input;
+                    add-item(val) => { root.add-player-requested(1, val); }
+                    remove-item(val) => { root.remove-player-requested(1, val); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "封鎖玩家 (\{banned-names.length})";
+                    items: banned-names;
+                    remove-button-text: "解除封鎖";
+                    item-color: AppTheme.danger;
+                    input-text <=> root.banned-input;
+                    add-item(val) => { root.add-player-requested(2, val); }
+                    remove-item(val) => { root.remove-player-requested(2, val); }
+                }
+
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "封鎖 IP (\{banned-ips.length})";
+                    items: banned-ips;
+                    placeholder-text: "輸入 IP 或玩家名稱";
+                    add-button-text: "封鎖";
+                    remove-button-text: "解除封鎖";
+                    item-color: AppTheme.danger;
+                    monospace: true;
+                    input-text <=> root.banned-ip-input;
+                    add-item(val) => { root.add-player-requested(3, val); }
+                    remove-item(val) => { root.remove-player-requested(3, val); }
+                }
+            }
+        }
+    }
+
+    // 子分頁 2：崩潰報告
+    if active-tab == 2: SectionCard {
+        heading: "崩潰報告 (crash-reports/)";
+        subtitle: crash-reports.length == 0 ? "目前尚無崩潰報告。" : "點選任一報告檔名檢視內容（上限 2 MB）。";
+
+        if crash-reports.length > 0: ListView {
+            height: min(216px, crash-reports.length * 36px);
+
+            for report in crash-reports: VerticalLayout {
+                height: 36px;
+                padding-bottom: 6px;
+                padding-right: 6px;
+
+                Rectangle {
+                    height: 30px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: report.file-name == selected-crash-file ? AppTheme.accent : AppTheme.border-subtle;
+                    background: report.file-name == selected-crash-file ? AppTheme.bg-hover : AppTheme.bg-root;
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.select-crash-report-requested(report.file-name);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        alignment: space-between;
+
+                        Text {
+                            text: report.file-name;
+                            font-size: 12px;
+                            font-family: "Consolas";
+                            color: AppTheme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: report.size-label;
+                            font-size: 11px;
+                            color: AppTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        if selected-crash-file != "": VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                DangerButton {
+                    text: "刪除選定報告";
+                    clicked => {
+                        root.delete-crash-report-requested(selected-crash-file);
+                    }
+                }
+            }
+
+            TextEdit {
+                height: 280px;
+                read-only: true;
+                text: crash-report-content;
+            }
+        }
+    }
+}

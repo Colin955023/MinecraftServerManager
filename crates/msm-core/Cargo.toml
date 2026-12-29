@@ -1,0 +1,12 @@
+[package]
+name = "msm-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MinecraftServerManager 工作流程與介面（僅依賴 msm-domain）"
+
+[dependencies]
+msm-domain = { path = "../msm-domain" }
+
+[lints]
+workspace = true

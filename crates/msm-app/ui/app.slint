@@ -1,0 +1,1130 @@
+import {
+    Palette,
+    ScrollView,
+} from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import {
+    ConfirmDialog,
+    FluentTitleBar,
+    InitialSetupDialog,
+    NavItem,
+    ResizeHandle,
+    ToastBanner,
+} from "components.slint";
+import { SettingsPage } from "settings_page.slint";
+import { CreatePage } from "create_page.slint";
+import { ImportPage } from "import_page.slint";
+import { JavaPage, UiJavaItem } from "java_page.slint";
+import {
+    ManagePage,
+    UiAdvancedPropertyItem,
+    UiServerItem,
+} from "manage_page.slint";
+import {
+    ModsPage,
+    ModsUpdateModal,
+    UiModItem,
+    UiModQueueItem,
+    UiModUpdateItem,
+    UiModrinthHit,
+    UiModrinthVersion,
+} from "mods_page.slint";
+import {
+    MonitorPage,
+    UiConsoleRow,
+    UiCrashReportRow,
+    UiMonitorPlayerRow,
+} from "monitor_page.slint";
+
+export {
+    AppTheme,
+    UiServerItem,
+    UiModItem,
+    UiModQueueItem,
+    UiModUpdateItem,
+    UiModrinthHit,
+    UiModrinthVersion,
+    UiConsoleRow,
+    UiCrashReportRow,
+    UiJavaItem,
+}
+export component MainWindow inherits Window {
+    title: "Minecraft 伺服器管理器";
+    no-frame: true;
+    preferred-width: 1350px;
+    preferred-height: 820px;
+    min-width: 900px;
+    min-height: 600px;
+    background: AppTheme.bg-root;
+    default-font-family: AppTheme.font-family;
+
+    in property <image> app-icon;
+    in-out property <bool> window-maximized: false;
+    in-out property <int> active-page: 0; // 0=建立, 1=管理, 2=模組, 3=關於與設定, 4=匯入, 5=監控, 6=Java
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
+    in-out property <bool> sidebar-compact: false;
+    in-out property <bool> needs-initial-setup: false;
+    in-out property <string> initial-setup-path: "";
+    in-out property <string> busy-message: "";
+    in-out property <int> busy-progress: -1;
+    in-out property <int> theme-mode-index: 0; // 0=跟隨系統, 1=深色, 2=淺色
+    in-out property <int> ui-scale-index: 0; // 0=跟隨系統, 1=90%, 2=100%, 3=110%, 4=125%, 5=150%
+    in property <int> system-scale-percent: 100;
+    in-out property <string> accent-hex: "#0078D4";
+    in-out property <string> accent-input: "#0078D4";
+    in-out property <bool> sound-enabled: true;
+
+    in property <string> app-version: "";
+    in property <string> renderer-label: "";
+    in property <string> data-dir-label: "";
+    in property <string> servers-root-label: "";
+    in property <string> cache-size-label: "計算中...";
+    in property <string> log-size-label: "計算中...";
+    in property <int> server-count: 0;
+    in property <int> running-count: 0;
+
+    // 伺服器管理狀態
+    in property <[UiServerItem]> server-items: [];
+    in-out property <string> selected-server-name: "";
+    in property <string> selected-server-path: "";
+    in property <string> selected-server-status: "";
+    in property <[string]> backup-files: [];
+    in property <[string]> backup-sizes: [];
+    in property <[string]> backup-created-times: [];
+    in-out property <string> edit-memory-max: "";
+    in-out property <string> edit-memory-min: "";
+    in-out property <string> edit-java-path: "";
+    in-out property <string> edit-backup-path: "";
+    in-out property <bool> edit-use-recommended-jvm: true;
+    in-out property <bool> edit-eula-accepted: false;
+    in property <string> edit-recommended-jvm-preview: "";
+    in-out property <string> edit-jvm-args: "";
+    in-out property <string> properties-text: "";
+    in-out property <bool> properties-raw-mode: false;
+    in-out property <string> prop-port: "25565";
+    in-out property <string> prop-max-players: "20";
+    in-out property <string> prop-motd: "A Minecraft Server";
+    in-out property <int> prop-gamemode-index: 0;
+    in-out property <int> prop-difficulty-index: 1;
+    in-out property <bool> prop-online-mode: true;
+    in-out property <bool> prop-white-list: false;
+    in-out property <bool> prop-pvp: true;
+    in-out property <bool> prop-allow-flight: false;
+    in-out property <bool> prop-enable-command-block: false;
+    in-out property <bool> prop-hardcore: false;
+    in-out property <string> prop-view-distance: "10";
+    in-out property <string> prop-simulation-distance: "10";
+    in-out property <string> prop-level-name: "world";
+    in-out property <string> prop-level-seed: "";
+    in-out property <string> selected-backup-file: "";
+    in-out property <string> new-root-input: "";
+    in-out property <int> manage-backup-interval-index: 0;
+    in property <string> manage-backup-schedule-status: "排程備份已關閉";
+    in property <[string]> upgrade-mc-versions: [];
+    in property <[string]> upgrade-loader-versions: [];
+    in-out property <string> upgrade-target-mc: "";
+    in-out property <string> upgrade-target-loader-ver: "";
+
+    // 建立伺服器表單
+    in-out property <string> create-name: "";
+    in-out property <string> create-mc-version: "";
+    in-out property <int> create-mc-version-index: 0;
+    in property <[string]> create-mc-versions: [];
+    in-out property <int> create-loader-index: 0;
+    in-out property <string> create-loader-version: "";
+    in property <[string]> create-loader-versions: [];
+    in-out property <string> create-memory-max: "4096";
+    in-out property <string> create-memory-min: "1024";
+    in-out property <bool> create-use-recommended-jvm: true;
+    in property <string> create-recommended-jvm-preview: "";
+    in-out property <string> create-jvm-args: "";
+    in property <string> create-java-hint: "留空將自動偵測並使用本機相容 Java";
+    in-out property <string> create-java-path: "";
+    in-out property <bool> create-accept-eula: true;
+
+    // 匯入伺服器表單
+    in-out property <int> import-source-kind: 0;
+    in-out property <string> import-source-path: "";
+    in-out property <string> import-server-name: "";
+    in-out property <string> import-mc-version: "";
+    in-out property <int> import-loader-override-index: 0;
+    in-out property <int> import-transfer-mode: 0;
+
+    // 監控視窗狀態
+    in property <string> monitor-server-name: "";
+    in property <bool> monitor-is-running: false;
+    in property <bool> monitor-is-ready: false;
+    in property <string> monitor-memory-label: "0 MB";
+    in property <string> monitor-cpu-label: "0.0%";
+    in property <string> monitor-uptime-label: "00:00:00";
+    in property <int> monitor-online-count: 0;
+    in property <[UiConsoleRow]> monitor-console-rows: [];
+    in property <[UiAdvancedPropertyItem]> manage-advanced-properties: [];
+    in-out property <int> manage-advanced-prop-category-index: 0;
+    in-out property <string> manage-advanced-prop-search: "";
+
+    in property <[UiMonitorPlayerRow]> monitor-player-roster: [];
+    in property <int> monitor-console-scroll-tick: 0;
+    in-out property <length> monitor-console-font-size: 12px;
+    in property <string> monitor-network-source-label: "偵測中...";
+    in property <string> monitor-network-adapter-detail: "";
+    in property <string> monitor-network-wifi-name: "";
+    in property <string> monitor-network-ip-raw: "";
+    in property <string> monitor-network-ip-masked: "•••.•••.•••.•••";
+    in property <int> monitor-network-port: 25565;
+    in property <bool> monitor-network-is-vpn: false;
+    in property <bool> monitor-network-port-open: false;
+    in property <bool> monitor-network-local-open: false;
+    in property <string> monitor-network-port-status: "尚未探測";
+    in-out property <int> monitor-network-filter-index: 0;
+    in property <bool> monitor-network-is-bound-ip: false;
+    in property <[string]> monitor-network-candidate-labels: [];
+    in-out property <int> monitor-network-candidate-index: 0;
+    in property <[string]> monitor-banned-ips: [];
+    in property <[string]> monitor-op-names: [];
+    in property <[string]> monitor-whitelist-names: [];
+    in property <[string]> monitor-banned-names: [];
+    in property <[UiCrashReportRow]> monitor-crash-reports: [];
+    in property <string> monitor-selected-crash-file: "";
+    in property <string> monitor-crash-report-content: "";
+    in-out property <string> monitor-command-input: "";
+
+    // 模組管理狀態
+    in property <[string]> mods-available-servers: [];
+    in property <string> mods-target-server: "";
+    in property <string> mods-content-dir: "";
+    in property <[UiModItem]> mods-items: [];
+    in property <[UiModQueueItem]> mods-queue-items: [];
+    in property <[UiModrinthHit]> mods-modrinth-hits: [];
+    in property <[UiModUpdateItem]> mods-update-items: [];
+    in property <[string]> mods-compatibility-warnings: [];
+    in property <int> mods-selected-count: 0;
+    in property <string> mods-queue-compat-summary: "";
+    in property <bool> mods-queue-has-conflict: false;
+    in-out property <bool> mods-update-modal-open: false;
+    in-out property <int> mods-status-filter-index: 0;
+    in property <string> mods-picker-project-id: "";
+    in property <string> mods-picker-project-title: "";
+    in property <[UiModrinthVersion]> mods-picker-versions: [];
+    in-out property <int> mods-modrinth-sort-index: 0;
+    in property <int> mods-modrinth-page: 0;
+    in-out property <string> mods-local-jar-input: "";
+
+    // Java 管理狀態
+    in property <[UiJavaItem]> java-items: [];
+    in property <[string]> java-install-versions: [];
+    in-out property <int> java-vendor-index: 0;
+    in-out property <int> java-selected-install-index: 0;
+    in property <int> system-total-memory-mb: 0;
+    in property <string> java-status-text: "";
+    in property <bool> java-status-is-ok: false;
+
+    // 更新與備份偏好設定
+    in-out property <bool> auto-update-enabled: true;
+    in property <string> update-check-status: "尚未檢查更新";
+    in-out property <int> update-status-kind: 0;
+    in property <bool> update-available: false;
+    in-out property <bool> auto-backup-before-start: false;
+    in-out property <string> backup-retention-input: "10";
+
+    // 確認對話框狀態
+    in-out property <bool> confirm-visible: false;
+    in property <string> confirm-title: "";
+    in property <string> confirm-message: "";
+    in property <string> confirm-ok-text: "確認";
+    in-out property <string> confirm-secondary-text: "";
+    in property <string> confirm-cancel-text: "取消";
+    in property <bool> confirm-danger: false;
+    in-out property <bool> is-trial-mode: false;
+
+    in-out property <bool> toast-visible: false;
+    in property <string> toast-title: "";
+    in property <string> toast-message: "";
+    in property <int> toast-severity: 0;
+
+    // 標題列原生控制回呼
+    callback titlebar-drag-requested();
+    callback titlebar-minimize-requested();
+    callback titlebar-toggle-maximize-requested();
+    callback titlebar-close-requested();
+
+    callback navigate-requested(int);
+    callback nav-back-requested();
+    callback nav-forward-requested();
+    callback open-folder-requested();
+    callback theme-mode-selected(int);
+    callback ui-scale-selected(int);
+    callback accent-color-selected(string);
+    callback reset-accent-color-requested();
+    callback sound-toggled(bool);
+    callback test-sound-requested();
+    callback dismiss-toast();
+
+    // 建立／匯入／管理回呼
+    callback create-server-submitted();
+    callback create-loader-changed(int);
+    callback create-mc-version-changed(string);
+    callback create-reload-catalog-requested();
+    callback create-reload-loader-versions-requested();
+    callback create-auto-detect-java-requested();
+    callback create-refresh-jvm-preview-requested();
+    callback create-reset-form-requested();
+    callback open-data-dir-requested();
+    callback open-url-requested(string);
+    callback import-server-submitted();
+    callback refresh-servers-requested();
+    callback scan-servers-requested();
+    callback redetect-server-requested(string);
+    callback advanced-prop-changed(string, string);
+    callback advanced-prop-filter-changed(int, string);
+    callback monitor-refresh-network-requested();
+    callback monitor-network-filter-changed(int);
+    callback monitor-network-candidate-selected(int);
+    callback monitor-copy-network-address-requested();
+    callback monitor-copy-player-name-requested(string);
+    callback relocate-root-requested(string);
+    callback select-server-requested(string);
+    callback open-server-dir-requested(string);
+    callback save-server-settings-requested();
+    callback rebuild-start-script-requested();
+    callback toggle-eula-requested(bool);
+    callback delete-server-requested(string, bool);
+    callback reload-properties-requested();
+    callback save-visual-properties-requested();
+    callback manage-auto-detect-java-requested();
+    callback create-backup-requested();
+    callback restore-backup-requested(string);
+    callback delete-backup-requested(string);
+    callback backup-interval-changed(int);
+    callback upgrade-load-versions-requested();
+    callback upgrade-mc-changed(string);
+    callback execute-upgrade-requested(string, string);
+
+    // 監控視窗回呼
+    callback open-monitor-requested(string);
+    callback monitor-start-requested();
+    callback monitor-stop-requested();
+    callback monitor-force-kill-requested();
+    callback monitor-refresh-requested();
+    callback monitor-filter-changed(int, string);
+    callback monitor-clear-logs-requested();
+    callback monitor-copy-logs-requested();
+    callback monitor-console-tab-activated();
+    callback monitor-send-command-requested(string);
+    callback monitor-history-prev-requested();
+    callback monitor-history-next-requested();
+    callback monitor-select-crash-report-requested(string);
+    callback monitor-delete-crash-report-requested(string);
+    callback monitor-add-player-requested(int, string);
+    callback monitor-remove-player-requested(int, string);
+
+    // 模組管理回呼
+    callback mods-select-server-requested(string);
+    callback mods-refresh-requested();
+    callback mods-open-dir-requested();
+    callback mods-filter-changed(string);
+    callback mods-status-filter-changed(int);
+    callback mods-toggle-requested(string);
+    callback mods-delete-selected-requested();
+    callback mods-export-requested(int);
+    callback mods-enqueue-jar-requested(string);
+    callback mods-run-queue-requested();
+    callback mods-clear-queue-requested();
+    callback mods-remove-queue-item-requested(int);
+    callback mods-modrinth-search-requested(string);
+    callback mods-modrinth-install-requested(string, string);
+    callback mods-modrinth-search-paged-requested(string, int, int);
+    callback mods-modrinth-pick-versions-requested(string, string);
+    callback mods-modrinth-install-version-requested(string, string, string);
+    callback mods-modrinth-close-picker-requested();
+    callback mods-check-updates-requested();
+    callback mods-apply-selected-updates-requested();
+    callback mods-toggle-update-selected-requested(string, bool);
+    callback mods-select-all-updates-requested(bool);
+    callback mods-close-update-modal-requested();
+    callback mods-enqueue-modrinth-requested(string, string, string);
+    callback mods-reveal-mod-requested(string);
+    callback mods-copy-mod-info-requested(string);
+    callback mods-open-mod-page-requested(string);
+    callback mods-batch-toggle-requested(bool);
+    callback mods-toggle-selected-requested(string, bool);
+    callback mods-select-all-requested(bool);
+
+    // Java 管理回呼
+    callback java-scan-requested();
+    callback java-check-updates-requested();
+    callback java-install-label-requested(string);
+    callback java-upgrade-requested(string);
+    callback java-uninstall-package-requested(string);
+
+    // 更新與備份偏好回呼
+    callback auto-update-toggled(bool);
+    callback check-update-requested();
+    callback apply-update-requested();
+    callback auto-backup-toggled(bool);
+    callback backup-retention-applied(string);
+
+    // 確認對話框與初次設定回呼
+    callback confirm-accepted();
+    callback confirm-secondary-clicked();
+    callback confirm-cancelled();
+    callback initial-setup-browse-requested();
+    callback initial-setup-confirm-requested(string);
+    callback initial-setup-trial-requested();
+
+    // 視窗縮放與原生檔案瀏覽回呼
+    callback window-resize-requested(int);
+    callback browse-create-java-requested();
+    callback browse-import-source-requested();
+    callback browse-new-root-requested();
+    callback browse-manage-java-requested();
+    callback browse-manage-backup-requested();
+    callback browse-mod-jar-requested();
+
+    public function sync-palette(dark: bool) {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    init => {
+        Palette.color-scheme = AppTheme.dark-mode ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    Rectangle {
+        background: AppTheme.bg-root;
+        border-width: window-maximized ? 0px : 1px;
+        border-color: AppTheme.border-subtle;
+        clip: true;
+
+        global-shortcuts := FocusScope {
+            capture-key-pressed(ev) => {
+                if ev.text == Key.Escape {
+                    if root.confirm-visible {
+                        root.confirm-visible = false;
+                        root.confirm-secondary-text = "";
+                        root.confirm-cancelled();
+                        return accept;
+                    }
+                    if root.toast-visible {
+                        root.toast-visible = false;
+                        root.dismiss-toast();
+                        return accept;
+                    }
+                }
+                if ev.text == Key.F5 {
+                    if root.active-page == 1 {
+                        root.refresh-servers-requested();
+                        return accept;
+                    }
+                    if root.active-page == 2 {
+                        root.mods-refresh-requested();
+                        return accept;
+                    }
+                    if root.active-page == 5 {
+                        root.monitor-refresh-requested();
+                        return accept;
+                    }
+                    if root.active-page == 6 {
+                        root.java-scan-requested();
+                        return accept;
+                    }
+                }
+                if ev.modifiers.control {
+                    if ev.text == "1" {
+                        root.active-page = 0;
+                        root.navigate-requested(0);
+                        return accept;
+                    }
+                    if ev.text == "2" {
+                        root.active-page = 1;
+                        root.navigate-requested(1);
+                        return accept;
+                    }
+                    if ev.text == "3" {
+                        root.active-page = 2;
+                        root.navigate-requested(2);
+                        return accept;
+                    }
+                    if ev.text == "4" {
+                        root.active-page = 6;
+                        root.navigate-requested(6);
+                        return accept;
+                    }
+                    if ev.text == "5" {
+                        root.active-page = 4;
+                        root.navigate-requested(4);
+                        return accept;
+                    }
+                    if ev.text == "6" {
+                        root.active-page = 3;
+                        root.navigate-requested(3);
+                        return accept;
+                    }
+                    if root.active-page == 5 && (ev.text == "+" || ev.text == "=") {
+                        root.monitor-console-font-size = min(20px, root.monitor-console-font-size + 1px);
+                        return accept;
+                    }
+                    if root.active-page == 5 && ev.text == "-" {
+                        root.monitor-console-font-size = max(10px, root.monitor-console-font-size - 1px);
+                        return accept;
+                    }
+                }
+                reject
+            }
+
+            VerticalLayout {
+            // 整合式 Fluent 標題列（Win10 / Win11 呈現完全一致）
+            FluentTitleBar {
+                    app-icon: root.app-icon;
+                    is-maximized: window-maximized;
+                    is-trial-mode: root.is-trial-mode;
+                    can-go-back: root.can-go-back;
+                    can-go-forward: root.can-go-forward;
+                    drag-requested => { root.titlebar-drag-requested(); }
+                    minimize-requested => { root.titlebar-minimize-requested(); }
+                    toggle-maximize-requested => { root.titlebar-toggle-maximize-requested(); }
+                    close-requested => { root.titlebar-close-requested(); }
+                    nav-back-requested => { root.nav-back-requested(); }
+                    nav-forward-requested => { root.nav-forward-requested(); }
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+
+                    // 左側可收合導覽列（統一採用內嵌向量 SVG 圖示）
+                Rectangle {
+                        width: sidebar-compact ? 60px : 236px;
+                        background: AppTheme.bg-sidebar;
+
+                        // 移除 width 動畫以避免每幀觸發整頁重新排版與 FemtoVG 路徑重建造成的卡頓
+
+                    Rectangle {
+                            x: parent.width - 1px;
+                            width: 1px;
+                            height: parent.height;
+                            background: AppTheme.border-subtle;
+                        }
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                height: 40px;
+                                padding-left: sidebar-compact ? 0px : 6px;
+                                padding-right: sidebar-compact ? 0px : 2px;
+                                spacing: 8px;
+                                alignment: sidebar-compact ? center : space-between;
+
+                                if !sidebar-compact: Text {
+                                    horizontal-stretch: 1;
+                                    text: "功能選單";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-muted;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    y: (parent.height - 34px) / 2;
+                                    border-radius: AppTheme.radius-control;
+                                    background: toggle-touch.has-hover ? AppTheme.bg-hover : transparent;
+
+                                    Image {
+                                        source: @image-url("icons/menu.svg");
+                                        width: 16px;
+                                        height: 16px;
+                                        image-fit: contain;
+                                        colorize: AppTheme.text-primary;
+                                    }
+
+                                    toggle-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        accessible-role: button;
+                                        accessible-label: sidebar-compact ? "展開導覽列" : "收合導覽列";
+                                        clicked => {
+                                            sidebar-compact = !sidebar-compact;
+                                        }
+                                    }
+                                }
+                            }
+
+                            NavItem {
+                                icon-source: @image-url("icons/add.svg");
+                                label: "建立伺服器";
+                                compact: sidebar-compact;
+                                selected: active-page == 0;
+                                clicked => {
+                                    active-page = 0;
+                                    navigate-requested(0);
+                                }
+                            }
+
+                            NavItem {
+                                icon-source: @image-url("icons/server.svg");
+                                label: "管理伺服器";
+                                compact: sidebar-compact;
+                                selected: active-page == 1;
+                                badge-count: running-count;
+                                clicked => {
+                                    active-page = 1;
+                                    navigate-requested(1);
+                                }
+                            }
+
+                            NavItem {
+                                icon-source: @image-url("icons/mods.svg");
+                                label: "模組管理";
+                                compact: sidebar-compact;
+                                selected: active-page == 2;
+                                clicked => {
+                                    active-page = 2;
+                                    navigate-requested(2);
+                                }
+                            }
+
+                            NavItem {
+                                icon-source: @image-url("icons/java.svg");
+                                label: "Java 管理";
+                                compact: sidebar-compact;
+                                selected: active-page == 6;
+                                clicked => {
+                                    active-page = 6;
+                                    navigate-requested(6);
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: AppTheme.border-subtle;
+                            }
+
+                            NavItem {
+                                icon-source: @image-url("icons/import.svg");
+                                label: "匯入伺服器";
+                                compact: sidebar-compact;
+                                selected: active-page == 4;
+                                clicked => {
+                                    active-page = 4;
+                                    navigate-requested(4);
+                                }
+                            }
+
+                            NavItem {
+                                icon-source: @image-url("icons/folder.svg");
+                                label: "開啟資料夾";
+                                compact: sidebar-compact;
+                                clicked => {
+                                    open-folder-requested();
+                                }
+                            }
+
+                            Rectangle {
+                                vertical-stretch: 1;
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: AppTheme.border-subtle;
+                            }
+
+                            NavItem {
+                                icon-source: @image-url("icons/settings.svg");
+                                label: "關於與設定";
+                                compact: sidebar-compact;
+                                selected: active-page == 3;
+                                clicked => {
+                                    active-page = 3;
+                                    navigate-requested(3);
+                                }
+                            }
+                        }
+                    }
+
+                    // 右側主要內容區 + 懸浮通知
+                content-pane := Rectangle {
+                        horizontal-stretch: 1;
+                        background: AppTheme.bg-root;
+                        clip: true;
+
+                        main-scroll := ScrollView {
+                            width: parent.width;
+                            height: parent.height;
+
+                            VerticalLayout {
+                                padding: 28px;
+                                spacing: 18px;
+                                alignment: start;
+
+                                if active-page == 0: CreatePage {
+                                    servers-root-label: servers-root-label;
+                                    server-name <=> create-name;
+                                    mc-version <=> create-mc-version;
+                                    mc-version-index <=> create-mc-version-index;
+                                    mc-versions: create-mc-versions;
+                                    loader-index <=> create-loader-index;
+                                    loader-version <=> create-loader-version;
+                                    loader-versions: create-loader-versions;
+                                    memory-max-text <=> create-memory-max;
+                                    memory-min-text <=> create-memory-min;
+                                    system-total-memory-mb: root.system-total-memory-mb;
+                                    use-recommended-jvm <=> create-use-recommended-jvm;
+                                    recommended-jvm-preview: create-recommended-jvm-preview;
+                                    jvm-args-text <=> create-jvm-args;
+                                    java-hint-text: create-java-hint;
+                                    java-path-text <=> create-java-path;
+                                    accept-eula <=> create-accept-eula;
+                                    submit-create => { root.create-server-submitted(); }
+                                    loader-changed(idx) => { root.create-loader-changed(idx); }
+                                    mc-version-changed(ver) => { root.create-mc-version-changed(ver); }
+                                    reload-catalog-requested => { root.create-reload-catalog-requested(); }
+                                    reload-loader-versions-requested => { root.create-reload-loader-versions-requested(); }
+                                    browse-java-requested => { root.browse-create-java-requested(); }
+                                    auto-detect-java-requested => { root.create-auto-detect-java-requested(); }
+                                    refresh-jvm-preview-requested => { root.create-refresh-jvm-preview-requested(); }
+                                    reset-form-requested => { root.create-reset-form-requested(); }
+                                    open-eula-requested => { root.open-url-requested("https://www.minecraft.net/eula"); }
+                                }
+
+                                if active-page == 1: ManagePage {
+                                    server-count: server-count;
+                                    running-count: running-count;
+                                    servers-root-label: servers-root-label;
+                                    servers: server-items;
+                                    selected-server-name <=> selected-server-name;
+                                    selected-server-path: selected-server-path;
+                                    selected-server-status: selected-server-status;
+                                    backup-files: backup-files;
+                                    backup-sizes: backup-sizes;
+                                    backup-created-times: backup-created-times;
+                                    edit-memory-max <=> edit-memory-max;
+                                    edit-memory-min <=> edit-memory-min;
+                                    system-total-memory-mb: root.system-total-memory-mb;
+                                    edit-java-path <=> edit-java-path;
+                                    edit-backup-path <=> edit-backup-path;
+                                    edit-use-recommended-jvm <=> edit-use-recommended-jvm;
+                                    edit-eula-accepted <=> edit-eula-accepted;
+                                    edit-recommended-jvm-preview: edit-recommended-jvm-preview;
+                                    edit-jvm-args <=> edit-jvm-args;
+                                    properties-raw-mode <=> properties-raw-mode;
+                                    prop-port <=> prop-port;
+                                    prop-max-players <=> prop-max-players;
+                                    prop-motd <=> prop-motd;
+                                    prop-gamemode-index <=> prop-gamemode-index;
+                                    prop-difficulty-index <=> prop-difficulty-index;
+                                    prop-online-mode <=> prop-online-mode;
+                                    prop-white-list <=> prop-white-list;
+                                    prop-pvp <=> prop-pvp;
+                                    prop-allow-flight <=> prop-allow-flight;
+                                    prop-enable-command-block <=> prop-enable-command-block;
+                                    prop-hardcore <=> prop-hardcore;
+                                    prop-view-distance <=> prop-view-distance;
+                                    prop-simulation-distance <=> prop-simulation-distance;
+                                    prop-level-name <=> prop-level-name;
+                                    prop-level-seed <=> prop-level-seed;
+                                    selected-backup-file <=> selected-backup-file;
+                                    new-root-input <=> new-root-input;
+                                    advanced-properties: manage-advanced-properties;
+                                    advanced-prop-category-index <=> manage-advanced-prop-category-index;
+                                    advanced-prop-search <=> manage-advanced-prop-search;
+                                    scan-servers-requested => { root.scan-servers-requested(); }
+                                    redetect-server-requested(n) => { root.redetect-server-requested(n); }
+                                    advanced-prop-changed(k, v) => { root.advanced-prop-changed(k, v); }
+                                    advanced-prop-filter-changed(cat, kw) => { root.advanced-prop-filter-changed(cat, kw); }
+                                    relocate-root-requested(path) => { root.relocate-root-requested(path); }
+                                    browse-new-root-requested => { root.browse-new-root-requested(); }
+                                    browse-java-requested => { root.browse-manage-java-requested(); }
+                                    auto-detect-java-requested => { root.manage-auto-detect-java-requested(); }
+                                    browse-backup-requested => { root.browse-manage-backup-requested(); }
+                                    select-server-requested(name) => { root.select-server-requested(name); }
+                                    open-monitor-requested(name) => {
+                                        active-page = 5;
+                                        root.open-monitor-requested(name);
+                                    }
+                                    open-server-dir-requested(path) => { root.open-server-dir-requested(path); }
+                                    save-server-settings-requested => { root.save-server-settings-requested(); }
+                                    rebuild-start-script-requested => { root.rebuild-start-script-requested(); }
+                                    toggle-eula-requested(accepted) => { root.toggle-eula-requested(accepted); }
+                                    delete-server-requested(name, delete-files) => { root.delete-server-requested(name, delete-files); }
+                                    reload-properties-requested => { root.reload-properties-requested(); }
+                                    save-visual-properties-requested => { root.save-visual-properties-requested(); }
+                                    create-backup-requested => { root.create-backup-requested(); }
+                                    restore-backup-requested(file) => { root.restore-backup-requested(file); }
+                                    delete-backup-requested(file) => { root.delete-backup-requested(file); }
+                                    backup-interval-index <=> manage-backup-interval-index;
+                                    backup-schedule-status: manage-backup-schedule-status;
+                                    backup-interval-changed(idx) => { root.backup-interval-changed(idx); }
+                                    upgrade-mc-versions: upgrade-mc-versions;
+                                    upgrade-loader-versions: upgrade-loader-versions;
+                                    upgrade-target-mc <=> upgrade-target-mc;
+                                    upgrade-target-loader-ver <=> upgrade-target-loader-ver;
+                                    upgrade-load-versions-requested => { root.upgrade-load-versions-requested(); }
+                                    upgrade-mc-changed(mc) => { root.upgrade-mc-changed(mc); }
+                                    execute-upgrade-requested(mc, lv) => { root.execute-upgrade-requested(mc, lv); }
+                                }
+
+                                if active-page == 2: ModsPage {
+                                    available-servers: mods-available-servers;
+                                    target-server: mods-target-server;
+                                    target-content-dir: mods-content-dir;
+                                    mod-items: mods-items;
+                                    queue-items: mods-queue-items;
+                                    modrinth-hits: mods-modrinth-hits;
+                                    update-items: mods-update-items;
+                                    compatibility-warnings: mods-compatibility-warnings;
+                                    selected-mod-count: mods-selected-count;
+                                    status-filter-index <=> mods-status-filter-index;
+                                    picker-project-id: mods-picker-project-id;
+                                    picker-project-title: mods-picker-project-title;
+                                    picker-versions: mods-picker-versions;
+                                    modrinth-sort-index <=> mods-modrinth-sort-index;
+                                    modrinth-page: mods-modrinth-page;
+                                    queue-compat-summary: mods-queue-compat-summary;
+                                    queue-has-conflict: mods-queue-has-conflict;
+                                    update-modal-open: mods-update-modal-open;
+                                    local-jar-input <=> mods-local-jar-input;
+                                    select-server-requested(name) => { root.mods-select-server-requested(name); }
+                                    refresh-requested => { root.mods-refresh-requested(); }
+                                    open-dir-requested => { root.mods-open-dir-requested(); }
+                                    filter-changed(kw) => { root.mods-filter-changed(kw); }
+                                    status-filter-changed(idx) => { root.mods-status-filter-changed(idx); }
+                                    toggle-mod-requested(file) => { root.mods-toggle-requested(file); }
+                                    delete-selected-mods-requested => { root.mods-delete-selected-requested(); }
+                                    export-requested(fmt) => { root.mods-export-requested(fmt); }
+                                    enqueue-jar-requested(path) => { root.mods-enqueue-jar-requested(path); }
+                                    browse-jar-requested => { root.browse-mod-jar-requested(); }
+                                    run-queue-requested => { root.mods-run-queue-requested(); }
+                                    clear-queue-requested => { root.mods-clear-queue-requested(); }
+                                    remove-queue-item-requested(id) => { root.mods-remove-queue-item-requested(id); }
+                                    modrinth-search-requested(query) => { root.mods-modrinth-search-requested(query); }
+                                    modrinth-install-requested(project-id, title) => { root.mods-modrinth-install-requested(project-id, title); }
+                                    modrinth-search-paged-requested(q, sort, pg) => { root.mods-modrinth-search-paged-requested(q, sort, pg); }
+                                    modrinth-pick-versions-requested(pid, title) => { root.mods-modrinth-pick-versions-requested(pid, title); }
+                                    modrinth-install-version-requested(pid, vid, title) => { root.mods-modrinth-install-version-requested(pid, vid, title); }
+                                    modrinth-close-picker-requested => { root.mods-modrinth-close-picker-requested(); }
+                                    check-updates-requested => { root.mods-check-updates-requested(); }
+                                    apply-selected-updates-requested => { root.mods-apply-selected-updates-requested(); }
+                                    toggle-update-selected-requested(f, sel) => { root.mods-toggle-update-selected-requested(f, sel); }
+                                    select-all-updates-requested(sel) => { root.mods-select-all-updates-requested(sel); }
+                                    close-update-modal-requested => { root.mods-close-update-modal-requested(); }
+                                    enqueue-modrinth-requested(pid, vid, title) => { root.mods-enqueue-modrinth-requested(pid, vid, title); }
+                                    reveal-mod-requested(f) => { root.mods-reveal-mod-requested(f); }
+                                    copy-mod-info-requested(f) => { root.mods-copy-mod-info-requested(f); }
+                                    open-mod-page-requested(f) => { root.mods-open-mod-page-requested(f); }
+                                    batch-toggle-mods-requested(en) => { root.mods-batch-toggle-requested(en); }
+                                    toggle-mod-selected-requested(f, sel) => { root.mods-toggle-selected-requested(f, sel); }
+                                    select-all-mods-requested(sel) => { root.mods-select-all-requested(sel); }
+                                    scroll-top-requested => { main-scroll.content-y = 0px; }
+                                }
+
+                                // 雙欄「關於與設定」頁
+                            if active-page == 3: SettingsPage {
+                                    pane-width: content-pane.width;
+                                    app-version: root.app-version;
+                                    renderer-label: root.renderer-label;
+                                    data-dir-label: root.data-dir-label;
+                                    cache-size-label: root.cache-size-label;
+                                    log-size-label: root.log-size-label;
+                                    theme-mode-index <=> root.theme-mode-index;
+                                    ui-scale-index <=> root.ui-scale-index;
+                                    system-scale-percent: root.system-scale-percent;
+                                    is-trial-mode: root.is-trial-mode;
+                                    accent-hex: root.accent-hex;
+                                    accent-input <=> root.accent-input;
+                                    sound-enabled <=> root.sound-enabled;
+                                    auto-update-enabled <=> root.auto-update-enabled;
+                                    update-available: root.update-available;
+                                    update-check-status: root.update-check-status;
+                                    update-status-kind: root.update-status-kind;
+                                    auto-backup-before-start <=> root.auto-backup-before-start;
+                                    backup-retention-input <=> root.backup-retention-input;
+                                    open-data-dir-requested => { root.open-data-dir-requested(); }
+                                    theme-mode-selected(idx) => { root.theme-mode-selected(idx); }
+                                    ui-scale-selected(idx) => { root.ui-scale-selected(idx); }
+                                    accent-color-selected(hex) => { root.accent-color-selected(hex); }
+                                    reset-accent-color-requested => { root.reset-accent-color-requested(); }
+                                    sound-toggled(en) => { root.sound-toggled(en); }
+                                    test-sound-requested => { root.test-sound-requested(); }
+                                    auto-update-toggled(en) => { root.auto-update-toggled(en); }
+                                    check-update-requested => { root.check-update-requested(); }
+                                    apply-update-requested => { root.apply-update-requested(); }
+                                    auto-backup-toggled(en) => { root.auto-backup-toggled(en); }
+                                    backup-retention-applied(val) => { root.backup-retention-applied(val); }
+                                }
+
+                                if active-page == 4: ImportPage {
+                                    servers-root-label: servers-root-label;
+                                    source-kind <=> import-source-kind;
+                                    source-path <=> import-source-path;
+                                    server-name <=> import-server-name;
+                                    mc-version <=> import-mc-version;
+                                    loader-override-index <=> import-loader-override-index;
+                                    transfer-mode <=> import-transfer-mode;
+                                    submit-import => { root.import-server-submitted(); }
+                                    browse-source-requested => { root.browse-import-source-requested(); }
+                                }
+
+                                if active-page == 5: MonitorPage {
+                                    server-name: monitor-server-name;
+                                    is-running: monitor-is-running;
+                                    is-ready: monitor-is-ready;
+                                    memory-label: monitor-memory-label;
+                                    cpu-label: monitor-cpu-label;
+                                    uptime-label: monitor-uptime-label;
+                                    online-count: monitor-online-count;
+                                    console-rows: monitor-console-rows;
+                                    console-scroll-tick: monitor-console-scroll-tick;
+                                    console-font-size <=> monitor-console-font-size;
+                                    network-source-label: monitor-network-source-label;
+                                    network-adapter-detail: monitor-network-adapter-detail;
+                                    network-wifi-name: monitor-network-wifi-name;
+                                    network-ip-raw: monitor-network-ip-raw;
+                                    network-ip-masked: monitor-network-ip-masked;
+                                    network-port: monitor-network-port;
+                                    network-is-vpn: monitor-network-is-vpn;
+                                    network-port-open: monitor-network-port-open;
+                                    network-local-open: monitor-network-local-open;
+                                    network-port-status: monitor-network-port-status;
+                                    network-filter-index <=> monitor-network-filter-index;
+                                    network-is-bound-ip: monitor-network-is-bound-ip;
+                                    network-candidate-labels: monitor-network-candidate-labels;
+                                    network-candidate-index <=> monitor-network-candidate-index;
+                                    player-roster: monitor-player-roster;
+                                    banned-ips: monitor-banned-ips;
+                                    op-names: monitor-op-names;
+                                    whitelist-names: monitor-whitelist-names;
+                                    banned-names: monitor-banned-names;
+                                    crash-reports: monitor-crash-reports;
+                                    selected-crash-file: monitor-selected-crash-file;
+                                    crash-report-content: monitor-crash-report-content;
+                                    command-input <=> monitor-command-input;
+                                    start-requested => { root.monitor-start-requested(); }
+                                    stop-requested => { root.monitor-stop-requested(); }
+                                    force-kill-requested => { root.monitor-force-kill-requested(); }
+                                    refresh-requested => { root.monitor-refresh-requested(); }
+                                    refresh-network-requested => { root.monitor-refresh-network-requested(); }
+                                    network-filter-changed(idx) => { root.monitor-network-filter-changed(idx); }
+                                    network-candidate-selected(idx) => { root.monitor-network-candidate-selected(idx); }
+                                    copy-network-address-requested => { root.monitor-copy-network-address-requested(); }
+                                    copy-player-name-requested(name) => { root.monitor-copy-player-name-requested(name); }
+                                    filter-changed(level, kw) => { root.monitor-filter-changed(level, kw); }
+                                    clear-logs-requested => { root.monitor-clear-logs-requested(); }
+                                    copy-logs-requested => { root.monitor-copy-logs-requested(); }
+                                    console-tab-activated => { root.monitor-console-tab-activated(); }
+                                    send-command-requested(cmd) => { root.monitor-send-command-requested(cmd); }
+                                    history-prev-requested => { root.monitor-history-prev-requested(); }
+                                    history-next-requested => { root.monitor-history-next-requested(); }
+                                    select-crash-report-requested(file) => { root.monitor-select-crash-report-requested(file); }
+                                    delete-crash-report-requested(file) => { root.monitor-delete-crash-report-requested(file); }
+                                    add-player-requested(kind, name) => { root.monitor-add-player-requested(kind, name); }
+                                    remove-player-requested(kind, name) => { root.monitor-remove-player-requested(kind, name); }
+                                }
+
+                                if active-page == 6: JavaPage {
+                                    java-items: java-items;
+                                    status-text: java-status-text;
+                                    status-is-ok: java-status-is-ok;
+                                    scan-requested => { root.java-scan-requested(); }
+                                    check-updates-requested => { root.java-check-updates-requested(); }
+                                    install-versions: root.java-install-versions;
+                                    install-version-requested(label) => { root.java-install-label-requested(label); }
+                                    upgrade-package-requested(pkg) => { root.java-upgrade-requested(pkg); }
+                                    uninstall-package-requested(pkg) => { root.java-uninstall-package-requested(pkg); }
+                                    selected-vendor-index <=> root.java-vendor-index;
+                                    selected-install-index <=> root.java-selected-install-index;
+                                }
+                            }
+                        }
+
+                        if toast-visible: ToastBanner {
+                            x: parent.width - self.width - 20px;
+                            y: 16px;
+                            title: toast-title;
+                            message: toast-message;
+                            severity: toast-severity;
+                            dismissed => {
+                                toast-visible = false;
+                                dismiss-toast();
+                            }
+                        }
+
+                        if busy-message != "": Rectangle {
+                            x: 20px;
+                            y: parent.height - self.height - 16px;
+                            width: max(busy-text.preferred-width + 28px, 180px);
+                            height: busy-progress >= 0 ? 46px : 36px;
+                            border-radius: AppTheme.radius-control;
+                            background: AppTheme.bg-card;
+                            border-width: 1px;
+                            border-color: AppTheme.accent;
+                            drop-shadow-blur: 12px;
+                            drop-shadow-color: #00000040;
+
+                            VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: 4px;
+                                alignment: center;
+
+                                busy-text := Text {
+                                    text: busy-progress >= 0
+                                        ? "處理中（\{busy-progress}%）：\{busy-message}"
+                                        : "處理中：\{busy-message}";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-primary;
+                                    horizontal-alignment: left;
+                                    vertical-alignment: center;
+                                }
+
+                                if busy-progress >= 0: Rectangle {
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: AppTheme.bg-hover;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        width: parent.width * max(0, min(100, busy-progress)) / 100;
+                                        height: parent.height;
+                                        border-radius: 2px;
+                                        background: AppTheme.accent;
+                                        animate width {
+                                            duration: 150ms;
+                                            easing: ease-out;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 初次啟動伺服器存放路徑引導對話框
+        if needs-initial-setup: InitialSetupDialog {
+                width: parent.width;
+                height: parent.height;
+                app-icon: root.app-icon;
+                selected-path <=> initial-setup-path;
+                browse-requested => { root.initial-setup-browse-requested(); }
+                confirm-requested(path) => { root.initial-setup-confirm-requested(path); }
+                trial-requested => { root.initial-setup-trial-requested(); }
+            }
+
+            // 全視窗模態確認對話框（置於最頂層，遮罩側邊欄、標題列與初次設定對話框，避免誤觸或無法點選）
+        if mods-update-modal-open: ModsUpdateModal {
+                width: parent.width;
+                height: parent.height;
+                update-items: mods-update-items;
+                select-all-requested(val) => { root.mods-select-all-updates-requested(val); }
+                toggle-selected-requested(name, val) => { root.mods-toggle-update-selected-requested(name, val); }
+                close-requested => { root.mods-close-update-modal-requested(); }
+                apply-selected-requested => { root.mods-apply-selected-updates-requested(); }
+            }
+
+            if confirm-visible: ConfirmDialog {
+                width: parent.width;
+                height: parent.height;
+                title: confirm-title;
+                message: confirm-message;
+                confirm-text: confirm-ok-text;
+                secondary-text: confirm-secondary-text;
+                cancel-text: confirm-cancel-text;
+                danger: confirm-danger;
+                confirmed => {
+                    confirm-visible = false;
+                    confirm-secondary-text = "";
+                    confirm-accepted();
+                }
+                secondary-clicked => {
+                    confirm-visible = false;
+                    confirm-secondary-text = "";
+                    confirm-secondary-clicked();
+                }
+                cancelled => {
+                    confirm-visible = false;
+                    confirm-secondary-text = "";
+                    confirm-cancelled();
+                }
+            }
+
+            // 無框視窗八方向邊緣縮放熱區（非最大化時啟用）
+        if !window-maximized: ResizeHandle {
+                x: 0px;
+                y: 6px;
+                width: 5px;
+                height: parent.height - 12px;
+                mouse-cursor: ew-resize;
+                edge-code: 10;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+            if !window-maximized: ResizeHandle {
+                x: parent.width - 5px;
+                y: 6px;
+                width: 5px;
+                height: parent.height - 12px;
+                mouse-cursor: ew-resize;
+                edge-code: 11;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+            if !window-maximized: ResizeHandle {
+                x: 6px;
+                y: 0px;
+                width: parent.width - 12px;
+                height: 4px;
+                mouse-cursor: ns-resize;
+                edge-code: 12;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+            if !window-maximized: ResizeHandle {
+                x: 0px;
+                y: 0px;
+                width: 8px;
+                height: 8px;
+                mouse-cursor: nwse-resize;
+                edge-code: 13;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+            if !window-maximized: ResizeHandle {
+                x: parent.width - 8px;
+                y: 0px;
+                width: 8px;
+                height: 8px;
+                mouse-cursor: nesw-resize;
+                edge-code: 14;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+            if !window-maximized: ResizeHandle {
+                x: 6px;
+                y: parent.height - 5px;
+                width: parent.width - 12px;
+                height: 5px;
+                mouse-cursor: ns-resize;
+                edge-code: 15;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+            if !window-maximized: ResizeHandle {
+                x: 0px;
+                y: parent.height - 8px;
+                width: 8px;
+                height: 8px;
+                mouse-cursor: nesw-resize;
+                edge-code: 16;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+            if !window-maximized: ResizeHandle {
+                x: parent.width - 8px;
+                y: parent.height - 8px;
+                width: 8px;
+                height: 8px;
+                mouse-cursor: nwse-resize;
+                edge-code: 17;
+                resize-requested(code) => { root.window-resize-requested(code); }
+            }
+        }
+    }
+}

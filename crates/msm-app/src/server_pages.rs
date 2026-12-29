@@ -1,0 +1,1424 @@
+//! 建立伺服器、匯入伺服器與管理伺服器的純業務流程控制器。
+
+use msm_infra::logging::AppLogger;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use msm_core::JavaDetectorPort;
+use msm_core::{
+    CoreError, CoreResult, JvmOptionPolicy, ServerRegistryPort, resolve_effective_min_memory_mb,
+};
+use msm_domain::{
+    LoaderKind, MinecraftVersion, ServerConfig, ServerConfigParams, ServerDefaults, ServerName,
+};
+use msm_infra::java::JavaRuntimeDetector;
+use msm_infra::loaders::{
+    CreateServerRequest, CreateServerResult, LoaderCatalogClient, LoaderInstallerService,
+    MinecraftJavaRequirementService, ServerCreationWorkflow, ServerIntegrityService,
+    detect_launch_target,
+};
+use msm_infra::servers::{
+    ImportTransferMode, RealUpgradeHooks, ServerBackupService, ServerImportWorkflow,
+    ServerInspector, ServerScanReport, ServerUpgradeWorkflow, ServersRootRelocator, UpgradeOutcome,
+};
+use msm_infra::{SafeFileSystem, SafeScriptValidator, ServerRegistryStore, StartScriptWriter};
+
+pub use crate::server_pages_backup::{
+    BackupListEntry, create_backup_with_mode, delete_server_backup, delete_server_backups_for,
+    get_server_backup_files_if_any, list_server_backup_entries, require_configured_backup_dir,
+    restore_server_backup, save_server_backup_path,
+};
+pub use crate::server_pages_init::{
+    InitBootEvent, InitialBootVerification, create_server_online_and_verify_with_events,
+    finalize_imported_server_init_with_events, format_init_failure_tail,
+    has_active_init_verification, has_exact_java_runtime, verify_server_initial_boot_with_events,
+};
+pub use crate::server_pages_properties::{
+    AdvancedPropertyEntry, ServerPropertiesForm, apply_advanced_property_entries_to_raw,
+    build_advanced_property_entries, load_properties_text, save_properties_text,
+};
+
+/// 介面支援建立的 5 種伺服器載入器（順序對應 UI 選項索引）。
+pub const CREATABLE_LOADERS: [LoaderKind; 5] = [
+    LoaderKind::Paper,
+    LoaderKind::Fabric,
+    LoaderKind::Quilt,
+    LoaderKind::Forge,
+    LoaderKind::NeoForge,
+];
+
+/// 建立伺服器表單輸入。
+#[derive(Debug, Clone)]
+pub struct CreateServerFormInput {
+    pub name: String,
+    pub minecraft_version: String,
+    pub loader_index: i32,
+    pub loader_version: String,
+    pub memory_max_mb_text: String,
+    pub memory_min_mb_text: String,
+    pub jvm_args_text: String,
+    pub java_path: String,
+    pub backup_path: String,
+    pub accept_eula: bool,
+}
+
+/// 匯入來源類型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportSourceKind {
+    Directory,
+    Zip,
+    Mrpack,
+}
+
+impl ImportSourceKind {
+    pub const fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::Zip,
+            2 => Self::Mrpack,
+            _ => Self::Directory,
+        }
+    }
+}
+
+/// 匯入伺服器表單輸入。
+#[derive(Debug, Clone)]
+pub struct ImportServerFormInput {
+    pub source_kind: ImportSourceKind,
+    pub source_path: String,
+    pub name: String,
+    pub minecraft_version: String,
+    pub loader_override_index: i32,
+    pub transfer_mode: ImportTransferMode,
+}
+
+/// 匯入完成摘要。
+#[derive(Debug, Clone)]
+pub struct ImportServerOutcome {
+    pub server_name: String,
+    pub server_dir: PathBuf,
+    pub loader_display: String,
+    pub minecraft_version: String,
+    pub pending_mrpack_files: usize,
+    pub transfer_note: Option<String>,
+    pub init_verified_ready: Option<bool>,
+}
+
+/// 管理頁伺服器列表列摘要。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerSummaryRow {
+    pub name: String,
+    pub loader_display: String,
+    pub minecraft_version: String,
+    pub loader_version: String,
+    pub memory_max_mb: u32,
+    pub memory_min_mb: Option<u32>,
+    pub memory_label: String,
+    pub path: String,
+    pub backup_path: String,
+    pub java_path: String,
+    pub jvm_args_joined: String,
+    pub is_running: bool,
+    pub integrity_ok: bool,
+    pub integrity_summary: String,
+    pub java_ready: bool,
+    pub java_status_label: String,
+    pub backup_interval_hours: u32,
+    pub required_java_major: Option<u32>,
+    pub has_exact_64bit_java: bool,
+    pub size_label: String,
+}
+
+/// 從資料夾、ZIP 或 .mrpack 匯入既有伺服器，並透過 `on_progress(percent, message)` 回報進度。
+pub fn import_server_with_progress<F>(
+    servers_root: &Path,
+    input: &ImportServerFormInput,
+    on_progress: F,
+) -> CoreResult<ImportServerOutcome>
+where
+    F: Fn(i32, &str),
+{
+    let source_raw = input.source_path.trim();
+    if source_raw.is_empty() {
+        return Err(CoreError::validation("請先輸入匯入來源路徑"));
+    }
+    let source_path = PathBuf::from(source_raw);
+    let name = ServerName::parse(input.name.trim())
+        .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
+
+    let loader_override = match input.loader_override_index {
+        0 => None,
+        idx => Some(loader_from_index(idx - 1)?),
+    };
+
+    match input.source_kind {
+        ImportSourceKind::Mrpack => {
+            on_progress(10, "正在讀取並解壓縮 .mrpack 模組包...");
+            let (imported, manifest) =
+                ServerImportWorkflow::prepare_from_mrpack(servers_root, &source_path, &name)?;
+            on_progress(100, "模組包準備完成");
+            Ok(ImportServerOutcome {
+                server_name: imported.config.name().as_str().to_owned(),
+                server_dir: imported.server_dir,
+                loader_display: imported
+                    .config
+                    .loader_type()
+                    .descriptor()
+                    .display_name
+                    .to_owned(),
+                minecraft_version: imported.config.minecraft_version().as_str().to_owned(),
+                pending_mrpack_files: manifest.files.len(),
+                transfer_note: imported.transfer_note,
+                init_verified_ready: None,
+            })
+        }
+        ImportSourceKind::Directory | ImportSourceKind::Zip => {
+            let trimmed_mc = input.minecraft_version.trim();
+            let mc_ver = if trimmed_mc.is_empty() {
+                None
+            } else {
+                Some(
+                    MinecraftVersion::parse(trimmed_mc)
+                        .map_err(|e| CoreError::validation(format!("Minecraft 版本無效：{e}")))?,
+                )
+            };
+            let imported = match input.source_kind {
+                ImportSourceKind::Directory => {
+                    ServerImportWorkflow::import_from_directory_with_progress(
+                        servers_root,
+                        &source_path,
+                        name,
+                        mc_ver,
+                        loader_override,
+                        input.transfer_mode,
+                        on_progress,
+                    )?
+                }
+                ImportSourceKind::Zip => ServerImportWorkflow::import_from_zip_with_progress(
+                    servers_root,
+                    &source_path,
+                    name,
+                    mc_ver,
+                    loader_override,
+                    input.transfer_mode,
+                    on_progress,
+                )?,
+                ImportSourceKind::Mrpack => unreachable!(),
+            };
+            Ok(ImportServerOutcome {
+                server_name: imported.config.name().as_str().to_owned(),
+                server_dir: imported.server_dir,
+                loader_display: imported
+                    .config
+                    .loader_type()
+                    .descriptor()
+                    .display_name
+                    .to_owned(),
+                minecraft_version: imported.config.minecraft_version().as_str().to_owned(),
+                pending_mrpack_files: 0,
+                transfer_note: imported.transfer_note,
+                init_verified_ready: None,
+            })
+        }
+    }
+}
+
+static CACHED_RUNNING_NAMES: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> =
+    std::sync::OnceLock::new();
+
+/// 更新背景執行緒查詢到的執行中伺服器名稱快取（供 `list_servers_with_size_cache` 免阻塞 UI）。
+pub fn set_cached_running_names(names: BTreeSet<String>) {
+    let lock = CACHED_RUNNING_NAMES.get_or_init(|| std::sync::Mutex::new(BTreeSet::new()));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = names;
+    }
+}
+
+/// 快速列出伺服器清單（使用記憶體容量／Java／執行中狀態快取，避免於 UI 主執行緒阻塞掃描或呼叫 java.exe）。
+pub fn list_servers_with_size_cache(
+    user_data_dir: &Path,
+    servers_root: &Path,
+    size_cache: &HashMap<String, String>,
+) -> CoreResult<Vec<ServerSummaryRow>> {
+    let store = ServerRegistryStore::new(servers_root);
+    let configs = store.get_all()?;
+
+    let running_names: BTreeSet<String> = CACHED_RUNNING_NAMES
+        .get()
+        .and_then(|lock| lock.lock().ok().map(|g| g.clone()))
+        .unwrap_or_default();
+
+    let cache_dir = user_data_dir.join("Cache").join("versions");
+    let cached_javas = JavaRuntimeDetector::with_system_defaults(cache_dir).load_cached_only();
+    let java_cache_ready = cached_javas.is_some();
+    let detected_javas = cached_javas.unwrap_or_default();
+
+    let rows = configs
+        .into_iter()
+        .map(|cfg| {
+            let server_dir = Path::new(cfg.path());
+            let report = ServerIntegrityService::inspect(server_dir, cfg.loader_type());
+            let integrity_summary = if report.is_valid {
+                if report.warnings.is_empty() {
+                    "結構完整".to_owned()
+                } else {
+                    format!("結構完整（提醒：{}）", report.warnings.join("、"))
+                }
+            } else if let Some(first) = report.missing_items.first() {
+                first.clone()
+            } else {
+                "結構異常".to_owned()
+            };
+            let required_java = resolve_required_java_major_cached_only(
+                user_data_dir,
+                cfg.minecraft_version().as_str(),
+            );
+            let has_exact_64bit_java = required_java.is_some_and(|req| {
+                detected_javas.iter().any(|rt| {
+                    rt.major_version == req && rt.is_64_bit && Path::new(&rt.path).is_file()
+                })
+            });
+            let custom_java = cfg.java_path().trim();
+            let (java_ready, java_status_label) = evaluate_java_status(
+                custom_java,
+                required_java,
+                java_cache_ready,
+                &detected_javas,
+            );
+            let min_mb = cfg.effective_min_memory_mb();
+            let memory_label = format!("{min_mb} / {} MB", cfg.memory_max_mb());
+            let name_str = cfg.name().as_str().to_owned();
+            let is_running = running_names.contains(&name_str.to_ascii_lowercase());
+
+            ServerSummaryRow {
+                name: name_str,
+                loader_display: cfg.loader_type().descriptor().display_name.to_owned(),
+                minecraft_version: cfg.minecraft_version().as_str().to_owned(),
+                loader_version: cfg.loader_version().to_owned(),
+                memory_max_mb: cfg.memory_max_mb(),
+                memory_min_mb: cfg.memory_min_mb(),
+                memory_label,
+                path: cfg.path().to_owned(),
+                backup_path: cfg.backup_path().to_owned(),
+                java_path: cfg.java_path().to_owned(),
+                jvm_args_joined: cfg.jvm_args().join(" "),
+                is_running,
+                integrity_ok: report.is_valid,
+                integrity_summary,
+                java_ready,
+                java_status_label,
+                backup_interval_hours: cfg.backup_interval_hours(),
+                required_java_major: required_java,
+                has_exact_64bit_java,
+                size_label: size_cache
+                    .get(&cfg.path().to_ascii_lowercase())
+                    .cloned()
+                    .unwrap_or_else(|| "計算中...".to_owned()),
+            }
+        })
+        .collect();
+
+    Ok(rows)
+}
+
+/// 更新指定伺服器設定的輸入參數。
+pub struct UpdateServerSettingsInput<'a> {
+    pub servers_root: &'a Path,
+    pub user_data_dir: &'a Path,
+    pub server_name: &'a str,
+    pub memory_max_text: &'a str,
+    pub memory_min_text: &'a str,
+    pub jvm_args_text: &'a str,
+    pub backup_path: &'a str,
+    pub java_path: &'a str,
+}
+
+/// 更新指定伺服器的記憶體、JVM 參數、Java 與備份路徑，並於偵測到啟動目標時同步更新啟動腳本。
+pub fn update_server_settings(input: &UpdateServerSettingsInput<'_>) -> CoreResult<ServerConfig> {
+    let UpdateServerSettingsInput {
+        servers_root,
+        user_data_dir,
+        server_name,
+        memory_max_text,
+        memory_min_text,
+        jvm_args_text,
+        backup_path,
+        java_path,
+    } = *input;
+    let store = ServerRegistryStore::new(servers_root);
+    let existing = require_server_config(&store, server_name)?;
+
+    let (memory_max_mb, memory_min_mb) = parse_memory_pair(memory_max_text, memory_min_text)?;
+    validate_memory_against_system(memory_max_mb, memory_min_mb)?;
+    let jvm_args = JvmOptionPolicy::normalize_jvm_args(jvm_args_text);
+    SafeScriptValidator::validate_jvm_args(&jvm_args)?;
+
+    let trimmed_java = java_path.trim().to_owned();
+    let trimmed_backup = backup_path.trim().to_owned();
+    if !trimmed_backup.is_empty() {
+        ServerBackupService::new(servers_root).validate_strict_backup_dir(
+            Path::new(existing.path()),
+            Path::new(&trimmed_backup),
+            user_data_dir,
+        )?;
+    }
+
+    let updated = ServerConfig::new(ServerConfigParams {
+        name: existing.name().clone(),
+        minecraft_version: existing.minecraft_version().clone(),
+        loader_type: existing.loader_type(),
+        loader_version: existing.loader_version().to_owned(),
+        memory_max_mb,
+        memory_min_mb,
+        path: existing.path().to_owned(),
+        jvm_args,
+        backup_path: trimmed_backup,
+        java_path: trimmed_java,
+        backup_interval_hours: existing.backup_interval_hours(),
+    })?;
+
+    store.set(&updated)?;
+
+    let server_dir = Path::new(updated.path());
+    if server_dir.is_dir() {
+        let _ = write_managed_start_scripts(server_dir, user_data_dir, &updated)?;
+    }
+
+    Ok(updated)
+}
+
+/// 依目前 `servers.json` 設定強制重建伺服器的 `start_server.bat`（與必要的 `user_jvm_args.txt`）。
+pub fn rebuild_server_start_scripts(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    server_name: &str,
+) -> CoreResult<String> {
+    let store = ServerRegistryStore::new(servers_root);
+    let cfg = require_server_config(&store, server_name)?;
+    let server_dir = Path::new(cfg.path());
+    if !server_dir.is_dir() {
+        return Err(CoreError::validation("伺服器資料夾不存在"));
+    }
+    write_managed_start_scripts(server_dir, user_data_dir, &cfg)?.ok_or_else(|| {
+        CoreError::validation(format!(
+            "找不到 {} 的核心啟動檔或引數檔，無法重建 start_server.bat",
+            cfg.loader_type().descriptor().display_name
+        ))
+    })
+}
+
+/// 切換並原子寫入指定伺服器的 `eula.txt` 同意狀態。
+pub fn set_server_eula_accepted(
+    servers_root: &Path,
+    server_name: &str,
+    accepted: bool,
+) -> CoreResult<()> {
+    let store = ServerRegistryStore::new(servers_root);
+    let cfg = require_server_config(&store, server_name)?;
+    msm_infra::loaders::set_eula_accepted(Path::new(cfg.path()), accepted)
+}
+
+fn write_managed_start_scripts(
+    server_dir: &Path,
+    user_data_dir: &Path,
+    cfg: &ServerConfig,
+) -> CoreResult<Option<String>> {
+    let memory_max_mb = cfg.memory_max_mb();
+    let memory_min_mb = cfg.memory_min_mb();
+    let eff_min = resolve_effective_min_memory_mb(memory_min_mb, memory_max_mb);
+    let target_opt = detect_launch_target(server_dir, cfg.loader_type());
+    let uses_win_args = target_opt
+        .as_deref()
+        .is_some_and(|t| t.to_ascii_lowercase().contains("win_args.txt"));
+    if (cfg.loader_type().descriptor().uses_user_jvm_args_file
+        && (uses_win_args || target_opt.is_none()))
+        && let Err(err) = StartScriptWriter::write_user_jvm_args(
+            server_dir,
+            memory_max_mb,
+            memory_min_mb,
+            cfg.jvm_args(),
+            cfg.loader_type(),
+            None,
+        )
+    {
+        msm_infra::AppLogger::warn(
+            "server_pages",
+            format!("寫入 user_jvm_args.txt 失敗：{err}"),
+        );
+    }
+    let Some(target) = target_opt else {
+        return Ok(None);
+    };
+    let trimmed_java = cfg.java_path().trim();
+    let detected_java = if trimmed_java.is_empty() {
+        match auto_detect_java_for_mc_with_network(
+            user_data_dir,
+            cfg.minecraft_version().as_str(),
+            false,
+        ) {
+            Ok((path, _)) => Some(path),
+            Err(err) => {
+                log_missing_java_once(
+                    cfg.name().as_str(),
+                    cfg.minecraft_version().as_str(),
+                    &err.to_string(),
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let java_cmd = if !trimmed_java.is_empty() {
+        trimmed_java
+    } else if let Some(ref abs_path) = detected_java {
+        abs_path.as_str()
+    } else {
+        ServerDefaults::DEFAULT_JAVA_COMMAND
+    };
+    StartScriptWriter::write_start_bat(
+        server_dir,
+        &msm_infra::config::StartScriptParams {
+            launch_target: &target,
+            memory_max_mb,
+            memory_min_mb: eff_min,
+            java_path: java_cmd,
+            jvm_args: cfg.jvm_args(),
+            loader: cfg.loader_type(),
+            java_major: None,
+        },
+    )?;
+    Ok(Some(target))
+}
+
+/// 移除伺服器登記；delete_files 為 true 時會先驗證路徑位於 servers_root 內才刪除資料夾。
+pub fn delete_server(servers_root: &Path, server_name: &str, delete_files: bool) -> CoreResult<()> {
+    let store = ServerRegistryStore::new(servers_root);
+    let existing = require_server_config(&store, server_name)?;
+
+    if delete_files {
+        let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
+        let candidate = PathBuf::from(existing.path());
+        if candidate.exists() {
+            let stable_target = SafeFileSystem::resolve_stable_directory(&candidate, false)?;
+            SafeFileSystem::remove_dir_under_root(&stable_root, &stable_target)?;
+        }
+    }
+
+    store.remove_by_name(existing.name().as_str())
+}
+
+/// 同一伺服器＋MC 版本缺少相容 Java 時僅記錄一次警告，避免介面連續觸發時洗版。
+fn log_missing_java_once(server_name: &str, mc_version: &str, detail: &str) {
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let key = format!("{}|{mc_version}", server_name.to_ascii_lowercase());
+    let set = WARNED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    if let Ok(mut guard) = set.lock()
+        && !guard.insert(key)
+    {
+        return;
+    }
+    msm_infra::AppLogger::warn(
+        "server_pages",
+        format!("更新啟動腳本時找不到相容 Java，暫時保留預設指令：{detail}"),
+    );
+}
+
+/// 確認新的 `start_server.bat` 已驗證無誤後，僅清理經內容確認屬於啟動用途的舊腳本（非啟動輔助腳本保留不動）。
+pub(crate) fn cleanup_legacy_startup_scripts(
+    server_dir: &Path,
+    expected_target: &str,
+    expected_min_mb: u32,
+    expected_max_mb: u32,
+    expected_jvm_args: &[String],
+    log_tag: &str,
+) {
+    let extracted =
+        msm_infra::config::analyze_server_startup_scripts(server_dir, Some(expected_target));
+    if extracted.matched_scripts.is_empty() {
+        return;
+    }
+    if let Err(err) = msm_infra::config::verify_and_cleanup_startup_scripts(
+        server_dir,
+        &extracted.matched_scripts,
+        expected_target,
+        expected_min_mb,
+        expected_max_mb,
+        expected_jvm_args,
+        log_tag,
+    ) {
+        msm_infra::AppLogger::warn_with_detail(
+            log_tag,
+            "統一啟動腳本驗證失敗，已保留舊啟動腳本",
+            &err,
+        );
+    }
+}
+
+/// 遷移伺服器根目錄並更新 servers.json 與 user_settings.json。
+pub fn relocate_servers_root(
+    user_data_dir: &Path,
+    old_root: &Path,
+    new_root: &Path,
+) -> CoreResult<usize> {
+    ServersRootRelocator::relocate(user_data_dir, old_root, new_root)
+}
+
+pub fn loader_from_index(index: i32) -> CoreResult<LoaderKind> {
+    let idx = usize::try_from(index)
+        .ok()
+        .filter(|&i| i < CREATABLE_LOADERS.len())
+        .ok_or_else(|| CoreError::validation(format!("不支援的載入器索引：{index}")))?;
+    Ok(CREATABLE_LOADERS[idx])
+}
+
+/// 依系統實體總記憶體計算建議最大記憶體（總量一半、無條件捨去至 256 MB 倍數、下限 1024 MB）。
+pub fn suggested_max_memory_mb(sys_total_mb: u64) -> u32 {
+    (((sys_total_mb / 2).max(1024) / 256) * 256) as u32
+}
+
+/// 驗證最大／最小記憶體是否超過系統實體總記憶體（超過時強制阻擋）。
+pub fn validate_memory_against_system(max_mb: u32, min_mb: Option<u32>) -> CoreResult<()> {
+    if let Some(min) = min_mb
+        && min > max_mb
+    {
+        return Err(CoreError::validation(format!(
+            "最小記憶體 ({min} MB) 不可大於最大記憶體 ({max_mb} MB)"
+        )));
+    }
+    let sys_total_mb = msm_win32::process_safety::query_system_total_memory_mb();
+    if sys_total_mb > 0 && u64::from(max_mb) > sys_total_mb {
+        let suggested = suggested_max_memory_mb(sys_total_mb);
+        return Err(CoreError::validation(format!(
+            "最大記憶體 ({max_mb} MB) 超過系統實體總記憶體 ({sys_total_mb} MB)。請至少保留 2–4 GB 給 Windows（建議約 {suggested} MB）"
+        )));
+    }
+    Ok(())
+}
+
+pub fn parse_memory_pair(max_text: &str, min_text: &str) -> CoreResult<(u32, Option<u32>)> {
+    let max_mb: u32 = max_text
+        .trim()
+        .parse()
+        .map_err(|_| CoreError::validation("最大記憶體必須為正整數（單位 MB）"))?;
+    if max_mb == 0 {
+        return Err(CoreError::validation("最大記憶體必須大於 0 MB"));
+    }
+
+    let min_trimmed = min_text.trim();
+    let min_mb = if min_trimmed.is_empty() {
+        None
+    } else {
+        let val: u32 = min_trimmed
+            .parse()
+            .map_err(|_| CoreError::validation("最小記憶體必須為正整數（單位 MB）"))?;
+        if val == 0 {
+            return Err(CoreError::validation("最小記憶體必須大於 0 MB"));
+        }
+        if val > max_mb {
+            return Err(CoreError::validation("最小記憶體不可大於最大記憶體"));
+        }
+        Some(val)
+    };
+
+    Ok((max_mb, min_mb))
+}
+
+pub(crate) fn require_server_config(
+    store: &ServerRegistryStore,
+    name: &str,
+) -> CoreResult<ServerConfig> {
+    let target = name.trim();
+    if target.is_empty() {
+        return Err(CoreError::validation("尚未選取伺服器"));
+    }
+    store
+        .find_by_str(target)?
+        .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{target}")))
+}
+
+/// 產生建立伺服器預設名稱。
+pub fn default_server_name_for(loader_index: i32, mc_version: &str) -> String {
+    let loader_name = loader_from_index(loader_index)
+        .map(|l| l.descriptor().display_name)
+        .unwrap_or("Paper");
+    let mc = mc_version.trim();
+    if mc.is_empty() {
+        loader_name.to_owned()
+    } else {
+        format!("{loader_name}-{mc}")
+    }
+}
+
+/// 取得版本快取目錄（<user_data_dir>/Cache/versions）。
+pub fn versions_cache_dir(user_data_dir: &Path) -> PathBuf {
+    user_data_dir.join("Cache").join("versions")
+}
+
+/// 同步讀取指定載入器的快取 Minecraft 版本清單（記憶體 → 磁碟，0ms 秒切用）。
+pub fn try_read_cached_mc_versions(user_data_dir: &Path, loader_index: i32) -> Option<Vec<String>> {
+    let loader = loader_from_index(loader_index).ok()?;
+    let cache_dir = versions_cache_dir(user_data_dir);
+    msm_infra::loaders::read_mc_versions_cache(&cache_dir, loader, false)
+        .map(|items| items.into_iter().map(|v| v.version).collect())
+}
+
+/// 同步讀取指定載入器與 MC 版本的記憶體快取建置清單（含建議／最新標註，0ms 秒切用）。
+pub fn try_read_cached_loader_versions(
+    user_data_dir: &Path,
+    loader_index: i32,
+    mc_version: &str,
+) -> Option<Vec<String>> {
+    let loader = loader_from_index(loader_index).ok()?;
+    let cache_dir = versions_cache_dir(user_data_dir);
+    msm_infra::loaders::read_loader_build_entries_memory(&cache_dir, loader, mc_version).map(
+        |items| {
+            items
+                .iter()
+                .map(msm_infra::loaders::format_loader_version_display)
+                .collect()
+        },
+    )
+}
+
+/// 查詢指定載入器支援的 Minecraft 版本清單（優先讀快取，缺少／過期／強制重整時才連線並寫入快取 JSON）。
+pub fn fetch_mc_versions_for_loader_cached(
+    user_data_dir: &Path,
+    loader_index: i32,
+    force_reload: bool,
+) -> CoreResult<Vec<String>> {
+    let loader = loader_from_index(loader_index)?;
+    let cache_dir = versions_cache_dir(user_data_dir);
+    LoaderCatalogClient::new()?.fetch_minecraft_versions_cached(&cache_dir, loader, force_reload)
+}
+
+/// 查詢指定載入器與 Minecraft 版本對應的載入器版本清單（優先讀快取，含建議／最新標註）。
+pub fn fetch_loader_versions_for_mc_cached(
+    user_data_dir: &Path,
+    loader_index: i32,
+    mc_version: &str,
+    force_reload: bool,
+) -> CoreResult<Vec<String>> {
+    let loader = loader_from_index(loader_index)?;
+    let cache_dir = versions_cache_dir(user_data_dir);
+    Ok(LoaderCatalogClient::new()?
+        .fetch_loader_build_entries_cached(&cache_dir, loader, mc_version, force_reload)?
+        .iter()
+        .map(msm_infra::loaders::format_loader_version_display)
+        .collect())
+}
+
+/// 啟動時預抓所有載入器與原版 MC 版本快取至 <user_data_dir>/Cache/versions/，避免切換載入器時等待。
+pub fn prewarm_version_caches(user_data_dir: &Path) {
+    let cache_dir = versions_cache_dir(user_data_dir);
+    let Ok(client) = LoaderCatalogClient::new() else {
+        return;
+    };
+    let loaders = [
+        LoaderKind::Vanilla,
+        LoaderKind::Paper,
+        LoaderKind::Fabric,
+        LoaderKind::Quilt,
+        LoaderKind::Forge,
+        LoaderKind::NeoForge,
+    ];
+    std::thread::scope(|s| {
+        for loader in loaders {
+            let client_ref = &client;
+            let cache_ref = &cache_dir;
+            s.spawn(move || {
+                if let Err(err) =
+                    client_ref.fetch_minecraft_versions_cached(cache_ref, loader, false)
+                {
+                    msm_infra::AppLogger::warn(
+                        "catalog_prewarm",
+                        format!(
+                            "啟動預載 {} 版本快取失敗：{err}",
+                            loader.descriptor().display_name
+                        ),
+                    );
+                }
+            });
+        }
+    });
+}
+
+/// 依 Mojang 官方 JSON 解析指定 Minecraft 版本所需 Java 主版本，並找出本機對應之絕對 java.exe。
+pub fn resolve_java_exe_for_mc(
+    user_data_dir: &Path,
+    mc_version: &str,
+    custom_java_path: &str,
+) -> CoreResult<(PathBuf, u32)> {
+    let cache_dir = user_data_dir.join("Cache").join("versions");
+    let req_service = MinecraftJavaRequirementService::new(&cache_dir);
+    let required_major = req_service.resolve_required_major(mc_version)?;
+
+    let custom_trimmed = custom_java_path.trim();
+    if !custom_trimmed.is_empty() {
+        let p = PathBuf::from(custom_trimmed);
+        if !p.is_file() {
+            return Err(CoreError::java(format!(
+                "找不到指定的自訂 Java 執行檔：{custom_trimmed}"
+            )));
+        }
+        return Ok((p, required_major));
+    }
+
+    let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
+    let runtimes = detector.detect_all()?;
+    let matched = runtimes
+        .into_iter()
+        .find(|rt| rt.major_version == required_major && rt.is_64_bit)
+        .ok_or_else(|| {
+            CoreError::java(format!(
+                "Minecraft {mc_version} 需要 64 位元 Java {required_major}，請先至「Java 管理」頁面安裝對應版本或手動指定路徑。"
+            ))
+        })?;
+    Ok((PathBuf::from(matched.path), required_major))
+}
+
+/// 依伺服器自訂 Java 路徑、Mojang 官方需求與本機偵測結果計算 `(java_ready, java_status_label)`。
+pub fn evaluate_java_status(
+    custom_java: &str,
+    required_java: Option<u32>,
+    java_cache_ready: bool,
+    detected_javas: &[msm_core::JavaRuntimeInfo],
+) -> (bool, String) {
+    if !custom_java.is_empty() {
+        if Path::new(custom_java).is_file() {
+            if let Some(req) = required_java {
+                (true, format!("Java {req}（已自訂）"))
+            } else {
+                (true, "已自訂 Java".to_owned())
+            }
+        } else {
+            (false, "自訂 Java 路徑不存在".to_owned())
+        }
+    } else if let Some(req) = required_java {
+        if !java_cache_ready {
+            (true, "Java 偵測中...".to_owned())
+        } else if detected_javas
+            .iter()
+            .any(|rt| rt.major_version == req && Path::new(&rt.path).is_file())
+        {
+            (true, format!("Java {req} 已就緒"))
+        } else {
+            (false, format!("缺少 Java {req}"))
+        }
+    } else {
+        (true, "Java 需求未快取".to_owned())
+    }
+}
+
+/// 完整線上建立伺服器，並透過 `on_progress(percent, message)` 回報下載與安裝器進度。
+pub fn create_server_online_with_progress<F>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    input: &CreateServerFormInput,
+    on_progress: F,
+) -> CoreResult<CreateServerResult>
+where
+    F: Fn(i32, &str) + Send + Sync,
+{
+    let name = ServerName::parse(input.name.trim())
+        .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
+    let minecraft_version = MinecraftVersion::parse(input.minecraft_version.trim())
+        .map_err(|e| CoreError::validation(format!("Minecraft 版本無效：{e}")))?;
+    let loader_type = loader_from_index(input.loader_index)?;
+    let (memory_max_mb, memory_min_mb) =
+        parse_memory_pair(&input.memory_max_mb_text, &input.memory_min_mb_text)?;
+    validate_memory_against_system(memory_max_mb, memory_min_mb)?;
+
+    let jvm_args = JvmOptionPolicy::normalize_jvm_args(&input.jvm_args_text);
+    SafeScriptValidator::validate_jvm_args(&jvm_args)?;
+
+    let (java_exe, java_major) =
+        resolve_java_exe_for_mc(user_data_dir, minecraft_version.as_str(), &input.java_path)?;
+
+    let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
+    let server_dir = stable_root.join(name.as_str());
+    if server_dir.exists() {
+        return Err(CoreError::validation(format!(
+            "伺服器目錄已存在：{}",
+            server_dir.display()
+        )));
+    }
+    SafeFileSystem::resolve_stable_directory(&server_dir, true)?;
+
+    let install_res = LoaderInstallerService::install_loader_with_progress(
+        &server_dir,
+        loader_type,
+        minecraft_version.as_str(),
+        input.loader_version.trim(),
+        &java_exe,
+        on_progress,
+    );
+    let launch_target = match install_res {
+        Ok(target) => target,
+        Err(err) => {
+            if let Err(err) = SafeFileSystem::remove_dir_under_root(&stable_root, &server_dir) {
+                AppLogger::warn(
+                    "server",
+                    format!(
+                        "建立失敗後清理殘留資料夾失敗 ({})：{err}",
+                        server_dir.display()
+                    ),
+                );
+            }
+            return Err(err);
+        }
+    };
+
+    let created = match ServerCreationWorkflow::initialize_server(
+        &stable_root,
+        CreateServerRequest {
+            name,
+            minecraft_version,
+            loader_type,
+            loader_version: input.loader_version.trim().to_owned(),
+            memory_max_mb,
+            memory_min_mb,
+            jvm_args,
+            backup_path: input.backup_path.trim().to_owned(),
+            java_path: input.java_path.trim().to_owned(),
+            java_major: Some(java_major),
+            launch_target: launch_target.clone(),
+            accept_eula: input.accept_eula,
+        },
+    ) {
+        Ok(created) => created,
+        Err(err) => {
+            if let Err(rm_err) = SafeFileSystem::remove_dir_under_root(&stable_root, &server_dir) {
+                AppLogger::warn(
+                    "server",
+                    format!(
+                        "初始化失敗後清理殘留資料夾失敗 ({})：{rm_err}",
+                        server_dir.display()
+                    ),
+                );
+            }
+            return Err(err);
+        }
+    };
+    let eff_min = resolve_effective_min_memory_mb(
+        created.config.memory_min_mb(),
+        created.config.memory_max_mb(),
+    );
+    cleanup_legacy_startup_scripts(
+        &created.server_dir,
+        &launch_target,
+        eff_min,
+        created.config.memory_max_mb(),
+        created.config.jvm_args(),
+        "create",
+    );
+    Ok(created)
+}
+
+/// 完整線上匯入伺服器，並透過 `on_progress` 與 `on_boot_event` 即時回報進度與初次啟動主控台輸出。
+pub fn import_server_online_with_events<F, E>(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    input: &ImportServerFormInput,
+    on_progress: F,
+    mut on_boot_event: E,
+) -> CoreResult<ImportServerOutcome>
+where
+    F: Fn(i32, &str) + Send + Sync,
+    E: FnMut(InitBootEvent) + Send + Sync,
+{
+    if input.source_kind != ImportSourceKind::Mrpack {
+        return import_server_with_progress(servers_root, input, on_progress);
+    }
+    let source_raw = input.source_path.trim();
+    if source_raw.is_empty() {
+        return Err(CoreError::validation("請先選擇 .mrpack 模組包檔案"));
+    }
+    let name = ServerName::parse(input.name.trim())
+        .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
+    on_progress(5, "正在讀取並解壓縮 .mrpack 覆寫檔...");
+    let (imported, manifest) =
+        ServerImportWorkflow::prepare_from_mrpack(servers_root, Path::new(source_raw), &name)?;
+
+    let finish_res =
+        install_mrpack_loader_and_scripts(user_data_dir, &imported, &manifest, &on_progress);
+
+    let downloaded_count = match finish_res {
+        Ok(count) => count,
+        Err(err) => {
+            cleanup_failed_mrpack_import(servers_root, &imported);
+            return Err(err);
+        }
+    };
+
+    let mut extra_notes: Vec<String> = Vec::new();
+    let mut init_verified_ready: Option<bool> = None;
+    if manifest.loader_type.descriptor().supports_creation {
+        on_progress(96, "正在執行 .mrpack 初始化啟動驗證...");
+        let eula_accepted = msm_infra::loaders::is_eula_accepted(&imported.server_dir);
+        if eula_accepted {
+            match verify_server_initial_boot_with_events(
+                servers_root,
+                user_data_dir,
+                imported.config.name().as_str(),
+                &imported.server_dir,
+                |msg| on_progress(98, msg),
+                &mut on_boot_event,
+            ) {
+                Ok(report) => {
+                    init_verified_ready = Some(report.verified_ready);
+                    if !report.verified_ready {
+                        AppLogger::warn(
+                            "import",
+                            format!(
+                                "MRPack 初始化驗證未就緒（已保留檔案供檢查）：{} — {}",
+                                imported.config.name().as_str(),
+                                report.summary
+                            ),
+                        );
+                    }
+                    extra_notes.push(report.summary);
+                }
+                Err(err) => {
+                    init_verified_ready = Some(false);
+                    let msg = format!("初始化啟動驗證失敗（已保留檔案供檢查）：{err}");
+                    AppLogger::warn_with_detail("import", &msg, &err);
+                    extra_notes.push(msg);
+                }
+            }
+        } else {
+            extra_notes.push(
+                "尚未同意 EULA（eula.txt），已略過自動初始化啟動驗證；請先同意 EULA 後於監控頁啟動檢查"
+                    .to_owned(),
+            );
+        }
+    }
+
+    let (_, transfer_note) = if input.transfer_mode == ImportTransferMode::Move {
+        ServerImportWorkflow::remove_source_after_move(
+            Path::new(source_raw),
+            &imported.server_dir,
+            servers_root,
+        )
+    } else {
+        (false, None)
+    };
+    let mut combined_note = transfer_note.into_iter().collect::<Vec<_>>();
+    combined_note.extend(extra_notes);
+    let final_note = if combined_note.is_empty() {
+        None
+    } else {
+        Some(combined_note.join("；"))
+    };
+    Ok(ImportServerOutcome {
+        server_name: imported.config.name().as_str().to_owned(),
+        server_dir: imported.server_dir,
+        loader_display: manifest.loader_type.descriptor().display_name.to_owned(),
+        minecraft_version: manifest.minecraft_version.as_str().to_owned(),
+        pending_mrpack_files: manifest.files.len().saturating_sub(downloaded_count),
+        transfer_note: final_note,
+        init_verified_ready,
+    })
+}
+
+fn install_mrpack_loader_and_scripts<F>(
+    user_data_dir: &Path,
+    imported: &msm_infra::servers::ImportServerResult,
+    manifest: &msm_infra::servers::mrpack::MrpackManifest,
+    on_progress: &F,
+) -> CoreResult<usize>
+where
+    F: Fn(i32, &str) + Send + Sync,
+{
+    on_progress(20, "正在平行下載 .mrpack 模組資源...");
+    let downloaded_count =
+        ServerImportWorkflow::download_mrpack_files(manifest, &imported.server_dir)?;
+
+    if manifest.loader_type.descriptor().supports_creation {
+        on_progress(55, "正在驗證 Java 並安裝載入器核心...");
+        let (java_exe, java_major) =
+            resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
+        let launch_target = LoaderInstallerService::install_loader_with_progress(
+            &imported.server_dir,
+            manifest.loader_type,
+            manifest.minecraft_version.as_str(),
+            &manifest.loader_version,
+            &java_exe,
+            |inst_pct, inst_msg| {
+                let mapped = 55 + ((inst_pct.clamp(0, 100) * 40) / 100);
+                on_progress(mapped, inst_msg);
+            },
+        )?;
+        let eff_min = resolve_effective_min_memory_mb(
+            imported.config.memory_min_mb(),
+            imported.config.memory_max_mb(),
+        );
+        let java_exe_text = java_exe.to_string_lossy();
+        if manifest.loader_type.descriptor().uses_user_jvm_args_file
+            && let Err(err) = StartScriptWriter::write_user_jvm_args(
+                &imported.server_dir,
+                imported.config.memory_max_mb(),
+                imported.config.memory_min_mb(),
+                imported.config.jvm_args(),
+                manifest.loader_type,
+                Some(java_major),
+            )
+        {
+            AppLogger::warn_with_detail(
+                "import",
+                "匯入 .mrpack 後寫入 user_jvm_args.txt 失敗",
+                &err,
+            );
+        }
+        StartScriptWriter::write_start_bat(
+            &imported.server_dir,
+            &msm_infra::config::StartScriptParams {
+                launch_target: &launch_target,
+                memory_max_mb: imported.config.memory_max_mb(),
+                memory_min_mb: eff_min,
+                java_path: &java_exe_text,
+                jvm_args: imported.config.jvm_args(),
+                loader: manifest.loader_type,
+                java_major: Some(java_major),
+            },
+        )?;
+        cleanup_legacy_startup_scripts(
+            &imported.server_dir,
+            &launch_target,
+            eff_min,
+            imported.config.memory_max_mb(),
+            imported.config.jvm_args(),
+            "import",
+        );
+    }
+    Ok(downloaded_count)
+}
+
+fn cleanup_failed_mrpack_import(
+    servers_root: &Path,
+    imported: &msm_infra::servers::ImportServerResult,
+) {
+    if let Err(rerr) =
+        ServerRegistryStore::new(servers_root).remove_by_name(imported.config.name().as_str())
+    {
+        msm_infra::AppLogger::warn(
+            "import",
+            format!("MRPack 匯入失敗後清理清單登記失敗：{rerr}"),
+        );
+    }
+    if imported.server_dir.is_dir()
+        && let Err(rerr) = SafeFileSystem::remove_dir_under_root(servers_root, &imported.server_dir)
+    {
+        msm_infra::AppLogger::warn(
+            "import",
+            format!(
+                "MRPack 匯入失敗後清理暫存目錄失敗 ({})：{rerr}",
+                imported.server_dir.display()
+            ),
+        );
+    }
+}
+
+/// 執行伺服器核心一鍵安全升級（驗證 Java、強制備份、下載新核心、驗證完整性、失敗自動回復）。
+pub fn upgrade_server_core(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    server_name: &str,
+    target_mc: &str,
+    target_loader_ver: &str,
+    retention_count: u32,
+) -> CoreResult<UpgradeOutcome> {
+    let store = ServerRegistryStore::new(servers_root);
+    let current = require_server_config(&store, server_name)?;
+    let parsed_mc = MinecraftVersion::parse(target_mc.trim())
+        .map_err(|e| CoreError::validation(format!("目標 Minecraft 版本無效：{e}")))?;
+    let (java_exe, java_major) =
+        resolve_java_exe_for_mc(user_data_dir, parsed_mc.as_str(), current.java_path())?;
+    let backup_root = require_configured_backup_dir(
+        servers_root,
+        user_data_dir,
+        Path::new(current.path()),
+        current.backup_path(),
+    )?;
+    let hooks = RealUpgradeHooks {
+        servers_root: servers_root.to_path_buf(),
+        backup_root,
+        java_exe,
+        java_major: Some(java_major),
+        retention_count,
+    };
+    ServerUpgradeWorkflow::execute(
+        servers_root,
+        &current,
+        parsed_mc,
+        target_loader_ver.trim(),
+        &hooks,
+    )
+}
+
+/// 依 Minecraft 版本自動偵測本機最相容的 Java 執行檔路徑與提示文字（快取未命中時自動補抓單筆 Mojang 官方 JSON）。
+pub fn auto_detect_java_for_mc(
+    user_data_dir: &Path,
+    mc_version: &str,
+) -> CoreResult<(String, String)> {
+    auto_detect_java_for_mc_with_network(user_data_dir, mc_version, true)
+}
+
+fn auto_detect_java_for_mc_with_network(
+    user_data_dir: &Path,
+    mc_version: &str,
+    allow_network: bool,
+) -> CoreResult<(String, String)> {
+    let required = if allow_network {
+        resolve_required_java_major(user_data_dir, mc_version)
+    } else {
+        resolve_required_java_major_cached_only(user_data_dir, mc_version)
+    };
+    let cache_dir = user_data_dir.join("Cache").join("versions");
+    let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
+    let mut runtimes = detector.detect_all().unwrap_or_default();
+    runtimes.retain(|rt| rt.is_64_bit && Path::new(&rt.path).is_file());
+    if let Some(req) = required {
+        if let Some(matched) = runtimes.iter().find(|rt| rt.major_version == req) {
+            let ver = if matched.detailed_version.is_empty() {
+                format!("Java {}", matched.major_version)
+            } else {
+                matched.detailed_version.clone()
+            };
+            let hint = format!("需要 Java {req} · 本機已就緒 ({ver})");
+            return Ok((matched.path.clone(), hint));
+        }
+        return Err(CoreError::validation(format!(
+            "缺少 Java {req} · 請至左側「Java 管理」安裝或手動瀏覽指定"
+        )));
+    }
+    if let Some(first) = runtimes.first() {
+        let ver = if first.detailed_version.is_empty() {
+            format!("Java {}", first.major_version)
+        } else {
+            first.detailed_version.clone()
+        };
+        AppLogger::warn(
+            "java",
+            format!(
+                "無法自 Mojang 官方 JSON 確認 MC {mc_version} 所需 Java 主版本，暫時挑選偵測到的第一個 Java ({ver})，請確認相容性"
+            ),
+        );
+        return Ok((
+            first.path.clone(),
+            format!("⚠️ 無法確認官方 Java 需求，暫選 {ver}（請確認是否相容）"),
+        ));
+    }
+    Err(CoreError::validation(
+        "未偵測到本機 Java，請至左側「Java 管理」安裝或手動瀏覽指定",
+    ))
+}
+
+/// 依目前 Minecraft 版本、自訂 Java 路徑、記憶體與載入器，產生即時 Java 需求提示與系統推薦 JVM 參數預覽。
+pub fn preview_java_and_recommended_jvm(
+    user_data_dir: &Path,
+    mc_version: &str,
+    java_path: &str,
+    memory_max_mb: u32,
+    loader_index: i32,
+) -> (String, String) {
+    let loader = loader_from_index(loader_index).unwrap_or(LoaderKind::Paper);
+    let required = resolve_required_java_major_cached_only(user_data_dir, mc_version);
+    let cache_dir = user_data_dir.join("Cache").join("versions");
+    let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
+    let runtimes = detector.detect_all().unwrap_or_default();
+
+    let trimmed_java = java_path.trim();
+    // 推薦 JVM 參數一律以 MC 版本官方所需 Java 為準；僅在尚未取得官方需求時才退回手動指定之 Java 版本
+    let (recommended_major, java_hint) = if !trimmed_java.is_empty() {
+        let matched = runtimes
+            .iter()
+            .find(|rt| rt.path.eq_ignore_ascii_case(trimmed_java));
+        match (required, matched) {
+            (Some(req), Some(rt)) if rt.major_version == req => (
+                Some(req),
+                format!("需要 Java {req} · 已指定 (Java {})", rt.major_version),
+            ),
+            (Some(req), Some(rt)) => (
+                Some(req),
+                format!(
+                    "需要 Java {req} · 目前指定為 Java {}（建議使用 Java {req}，可點「自動偵測」切換）",
+                    rt.major_version
+                ),
+            ),
+            (Some(req), None) => (Some(req), format!("需要 Java {req} · 已自訂 Java 路徑")),
+            (None, Some(rt)) => (
+                Some(rt.major_version),
+                format!("已指定 Java {}", rt.major_version),
+            ),
+            (None, None) => (None, "已自訂 Java 路徑".to_owned()),
+        }
+    } else if let Some(req) = required {
+        if let Some(rt) = runtimes.iter().find(|r| r.major_version == req) {
+            let ver = if rt.detailed_version.is_empty() {
+                format!("Java {}", rt.major_version)
+            } else {
+                rt.detailed_version.clone()
+            };
+            (
+                Some(req),
+                format!("需要 Java {req} · 本機已就緒 ({ver})，留空將自動使用"),
+            )
+        } else {
+            (
+                Some(req),
+                format!("缺少 Java {req} · 請至「Java 管理」安裝或手動瀏覽指定"),
+            )
+        }
+    } else if !mc_version.trim().is_empty() {
+        (None, "正在取得此版本官方 Java 需求...".to_owned())
+    } else {
+        (None, "留空將自動偵測並使用本機相容 Java".to_owned())
+    };
+
+    let rec_args =
+        JvmOptionPolicy::recommend_gc_args(memory_max_mb, recommended_major, loader, None);
+    let gc_mode = if rec_args
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case("-XX:+UseZGC"))
+    {
+        "Java 21+ 推薦 ZGC"
+    } else if recommended_major.is_some() {
+        "Java 8–17 推薦 G1GC (Aikar's Flags)"
+    } else {
+        "預設推薦 G1GC (Aikar's Flags)"
+    };
+    let preview = format!("{gc_mode}：{}", rec_args.join(" "));
+    (java_hint, preview)
+}
+
+/// 組合系統推薦 JVM 參數與使用者自訂參數（自動去重並套用安全過濾）。
+pub fn combine_recommended_and_custom_jvm_args(
+    user_data_dir: &Path,
+    mc_version: &str,
+    java_path: &str,
+    memory_max_mb: u32,
+    loader: LoaderKind,
+    use_recommended: bool,
+    custom_args_text: &str,
+) -> CoreResult<String> {
+    let custom_tokens = JvmOptionPolicy::normalize_jvm_args(custom_args_text);
+    SafeScriptValidator::validate_jvm_args(&custom_tokens)?;
+    if !use_recommended {
+        return Ok(custom_tokens.join(" "));
+    }
+    let required = resolve_required_java_major_cached_only(user_data_dir, mc_version);
+    let detected_major = if !java_path.trim().is_empty() {
+        JavaRuntimeDetector::with_system_defaults(user_data_dir.join("Cache").join("versions"))
+            .detect_all()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|rt| rt.path.eq_ignore_ascii_case(java_path.trim()))
+            .map(|rt| rt.major_version)
+            .or(required)
+    } else {
+        required
+    };
+    let mut merged = JvmOptionPolicy::recommend_gc_args(
+        memory_max_mb,
+        detected_major,
+        loader,
+        Some(&custom_tokens),
+    );
+    for token in custom_tokens {
+        if !merged
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&token))
+        {
+            merged.push(token);
+        }
+    }
+    Ok(merged.join(" "))
+}
+
+/// 依 Mojang 官方版本 JSON 快取解析所需 Java 主版本（僅讀快取，絕不發起網路請求）。
+pub fn resolve_required_java_major_cached_only(
+    user_data_dir: &Path,
+    mc_version: &str,
+) -> Option<u32> {
+    let trimmed = mc_version.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let svc = MinecraftJavaRequirementService::new(&user_data_dir.join("Cache").join("versions"));
+    svc.get_cached_only(trimmed)
+}
+
+/// 依 Mojang 官方版本 JSON 快取解析所需 Java 主版本（絕不以 MC 版號硬猜）。
+pub fn resolve_required_java_major(user_data_dir: &Path, mc_version: &str) -> Option<u32> {
+    let trimmed = mc_version.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let svc = MinecraftJavaRequirementService::new(&user_data_dir.join("Cache").join("versions"));
+    match svc.resolve_required_major(trimmed) {
+        Ok(major) => Some(major),
+        Err(err) => {
+            AppLogger::warn_with_detail(
+                "java_req",
+                format!("查詢 Minecraft {trimmed} 官方 Java 需求失敗"),
+                &err,
+            );
+            None
+        }
+    }
+}
+
+/// 重新偵測單一已登記伺服器的核心載入器與 Minecraft 版本並寫回 servers.json。
+pub fn redetect_single_server(servers_root: &Path, server_name: &str) -> CoreResult<ServerConfig> {
+    let store = ServerRegistryStore::new(servers_root);
+    let existing = require_server_config(&store, server_name)?;
+    let server_dir = Path::new(existing.path());
+    if !server_dir.is_dir() {
+        return Err(CoreError::validation("重新偵測失敗：伺服器目錄不存在"));
+    }
+
+    let detected = ServerInspector::inspect_directory(server_dir);
+    let has_valid = detected.launch_target.is_some()
+        || detected.loader_type != LoaderKind::Unknown
+        || server_dir
+            .join(ServerDefaults::SERVER_PROPERTIES_FILE)
+            .is_file();
+    if !has_valid {
+        return Err(CoreError::validation(
+            "重新偵測失敗：目錄不包含有效的 Minecraft 伺服器檔案",
+        ));
+    }
+
+    let next_loader = if detected.loader_type != LoaderKind::Unknown {
+        detected.loader_type
+    } else {
+        existing.loader_type()
+    };
+    let next_mc = detected
+        .minecraft_version
+        .as_deref()
+        .and_then(|v| MinecraftVersion::parse(v).ok())
+        .unwrap_or_else(|| existing.minecraft_version().clone());
+
+    let updated = ServerConfig::new(ServerConfigParams {
+        name: existing.name().clone(),
+        minecraft_version: next_mc,
+        loader_type: next_loader,
+        loader_version: existing.loader_version().to_owned(),
+        memory_max_mb: detected.memory_max_mb.unwrap_or(existing.memory_max_mb()),
+        memory_min_mb: detected.memory_min_mb.or(existing.memory_min_mb()),
+        path: existing.path().to_owned(),
+        jvm_args: existing.jvm_args().to_vec(),
+        backup_path: existing.backup_path().to_owned(),
+        java_path: existing.java_path().to_owned(),
+        backup_interval_hours: existing.backup_interval_hours(),
+    })?;
+    store.set(&updated)?;
+    Ok(updated)
+}
+
+/// 掃描伺服器存放區域。
+pub fn scan_servers_directory(servers_root: &Path) -> CoreResult<ServerScanReport> {
+    ServerInspector::scan_servers_root(servers_root)
+}

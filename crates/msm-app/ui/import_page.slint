@@ -1,0 +1,206 @@
+import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import { AccentButton, SectionCard, TabButton } from "components.slint";
+
+export component ImportPage inherits VerticalLayout {
+    in property <string> servers-root-label: "";
+
+    in-out property <int> source-kind: 0; // 0=資料夾, 1=ZIP, 2=.mrpack
+    in-out property <string> source-path: "";
+    in-out property <string> server-name: "";
+    in-out property <string> mc-version: "";
+    in-out property <int> loader-override-index: 0; // 0=自動偵測, 1..5=Paper/Fabric/Quilt/Forge/NeoForge
+    in-out property <int> transfer-mode: 0; // 0=複製（保留原檔）, 1=遷移（完成後刪除原檔）
+
+    callback submit-import();
+    callback browse-source-requested();
+
+    spacing: 18px;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "匯入伺服器";
+            font-size: 24px;
+            font-weight: 700;
+            color: AppTheme.text-primary;
+        }
+
+        Text {
+            text: "支援從既有資料夾、ZIP 壓縮檔（自動剝離單層外框）或 .mrpack 模組包匯入至伺服器根目錄。";
+            font-size: 13px;
+            color: AppTheme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+
+    SectionCard {
+        heading: "來源類型與路徑";
+        subtitle: "匯入目標根目錄：\{servers-root-label}";
+
+        VerticalLayout {
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                TabButton {
+                    text: "既有資料夾";
+                    active: source-kind == 0;
+                    clicked => { source-kind = 0; }
+                }
+
+                TabButton {
+                    text: "ZIP 壓縮檔";
+                    active: source-kind == 1;
+                    clicked => { source-kind = 1; }
+                }
+
+                TabButton {
+                    text: ".mrpack 模組包";
+                    active: source-kind == 2;
+                    clicked => { source-kind = 2; }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: source-kind == 0 ? "來源資料夾完整路徑"
+                        : source-kind == 1 ? "ZIP 壓縮檔完整路徑"
+                        : ".mrpack 模組包完整路徑";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        placeholder-text: source-kind == 0
+                            ? "例如：D:\\OldServers\\Survival"
+                            : (source-kind == 1 ? "例如：D:\\Downloads\\server.zip" : "例如：D:\\Downloads\\pack.mrpack");
+                        text <=> source-path;
+                    }
+
+                    Button {
+                        height: 30px;
+                        text: "瀏覽...";
+                        clicked => { root.browse-source-requested(); }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "匯入後伺服器名稱（預設帶入來源名稱）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    LineEdit {
+                        placeholder-text: "留空將自動使用資料夾／壓縮檔／模組包名稱";
+                        text <=> server-name;
+                    }
+                }
+
+                if source-kind != 2: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "Minecraft 版本（選填，留空自動偵測）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    LineEdit {
+                        placeholder-text: "留空自動偵測，填入則直接使用";
+                        text <=> mc-version;
+                    }
+                }
+            }
+
+            if source-kind != 2: VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: "載入器（選填，預設自動偵測）";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                ComboBox {
+                    model: ["自動偵測", "Paper", "Fabric", "Quilt", "Forge", "NeoForge"];
+                    current-index: loader-override-index;
+                    selected(_) => {
+                        loader-override-index = self.current-index;
+                    }
+                }
+            }
+
+            if source-kind == 2: Text {
+                text: "提示：.mrpack 會自動讀取 manifest 內的 Minecraft 版本與載入器，並安全解壓縮 overrides/。";
+                font-size: 12px;
+                color: AppTheme.text-muted;
+                wrap: word-wrap;
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+
+                Text {
+                    text: "匯入檔案處理方式";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    TabButton {
+                        text: "複製（保留原檔案）";
+                        active: transfer-mode == 0;
+                        clicked => { transfer-mode = 0; }
+                    }
+
+                    TabButton {
+                        text: "遷移（匯入完成後刪除原檔案）";
+                        active: transfer-mode == 1;
+                        clicked => { transfer-mode = 1; }
+                    }
+                }
+
+                if transfer-mode == 1: Text {
+                    text: "注意：遷移模式會在伺服器完整匯入並驗證成功後刪除原始資料夾或壓縮檔。";
+                    font-size: 12px;
+                    color: AppTheme.warning;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+
+        AccentButton {
+            text: "開始匯入";
+            clicked => {
+                root.submit-import();
+            }
+        }
+    }
+}

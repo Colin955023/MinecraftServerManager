@@ -1,8 +1,0 @@
-namespace MinecraftServerManager.Core.Ports;
-
-/// <summary>伺服器目錄大小計算與快取（排除備份目錄）</summary>
-public interface IServerDirectorySizeService
-{
-    /// <summary>計算伺服器本體目錄大小（以位元組為單位），排除備份等外部檔案</summary>
-    public Task<long> CalculateServerSizeAsync(string serverPath, CancellationToken cancellationToken = default);
-}

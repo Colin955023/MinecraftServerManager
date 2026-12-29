@@ -9,14 +9,13 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  DOTNET_NOLOGO: "1"
-  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
-
 defaults:
   run:
     shell: pwsh
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
 
 jobs:
   preflight:
@@ -103,68 +102,69 @@ jobs:
         with:
           persist-credentials: false
 
-      # 具 id-token／attestations 權限的建置不使用共用快取，避免快取汙染影響簽章成品
-      - name: Setup .NET SDK
-        uses: ./.github/actions/setup-dotnet
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          cache: "false"
+          shared-key: "win-release"
+          save-if: "false"
 
-      - name: Publish Native AOT (ZIP)
-        run: ./scripts/dotnet_publish.ps1
+      - name: Build Release Executable
+        run: ./scripts/rust_build.ps1
 
       - name: Generate SBOM (SPDX)
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
-          SBOM_TOOL_VERSION: v4.1.5
-          SBOM_TOOL_SHA256: 625767b371b7fdd58f40f618b8a86da0247a33c89e419039c86b4edba1dad4b5
+          # renovate: datasource=github-release-attachments depName=anchore/syft
+          SYFT_VERSION: v1.58.0
+          SYFT_SHA256: ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f
         run: |
-          # 釘選 Microsoft SBOM Tool 固定發行版本與 SHA-256 雜湊，確保建置可重現性與防竄改
-          $versionTag = $env:SBOM_TOOL_VERSION
-          $downloadUrl = "https://github.com/microsoft/sbom-tool/releases/download/$versionTag/sbom-tool-win-x64.exe"
+          # 釘選 Anchore Syft 固定發行版本與 SHA-256 雜湊，確保建置可重現性與防竄改
+          $versionTag = $env:SYFT_VERSION
+          $versionNoV = $versionTag.TrimStart('v')
+          $downloadUrl = "https://github.com/anchore/syft/releases/download/$versionTag/syft_$($versionNoV)_windows_amd64.zip"
 
-          $sbomToolPath = Join-Path $env:RUNNER_TEMP "sbom-tool-win-x64.exe"
+          $syftArchive = Join-Path $env:RUNNER_TEMP "syft.zip"
+          $syftDir = Join-Path $env:RUNNER_TEMP "syft"
           . ./scripts/lib/Common.ps1
-          Write-Host "正在下載 Microsoft SBOM Tool $versionTag..."
-          Save-VerifiedDownload -Uri $downloadUrl -OutFile $sbomToolPath -ExpectedSha256 $env:SBOM_TOOL_SHA256 -Description "SBOM Tool"
+          Write-Host "正在下載 Anchore Syft $versionTag..."
+          Save-VerifiedDownload -Uri $downloadUrl -OutFile $syftArchive -ExpectedSha256 $env:SYFT_SHA256 -Description "Syft"
+          Expand-Archive -LiteralPath $syftArchive -DestinationPath $syftDir -Force
+          $syftPath = Join-Path $syftDir "syft.exe"
 
           $version = $env:RELEASE_VERSION
-          Write-Host "正在為版本 $version 產生 SPDX SBOM..."
-          # SBOM 描述 ZIP 內的主程式資料夾；清單寫入資料夾內 _manifest，不影響已建立的 ZIP
-          & $sbomToolPath generate -b "output/MinecraftServerManager" -bc "src" -pn "MinecraftServerManager" -pv $version -ps "Colin955023" -nsb "https://github.com/Colin955023/MinecraftServerManager" -mi "SPDX:2.2"
+          $destSbom = "output/MinecraftServerManager.spdx.json"
+          Write-Host "正在為版本 $version 產生 SPDX-2.3 SBOM..."
+          # 掃描 output\ 內產生的單一執行檔，明確指定 SPDX 2.3 JSON 格式
+          & $syftPath scan "file:output/$(Get-ReleaseExeName)" --source-name "MinecraftServerManager" --source-version $version -o "spdx-json@2.3=$destSbom"
           if ($LASTEXITCODE -ne 0) {
               throw "SBOM 產生失敗"
           }
 
-          # 不假設輸出子目錄名稱（會隨工具版本變動），改以檔名搜尋，並驗證實際的 spdxVersion
-          $spdxFile = Get-ChildItem -LiteralPath "output/MinecraftServerManager/_manifest" -Recurse -Filter "manifest.spdx.json" -File | Select-Object -First 1
-          if ($null -eq $spdxFile) {
+          if (-not (Test-Path -LiteralPath $destSbom)) {
               throw "SPDX 清單檔案未產生"
           }
-          $spdxVersion = (Get-Content -LiteralPath $spdxFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).spdxVersion
-          if ($spdxVersion -ne "SPDX-2.2") {
-              throw "SBOM 格式版本不符：預期 SPDX-2.2，實際 $spdxVersion"
+          $spdxVersion = (Get-Content -LiteralPath $destSbom -Raw -Encoding UTF8 | ConvertFrom-Json).spdxVersion
+          if ($spdxVersion -ne "SPDX-2.3") {
+              throw "SBOM 格式版本不符：預期 SPDX-2.3，實際 $spdxVersion"
           }
 
-          $destSbom = "output/MinecraftServerManager.spdx.json"
-          Copy-Item -LiteralPath $spdxFile.FullName -Destination $destSbom -Force
-          Remove-Item -LiteralPath "output/MinecraftServerManager/_manifest" -Recurse -Force
           # 雜湊檔於 SBOM 產生後才寫入
-          foreach ($file in "output/$(Get-ReleaseZipName)", $destSbom) {
+          foreach ($file in "output/$(Get-ReleaseExeName)", $destSbom) {
               $null = Write-Sha256File -LiteralPath $file
           }
-          Write-Host "SBOM 與 SHA-256 產生完成: $destSbom (SBOM Tool $versionTag)"
+          Write-Host "SBOM 與 SHA-256 產生完成: $destSbom (Syft $versionTag)"
 
       - name: Attest release artifacts provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            output/*.zip
+            output/MinecraftServerManager.exe
             output/*.spdx.json
 
-      - name: Attest SBOM for release ZIP
+      - name: Attest SBOM for release executable
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: output/MinecraftServerManager-win-x64.zip
+          subject-path: output/MinecraftServerManager.exe
           sbom-path: output/MinecraftServerManager.spdx.json
 
       - name: Export SLSA provenance for GitHub Release
@@ -172,7 +172,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           . ./scripts/lib/Common.ps1
-          Get-ChildItem -LiteralPath 'output' -Filter '*.zip' -File | ForEach-Object {
+          Get-ChildItem -LiteralPath 'output' -Filter '*.exe' -File | ForEach-Object {
               $asset = $_
               $tempDir = Join-Path $env:RUNNER_TEMP ("attestation-" + [guid]::NewGuid().ToString("N"))
               New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
@@ -204,15 +204,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release_payload
-          # 只上傳 Release 資產，不含主程式資料夾
+          # 只上傳 Release 資產
           path: |
-            output/*.zip
-            output/*.zip.*
+            output/*.exe
+            output/*.exe.*
             output/*.spdx.json
             output/*.spdx.json.*
           if-no-files-found: error
           retention-days: 2
-          # 資產已是 ZIP 或小型文字檔，不再重複壓縮
           compression-level: 0
 
   publish:
@@ -374,22 +373,22 @@ jobs:
               Write-Host " [雜湊一致] $name"
           }
 
-          foreach ($asset in Get-ChildItem -LiteralPath 'output' -File | Where-Object { $_.Name -like '*.zip' -or $_.Name -like '*.spdx.json' }) {
+          foreach ($asset in Get-ChildItem -LiteralPath 'output' -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.spdx.json' }) {
               Invoke-WithRetry -Description "驗證 $($asset.Name) 的 Attestation" -Action {
                   gh attestation verify $asset.FullName --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml"
               }
               Write-Host " [Attestation 驗證通過] $($asset.Name)"
           }
 
-          $zip = Join-Path 'output' (Get-ReleaseZipName)
-          Invoke-WithRetry -Description "驗證發布 ZIP 的 SBOM Attestation" -Action {
-              gh attestation verify $zip --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml" --predicate-type 'https://spdx.dev/Document/v2.2'
+          $exe = Join-Path 'output' (Get-ReleaseExeName)
+          Invoke-WithRetry -Description "驗證發布執行檔的 SBOM Attestation" -Action {
+              gh attestation verify $exe --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml" --predicate-type 'https://spdx.dev/Document/v2.3'
           }
-          $zipBundle = "$zip.intoto.jsonl"
-          Invoke-WithRetry -Description "驗證發布 ZIP 的離線 SLSA Attestation Bundle" -Action {
-              gh attestation verify $zip --bundle $zipBundle --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml"
+          $exeBundle = "$exe.intoto.jsonl"
+          Invoke-WithRetry -Description "驗證發布執行檔的離線 SLSA Attestation Bundle" -Action {
+              gh attestation verify $exe --bundle $exeBundle --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml"
           }
-          Write-Host " [離線 Bundle 驗證通過] $(Split-Path -Leaf $zipBundle)"
+          Write-Host " [離線 Bundle 驗證通過] $(Split-Path -Leaf $exeBundle)"
           Write-Host "=== 草稿 Release 資產驗證全數通過 ==="
 
       - name: Publish Verified Release

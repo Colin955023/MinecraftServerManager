@@ -21,38 +21,14 @@ function Get-RepoRoot
     return [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
 }
 
-function Test-Utf8Bom
-{
-    <#
-    .SYNOPSIS
-        檢查檔案是否以 UTF-8 with BOM（0xEF 0xBB 0xBF）開頭。
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path
-    )
-
-    $buffer = [byte[]]::new(3)
-    $fs = [System.IO.File]::OpenRead($Path)
-    try { $read = $fs.Read($buffer, 0, 3) } finally { $fs.Dispose() }
-    return ($read -eq 3 -and $buffer[0] -eq 0xEF -and $buffer[1] -eq 0xBB -and $buffer[2] -eq 0xBF)
-}
-
 function Initialize-ScriptEnvironment
 {
     <#
     .SYNOPSIS
-        統一設定 UTF-8 主控台編碼、停用 MSBuild 節點重用與 .NET CLI 遙測。
+        統一設定 UTF-8 主控台編碼。
     #>
     [CmdletBinding()]
     param()
-
-    $env:DOTNET_CLI_FORCE_UTF8_ENCODING = "1"
-    $env:MSBUILDDISABLENODEREUSE = "1"
-    $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
-    $env:DOTNET_NOLOGO = "1"
-    $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1"
 
     try
     {
@@ -65,18 +41,6 @@ function Initialize-ScriptEnvironment
         Write-Verbose "略過主控台編碼設定：$($_.Exception.Message)"
     }
     Set-Variable -Name OutputEncoding -Value $Utf8NoBom -Scope 1
-}
-
-function Test-CiEnvironment
-{
-    <#
-    .SYNOPSIS
-        是否於 CI（含 GitHub Actions）執行。
-    #>
-    [CmdletBinding()]
-    param()
-
-    return ($env:CI -eq 'true' -or $env:GITHUB_ACTIONS -eq 'true')
 }
 
 function Get-ProjectVersion
@@ -92,20 +56,24 @@ function Get-ProjectVersion
         $RepoRoot = Get-RepoRoot
     }
 
-    $propsPath = Join-Path $RepoRoot "Directory.Build.props"
-    if (-not (Test-Path -LiteralPath $propsPath))
+    $cargoPath = Join-Path $RepoRoot "Cargo.toml"
+    if (-not (Test-Path -LiteralPath $cargoPath))
     {
-        throw "找不到版本定義檔案 Directory.Build.props ($propsPath)"
+        throw "找不到版本定義檔案 Cargo.toml ($cargoPath)"
     }
 
-    [xml]$propsXml = Get-Content -LiteralPath $propsPath -Raw -Encoding UTF8
-    $versionNode = $propsXml.SelectSingleNode("//Version")
-    if ($null -eq $versionNode -or [string]::IsNullOrWhiteSpace($versionNode.InnerText))
+    $cargoText = Get-Content -LiteralPath $cargoPath -Raw -Encoding UTF8
+    if ($cargoText -notmatch '(?ms)^\[workspace\.package\]\s*(.*?)(?=^\[|\Z)')
     {
-        throw "無法從 Directory.Build.props 解析 Version 節點"
+        throw "無法在 Cargo.toml 找到 [workspace.package] 區段"
+    }
+    $section = $Matches[1]
+    if ($section -notmatch '(?m)^\s*version\s*=\s*"([^"]+)"')
+    {
+        throw "無法從 Cargo.toml 的 [workspace.package] 解析 version"
     }
 
-    return $versionNode.InnerText.Trim()
+    return $Matches[1].Trim()
 }
 
 function Get-ChangelogSection
@@ -124,7 +92,7 @@ function Get-ChangelogSection
     )
 
     $escaped = [regex]::Escape($Version)
-    # 版本號後須為非版本字元，避免 2.2.1 誤配 2.2.10 或 2.3.0 誤配 2.3.0-beta
+    # 版本號碼後須為非版本字元，避免 2.2.1 誤配 2.2.10 或 2.3.0 誤配 2.3.0-beta
     $pattern = "(?ms)^##\s+\[?v?$escaped(?![\w.\-])\]?[^\r\n]*\r?\n(.*?)(?=^##\s+|\Z)"
     if ($Changelog -notmatch $pattern)
     {
@@ -244,16 +212,16 @@ function Invoke-SmokeTest
     }
 }
 
-function Get-ReleaseZipName
+function Get-ReleaseExeName
 {
     <#
     .SYNOPSIS
-        發布 ZIP 檔名（固定不含版本號，自動更新與 releases/latest/download 連結皆依此名稱）。
+        發布單一執行檔名稱（固定不含版本號碼，自動更新與 releases/latest/download 連結皆依此名稱）。
     #>
     [CmdletBinding()]
     param()
 
-    return 'MinecraftServerManager-win-x64.zip'
+    return 'MinecraftServerManager.exe'
 }
 
 function Get-ReleaseAssetNames
@@ -265,11 +233,11 @@ function Get-ReleaseAssetNames
     [CmdletBinding()]
     param()
 
-    $zipName = Get-ReleaseZipName
+    $exeName = Get-ReleaseExeName
     return @(
-        $zipName,
-        "$zipName.sha256",
-        "$zipName.intoto.jsonl",
+        $exeName,
+        "$exeName.sha256",
+        "$exeName.intoto.jsonl",
         'MinecraftServerManager.spdx.json',
         'MinecraftServerManager.spdx.json.sha256'
     )
@@ -432,33 +400,7 @@ function Get-RemoteTagCommit
         return ([string]$refObj.object.sha).Trim()
     }
 
-    $lsOutput = @(git ls-remote --tags origin "refs/tags/$Tag" "refs/tags/$Tag^{}")
-    if ($LASTEXITCODE -ne 0)
-    {
-        throw "查詢遠端標籤 $Tag 失敗（結束代碼 $LASTEXITCODE）"
-    }
-
-    $peeledCommit = $null
-    $directCommit = $null
-    foreach ($line in $lsOutput)
-    {
-        if ($line -match '^([0-9a-fA-F]{40})\s+refs/tags/(.+)$')
-        {
-            $sha = $Matches[1].ToLowerInvariant()
-            $refName = $Matches[2]
-            if ($refName -eq "$Tag^{}")
-            {
-                $peeledCommit = $sha
-            }
-            elseif ($refName -eq $Tag)
-            {
-                $directCommit = $sha
-            }
-        }
-    }
-
-    $global:LASTEXITCODE = 0
-    return $(if ($null -ne $peeledCommit) { $peeledCommit } else { $directCommit })
+    throw "Get-RemoteTagCommit 僅支援於具備 gh CLI 的 GitHub Actions 環境執行。"
 }
 
 function Test-ReleaseTagAtHead
@@ -478,7 +420,7 @@ function Test-ReleaseTagAtHead
     $tagCommit = Get-RemoteTagCommit -Tag $Tag
     if ($null -ne $tagCommit -and $tagCommit -ne $headCommit)
     {
-        throw "Tag $Tag 已存在且指向不同 commit [$tagCommit]，請更新版本號"
+        throw "Tag $Tag 已存在且指向不同 commit [$tagCommit]，請更新版本號碼"
     }
 
     $global:LASTEXITCODE = 0

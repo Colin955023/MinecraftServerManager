@@ -1,0 +1,28 @@
+[package]
+name = "msm-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MinecraftServerManager Slint 桌面應用程式"
+
+[dependencies]
+msm-domain = { path = "../msm-domain" }
+msm-core = { path = "../msm-core" }
+msm-infra = { path = "../msm-infra" }
+msm-win32 = { path = "../msm-win32" }
+raw-window-handle = "0.6"
+slint = { version = "1", default-features = false, features = [
+  "compat-1-2",
+  "std",
+  "backend-winit",
+  "renderer-femtovg",
+  "renderer-software",
+  "raw-window-handle-06",
+] }
+
+[build-dependencies]
+slint-build = "1"
+winresource = "0.1"
+
+[lints]
+workspace = true

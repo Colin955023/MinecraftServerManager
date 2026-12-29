@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/msm-domain",
+  "crates/msm-core",
+  "crates/msm-win32",
+  "crates/msm-infra",
+  "crates/msm-app",
+  "tests/msm-arch-tests",
+]
+
+[workspace.package]
+version = "3.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace.lints.clippy]
+perf = { level = "warn", priority = -1 }
+redundant_clone = "warn"
+needless_pass_by_value = "warn"
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+strip = "symbols"
+
+[profile.release.package.msm-core]
+opt-level = 2
+
+[profile.release.package.msm-infra]
+opt-level = 2
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.zip]
+opt-level = 3

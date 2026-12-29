@@ -1,4 +1,12 @@
 ﻿#Requires -Version 7.1
+<#
+.SYNOPSIS
+    從 CHANGELOG.md 擷取目前專案版本的發行說明並輸出為 Markdown（供發布流程使用）。
+.PARAMETER ChangelogPath
+    CHANGELOG.md 檔案路徑（預設為專案根目錄 CHANGELOG.md）。
+.PARAMETER OutputPath
+    擷取結果輸出檔案路徑（預設為 release_notes.md）。
+#>
 [CmdletBinding()]
 param(
     [string]$ChangelogPath = "CHANGELOG.md",
@@ -7,12 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$commonScript = Join-Path $PSScriptRoot "lib\Common.ps1"
-if (-not (Test-Path -LiteralPath $commonScript))
-{
-    throw "找不到共用函式庫：$commonScript"
-}
-. $commonScript
+. (Join-Path $PSScriptRoot "lib\Common.ps1")
 Initialize-ScriptEnvironment
 
 $repoRoot = Get-RepoRoot

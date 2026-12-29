@@ -1,0 +1,900 @@
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+
+export component NavItem inherits Rectangle {
+    in property <image> icon-source;
+    in property <string> label: "";
+    in property <bool> selected: false;
+    in property <bool> compact: false;
+    in property <int> badge-count: 0;
+    callback clicked();
+
+    height: 40px;
+    border-radius: AppTheme.radius-control;
+    border-width: selected ? 1px : 0px;
+    border-color: AppTheme.border-subtle;
+    background: selected
+        ? AppTheme.bg-card
+        : (touch.has-hover ? AppTheme.bg-hover : transparent);
+
+    // 左側 Fluent 選取強調條
+    Rectangle {
+        visible: selected;
+        x: 3px;
+        y: (parent.height - 18px) / 2;
+        width: 3px;
+        height: 18px;
+        border-radius: 2px;
+        background: AppTheme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: compact ? 0px : 14px;
+        padding-right: compact ? 0px : 12px;
+        spacing: compact ? 0px : 10px;
+        alignment: compact ? center : start;
+
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (parent.height - 20px) / 2;
+
+            Image {
+                source: icon-source;
+                width: 17px;
+                height: 17px;
+                image-fit: contain;
+                colorize: selected ? AppTheme.accent : AppTheme.text-muted;
+            }
+        }
+
+        if !compact: Text {
+            horizontal-stretch: 1;
+            text: label;
+            font-size: 13px;
+            font-weight: selected ? 600 : 400;
+            vertical-alignment: center;
+            color: AppTheme.text-primary;
+            overflow: elide;
+        }
+
+        if !compact && badge-count > 0: Rectangle {
+            width: 22px;
+            height: 20px;
+            y: (parent.height - 20px) / 2;
+            border-radius: 10px;
+            background: AppTheme.accent;
+
+            Text {
+                text: "\{badge-count}";
+                font-size: 11px;
+                font-weight: 600;
+                color: #ffffff;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: label;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component SectionCard inherits Rectangle {
+    in property <string> heading: "";
+    in property <string> subtitle: "";
+
+    background: AppTheme.bg-card;
+    border-radius: AppTheme.radius-card;
+    border-width: 1px;
+    border-color: AppTheme.border-subtle;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: AppTheme.dark-mode ? #00000038 : #0000000f;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        if heading != "": VerticalLayout {
+            spacing: 4px;
+
+            Text {
+                text: heading;
+                font-size: 15px;
+                font-weight: 600;
+                color: AppTheme.text-primary;
+            }
+
+            if subtitle != "": Text {
+                text: subtitle;
+                font-size: 12px;
+                color: AppTheme.text-muted;
+                wrap: word-wrap;
+            }
+        }
+
+        @children
+    }
+}
+
+export component StatCard inherits Rectangle {
+    in property <string> label: "";
+    in property <string> value: "";
+    in property <color> value-color: AppTheme.text-primary;
+
+    background: AppTheme.bg-card;
+    border-radius: AppTheme.radius-card;
+    border-width: 1px;
+    border-color: AppTheme.border-subtle;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: AppTheme.dark-mode ? #00000038 : #0000000f;
+
+    Rectangle {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: 2px;
+        border-radius: 1px;
+        background: AppTheme.accent;
+        opacity: 0.7;
+    }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+
+        Text {
+            text: label;
+            font-size: 12px;
+            color: AppTheme.text-muted;
+        }
+
+        Text {
+            text: value;
+            font-size: 22px;
+            font-weight: 700;
+            color: value-color;
+            overflow: elide;
+        }
+    }
+}
+
+export component AccentSwatch inherits Rectangle {
+    in property <color> swatch-color;
+    in property <string> label: "";
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: swatch-color;
+    border-width: selected ? 3px : (touch.has-hover ? 2px : 1px);
+    border-color: selected
+        ? AppTheme.text-primary
+        : (touch.has-hover ? AppTheme.border-subtle : transparent);
+
+    if selected: Image {
+        source: @image-url("icons/check.svg");
+        width: 16px;
+        height: 16px;
+        image-fit: contain;
+        colorize: #ffffff;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: label;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component StyledActionButton inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> enabled: true;
+    in property <color> bg-normal;
+    in property <color> bg-hover;
+    in property <color> bg-pressed;
+    in property <color> border-enabled;
+    callback clicked();
+
+    height: 30px;
+    min-width: 68px;
+    border-radius: AppTheme.radius-control;
+    border-width: 1px;
+    border-color: enabled ? root.border-enabled : transparent;
+    background: !enabled
+        ? AppTheme.bg-hover
+        : (btn-touch.pressed ? root.bg-pressed
+        : (btn-touch.has-hover ? root.bg-hover : root.bg-normal));
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: enabled ? #ffffff : AppTheme.text-muted;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    btn-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component AccentButton inherits StyledActionButton {
+    bg-normal: AppTheme.accent;
+    bg-hover: AppTheme.accent-hover;
+    bg-pressed: AppTheme.accent;
+    border-enabled: AppTheme.border-specular;
+}
+
+export component TabButton inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 30px;
+    min-width: 68px;
+    border-radius: AppTheme.radius-control;
+    border-width: 1px;
+    border-color: !enabled
+        ? transparent
+        : (active ? AppTheme.border-specular : AppTheme.border-subtle);
+    background: !enabled
+        ? AppTheme.bg-hover
+        : (active
+        ? (btn-touch.has-hover ? AppTheme.accent-hover : AppTheme.accent)
+        : (btn-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-card));
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: active ? 600 : 400;
+            color: !enabled ? AppTheme.text-muted : (active ? #ffffff : AppTheme.text-primary);
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    btn-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component SuccessButton inherits StyledActionButton {
+    bg-normal: #107c41;
+    bg-hover: #0e6f3a;
+    bg-pressed: #0b5a2f;
+    border-enabled: #ffffff24;
+}
+
+export component DangerButton inherits StyledActionButton {
+    bg-normal: #c42b1c;
+    bg-hover: #a4262c;
+    bg-pressed: #8e1e23;
+    border-enabled: #ffffff24;
+}
+
+export component ResizeHandle inherits TouchArea {
+    in property <int> edge-code;
+    callback resize-requested(int);
+
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            root.resize-requested(root.edge-code);
+        }
+    }
+}
+
+export component FluentTitleBar inherits Rectangle {
+    in property <string> title: "Minecraft 伺服器管理器";
+    in property <image> app-icon;
+    in property <bool> is-maximized: false;
+    in property <bool> is-trial-mode: false;
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
+    callback drag-requested();
+    callback minimize-requested();
+    callback toggle-maximize-requested();
+    callback close-requested();
+    callback nav-back-requested();
+    callback nav-forward-requested();
+
+    height: 40px;
+    background: AppTheme.bg-titlebar;
+
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: AppTheme.border-subtle;
+    }
+
+    HorizontalLayout {
+        // 左上角上一頁 / 下一頁導覽箭頭
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 2px;
+            alignment: center;
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - 28px) / 2;
+                border-radius: AppTheme.radius-control;
+                background: (root.can-go-back && back-touch.has-hover) ? AppTheme.bg-hover : transparent;
+
+                Text {
+                    text: "←";
+                    font-size: 17px;
+                    font-weight: 800;
+                    color: root.can-go-back ? AppTheme.text-primary : AppTheme.text-muted;
+                    opacity: root.can-go-back ? 1.0 : 0.45;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                back-touch := TouchArea {
+                    enabled: root.can-go-back;
+                    mouse-cursor: root.can-go-back ? pointer : default;
+                    accessible-role: button;
+                    accessible-label: "返回上一頁";
+                    clicked => {
+                        root.nav-back-requested();
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - 28px) / 2;
+                border-radius: AppTheme.radius-control;
+                background: (root.can-go-forward && fwd-touch.has-hover) ? AppTheme.bg-hover : transparent;
+
+                Text {
+                    text: "→";
+                    font-size: 17px;
+                    font-weight: 800;
+                    color: root.can-go-forward ? AppTheme.text-primary : AppTheme.text-muted;
+                    opacity: root.can-go-forward ? 1.0 : 0.45;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                fwd-touch := TouchArea {
+                    enabled: root.can-go-forward;
+                    mouse-cursor: root.can-go-forward ? pointer : default;
+                    accessible-role: button;
+                    accessible-label: "前往下一頁";
+                    clicked => {
+                        root.nav-forward-requested();
+                    }
+                }
+            }
+        }
+
+        // 拖曳區（圖示 + 標題 + 空白區域）
+        Rectangle {
+            horizontal-stretch: 1;
+
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.drag-requested();
+                    }
+                }
+                double-clicked => {
+                    root.toggle-maximize-requested();
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 10px;
+                alignment: start;
+
+                Image {
+                    source: root.app-icon;
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - 18px) / 2;
+                    image-fit: contain;
+                }
+
+                Text {
+                    text: root.title;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: AppTheme.text-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if root.is-trial-mode: Rectangle {
+                    y: (parent.height - 20px) / 2;
+                    width: trial-badge-text.preferred-width + 14px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: AppTheme.accent;
+
+                    trial-badge-text := Text {
+                        text: "試用模式";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // 最小化
+        Rectangle {
+            width: 46px;
+            background: min-touch.has-hover ? AppTheme.bg-hover : transparent;
+
+            Image {
+                source: @image-url("icons/win-minimize.svg");
+                width: 12px;
+                height: 12px;
+                image-fit: contain;
+                colorize: AppTheme.text-primary;
+            }
+
+            min-touch := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: "最小化";
+                clicked => { root.minimize-requested(); }
+            }
+        }
+
+        // 最大化 / 還原
+        Rectangle {
+            width: 46px;
+            background: max-touch.has-hover ? AppTheme.bg-hover : transparent;
+
+            Image {
+                source: is-maximized
+                    ? @image-url("icons/win-restore.svg")
+                    : @image-url("icons/win-maximize.svg");
+                width: 12px;
+                height: 12px;
+                image-fit: contain;
+                colorize: AppTheme.text-primary;
+            }
+
+            max-touch := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: is-maximized ? "還原" : "最大化";
+                clicked => { root.toggle-maximize-requested(); }
+            }
+        }
+
+        // 關閉
+        Rectangle {
+            width: 46px;
+            background: close-win-touch.has-hover ? #C42B1C : transparent;
+
+            Image {
+                source: @image-url("icons/win-close.svg");
+                width: 12px;
+                height: 12px;
+                image-fit: contain;
+                colorize: close-win-touch.has-hover ? #ffffff : AppTheme.text-primary;
+            }
+
+            close-win-touch := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: "關閉視窗";
+                clicked => { root.close-requested(); }
+            }
+        }
+    }
+}
+
+export component ToastBanner inherits Rectangle {
+    in property <string> title: "";
+    in property <string> message: "";
+    in property <int> severity: 0; // 0=資訊, 1=成功, 2=警告, 3=錯誤
+    callback dismissed();
+
+    width: 360px;
+    height: banner-layout.preferred-height;
+    clip: true;
+    background: AppTheme.bg-card;
+    border-radius: AppTheme.radius-card;
+    border-width: 1px;
+    border-color: severity == 3 ? AppTheme.danger
+        : severity == 2 ? AppTheme.warning
+        : severity == 1 ? AppTheme.success
+        : AppTheme.accent;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: AppTheme.dark-mode ? #00000080 : #00000024;
+
+    banner-layout := HorizontalLayout {
+        padding: 12px;
+        spacing: 10px;
+        alignment: start;
+
+        Rectangle {
+            width: 4px;
+            border-radius: 2px;
+            background: severity == 3 ? AppTheme.danger
+                : severity == 2 ? AppTheme.warning
+                : severity == 1 ? AppTheme.success
+                : AppTheme.accent;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: title;
+                font-size: 13px;
+                font-weight: 600;
+                color: AppTheme.text-primary;
+                overflow: elide;
+            }
+
+            if message != "": Text {
+                text: message;
+                font-size: 12px;
+                color: AppTheme.text-muted;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: 4px;
+            background: close-touch.has-hover ? AppTheme.bg-hover : transparent;
+
+            Image {
+                source: @image-url("icons/win-close.svg");
+                width: 11px;
+                height: 11px;
+                image-fit: contain;
+                colorize: AppTheme.text-muted;
+            }
+
+            close-touch := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: "關閉通知";
+                clicked => {
+                    root.dismissed();
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmDialog inherits Rectangle {
+    in property <string> title: "";
+    in property <string> message: "";
+    in property <string> confirm-text: "確認";
+    in property <string> secondary-text: "";
+    in property <string> cancel-text: "取消";
+    in property <bool> danger: false;
+    callback confirmed();
+    callback secondary-clicked();
+    callback cancelled();
+
+    background: #00000070;
+
+    // 攔截背景點選避免穿透
+    TouchArea {
+        clicked => {
+            root.cancelled();
+        }
+    }
+
+    Rectangle {
+        width: 420px;
+        height: confirm-layout.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: AppTheme.bg-card;
+        border-radius: AppTheme.radius-card;
+        border-width: 1px;
+        border-color: danger ? AppTheme.danger : AppTheme.border-subtle;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000080;
+
+        TouchArea { }
+
+        confirm-layout := VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            Text {
+                text: title;
+                font-size: 16px;
+                font-weight: 700;
+                color: AppTheme.text-primary;
+            }
+
+            ScrollView {
+                height: min(msg-text.preferred-height + 4px, 320px);
+
+                VerticalLayout {
+                    msg-text := Text {
+                        width: 364px;
+                        text: message;
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+
+                Rectangle {
+                    width: max(88px, cancel-label.preferred-width + 24px);
+                    height: 34px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: cancel-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-root;
+
+                    cancel-label := Text {
+                        text: cancel-text;
+                        font-size: 13px;
+                        color: AppTheme.text-primary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    cancel-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: cancel-text;
+                        clicked => {
+                            root.cancelled();
+                        }
+                    }
+                }
+
+                if secondary-text != "": Rectangle {
+                    width: max(96px, sec-text.preferred-width + 24px);
+                    height: 34px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: sec-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-root;
+
+                    sec-text := Text {
+                        text: secondary-text;
+                        font-size: 13px;
+                        color: AppTheme.text-primary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    sec-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: secondary-text;
+                        clicked => {
+                            root.secondary-clicked();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: max(96px, ok-label.preferred-width + 24px);
+                    height: 34px;
+                    border-radius: AppTheme.radius-control;
+                    background: danger
+                        ? (ok-touch.has-hover ? #b91c1c : AppTheme.danger)
+                        : (ok-touch.has-hover ? AppTheme.accent-hover : AppTheme.accent);
+
+                    ok-label := Text {
+                        text: confirm-text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    ok-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: confirm-text;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component InitialSetupDialog inherits Rectangle {
+    in property <image> app-icon;
+    in-out property <string> selected-path: "";
+    callback browse-requested();
+    callback confirm-requested(string);
+    callback trial-requested();
+
+    background: #00000090;
+
+    TouchArea { }
+
+    Rectangle {
+        width: 520px;
+        height: setup-layout.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: AppTheme.bg-card;
+        border-radius: AppTheme.radius-card;
+        border-width: 1px;
+        border-color: AppTheme.accent;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000080;
+
+        TouchArea { }
+
+        setup-layout := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+
+                Image {
+                    source: root.app-icon;
+                    width: 28px;
+                    height: 28px;
+                    image-fit: contain;
+                }
+
+                Text {
+                    text: "歡迎使用 Minecraft 伺服器管理器";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: AppTheme.text-primary;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: "請先選擇用來存放所有 Minecraft 伺服器的主資料夾（系統會在該路徑下自動建立 servers 子資料夾，建議選擇空間充足的磁碟）。之後仍可在「管理伺服器」頁面中遷移。";
+                font-size: 13px;
+                color: AppTheme.text-muted;
+                wrap: word-wrap;
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+
+                Text {
+                    text: "伺服器存放資料夾";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: AppTheme.text-muted;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        text <=> selected-path;
+                        placeholder-text: "例如：D:\\MinecraftServers";
+                    }
+
+                    Button {
+                        height: 36px;
+                        text: "瀏覽資料夾...";
+                        clicked => { root.browse-requested(); }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+
+                Button {
+                    height: 30px;
+                    text: "試用模式";
+                    clicked => { root.trial-requested(); }
+                }
+
+                AccentButton {
+                    text: "確認並開始使用";
+                    clicked => { root.confirm-requested(selected-path); }
+                }
+            }
+        }
+    }
+}
+
+export component MemoryWarningBanner inherits VerticalLayout {
+    in property <string> memory-min-text: "";
+    in property <string> memory-max-text: "";
+    in property <int> system-total-memory-mb: 0;
+
+    spacing: 4px;
+
+    if (memory-min-text.to-float() > 0 && memory-max-text.to-float() > 0 && memory-min-text.to-float() > memory-max-text.to-float()): Text {
+        text: "⚠ 最小記憶體不可大於最大記憶體";
+        font-size: 12px;
+        font-weight: 600;
+        color: AppTheme.danger;
+        wrap: word-wrap;
+    }
+
+    if (system-total-memory-mb > 0 && memory-max-text.to-float() > system-total-memory-mb): Text {
+        text: "⚠ 最大記憶體超過系統實體總記憶體（\{system-total-memory-mb} MB）";
+        font-size: 12px;
+        font-weight: 600;
+        color: AppTheme.danger;
+        wrap: word-wrap;
+    }
+
+    if (system-total-memory-mb > 0 && memory-max-text.to-float() <= system-total-memory-mb && memory-max-text.to-float() > system-total-memory-mb / 2): Text {
+        text: "💡 建議最大記憶體不超過系統總記憶體的一半（\{round(system-total-memory-mb / 2)} MB），以免影響作業系統穩定度。";
+        font-size: 12px;
+        color: AppTheme.warning;
+        wrap: word-wrap;
+    }
+}

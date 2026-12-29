@@ -1,0 +1,1038 @@
+import {
+    Button,
+    CheckBox,
+    ComboBox,
+    LineEdit,
+    ListView,
+    ScrollView,
+} from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import {
+    AccentButton,
+    DangerButton,
+    SectionCard,
+    TabButton,
+} from "components.slint";
+
+export struct UiModItem {
+    file-name: string,
+    name: string,
+    mod-id: string,
+    version: string,
+    loader-hint: string,
+    size-label: string,
+    authors: string,
+    description: string,
+    enabled: bool,
+    selected: bool,
+}
+
+export struct UiModQueueItem {
+    id: int,
+    display-name: string,
+    source: string,
+    status-label: string,
+    status-code: int, // 0=待安裝, 1=已完成, 2=失敗
+    detail: string,
+}
+
+export struct UiModUpdateItem {
+    local-file-name: string,
+    mod-name: string,
+    current-version: string,
+    latest-version: string,
+    selected: bool,
+    dep-summary: string,
+    has-conflict: bool,
+    is-major-upgrade: bool,
+}
+
+export struct UiModrinthVersion {
+    version-id: string,
+    version-number: string,
+    name: string,
+    loaders-label: string,
+    dep-summary: string,
+    has-conflict: bool,
+}
+
+export struct UiModrinthHit {
+    project-id: string,
+    title: string,
+    author: string,
+    downloads-label: string,
+    description: string,
+}
+
+export component ModsPage inherits VerticalLayout {
+    in property <[string]> available-servers: [];
+    in property <string> target-server: "";
+    in property <string> target-content-dir: "";
+    in property <[UiModItem]> mod-items: [];
+    in property <[UiModQueueItem]> queue-items: [];
+    in property <[UiModrinthHit]> modrinth-hits: [];
+    in property <[UiModUpdateItem]> update-items: [];
+    in property <[string]> compatibility-warnings: [];
+    in property <int> selected-mod-count: 0;
+    in property <string> picker-project-id: "";
+    in property <string> picker-project-title: "";
+    in property <[UiModrinthVersion]> picker-versions: [];
+    in-out property <int> modrinth-sort-index: 0; // 0=相關度, 1=下載數, 2=更新時間, 3=最新發布
+    in property <int> modrinth-page: 0;
+    in property <string> queue-compat-summary: "";
+    in property <bool> queue-has-conflict: false;
+    in property <bool> update-modal-open: false;
+
+    in-out property <int> active-tab: 0; // 0=已安裝清單, 1=安裝佇列, 2=網路瀏覽
+    in-out property <int> status-filter-index: 0; // 0=全部, 1=已啟用, 2=已停用
+    in-out property <string> keyword-filter: "";
+    in-out property <string> local-jar-input: "";
+    in-out property <string> modrinth-query: "";
+
+    callback select-server-requested(string);
+    callback refresh-requested();
+    callback open-dir-requested();
+    callback filter-changed(string);
+    callback status-filter-changed(int);
+    callback toggle-mod-requested(string);
+    callback delete-selected-mods-requested();
+    callback export-requested(int); // 0=TXT, 1=JSON, 2=HTML, 3=XLSX
+    callback enqueue-jar-requested(string);
+    callback browse-jar-requested();
+    callback run-queue-requested();
+    callback clear-queue-requested();
+    callback remove-queue-item-requested(int);
+    callback modrinth-search-requested(string);
+    callback modrinth-install-requested(string, string);
+    callback modrinth-search-paged-requested(string, int, int);
+    callback modrinth-pick-versions-requested(string, string);
+    callback modrinth-install-version-requested(string, string, string);
+    callback modrinth-close-picker-requested();
+    callback check-updates-requested();
+    callback apply-selected-updates-requested();
+    callback toggle-update-selected-requested(string, bool);
+    callback select-all-updates-requested(bool);
+    callback close-update-modal-requested();
+    callback enqueue-modrinth-requested(string, string, string);
+    callback reveal-mod-requested(string);
+    callback copy-mod-info-requested(string);
+    callback open-mod-page-requested(string);
+    callback batch-toggle-mods-requested(bool);
+    callback toggle-mod-selected-requested(string, bool);
+    callback select-all-mods-requested(bool);
+    callback scroll-top-requested();
+
+    spacing: 16px;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "模組與外掛管理";
+            font-size: 24px;
+            font-weight: 700;
+            color: AppTheme.text-primary;
+        }
+
+        Text {
+            text: "管理伺服器 mods/ 與 plugins/ 目錄、快速啟用／停用、4 格式匯出與本機 JAR 安裝佇列。";
+            font-size: 13px;
+            color: AppTheme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+
+    SectionCard {
+        heading: target-server == "" ? "尚未選取目標伺服器" : "目前目標：\{target-server}";
+        subtitle: target-content-dir == "" ? "請先建立或匯入伺服器。" : "內容目錄：\{target-content-dir}";
+
+        VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                ComboBox {
+                    width: 240px;
+                    model: available-servers.length > 0 ? available-servers : ["（無可用伺服器）"];
+                    current-value: target-server == "" ? "（無可用伺服器）" : target-server;
+                    selected(val) => {
+                        if val != "（無可用伺服器）" {
+                            root.select-server-requested(val);
+                        }
+                    }
+                }
+
+                Button {
+                    height: 30px;
+                    text: "重新掃描";
+                    enabled: target-server != "";
+                    clicked => { root.refresh-requested(); }
+                }
+
+                Button {
+                    height: 30px;
+                    text: "開啟內容目錄";
+                    enabled: target-content-dir != "";
+                    clicked => { root.open-dir-requested(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                AccentButton {
+                    text: selected-mod-count > 0
+                        ? "檢查更新 (已勾選 \{selected-mod-count})"
+                        : "檢查更新 (Modrinth)";
+                    enabled: target-server != "" && selected-mod-count > 0;
+                    clicked => { root.check-updates-requested(); }
+                }
+
+                DangerButton {
+                    text: selected-mod-count > 0
+                        ? "刪除 (已勾選 \{selected-mod-count})"
+                        : "刪除已選";
+                    enabled: target-server != "" && selected-mod-count > 0;
+                    clicked => { root.delete-selected-mods-requested(); }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        TabButton {
+            text: "已安裝清單 (\{mod-items.length})";
+            active: active-tab == 0;
+            clicked => { active-tab = 0; }
+        }
+
+        TabButton {
+            text: "安裝佇列 (\{queue-items.length})";
+            active: active-tab == 1;
+            clicked => { active-tab = 1; }
+        }
+
+        TabButton {
+            text: "網路瀏覽 (Modrinth)";
+            active: active-tab == 2;
+            clicked => { active-tab = 2; }
+        }
+    }
+
+    // 子分頁 0：已安裝清單
+    if active-tab == 0: SectionCard {
+        heading: "已安裝項目";
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: "搜尋名稱、ID 或檔名...";
+                text <=> keyword-filter;
+                edited(val) => {
+                    root.filter-changed(val);
+                }
+            }
+
+            ComboBox {
+                width: 112px;
+                model: ["全部", "已啟用", "已停用"];
+                current-index: status-filter-index;
+                selected(_) => {
+                    status-filter-index = self.current-index;
+                    root.status-filter-changed(self.current-index);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            Button {
+                height: 30px;
+                text: "全選";
+                enabled: target-server != "" && mod-items.length > 0;
+                clicked => { root.select-all-mods-requested(true); }
+            }
+
+            Button {
+                height: 30px;
+                text: "全不選";
+                enabled: target-server != "" && selected-mod-count > 0;
+                clicked => { root.select-all-mods-requested(false); }
+            }
+
+            Button {
+                height: 30px;
+                text: "全部啟用";
+                enabled: target-server != "" && mod-items.length > 0;
+                clicked => { root.batch-toggle-mods-requested(true); }
+            }
+
+            Button {
+                height: 30px;
+                text: "全部停用";
+                enabled: target-server != "" && mod-items.length > 0;
+                clicked => { root.batch-toggle-mods-requested(false); }
+            }
+
+            Button {
+                height: 30px;
+                text: "匯出 TXT";
+                enabled: target-server != "";
+                clicked => { root.export-requested(0); }
+            }
+
+            Button {
+                height: 30px;
+                text: "匯出 JSON";
+                enabled: target-server != "";
+                clicked => { root.export-requested(1); }
+            }
+
+            Button {
+                height: 30px;
+                text: "匯出 HTML";
+                enabled: target-server != "";
+                clicked => { root.export-requested(2); }
+            }
+
+            Button {
+                height: 30px;
+                text: "匯出 XLSX";
+                enabled: target-server != "";
+                clicked => { root.export-requested(3); }
+            }
+        }
+
+        if update-items.length > 0: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            Text {
+                text: "偵測到 \{update-items.length} 個可用更新";
+                font-size: 12px;
+                font-weight: 600;
+                color: AppTheme.accent;
+                vertical-alignment: center;
+            }
+
+            AccentButton {
+                text: "開啟更新勾選視窗";
+                clicked => { root.apply-selected-updates-requested(); }
+            }
+        }
+
+        if compatibility-warnings.length > 0: Rectangle {
+            border-radius: AppTheme.radius-control;
+            border-width: 1px;
+            border-color: AppTheme.warning;
+            background: AppTheme.bg-hover;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 4px;
+
+                Text {
+                    text: "相容性與相依性檢查提醒（已比對全部本地模組）：";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: AppTheme.warning;
+                }
+
+                for warn in compatibility-warnings: Text {
+                    text: "• \{warn}";
+                    font-size: 12px;
+                    color: AppTheme.text-primary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if mod-items.length == 0: Text {
+            text: "目錄內尚無符合條件的 .jar 或 .jar.disabled 檔案。";
+            font-size: 12px;
+            color: AppTheme.text-muted;
+        }
+
+        if mod-items.length > 0: ListView {
+            height: min(460px, mod-items.length * 98px);
+
+            for item in mod-items: VerticalLayout {
+                padding-bottom: 8px;
+                padding-right: 8px;
+
+                Rectangle {
+                    min-height: 84px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: AppTheme.bg-root;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            width: 24px;
+                            horizontal-stretch: 0;
+                            alignment: center;
+
+                            CheckBox {
+                                width: 24px;
+                                checked: item.selected;
+                                toggled => {
+                                    root.toggle-mod-selected-requested(item.file-name, self.checked);
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: item.name;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: item.enabled ? AppTheme.text-primary : AppTheme.text-muted;
+                                }
+
+                                Text {
+                                    text: item.enabled ? "已啟用" : "已停用";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: item.enabled ? AppTheme.success : AppTheme.danger;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: item.authors != "" ? "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}  ｜  by \{item.authors}" : "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}";
+                                font-size: 12px;
+                                color: AppTheme.text-muted;
+                            }
+
+                            if item.description != "": Text {
+                                text: item.description;
+                                font-size: 11px;
+                                color: AppTheme.text-muted;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: item.file-name;
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                color: AppTheme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 6px;
+                                alignment: end;
+
+                                Button {
+                                    height: 30px;
+                                    text: "顯示";
+                                    clicked => { root.reveal-mod-requested(item.file-name); }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: "複製";
+                                    clicked => { root.copy-mod-info-requested(item.file-name); }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: "網頁";
+                                    clicked => { root.open-mod-page-requested(item.file-name); }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: item.enabled ? "停用" : "啟用";
+                                    clicked => {
+                                        root.toggle-mod-requested(item.file-name);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 子分頁 1：安裝佇列
+    if active-tab == 1: SectionCard {
+        heading: "安裝佇列";
+        subtitle: "將本機 .jar 加入佇列後批次安裝至目前伺服器的 mods/ 或 plugins/ 目錄。";
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: "輸入或選擇本機 .jar 檔案完整路徑...";
+                text <=> local-jar-input;
+            }
+
+            Button {
+                height: 30px;
+                text: "瀏覽...";
+                clicked => { root.browse-jar-requested(); }
+            }
+
+            Button {
+                height: 30px;
+                text: "加入佇列";
+                clicked => {
+                    root.enqueue-jar-requested(local-jar-input);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            AccentButton {
+                text: "執行安裝";
+                enabled: target-server != "" && queue-items.length > 0;
+                clicked => { root.run-queue-requested(); }
+            }
+
+            Button {
+                height: 30px;
+                text: "清除已完成";
+                enabled: queue-items.length > 0;
+                clicked => { root.clear-queue-requested(); }
+            }
+        }
+
+        if queue-compat-summary != "": Rectangle {
+            border-radius: AppTheme.radius-control;
+            border-width: 1px;
+            border-color: queue-has-conflict ? AppTheme.danger : AppTheme.accent;
+            background: AppTheme.bg-hover;
+
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+
+                Text {
+                    text: queue-compat-summary;
+                    font-size: 12px;
+                    color: queue-has-conflict ? AppTheme.danger : AppTheme.text-primary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if queue-items.length == 0: Text {
+            text: "目前佇列為空。";
+            font-size: 12px;
+            color: AppTheme.text-muted;
+        }
+
+        if queue-items.length > 0: ListView {
+            height: min(420px, queue-items.length * 92px);
+
+            for q in queue-items: VerticalLayout {
+                padding-bottom: 8px;
+                padding-right: 8px;
+
+                Rectangle {
+                    min-height: 76px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: q.status-code == 2 ? AppTheme.danger
+                        : (q.status-code == 1 ? AppTheme.success : AppTheme.border-subtle);
+                    background: AppTheme.bg-root;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: q.display-name;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-primary;
+                                }
+
+                                Text {
+                                    text: q.status-label;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: q.status-code == 2 ? AppTheme.danger
+                                        : (q.status-code == 1 ? AppTheme.success : AppTheme.accent);
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: q.detail;
+                                font-size: 12px;
+                                color: AppTheme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            if q.source != "": Text {
+                                text: q.source;
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                color: AppTheme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                height: 30px;
+                                text: "移除";
+                                clicked => {
+                                    root.remove-queue-item-requested(q.id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 子分頁 2：網路瀏覽 (Modrinth)
+    if active-tab == 2: SectionCard {
+        heading: "網路瀏覽與安裝（Modrinth）";
+        subtitle: "依目前目標伺服器的載入器與 Minecraft 版本搜尋並安全下載驗證 SHA-512。";
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: "輸入關鍵字搜尋模組／外掛（例如：Sodium、Lithium、EssentialsX）...";
+                text <=> modrinth-query;
+                accepted(val) => {
+                    if target-server != "" {
+                        root.modrinth-search-requested(val);
+                    }
+                }
+            }
+
+            ComboBox {
+                width: 112px;
+                model: ["相關度", "下載數", "更新時間", "最新發布"];
+                current-index: modrinth-sort-index;
+                selected(_) => {
+                    modrinth-sort-index = self.current-index;
+                    if target-server != "" {
+                        root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, 0);
+                    }
+                }
+            }
+
+            AccentButton {
+                text: "搜尋";
+                enabled: target-server != "";
+                clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, 0); }
+            }
+        }
+
+        if modrinth-hits.length > 0 || modrinth-page > 0: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            Button {
+                height: 30px;
+                text: "← 上一頁";
+                enabled: modrinth-page > 0;
+                clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, modrinth-page - 1); }
+            }
+
+            Text {
+                text: "第 \{modrinth-page + 1} 頁";
+                font-size: 12px;
+                color: AppTheme.text-muted;
+                vertical-alignment: center;
+            }
+
+            Button {
+                height: 30px;
+                text: "下一頁 →";
+                enabled: modrinth-hits.length >= 20;
+                clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, modrinth-page + 1); }
+            }
+        }
+
+        if picker-project-id != "": Rectangle {
+            border-radius: AppTheme.radius-control;
+            border-width: 1px;
+            border-color: AppTheme.accent;
+            background: AppTheme.bg-hover;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+
+                    Text {
+                        text: "選擇版本：\{picker-project-title}（共 \{picker-versions.length} 個相容版本）";
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: AppTheme.text-primary;
+                        vertical-alignment: center;
+                    }
+
+                    Button {
+                        height: 30px;
+                        text: "關閉";
+                        clicked => { root.modrinth-close-picker-requested(); }
+                    }
+                }
+
+                if picker-versions.length > 0: ListView {
+                    height: min(280px, picker-versions.length * 68px);
+
+                    for ver in picker-versions: VerticalLayout {
+                        padding-bottom: 6px;
+                        padding-right: 8px;
+
+                        Rectangle {
+                            min-height: 54px;
+                            border-radius: AppTheme.radius-control;
+                            border-width: 1px;
+                            border-color: AppTheme.border-subtle;
+                            background: AppTheme.bg-root;
+
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 10px;
+                                alignment: space-between;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "\{ver.version-number} — \{ver.name}";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: AppTheme.text-primary;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: "載入器：\{ver.loaders-label}  ｜  \{ver.dep-summary}";
+                                        font-size: 11px;
+                                        color: ver.has-conflict ? AppTheme.danger : AppTheme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: end;
+
+                                        Button {
+                                            height: 30px;
+                                            text: "加入佇列";
+                                            clicked => { root.enqueue-modrinth-requested(picker-project-id, ver.version-id, picker-project-title); }
+                                        }
+
+                                        AccentButton {
+                                            text: "安裝此版本";
+                                            clicked => { root.modrinth-install-version-requested(picker-project-id, ver.version-id, picker-project-title); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if modrinth-hits.length == 0: Text {
+            text: target-server == "" ? "請先選取目標伺服器。" : "輸入關鍵字並點選「搜尋」以瀏覽 Modrinth 專案。";
+            font-size: 12px;
+            color: AppTheme.text-muted;
+        }
+
+        if modrinth-hits.length > 0: ListView {
+            height: min(460px, modrinth-hits.length * 96px);
+
+            for hit in modrinth-hits: VerticalLayout {
+                padding-bottom: 8px;
+                padding-right: 8px;
+
+                Rectangle {
+                    min-height: 76px;
+                    border-radius: AppTheme.radius-control;
+                    border-width: 1px;
+                    border-color: AppTheme.border-subtle;
+                    background: AppTheme.bg-root;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: hit.title;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-primary;
+                                }
+
+                                if hit.author != "": Text {
+                                    text: "by \{hit.author}";
+                                    font-size: 11px;
+                                    color: AppTheme.text-muted;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: "下載：\{hit.downloads-label}";
+                                    font-size: 11px;
+                                    color: AppTheme.accent;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: hit.description;
+                                font-size: 12px;
+                                color: AppTheme.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
+
+                                Button {
+                                    height: 30px;
+                                    text: "版本與相依";
+                                    enabled: target-server != "";
+                                    clicked => {
+                                        root.modrinth-pick-versions-requested(hit.project-id, hit.title);
+                                    }
+                                }
+
+                                Button {
+                                    height: 30px;
+                                    text: "加入佇列";
+                                    enabled: target-server != "";
+                                    clicked => {
+                                        root.enqueue-modrinth-requested(hit.project-id, "", hit.title);
+                                    }
+                                }
+
+                                AccentButton {
+                                    text: "安裝最新版";
+                                    enabled: target-server != "";
+                                    clicked => {
+                                        root.modrinth-install-requested(hit.project-id, hit.title);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if modrinth-hits.length >= 5: HorizontalLayout {
+            alignment: end;
+            padding-top: 4px;
+
+            Button {
+                height: 30px;
+                text: "↑ 回到頂部";
+                clicked => { root.scroll-top-requested(); }
+            }
+        }
+    }
+}
+
+export component ModsUpdateModal inherits Rectangle {
+    in property <[UiModUpdateItem]> update-items;
+
+    callback select-all-requested(bool);
+    callback toggle-selected-requested(string, bool);
+    callback close-requested();
+    callback apply-selected-requested();
+
+    background: #00000080;
+
+    TouchArea { }
+
+    Rectangle {
+        width: min(parent.width - 64px, 720px);
+        height: min(parent.height - 80px, 520px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: AppTheme.radius-card;
+        border-width: 1px;
+        border-color: AppTheme.border-subtle;
+        background: AppTheme.bg-card;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            Text {
+                text: "模組更新檢查結果（共 \{update-items.length} 個可更新）";
+                font-size: 16px;
+                font-weight: 700;
+                color: AppTheme.text-primary;
+                vertical-alignment: center;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                Button {
+                    height: 30px;
+                    text: "全選";
+                    clicked => { root.select-all-requested(true); }
+                }
+
+                Button {
+                    height: 30px;
+                    text: "全不選";
+                    clicked => { root.select-all-requested(false); }
+                }
+
+                Text {
+                    text: "更新時將一併自動補齊勾選項目所缺少的必裝依賴";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 8px;
+
+                    for upd in update-items: Rectangle {
+                        border-radius: AppTheme.radius-control;
+                        border-width: 1px;
+                        border-color: upd.has-conflict ? AppTheme.danger : (upd.is-major-upgrade ? AppTheme.warning : AppTheme.border-subtle);
+                        background: AppTheme.bg-root;
+
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+
+                            CheckBox {
+                                width: 24px;
+                                checked: upd.selected;
+                                toggled => {
+                                    root.toggle-selected-requested(upd.local-file-name, self.checked);
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: upd.mod-name;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: AppTheme.text-primary;
+                                }
+
+                                Text {
+                                    text: "\{upd.current-version}  →  \{upd.latest-version}";
+                                    font-size: 12px;
+                                    color: upd.is-major-upgrade ? AppTheme.warning : AppTheme.success;
+                                }
+
+                                if upd.dep-summary != "": Text {
+                                    text: upd.dep-summary;
+                                    font-size: 11px;
+                                    color: upd.has-conflict ? AppTheme.danger : AppTheme.warning;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                Button {
+                    height: 30px;
+                    text: "取消";
+                    clicked => { root.close-requested(); }
+                }
+
+                AccentButton {
+                    text: "一鍵更新所選";
+                    enabled: update-items.length > 0;
+                    clicked => { root.apply-selected-requested(); }
+                }
+            }
+        }
+    }
+}

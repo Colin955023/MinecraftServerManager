@@ -1,0 +1,399 @@
+import {
+    Button,
+    ComboBox,
+    LineEdit,
+    Switch,
+} from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import {
+    AccentButton,
+    AccentSwatch,
+    DangerButton,
+    SectionCard,
+} from "components.slint";
+
+export component SettingsPage inherits VerticalLayout {
+    in property <length> pane-width: 900px;
+    in property <string> app-version: "";
+    in property <string> renderer-label: "";
+    in property <string> data-dir-label: "";
+    in property <string> cache-size-label: "";
+    in property <string> log-size-label: "";
+
+    in-out property <int> theme-mode-index: 0;
+    in-out property <int> ui-scale-index: 0;
+    in property <int> system-scale-percent: 100;
+    in property <bool> is-trial-mode: false;
+    in property <string> accent-hex: "#0078D4";
+    in-out property <string> accent-input: "#0078D4";
+    in-out property <bool> sound-enabled: true;
+    in-out property <bool> auto-update-enabled: true;
+    in property <bool> update-available: false;
+    in property <string> update-check-status: "";
+    in property <int> update-status-kind: 0;
+    in-out property <bool> auto-backup-before-start: false;
+    in-out property <string> backup-retention-input: "10";
+
+    callback open-data-dir-requested();
+    callback theme-mode-selected(int);
+    callback ui-scale-selected(int);
+    callback accent-color-selected(string);
+    callback reset-accent-color-requested();
+    callback sound-toggled(bool);
+    callback test-sound-requested();
+    callback auto-update-toggled(bool);
+    callback check-update-requested();
+    callback apply-update-requested();
+    callback auto-backup-toggled(bool);
+    callback backup-retention-applied(string);
+
+    spacing: 18px;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "關於與設定";
+            font-size: 24px;
+            font-weight: 700;
+            color: AppTheme.text-primary;
+        }
+
+        Text {
+            text: "檢視軟體資訊與授權，並調整外觀主題、強調色、提示音效、自動更新與備份策略。";
+            font-size: 13px;
+            color: AppTheme.text-muted;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 18px;
+        alignment: start;
+
+        // 左欄：關於、技術與授權（以父容器精確半寬強制 50/50 均分）
+        VerticalLayout {
+            width: max(260px, (pane-width - 76px) / 2);
+            spacing: 14px;
+            alignment: start;
+
+            SectionCard {
+                heading: "Minecraft Server Manager";
+                subtitle: "Minecraft 伺服器管理工具（v\{app-version}）";
+
+                VerticalLayout {
+                    spacing: 6px;
+
+                    Text {
+                        text: "• 開發者：Colin955023";
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    Text {
+                        text: "• 架構：Rust（edition 2024）+ Slint（x64）";
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "• 渲染後端：\{renderer-label}";
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            SectionCard {
+                heading: "授權條款";
+
+                VerticalLayout {
+                    spacing: 6px;
+
+                    Text {
+                        text: "• Copyright (C) 2025-2026 Colin955023";
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    Text {
+                        text: "• 採用 GNU General Public License v3.0（GPL-3.0-only）";
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "• 本程式不提供任何擔保（詳見 GPLv3 第 15、16 條）";
+                        font-size: 13px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            SectionCard {
+                heading: "資料路徑";
+
+                VerticalLayout {
+                    spacing: 6px;
+
+                    Rectangle {
+                        min-height: 20px;
+
+                        data-dir-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-data-dir-requested(); }
+                        }
+
+                        Text {
+                            width: parent.width;
+                            text: "主程式資料：\{data-dir-label}";
+                            font-size: 12px;
+                            color: data-dir-touch.has-hover ? AppTheme.accent : AppTheme.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Text {
+                        text: "快取大小：cache \{cache-size-label} · log \{log-size-label}";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // 右欄：外觀主題、強調色、音效、自動更新與備份（與左欄嚴格 50/50 均分）
+        VerticalLayout {
+            width: max(260px, (pane-width - 76px) / 2);
+            spacing: 14px;
+            alignment: start;
+
+            SectionCard {
+                heading: "外觀主題";
+                subtitle: "跟隨 Windows 深淺色設定，統一套用中性 Fluent 配色、圓角與內嵌向量圖示。";
+
+                ComboBox {
+                    width: 180px;
+                    model: ["跟隨系統", "深色模式", "淺色模式"];
+                    current-index: theme-mode-index;
+                    selected(_) => {
+                        theme-mode-index = self.current-index;
+                        root.theme-mode-selected(self.current-index);
+                    }
+                }
+            }
+
+            SectionCard {
+                heading: "介面縮放倍率";
+                subtitle: is-trial-mode
+                    ? "試用模式期間不支援變更介面縮放倍率（變更需自動重新啟動程式，切換至正式模式後即可調整）。"
+                    : "調整視窗與文字整體縮放比例（變更後會提示並自動重新啟動程式生效）。";
+
+                ComboBox {
+                    width: 210px;
+                    enabled: !is-trial-mode;
+                    model: [
+                        "跟隨系統 (\{system-scale-percent}%)",
+                        "90%",
+                        "100%",
+                        "110%",
+                        "125%",
+                        "150%"
+                    ];
+                    current-index: ui-scale-index;
+                    selected(_) => {
+                        ui-scale-index = self.current-index;
+                        root.ui-scale-selected(self.current-index);
+                    }
+                }
+            }
+
+            SectionCard {
+                heading: "強調色";
+                subtitle: "目前強調色：\{accent-hex}（套用至導覽選取條、強調按鈕與焦點框）";
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+
+                    AccentSwatch {
+                        swatch-color: #0078D4;
+                        label: "經典藍";
+                        selected: accent-hex == "#0078D4";
+                        clicked => {
+                            accent-input = "#0078D4";
+                            root.accent-color-selected("#0078D4");
+                        }
+                    }
+
+                    AccentSwatch {
+                        swatch-color: #107C41;
+                        label: "翡翠綠";
+                        selected: accent-hex == "#107C41";
+                        clicked => {
+                            accent-input = "#107C41";
+                            root.accent-color-selected("#107C41");
+                        }
+                    }
+
+                    AccentSwatch {
+                        swatch-color: #6B4EFF;
+                        label: "靛紫";
+                        selected: accent-hex == "#6B4EFF";
+                        clicked => {
+                            accent-input = "#6B4EFF";
+                            root.accent-color-selected("#6B4EFF");
+                        }
+                    }
+
+                    AccentSwatch {
+                        swatch-color: #D97706;
+                        label: "琥珀橘";
+                        selected: accent-hex == "#D97706";
+                        clicked => {
+                            accent-input = "#D97706";
+                            root.accent-color-selected("#D97706");
+                        }
+                    }
+
+                    AccentSwatch {
+                        swatch-color: #D13438;
+                        label: "珊瑚紅";
+                        selected: accent-hex == "#D13438";
+                        clicked => {
+                            accent-input = "#D13438";
+                            root.accent-color-selected("#D13438");
+                        }
+                    }
+
+                    AccentSwatch {
+                        swatch-color: #008272;
+                        label: "青藍";
+                        selected: accent-hex == "#008272";
+                        clicked => {
+                            accent-input = "#008272";
+                            root.accent-color-selected("#008272");
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    LineEdit {
+                        width: 140px;
+                        placeholder-text: "#RRGGBB";
+                        text <=> accent-input;
+                        accepted(val) => { root.accent-color-selected(val); }
+                    }
+
+                    AccentButton {
+                        text: "套用色碼";
+                        clicked => { root.accent-color-selected(accent-input); }
+                    }
+
+                    DangerButton {
+                        text: "還原預設";
+                        clicked => {
+                            root.reset-accent-color-requested();
+                        }
+                    }
+                }
+            }
+
+            SectionCard {
+                heading: "提示音效";
+                subtitle: "操作完成、警告或錯誤時播放 Windows 系統提示音。";
+
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    Switch {
+                        text: sound-enabled ? "已啟用系統提示音" : "已關閉系統提示音";
+                        checked <=> sound-enabled;
+                        toggled => { root.sound-toggled(sound-enabled); }
+                    }
+
+                    Button {
+                        height: 30px;
+                        text: "試聽提示音";
+                        clicked => { root.test-sound-requested(); }
+                    }
+                }
+            }
+
+            SectionCard {
+                heading: "自動更新與備份";
+                subtitle: "僅信任 GitHub 不可變發行版本並驗證 SHA-256 與 64 位元 PE 標頭。";
+
+                VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+
+                        Switch {
+                            text: auto-update-enabled ? "自動檢查更新" : "已停用自動更新";
+                            checked <=> auto-update-enabled;
+                            toggled => { root.auto-update-toggled(auto-update-enabled); }
+                        }
+
+                        if !auto-update-enabled: AccentButton {
+                            text: "立即檢查更新";
+                            clicked => { root.check-update-requested(); }
+                        }
+
+                        if update-available: AccentButton {
+                            text: "下載並套用更新";
+                            clicked => { root.apply-update-requested(); }
+                        }
+                    }
+
+                    Text {
+                        text: "更新狀態：\{update-check-status}";
+                        font-size: 12px;
+                        font-weight: update-status-kind != 0 ? 600 : 400;
+                        color: update-status-kind == 1 ? AppTheme.success
+                            : (update-status-kind == 2 ? AppTheme.warning : AppTheme.text-muted);
+                        wrap: word-wrap;
+                    }
+
+                    Switch {
+                        text: auto-backup-before-start ? "啟動伺服器前自動備份" : "啟動前不自動備份";
+                        checked <=> auto-backup-before-start;
+                        toggled => { root.auto-backup-toggled(auto-backup-before-start); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Text {
+                            text: "備份保留份數（1–100）：";
+                            font-size: 13px;
+                            color: AppTheme.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        LineEdit {
+                            width: 76px;
+                            text <=> backup-retention-input;
+                        }
+
+                        AccentButton {
+                            text: "套用";
+                            clicked => { root.backup-retention-applied(backup-retention-input); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

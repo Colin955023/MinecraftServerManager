@@ -1,0 +1,763 @@
+import {
+    Button,
+    ComboBox,
+    LineEdit,
+    ListView,
+    Switch,
+} from "std-widgets.slint";
+import { AppTheme } from "theme.slint";
+import {
+    AccentButton,
+    MemoryWarningBanner,
+    DangerButton,
+    SectionCard,
+    StatCard,
+    TabButton,
+} from "components.slint";
+import {
+    ManagePropertiesTab,
+    UiAdvancedPropertyItem,
+} from "manage_properties_tab.slint";
+
+export { UiAdvancedPropertyItem }
+export struct UiServerItem {
+    name: string,
+    loader-display: string,
+    mc-version: string,
+    memory-label: string,
+    path: string,
+    is-running: bool,
+    integrity-ok: bool,
+    integrity-summary: string,
+    java-ready: bool,
+    java-status-label: string,
+    size-label: string,
+}
+
+export component ManagePage inherits VerticalLayout {
+    in property <int> server-count: 0;
+    in property <int> running-count: 0;
+    in property <string> servers-root-label: "";
+    in property <[UiServerItem]> servers: [];
+    in property <string> selected-server-name: "";
+    in property <string> selected-server-path: "";
+    in property <string> selected-server-status: "";
+    in property <[string]> backup-files: [];
+    in property <[string]> backup-sizes: [];
+    in property <[string]> backup-created-times: [];
+
+    in-out property <int> detail-tab: 0; // 0=基本與JVM, 1=server.properties, 2=備份與還原, 3=核心升級
+    in-out property <int> backup-interval-index: 0;
+    in property <string> backup-schedule-status: "排程備份已關閉"; // 0=關閉, 1=1h, 2=3h, 3=6h, 4=12h, 5=24h
+    in property <[string]> upgrade-mc-versions: [];
+    in property <[string]> upgrade-loader-versions: [];
+    in-out property <string> upgrade-target-mc: "";
+    in-out property <string> upgrade-target-loader-ver: "";
+    in-out property <string> edit-memory-max: "";
+    in-out property <string> edit-memory-min: "";
+    in property <int> system-total-memory-mb: 0;
+    in-out property <string> edit-java-path: "";
+    in-out property <string> edit-backup-path: "";
+    in-out property <bool> edit-use-recommended-jvm: true;
+    in-out property <bool> edit-eula-accepted: false;
+    in property <string> edit-recommended-jvm-preview: "";
+    in-out property <string> edit-jvm-args: "";
+    in-out property <bool> delete-files-flag: false;
+    in-out property <bool> properties-raw-mode: false;
+    in property <[UiAdvancedPropertyItem]> advanced-properties: [];
+    in-out property <int> advanced-prop-category-index: 0;
+    in-out property <string> advanced-prop-search: "";
+    in-out property <string> prop-port: "25565";
+    in-out property <string> prop-max-players: "20";
+    in-out property <string> prop-motd: "A Minecraft Server";
+    in-out property <int> prop-gamemode-index: 0;
+    in-out property <int> prop-difficulty-index: 1;
+    in-out property <bool> prop-online-mode: true;
+    in-out property <bool> prop-white-list: false;
+    in-out property <bool> prop-pvp: true;
+    in-out property <bool> prop-allow-flight: false;
+    in-out property <bool> prop-enable-command-block: false;
+    in-out property <bool> prop-hardcore: false;
+    in-out property <string> prop-view-distance: "10";
+    in-out property <string> prop-simulation-distance: "10";
+    in-out property <string> prop-level-name: "world";
+    in-out property <string> prop-level-seed: "";
+    in-out property <string> selected-backup-file: "";
+    in-out property <string> new-root-input: "";
+
+    callback scan-servers-requested();
+    callback redetect-server-requested(string);
+    callback advanced-prop-changed(string, string);
+    callback advanced-prop-filter-changed(int, string);
+    callback relocate-root-requested(string);
+    callback browse-new-root-requested();
+    callback browse-java-requested();
+    callback auto-detect-java-requested();
+    callback browse-backup-requested();
+    callback select-server-requested(string);
+    callback open-monitor-requested(string);
+    callback open-server-dir-requested(string);
+    callback save-server-settings-requested();
+    callback rebuild-start-script-requested();
+    callback toggle-eula-requested(bool);
+    callback delete-server-requested(string, bool);
+    callback reload-properties-requested();
+    callback save-visual-properties-requested();
+    callback create-backup-requested();
+    callback restore-backup-requested(string);
+    callback delete-backup-requested(string);
+    callback backup-interval-changed(int);
+    callback upgrade-load-versions-requested();
+    callback upgrade-mc-changed(string);
+    callback execute-upgrade-requested(string, string);
+
+    spacing: 18px;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "管理伺服器";
+            font-size: 24px;
+            font-weight: 700;
+            color: AppTheme.text-primary;
+        }
+
+        Text {
+            text: "檢視已登記伺服器狀態、調整記憶體與 JVM 參數、編輯 server.properties、建立或還原備份。";
+            font-size: 13px;
+            color: AppTheme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 14px;
+
+        StatCard {
+            horizontal-stretch: 1;
+            label: "已登記伺服器";
+            value: "\{server-count}";
+        }
+
+        StatCard {
+            horizontal-stretch: 1;
+            label: "執行中伺服器";
+            value: "\{running-count}";
+            value-color: running-count > 0 ? AppTheme.success : AppTheme.text-primary;
+        }
+
+        StatCard {
+            horizontal-stretch: 2;
+            label: "伺服器根目錄";
+            value: servers-root-label;
+        }
+    }
+
+    SectionCard {
+        heading: "快速操作與根目錄遷移";
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+
+            Button {
+                height: 30px;
+                text: "重新偵測";
+                clicked => { root.scan-servers-requested(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: "輸入或選擇新的伺服器根目錄路徑以批次遷移...";
+                text <=> new-root-input;
+            }
+
+            Button {
+                height: 30px;
+                text: "瀏覽...";
+                clicked => { root.browse-new-root-requested(); }
+            }
+
+            Button {
+                height: 30px;
+                text: "遷移根目錄";
+                clicked => {
+                    root.relocate-root-requested(new-root-input);
+                }
+            }
+        }
+    }
+
+    SectionCard {
+        heading: "伺服器清單";
+        subtitle: servers.length == 0 ? "尚未登記任何伺服器，請點選上方「建立伺服器」或「匯入伺服器」。" : "左鍵選取、點兩下開啟監控，右側與下方可執行各項管理操作。";
+
+        VerticalLayout {
+            spacing: 8px;
+
+            for item in servers: Rectangle {
+                border-radius: AppTheme.radius-control;
+                border-width: item.name == selected-server-name ? 2px : 1px;
+                border-color: item.name == selected-server-name
+                    ? AppTheme.accent
+                    : AppTheme.border-subtle;
+                background: item.name == selected-server-name
+                    ? AppTheme.bg-hover
+                    : (row-touch.has-hover ? AppTheme.bg-hover : AppTheme.bg-root);
+
+                row-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.select-server-requested(item.name);
+                    }
+                    double-clicked => {
+                        root.select-server-requested(item.name);
+                        root.open-monitor-requested(item.name);
+                    }
+                }
+
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Text {
+                                text: item.name;
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: AppTheme.text-primary;
+                            }
+
+                            Text {
+                                text: item.is-running ? "● 執行中" : "○ 已停止";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: item.is-running ? AppTheme.success : AppTheme.text-muted;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: item.integrity-ok ? "結構完整" : item.integrity-summary;
+                                font-size: 11px;
+                                color: item.integrity-ok ? AppTheme.success : AppTheme.danger;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: item.java-status-label;
+                                font-size: 11px;
+                                color: item.java-ready ? AppTheme.success : AppTheme.danger;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: "\{item.loader-display}  ｜  MC \{item.mc-version}  ｜  RAM \{item.memory-label}  ｜  容量 \{item.size-label}";
+                            font-size: 12px;
+                            color: AppTheme.text-muted;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+
+                            TabButton {
+                                text: "監控";
+                                active: item.is-running;
+                                clicked => {
+                                    root.open-monitor-requested(item.name);
+                                }
+                            }
+
+                            Button {
+                                height: 30px;
+                                text: "重新偵測";
+                                clicked => {
+                                    root.redetect-server-requested(item.name);
+                                }
+                            }
+
+                            Button {
+                                height: 30px;
+                                text: "開啟目錄";
+                                clicked => {
+                                    root.open-server-dir-requested(item.path);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if selected-server-name != "": SectionCard {
+        heading: "伺服器設定：\{selected-server-name}";
+        subtitle: "\{selected-server-status}  ｜  \{selected-server-path}";
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            TabButton {
+                text: "基本與 JVM";
+                active: detail-tab == 0;
+                clicked => { detail-tab = 0; }
+            }
+
+            TabButton {
+                text: "server.properties";
+                active: detail-tab == 1;
+                clicked => {
+                    detail-tab = 1;
+                    root.reload-properties-requested();
+                }
+            }
+
+            TabButton {
+                text: "備份與還原";
+                active: detail-tab == 2;
+                clicked => { detail-tab = 2; }
+            }
+
+            TabButton {
+                text: "核心升級";
+                active: detail-tab == 3;
+                clicked => {
+                    detail-tab = 3;
+                    root.upgrade-load-versions-requested();
+                }
+            }
+        }
+
+        // 子分頁 0：基本與 JVM
+        if detail-tab == 0: VerticalLayout {
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "最大記憶體（MB）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    LineEdit {
+                        text <=> edit-memory-max;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "最小記憶體（MB，選填）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    LineEdit {
+                        text <=> edit-memory-min;
+                    }
+                }
+            }
+
+            MemoryWarningBanner {
+                memory-min-text: edit-memory-min;
+                memory-max-text: edit-memory-max;
+                system-total-memory-mb: system-total-memory-mb;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "自訂 Java 路徑（選填）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            text <=> edit-java-path;
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "自動偵測";
+                            clicked => { root.auto-detect-java-requested(); }
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "瀏覽...";
+                            clicked => { root.browse-java-requested(); }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "外部備份目錄（選填）";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            text <=> edit-backup-path;
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "瀏覽...";
+                            clicked => { root.browse-backup-requested(); }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+
+                Switch {
+                    text: edit-use-recommended-jvm
+                        ? "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動判定 ZGC / G1GC）"
+                        : "已停用內建推薦 JVM 參數（僅使用下方自訂參數）";
+                    checked <=> edit-use-recommended-jvm;
+                }
+
+                if edit-use-recommended-jvm && edit-recommended-jvm-preview != "": Text {
+                    text: edit-recommended-jvm-preview;
+                    font-size: 11px;
+                    font-family: "Consolas";
+                    color: AppTheme.accent;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: "自訂額外 JVM 參數（選填）";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                }
+
+                LineEdit {
+                    placeholder-text: "例如：-Dfile.encoding=UTF-8";
+                    text <=> edit-jvm-args;
+                }
+
+                Text {
+                    text: edit-eula-accepted
+                        ? "已同意 Minecraft EULA（eula.txt = true）；請自行閱讀並遵守官方條款，本程式不負相關法律責任。"
+                        : "尚未同意 Minecraft EULA（eula.txt = false）；啟動前請先確認官方條款，本程式不負相關法律責任。";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: AppTheme.warning;
+                    wrap: word-wrap;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    AccentButton {
+                        text: "儲存設定";
+                        clicked => {
+                            root.save-server-settings-requested();
+                        }
+                    }
+
+                    Button {
+                        height: 30px;
+                        text: "重建啟動腳本";
+                        clicked => {
+                            root.rebuild-start-script-requested();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Switch {
+                        text: delete-files-flag ? "同時刪除資料夾" : "僅移除清單登記";
+                        checked <=> delete-files-flag;
+                    }
+
+                    DangerButton {
+                        text: "刪除伺服器";
+                        clicked => {
+                            root.delete-server-requested(selected-server-name, delete-files-flag);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 子分頁 1：server.properties（預設視覺化表單，可切換進階設定模式）
+        if detail-tab == 1: ManagePropertiesTab {
+            properties-raw-mode <=> root.properties-raw-mode;
+            advanced-properties: root.advanced-properties;
+            advanced-prop-category-index <=> root.advanced-prop-category-index;
+            advanced-prop-search <=> root.advanced-prop-search;
+            prop-port <=> root.prop-port;
+            prop-max-players <=> root.prop-max-players;
+            prop-motd <=> root.prop-motd;
+            prop-gamemode-index <=> root.prop-gamemode-index;
+            prop-difficulty-index <=> root.prop-difficulty-index;
+            prop-online-mode <=> root.prop-online-mode;
+            prop-white-list <=> root.prop-white-list;
+            prop-pvp <=> root.prop-pvp;
+            prop-allow-flight <=> root.prop-allow-flight;
+            prop-enable-command-block <=> root.prop-enable-command-block;
+            prop-hardcore <=> root.prop-hardcore;
+            prop-view-distance <=> root.prop-view-distance;
+            prop-simulation-distance <=> root.prop-simulation-distance;
+            prop-level-name <=> root.prop-level-name;
+            prop-level-seed <=> root.prop-level-seed;
+            reload-properties-requested => { root.reload-properties-requested(); }
+            save-visual-properties-requested => { root.save-visual-properties-requested(); }
+            advanced-prop-changed(key, val) => { root.advanced-prop-changed(key, val); }
+            advanced-prop-filter-changed(cat, search) => { root.advanced-prop-filter-changed(cat, search); }
+        }
+
+        // 子分頁 2：備份與還原
+        if detail-tab == 2: VerticalLayout {
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                AccentButton {
+                    text: "立即建立備份";
+                    clicked => {
+                        root.create-backup-requested();
+                    }
+                }
+
+                DangerButton {
+                    text: "還原選定備份";
+                    enabled: selected-backup-file != "";
+                    clicked => {
+                        root.restore-backup-requested(selected-backup-file);
+                    }
+                }
+
+                DangerButton {
+                    text: "刪除選定備份";
+                    enabled: selected-backup-file != "";
+                    clicked => {
+                        root.delete-backup-requested(selected-backup-file);
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: "排程備份：";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                    vertical-alignment: center;
+                }
+
+                ComboBox {
+                    width: 128px;
+                    model: [
+                        "關閉",
+                        "每 1 小時",
+                        "每 3 小時",
+                        "每 6 小時",
+                        "每 12 小時",
+                        "每 24 小時"
+                    ];
+                    current-index: backup-interval-index;
+                    selected(_) => {
+                        backup-interval-index = self.current-index;
+                        root.backup-interval-changed(self.current-index);
+                    }
+                }
+            }
+
+            Text {
+                text: backup-schedule-status;
+                font-size: 12px;
+                color: backup-interval-index > 0 ? AppTheme.accent : AppTheme.text-muted;
+            }
+
+            if backup-files.length == 0: Text {
+                text: "目前尚無備份壓縮檔。";
+                font-size: 12px;
+                color: AppTheme.text-muted;
+            }
+
+            if backup-files.length > 0: ListView {
+                height: min(216px, backup-files.length * 36px);
+                for file[idx] in backup-files: VerticalLayout {
+                    height: 36px;
+                    padding-bottom: 6px;
+                    padding-right: 6px;
+
+                    Rectangle {
+                        height: 30px;
+                        border-radius: AppTheme.radius-control;
+                        border-width: 1px;
+                        border-color: file == selected-backup-file ? AppTheme.accent : AppTheme.border-subtle;
+                        background: file == selected-backup-file ? AppTheme.bg-hover : AppTheme.bg-root;
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                selected-backup-file = file;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: file;
+                                font-size: 12px;
+                                font-family: "Consolas";
+                                color: AppTheme.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            if idx < backup-created-times.length && backup-created-times[idx] != "": Text {
+                                text: backup-created-times[idx];
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                color: AppTheme.text-muted;
+                                vertical-alignment: center;
+                            }
+
+                            if idx < backup-sizes.length && backup-sizes[idx] != "": Text {
+                                text: backup-sizes[idx];
+                                font-size: 11px;
+                                color: AppTheme.text-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 子分頁 3：核心升級
+        if detail-tab == 3: VerticalLayout {
+            spacing: 12px;
+
+            Text {
+                text: "升級前會強制建立備份並驗證目標 Minecraft 版本所需 Java，若失敗會自動回復至原設定與備份。";
+                font-size: 12px;
+                color: AppTheme.text-muted;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "目標 Minecraft 版本";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    ComboBox {
+                        model: upgrade-mc-versions.length > 0 ? upgrade-mc-versions : ["（請先點選載入版本）"];
+                        current-value: upgrade-target-mc == "" ? "（請先點選載入版本）" : upgrade-target-mc;
+                        selected(val) => {
+                            if val != "（請先點選載入版本）" {
+                                upgrade-target-mc = val;
+                                root.upgrade-mc-changed(val);
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+
+                    Text {
+                        text: "目標載入器版本";
+                        font-size: 12px;
+                        color: AppTheme.text-muted;
+                    }
+
+                    ComboBox {
+                        model: upgrade-loader-versions.length > 0 ? upgrade-loader-versions : ["（自動選擇最新）"];
+                        current-value: upgrade-target-loader-ver == "" ? "（自動選擇最新）" : upgrade-target-loader-ver;
+                        selected(val) => {
+                            upgrade-target-loader-ver = val == "（自動選擇最新）" ? "" : val;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                AccentButton {
+                    text: "執行安全升級";
+                    enabled: upgrade-target-mc != "";
+                    clicked => {
+                        root.execute-upgrade-requested(upgrade-target-mc, upgrade-target-loader-ver);
+                    }
+                }
+            }
+        }
+    }
+}
