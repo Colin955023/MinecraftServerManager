@@ -188,7 +188,7 @@
           </div>
           <ul class="hero-facts" aria-label="程式基本規格">
             <li>Windows 10/11 x64（2004+）</li>
-            <li>Rust + Slint 單檔約 16.6 MB</li>
+            <li>Rust + Slint 單檔約 16.8 MB</li>
             <li>內建免設定「試用模式」</li>
             <li>GPL-3.0-only 開源授權</li>
           </ul>
@@ -241,11 +241,11 @@
                 <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
                   data-shot-group="overview" data-shot-index="0" data-shot-src="assets/screenshots/create-server.avif"
                   data-shot-title="建立新伺服器"
-                  data-shot-desc="整合 Mojang 與載入器官方 JSON 目錄，選擇版本後即時顯示所需 Java 與本機是否就緒，提供記憶體快捷鈕、超過系統記憶體警示與危險 JVM 參數過濾。">
+                  data-shot-desc="整合 Mojang 與載入器官方 JSON 目錄，選擇版本後即時顯示所需 Java 與本機是否就緒，提供超過系統記憶體警示、EULA 預設同意聲明與危險 JVM 參數過濾。">
                   <img
                     srcset="assets/screenshots/create-server-640.avif 640w, assets/screenshots/create-server.avif 1600w"
                     sizes="(width >= 60rem) 86vw, 100vw" src="assets/screenshots/create-server.avif" width="1600"
-                    height="920" loading="lazy" decoding="async" alt="建立新伺服器畫面預覽，包含 EULA 連結提示、Java 就緒狀態、載入器選單與記憶體快捷設定。">
+                    height="920" loading="lazy" decoding="async" alt="建立新伺服器畫面預覽，包含 EULA 預設同意聲明、Java 就緒狀態、載入器選單與記憶體設定。">
                   <span class="visual-zoom-hint" aria-hidden="true">
                     <svg width="14" height="14" viewBox="0 0 16 16">
                       <use href="#icon-expand" />
@@ -432,8 +432,8 @@
                 <th scope="row">Paper</th>
                 <td>可一鍵建立；<code>start_server.bat</code> 執行 <code>paper.jar</code></td>
                 <td>檢查
-                  <code>paper.jar</code>／<code>paper*.jar</code>／<code>server.jar</code>、<code>eula.txt</code>（已解包時另檢
-                  <code>libraries/</code>）
+                  <code>paper.jar</code>／<code>paper*.jar</code>／<code>server.jar</code>（已解包時另檢
+                  <code>libraries/</code>；<code>eula.txt</code> 與腳本缺失僅列警告，啟動前仍阻擋未同意 EULA）
                 </td>
                 <td><code>plugins/</code> 外掛（多人生存首選；於模組與外掛管理頁管理並可從 Modrinth 搜尋）</td>
               </tr>
@@ -441,8 +441,9 @@
                 <th scope="row">Fabric</th>
                 <td>可一鍵建立；官方 Installer + <code>start_server.bat</code> 執行 <code>fabric-server-launch.jar</code></td>
                 <td>
-                  <code>fabric-server-launch.jar</code>、<code>server.jar</code>、<code>libraries/net/fabricmc/fabric-loader</code>
-                  與 <code>eula.txt</code>
+                  <code>fabric-server-launch.jar</code>（搭配 <code>server.jar</code> 與
+                  <code>libraries/net/fabricmc/fabric-loader</code>）或單檔可執行啟動器（<code>fabric-server-mc.*.jar</code>／<code>install.properties</code>
+                  與 <code>.fabric/server/</code>；未首次解包僅列警告）
                 </td>
                 <td>支援 <code>fabric.mod.json</code> 掃描、Modrinth 相依與更新</td>
               </tr>
@@ -450,18 +451,20 @@
                 <th scope="row">NeoForge</th>
                 <td>可一鍵建立；官方 Installer + <code>start_server.bat</code> 搭配 <code>user_jvm_args.txt</code> 與參數檔</td>
                 <td>
-                  <code>start_server.bat</code>／<code>run.bat</code>、<code>user_jvm_args.txt</code>、<code>libraries/net/neoforged/neoforge</code>（JAR
-                  與 <code>win_args.txt</code>）與 <code>eula.txt</code>
+                  現代世代：<code>libraries/net/neoforged/neoforge</code>（JAR 與
+                  <code>win_args.txt</code>）；1.20.1：<code>libraries/net/neoforged/forge</code>
+                  與 <code>libraries/net/minecraft/server</code>（缺少
+                  <code>eula.txt</code>／腳本／<code>user_jvm_args.txt</code> 僅列警告）
                 </td>
                 <td>支援 <code>neoforge.mods.toml</code>／<code>mods.toml</code> 解析與管理</td>
               </tr>
               <tr>
                 <th scope="row">Forge</th>
                 <td>可一鍵建立；<code>start_server.bat</code>（搭配參數檔或舊版 <code>forge*.jar</code>）</td>
-                <td>現代（含 <code>-shim.jar</code>）：<code>start_server.bat</code>／<code>run.bat</code> +
-                  <code>user_jvm_args.txt</code> + <code>libraries/net/minecraftforge/forge</code>（JAR 與
-                  <code>win_args.txt</code>）+ <code>eula.txt</code>；舊版：<code>forge*.jar</code> + <code>server.jar</code>
-                  + <code>libraries/</code> + <code>eula.txt</code>
+                <td>現代：<code>libraries/net/minecraftforge/forge</code>（JAR 與 <code>win_args.txt</code>）；1.20.3
+                  shim：<code>forge-*-shim.jar</code> +
+                  <code>libraries/net/minecraftforge/forge</code>；舊版：<code>forge*.jar</code> +
+                  <code>libraries/</code>（缺原版 JAR、<code>eula.txt</code>、腳本僅列警告）
                 </td>
                 <td>支援 <code>mods.toml</code>、<code>neoforge.mods.toml</code> 與舊版 <code>mcmod.info</code></td>
               </tr>
@@ -469,16 +472,18 @@
                 <th scope="row">Quilt</th>
                 <td>可一鍵建立；官方 Installer + <code>start_server.bat</code> 執行 <code>quilt-server-launch.jar</code></td>
                 <td>
-                  <code>quilt-server-launch.jar</code>、<code>server.jar</code>、<code>libraries/org/quiltmc/quilt-loader</code>
-                  與 <code>eula.txt</code>
+                  <code>quilt-server-launch.jar</code>、<code>server.jar</code> 與
+                  <code>libraries/org/quiltmc/quilt-loader</code>（<code>eula.txt</code> 與腳本缺失僅列警告）
                 </td>
                 <td>支援 <code>quilt.mod.json</code> 與 <code>fabric.mod.json</code> 相容管理</td>
               </tr>
               <tr>
                 <th scope="row">Vanilla（僅匯入）</th>
                 <td>僅支援匯入與掃描既有伺服器（不列於建立頁面）；執行 <code>server.jar</code></td>
-                <td><code>server.jar</code>／<code>minecraft_server*.jar</code>、<code>eula.txt</code>（已解包時另檢
-                  <code>libraries/</code>）
+                <td><code>server.jar</code>／<code>minecraft_server*.jar</code>（bundler 已解包時另檢
+                  <code>versions/</code> <code>versions.list</code>、<code>libraries/</code> <code>libraries.list</code>
+                  與
+                  <code>cache/</code> <code>download-context</code>；未解包或缺少 <code>eula.txt</code> 僅列警告）
                 </td>
                 <td>官方純淨伺服器（無模組，不列入模組與外掛管理頁）</td>
               </tr>
@@ -497,8 +502,8 @@
                     class="visually-hidden">（開啟新分頁）</span></a>，直接按兩下即可使用（自 v2.3.3 及更早版本升級請手動替換舊版程式，既有資料將保留並自動升級）。
               </li>
               <li>首次啟動可指定正式伺服器根目錄（自動建立 <code>servers\</code> 與 <code>servers.json</code>），或點選「試用模式」先於暫存目錄快速體驗。</li>
-              <li>於「建立伺服器」選擇載入器（建議 <strong>Paper</strong>）與版本，開啟 EULA 同意切換開關後點選建立（<strong>未同意 EULA
-                  禁止建立</strong>），依提示完成首次初始化。</li>
+              <li>於「建立伺服器」選擇載入器（建議 <strong>Paper</strong>）與版本後點選建立（建立預設同意 Minecraft
+                EULA，畫面會以醒目黃橘色聲明提醒閱讀官方條款），依提示完成首次初始化。</li>
               <li>於「管理伺服器」點選伺服器以操作設定、備份（顯示建立時間 <code>YYYY/MM/DD hh:mm</code>
                 與檔案大小）與名單，按兩下清單或點選「監控」即可開啟即時主控台；外部備份目錄可於「基本與 JVM」頁籤選填指定。</li>
             </ol>
