@@ -146,6 +146,9 @@ impl HttpDownloadClient {
             }
             self.pacer.wait_if_needed(&host).await;
             ensure_ip_literal_public(&host)?;
+            if current.scheme() != "https" {
+                return Err(CoreError::http("僅允許 HTTPS 連線"));
+            }
 
             let send_fut = self
                 .client
@@ -225,6 +228,9 @@ impl HttpDownloadClient {
             }
             self.pacer.wait_if_needed(&host).await;
             ensure_ip_literal_public(&host)?;
+            if parsed.scheme() != "https" {
+                return Err(CoreError::http("僅允許 HTTPS 連線"));
+            }
 
             let send_fut = self
                 .client

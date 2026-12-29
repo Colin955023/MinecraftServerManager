@@ -140,7 +140,14 @@ unsafe fn read_shell_item_path(shell_item: *mut c_void) -> Option<PathBuf> {
     if shell_item.is_null() {
         return None;
     }
-    let vtbl = unsafe { *shell_item.cast::<*const IShellItemVtbl>() };
+    let vtbl_ptr = shell_item.cast::<*const IShellItemVtbl>();
+    if !vtbl_ptr.is_aligned() {
+        return None;
+    }
+    let vtbl = unsafe { *vtbl_ptr };
+    if vtbl.is_null() || !vtbl.is_aligned() {
+        return None;
+    }
     let mut path_ptr: *mut u16 = null_mut();
     let hr = unsafe { ((*vtbl).get_display_name)(shell_item, SIGDN_FILESYSPATH, &mut path_ptr) };
     if hr != S_OK || path_ptr.is_null() {
@@ -188,7 +195,14 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
     }
 
     unsafe {
-        let vtbl = *dialog.cast::<*const IFileDialogVtbl>();
+        let vtbl_ptr = dialog.cast::<*const IFileDialogVtbl>();
+        if !vtbl_ptr.is_aligned() {
+            return None;
+        }
+        let vtbl = *vtbl_ptr;
+        if vtbl.is_null() || !vtbl.is_aligned() {
+            return None;
+        }
         let mut current_opts: u32 = 0;
         if ((*vtbl).get_options)(dialog, &mut current_opts) == S_OK {
             let _ = ((*vtbl).set_options)(dialog, current_opts | req.options);
@@ -230,8 +244,13 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
             let mut item: *mut c_void = null_mut();
             if ((*vtbl).get_result)(dialog, &mut item) == S_OK && !item.is_null() {
                 let path = read_shell_item_path(item);
-                let item_vtbl = *item.cast::<*const IShellItemVtbl>();
-                ((*item_vtbl).release)(item);
+                let item_vtbl_ptr = item.cast::<*const IShellItemVtbl>();
+                if item_vtbl_ptr.is_aligned() {
+                    let item_vtbl = *item_vtbl_ptr;
+                    if !item_vtbl.is_null() && item_vtbl.is_aligned() {
+                        ((*item_vtbl).release)(item);
+                    }
+                }
                 path
             } else {
                 None

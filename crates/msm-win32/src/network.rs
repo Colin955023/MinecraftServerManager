@@ -232,6 +232,9 @@ fn query_connected_wifi_ssids() -> HashMap<String, String> {
         return map;
     }
     let _list_guard = WlanMemGuard(list_ptr.cast());
+    if !list_ptr.is_aligned() {
+        return map;
+    }
 
     let count = unsafe { (*list_ptr).dwNumberOfItems } as usize;
     let items_ptr = unsafe { (*list_ptr).InterfaceInfo.as_ptr() };
@@ -257,10 +260,13 @@ fn query_connected_wifi_ssids() -> HashMap<String, String> {
             continue;
         }
         let _data_guard = WlanMemGuard(data_ptr.cast_const());
-        if (data_size as usize) < std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+        let attrs_ptr = data_ptr.cast::<WLAN_CONNECTION_ATTRIBUTES>();
+        if (data_size as usize) < std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>()
+            || !attrs_ptr.is_aligned()
+        {
             continue;
         }
-        let attrs = unsafe { &*(data_ptr.cast::<WLAN_CONNECTION_ATTRIBUTES>()) };
+        let attrs = unsafe { &*attrs_ptr };
         let ssid_raw = &attrs.wlanAssociationAttributes.dot11Ssid;
         let ssid_len = (ssid_raw.uSSIDLength as usize).min(ssid_raw.ucSSID.len());
         if ssid_len == 0 {
