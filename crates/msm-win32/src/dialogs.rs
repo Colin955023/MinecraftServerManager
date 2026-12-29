@@ -37,6 +37,7 @@ struct ComdlgFilterSpec {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct IShellItemVtbl {
     query_interface: usize,
     add_ref: usize,
@@ -54,6 +55,7 @@ struct IShellItemVtbl {
 
 /// IModalWindow -> IFileDialog -> IFileOpenDialog / IFileSaveDialog 共用前段 vtable。
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct IFileDialogVtbl {
     // IUnknown (0..2)
     query_interface: usize,
@@ -144,19 +146,20 @@ unsafe fn read_shell_item_path(shell_item: *mut c_void) -> Option<PathBuf> {
     if vtbl_ptr.is_null() || !vtbl_ptr.is_aligned() {
         return None;
     }
-    let vtbl = unsafe { vtbl_ptr.read() };
-    if vtbl.is_null() || !vtbl.is_aligned() {
+    let vtbl_ptr = unsafe { vtbl_ptr.read() };
+    if vtbl_ptr.is_null() || !vtbl_ptr.is_aligned() {
         return None;
     }
+    let vtbl = unsafe { vtbl_ptr.read() };
     let mut path_ptr: *mut u16 = null_mut();
-    let hr = unsafe { ((*vtbl).get_display_name)(shell_item, SIGDN_FILESYSPATH, &mut path_ptr) };
+    let hr = unsafe { (vtbl.get_display_name)(shell_item, SIGDN_FILESYSPATH, &mut path_ptr) };
     if hr != S_OK || path_ptr.is_null() {
         return None;
     }
 
     let mut len = 0usize;
     unsafe {
-        while *path_ptr.add(len) != 0 {
+        while std::ptr::read_unaligned(path_ptr.add(len)) != 0 {
             len += 1;
         }
         let slice = std::slice::from_raw_parts(path_ptr, len);
@@ -203,14 +206,15 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
         if vtbl.is_null() || !vtbl.is_aligned() {
             return None;
         }
+        let vtbl = vtbl.read();
         let mut current_opts: u32 = 0;
-        if ((*vtbl).get_options)(dialog, &mut current_opts) == S_OK {
-            let _ = ((*vtbl).set_options)(dialog, current_opts | req.options);
+        if (vtbl.get_options)(dialog, &mut current_opts) == S_OK {
+            let _ = (vtbl.set_options)(dialog, current_opts | req.options);
         }
 
         if !req.title.is_empty() {
             let title_w = os_to_wide_null(req.title);
-            let _ = ((*vtbl).set_title)(dialog, title_w.as_ptr());
+            let _ = (vtbl.set_title)(dialog, title_w.as_ptr());
         }
 
         let encoded_filters = encode_dialog_filters(req.filters);
@@ -222,33 +226,33 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
             })
             .collect();
         if !specs.is_empty() {
-            let _ = ((*vtbl).set_file_types)(dialog, specs.len() as u32, specs.as_ptr());
+            let _ = (vtbl.set_file_types)(dialog, specs.len() as u32, specs.as_ptr());
         }
 
         if let Some(name) = req.default_name
             && !name.is_empty()
         {
             let name_w = os_to_wide_null(name);
-            let _ = ((*vtbl).set_file_name)(dialog, name_w.as_ptr());
+            let _ = (vtbl.set_file_name)(dialog, name_w.as_ptr());
         }
 
         if let Some(ext) = req.default_ext
             && !ext.is_empty()
         {
             let ext_w = os_to_wide_null(ext);
-            let _ = ((*vtbl).set_default_extension)(dialog, ext_w.as_ptr());
+            let _ = (vtbl.set_default_extension)(dialog, ext_w.as_ptr());
         }
 
-        let show_hr = ((*vtbl).show)(dialog, req.owner_hwnd as HWND);
+        let show_hr = (vtbl.show)(dialog, req.owner_hwnd as HWND);
         let picked = if show_hr == S_OK {
             let mut item: *mut c_void = null_mut();
-            if ((*vtbl).get_result)(dialog, &mut item) == S_OK && !item.is_null() {
+            if (vtbl.get_result)(dialog, &mut item) == S_OK && !item.is_null() {
                 let path = read_shell_item_path(item);
                 let item_vtbl_ptr = item.cast::<*const IShellItemVtbl>();
                 if !item_vtbl_ptr.is_null() && item_vtbl_ptr.is_aligned() {
                     let item_vtbl = item_vtbl_ptr.read();
                     if !item_vtbl.is_null() && item_vtbl.is_aligned() {
-                        ((*item_vtbl).release)(item);
+                        (item_vtbl.read().release)(item);
                     }
                 }
                 path
@@ -258,7 +262,7 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
         } else {
             None
         };
-        ((*vtbl).release)(dialog);
+        (vtbl.release)(dialog);
         picked
     }
 }

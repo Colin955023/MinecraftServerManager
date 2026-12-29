@@ -240,7 +240,9 @@ mod win32_impl {
         _clip: *mut RECT,
         data: LPARAM,
     ) -> BOOL {
-        let displays = unsafe { &mut *(data as *mut Vec<DisplayMetrics>) };
+        let Some(displays) = (unsafe { (data as *mut Vec<DisplayMetrics>).as_mut() }) else {
+            return 1;
+        };
         if let Some(m) = monitor_metrics(monitor) {
             displays.push(m);
         }

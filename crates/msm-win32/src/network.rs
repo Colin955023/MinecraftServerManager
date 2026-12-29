@@ -90,7 +90,11 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
                         && (unicast.Address.iSockaddrLength as usize)
                             >= std::mem::size_of::<SOCKADDR_IN>()
                     {
-                        let sa = unsafe { &*(unicast.Address.lpSockaddr.cast::<SOCKADDR_IN>()) };
+                        let sa = unsafe {
+                            std::ptr::read_unaligned(
+                                unicast.Address.lpSockaddr.cast::<SOCKADDR_IN>(),
+                            )
+                        };
                         if sa.sin_family == AF_INET {
                             let octets = unsafe { sa.sin_addr.S_un.S_un_b };
                             let ip =
@@ -171,7 +175,7 @@ fn ansi_ptr_to_string(ptr: *const u8) -> String {
     }
     let mut len = 0usize;
     unsafe {
-        while len < 256 && *ptr.add(len) != 0 {
+        while len < 256 && ptr.add(len).read() != 0 {
             len += 1;
         }
         String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned()
@@ -239,13 +243,28 @@ fn query_connected_wifi_ssids() -> HashMap<String, String> {
         return map;
     }
 
-    let count = unsafe { std::ptr::addr_of!((*list_ptr).dwNumberOfItems).read() } as usize;
+    let count = unsafe {
+        std::ptr::read_unaligned(
+            list_ptr
+                .cast::<u8>()
+                .add(std::mem::offset_of!(
+                    WLAN_INTERFACE_INFO_LIST,
+                    dwNumberOfItems
+                ))
+                .cast::<u32>(),
+        )
+    } as usize;
     let items_ptr = unsafe {
-        std::ptr::addr_of!((*list_ptr).InterfaceInfo)
+        list_ptr
+            .cast::<u8>()
+            .add(std::mem::offset_of!(
+                WLAN_INTERFACE_INFO_LIST,
+                InterfaceInfo
+            ))
             .cast::<windows_sys::Win32::NetworkManagement::WiFi::WLAN_INTERFACE_INFO>()
     };
     for i in 0..count {
-        let info = unsafe { &*items_ptr.add(i) };
+        let info = unsafe { std::ptr::read_unaligned(items_ptr.add(i)) };
         if info.isState != WLAN_INTERFACE_STATE_CONNECTED {
             continue;
         }
@@ -311,7 +330,7 @@ fn wide_ptr_to_string(ptr: *const u16) -> String {
     }
     let mut len = 0usize;
     unsafe {
-        while len < 512 && *ptr.add(len) != 0 {
+        while len < 512 && std::ptr::read_unaligned(ptr.add(len)) != 0 {
             len += 1;
         }
         String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
