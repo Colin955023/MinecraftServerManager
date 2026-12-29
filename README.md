@@ -31,7 +31,7 @@
 
 ### 從原始碼建置
 
-需要 Windows 10（2004+）或 Windows 11 x64、Rust 工具鏈、PowerShell 7（`pwsh`）；本機執行 `scripts\rust_quality_gate.ps1` 需預先安裝 `betterleaks`（例如 `winget install Betterleaks.Betterleaks`）。
+需要 Windows 10（2004+）或 Windows 11 x64、Rust 工具鏈、PowerShell 7（`pwsh`）；本機執行 `scripts\rust_quality_gate.ps1` 需預先安裝 `cargo-machete` 與 `betterleaks`（例如 `winget install Betterleaks.Betterleaks`）。
 
 ```powershell
 cargo run -p msm-app
