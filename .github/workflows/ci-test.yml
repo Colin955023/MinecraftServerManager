@@ -20,6 +20,10 @@ defaults:
   run:
     shell: pwsh
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   betterleaks:
     name: 隱私與機密資訊檢查 (Betterleaks)
@@ -75,6 +79,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "ci-quality"
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: 安裝釘選版 cargo-machete
         env:
@@ -114,7 +119,8 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: "ci-release-check"
+          shared-key: "win-release"
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: 建置 Release 單一執行檔
         run: ./scripts/rust_build.ps1
@@ -134,6 +140,7 @@ jobs:
         with:
           shared-key: "ci-cargo-audit"
           cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: 執行 cargo-audit
         run: |
