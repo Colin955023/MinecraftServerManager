@@ -95,7 +95,6 @@ fn version_cache_helpers_roundtrip_and_filtering() {
     let loaded = read_mc_versions_cache(dir, LoaderKind::Paper, false).expect("fresh cache");
     assert_eq!(loaded.len(), 2);
 
-    // Fabric 跨 MC 版本通用快取
     let make_entry = |ver: &str| CachedLoaderVersion {
         version: ver.to_owned(),
         url: None,
@@ -119,7 +118,6 @@ fn version_cache_helpers_roundtrip_and_filtering() {
         .collect();
     assert_eq!(fab, vec!["0.16.10", "0.16.9"]);
 
-    // Paper 依 MC 版本分開快取
     write_loader_build_entries_memory(dir, LoaderKind::Paper, "1.21.4", &[make_entry("120")]);
     assert!(read_loader_build_entries_memory(dir, LoaderKind::Paper, "1.20.1").is_none());
     let stale = read_loader_build_entries_stale(dir, LoaderKind::Paper, "1.21.4")
@@ -131,7 +129,6 @@ fn version_cache_helpers_roundtrip_and_filtering() {
 fn version_cache_migration_consolidates_legacy_files_and_flattens_fabric() {
     let temp = common::TempTestDir::new("msm_cache_net", "vc_migrate");
     let dir = temp.path();
-    // 形式 A：舊版 schema v2 單一載入器合併檔（Fabric）
     let legacy_fabric = serde_json::json!({
         "schema_version": 2,
         "loader": "fabric",
@@ -148,7 +145,6 @@ fn version_cache_migration_consolidates_legacy_files_and_flattens_fabric() {
     let legacy_a = dir.join("fabric_builds_cache.json");
     fs::write(&legacy_a, serde_json::to_vec(&legacy_fabric).unwrap()).unwrap();
 
-    // 形式 B：更早期分散檔 loader_builds_paper_1.21.4.json
     let legacy_b = dir.join("loader_builds_paper_1.21.4.json");
     fs::write(
         &legacy_b,
@@ -225,7 +221,6 @@ fn mrpack_manifest_validation_and_override_extraction_edge_cases() {
     assert_eq!(manifest.files.len(), 1);
     assert_eq!(manifest.files[0].path, "mods/srv.jar");
 
-    // overrides 與 server-overrides 解壓縮 + 原子覆蓋既有檔案
     let temp = common::TempTestDir::new("msm_cache_net", "mrpack_ext");
     let dir = temp.path();
     let mrpack_path = dir.join("pack.mrpack");
@@ -255,7 +250,6 @@ fn mrpack_manifest_validation_and_override_extraction_edge_cases() {
         "new-b"
     );
 
-    // 拒絕覆寫受保護核心 JAR
     let bad_pack = dir.join("bad.mrpack");
     {
         let mut zip = ZipWriter::new(File::create(&bad_pack).unwrap());
@@ -297,7 +291,6 @@ fn java_requirement_parsing_and_cache_persistence() {
     assert!(svc.get_cached_only("").is_none());
     assert!(svc.resolve_required_major("").is_err());
 
-    // 舊版格式 + UTF-8 BOM 向下相容解析與無效版本過濾
     let mut bom_payload = vec![0xEF, 0xBB, 0xBF];
     bom_payload.extend_from_slice(br#"{"requirements":{"1.20.1":"17","1.16.5":8,"legacy":7}}"#);
     let java_req_cache_path = dir.join(msm_infra::loaders::JAVA_REQUIREMENTS_CACHE_FILE);
@@ -307,7 +300,6 @@ fn java_requirement_parsing_and_cache_persistence() {
     assert_eq!(migrated.get("1.16.5"), Some(&8));
     assert!(!migrated.contains_key("legacy"));
 
-    // 快取檔刪除後應清空行程內狀態
     fs::remove_file(&java_req_cache_path).unwrap();
     assert!(svc.load_cache().unwrap().is_empty());
 }
@@ -414,7 +406,6 @@ fn modrinth_parsers_facets_and_major_jump_detection() {
 
 #[test]
 fn loader_json_and_maven_xml_parsers_cover_all_five_loaders() {
-    // Paper（Fill v3 群組與舊版陣列）
     let paper_v3 = r#"{"versions":{"1.21":["1.21.4","1.21.1","1.21.4-rc1"],"1.20":["1.20.6"]}}"#;
     assert_eq!(
         parse_paper_versions(paper_v3).unwrap(),
@@ -443,7 +434,6 @@ fn loader_json_and_maven_xml_parsers_cover_all_five_loaders() {
         vec!["102", "101", "100"]
     );
 
-    // Fabric / Quilt
     let fab_games = r#"[{"version":"1.21.4","stable":true},{"version":"25w02a","stable":false},{"version":"1.20.1","stable":true}]"#;
     assert_eq!(
         parse_fabric_game_versions(fab_games).unwrap(),
@@ -464,7 +454,6 @@ fn loader_json_and_maven_xml_parsers_cover_all_five_loaders() {
         vec!["0.17.0-beta.1"]
     );
 
-    // Forge promotions & Maven XML
     let forge_promos = r#"{"promos":{"1.20.1-recommended":"47.3.0","1.20.1-latest":"47.3.0","1.21.4-recommended":"54.0.0","1.21.4-latest":"54.0.10","1.19.4-recommended":"45.1.0","1.18.2-latest":"40.2.21"}}"#;
     assert_eq!(
         parse_forge_mc_versions(forge_promos).unwrap(),
@@ -501,7 +490,6 @@ fn loader_json_and_maven_xml_parsers_cover_all_five_loaders() {
         Some("1.21.4-54.0.10")
     );
 
-    // NeoForge
     let neo = parse_neoforge_versions(
         r#"{"versions":["47.1.106","20.4.230","21.0.140","21.1.100","21.1.101-beta","21.1.102-beta","21.1.103-beta","21.1.104-beta","26.1.0.1"]}"#,
     )
@@ -550,7 +538,6 @@ fn server_inspector_detects_loaders_versions_sizes_and_scans_root() {
     let temp = common::TempTestDir::new("msm_cache_net", "srv_inspect");
     let root = temp.path();
 
-    // 1. Paper server.jar（內含 META-INF/main-class -> paperclip）與 logs/latest.log 版本推斷
     let paper_dir = root.join("PaperSrv");
     fs::create_dir_all(paper_dir.join("logs")).unwrap();
     {
@@ -570,7 +557,6 @@ fn server_inspector_detects_loaders_versions_sizes_and_scans_root() {
     assert_eq!(paper_info.minecraft_version.as_deref(), Some("1.21.4"));
     assert!(calculate_directory_size_bytes(&paper_dir) > 0);
 
-    // 2. Paper versions/paper-1.20.6.jar 與 bukkit.yml 特徵
     let paper_alt = root.join("PaperAlt");
     fs::create_dir_all(paper_alt.join("versions/1.20.6")).unwrap();
     fs::write(paper_alt.join("versions/1.20.6/paper-1.20.6.jar"), b"stub").unwrap();
@@ -584,7 +570,6 @@ fn server_inspector_detects_loaders_versions_sizes_and_scans_root() {
         Some("1.20.6")
     );
 
-    // 3. libraries/net/minecraftforge/forge/<ver> 版本推斷 + 其他 JAR 名稱辨識
     let forge_dir = root.join("ForgeSrv");
     fs::create_dir_all(forge_dir.join("libraries/net/minecraftforge/forge/1.20.1-47.2.0")).unwrap();
     assert_eq!(
@@ -620,12 +605,10 @@ fn server_inspector_detects_loaders_versions_sizes_and_scans_root() {
         LoaderKind::Vanilla
     );
 
-    // 無效目錄與隱藏資料夾應略過
     fs::create_dir_all(root.join("EmptyFolder")).unwrap();
     fs::create_dir_all(root.join(".hidden")).unwrap();
     fs::create_dir_all(root.join("bad name!")).unwrap();
 
-    // 首次掃描補登有效伺服器，二次掃描辨識為已納管
     let first = ServerInspector::scan_servers_root(root).unwrap();
     assert_eq!(first.already_managed, 0);
     assert!(first.newly_added.contains(&"PaperSrv".to_owned()));
@@ -696,7 +679,6 @@ fn running_server_registry_tracks_orphans_and_termination() {
     let reg = RunningServerRegistry::new(dir, inspector.clone());
     assert!(reg.find_orphans().unwrap().is_empty());
 
-    // 記錄執行中行程並切換 live_backup_active 旗標
     reg.record("Alpha", 100).unwrap();
     reg.record("MissingPid", 999).unwrap();
     reg.set_live_backup_active("Alpha", true).unwrap();
@@ -705,7 +687,6 @@ fn running_server_registry_tracks_orphans_and_termination() {
     let reg_path = dir.join(RunningServerRegistry::FILE_NAME);
     assert!(reg_path.is_file());
 
-    // 模擬另一次啟動：寫入存活、已退出與存取被拒三筆遺留紀錄
     let seeded = [
         TrackedServerProcess {
             server_name: "Alpha".to_owned(),
@@ -751,7 +732,6 @@ fn running_server_registry_tracks_orphans_and_termination() {
         .collect();
     fs::write(&reg_path, serde_json::to_vec(&payload).unwrap()).unwrap();
 
-    // 以全新登記實例跨實例切換 live_backup_active，並掃描孤兒行程
     let fresh_reg = RunningServerRegistry::new(dir, inspector.clone());
     fresh_reg
         .set_live_backup_active("AliveOrphan", true)
@@ -771,7 +751,6 @@ fn running_server_registry_tracks_orphans_and_termination() {
     assert!(!names.contains(&"StalePid"));
     assert!(!names.contains(&"DeadOrphan"));
 
-    // 終止存活孤兒與不存在行程，並移除本會話記錄
     let alive = orphans
         .iter()
         .find(|o| o.server_name == "AliveOrphan")

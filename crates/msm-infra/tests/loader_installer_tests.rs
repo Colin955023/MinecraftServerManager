@@ -220,9 +220,7 @@ fn java_req_get_cached_only_reloads_when_file_appears_later() {
     let temp_dir = common::TempTestDir::new("msm_loader_inst", "java_req_reload");
     let temp = temp_dir.path();
     let svc = msm_infra::loaders::MinecraftJavaRequirementService::new(temp);
-    // 初次檔案不存在，快取應為空且不應卡死在「已載入空表」
     assert_eq!(svc.get_cached_only("1.21.4"), None);
-    // 之後寫入官方快取檔，get_cached_only 必須偵測到變更並回傳正確主版本
     std::fs::write(
         temp.join(msm_infra::loaders::JAVA_REQUIREMENTS_CACHE_FILE),
         r#"{"1.21.4":21,"1.16.5":8}"#,
@@ -240,7 +238,6 @@ fn installer_progress_estimator_advances_monotonically() {
     assert!(est.feed_output("Processing data 50%") >= 50);
     assert!(est.feed_output("Patching server jar") >= 85);
     assert_eq!(est.feed_output("Successfully installed server"), 98);
-    // 後續一般輸出不應倒退
     assert!(est.feed_output("Done") >= 92);
 }
 

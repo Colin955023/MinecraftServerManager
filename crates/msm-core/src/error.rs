@@ -1,10 +1,7 @@
-//! 核心層錯誤型別。
-
 use std::fmt;
 
 use msm_domain::DomainError;
 
-/// 核心層與基礎設施層共用錯誤分類。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreError {
     Domain(DomainError),
@@ -91,5 +88,4 @@ impl From<std::io::Error> for CoreError {
     }
 }
 
-/// 核心層標準回傳結果型別。
 pub type CoreResult<T> = Result<T, CoreError>;

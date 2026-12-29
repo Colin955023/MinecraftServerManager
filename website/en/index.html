@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <script src="../assets/js/theme-init.js"></script>
+  <title data-app-version>Minecraft Server Manager v3.1.0 — Native Windows Management Tool</title>
+  <meta name="description"
+    content="Single-file, zero-extraction Windows 10/11 Minecraft server manager built with Rust and Slint. Supports Paper, Fabric, Quilt, Forge, NeoForge, live and scheduled backups, one-click core upgrades, .mrpack imports, Modrinth mod/plugin management, trial mode, and winget Java management.">
+  <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://colin955023.github.io/MinecraftServerManager/en/">
+  <link rel="alternate" hreflang="zh-Hant" href="https://colin955023.github.io/MinecraftServerManager/">
+  <link rel="alternate" hreflang="en" href="https://colin955023.github.io/MinecraftServerManager/en/">
+  <link rel="alternate" hreflang="x-default" href="https://colin955023.github.io/MinecraftServerManager/">
+  <meta property="og:image" content="https://colin955023.github.io/MinecraftServerManager/assets/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Minecraft Server Manager - Manage Servers page">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="Minecraft Server Manager — Native Windows Management Tool">
+  <meta property="og:description"
+    content="Single-file Windows 10/11 tool supporting Paper/Fabric/Quilt/Forge/NeoForge, live and scheduled backups, one-click upgrades, .mrpack import, Modrinth management, trial mode, and winget Java management.">
+  <meta property="og:url" content="https://colin955023.github.io/MinecraftServerManager/en/">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/site.js" defer></script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "Minecraft Server Manager",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Windows 10 (2004+) / Windows 11 x64",
+        "softwareVersion": "3.1.0",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "url": "https://colin955023.github.io/MinecraftServerManager/en/",
+        "downloadUrl": "https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe",
+        "codeRepository": "https://github.com/Colin955023/MinecraftServerManager",
+        "description": "Single-file, zero-extraction Windows 10/11 Minecraft server manager built with Rust and Slint.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "Colin955023"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Do I need to install any runtime or extract files before running the app?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. It ships as a single self-contained MinecraftServerManager.exe. Standard mode never writes to %TEMP%; if you choose Trial Mode on first launch, it creates an isolated workspace under %TEMP% and lets you clean it up on exit."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which Windows versions are supported and how is Java chosen?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Supports Windows 10 (2004 / Build 19041+) and Windows 11 x64. Built with Rust and Slint (FemtoVG GPU rendering with software fallback). Java major versions follow official Mojang version metadata (Java 8 if unspecified) and can be installed, upgraded, or removed via winget inside Java Management."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Will restoring a backup overwrite previous logs or crash reports?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Before restoring, the app validates the archive, snapshots the current directory, preserves logs/ and crash-reports/, and merges them back afterward. On write errors or file locks, it automatically rolls back."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What happens to running servers if the manager closes unexpectedly?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Running server PIDs and start timestamps are persisted. On the next launch, the manager detects orphaned processes so you can handle them safely without port conflicts or world corruption."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I move servers to another drive or configure an external backup folder?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "When all servers are stopped, open Manage Servers -> Quick Actions & Root Migration to relocate the root directory. External backup folders are configured in General & JVM, and scheduled backup intervals in Backups & Restore."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+
+<body>
+  <svg class="icon-sprite" width="0" height="0" aria-hidden="true">
+    <symbol id="icon-gear" viewBox="0 0 24 24">
+      <path
+        d="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"
+        fill="#0078D4" />
+      <circle cx="12" cy="12" r="2" fill="#50E6FF" />
+    </symbol>
+    <symbol id="icon-expand" viewBox="0 0 16 16">
+      <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9" fill="none" stroke="currentColor"
+        stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="icon-theme" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
+    </symbol>
+  </svg>
+
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="container navbar" id="navbar-inner">
+      <a class="brand" href="#top">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+          <use href="#icon-gear" />
+        </svg>
+        <span>Minecraft Server Manager</span>
+        <span class="brand-version" data-app-version>v3.1.0</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Main navigation">
+        <button type="button" id="site-nav-toggle" class="nav-toggle" popovertarget="site-nav-menu"
+          aria-controls="site-nav-menu" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 3.5h12M2 8h12M2 12.5h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span>Menu</span>
+        </button>
+        <ul id="site-nav-menu" class="nav-links" popover="auto">
+          <li><a href="#screenshots">Screenshots</a></li>
+          <li><a href="#capabilities">Specs</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-sm" href="../" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+        <button type="button" id="site-theme-toggle" class="btn btn-sm theme-toggle" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+            <use href="#icon-theme" />
+          </svg>
+          <span>Light theme</span>
+        </button>
+        <a class="btn btn-primary btn-sm"
+          href="https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe"
+          target="_blank" rel="noopener noreferrer">Download (.exe)<span class="visually-hidden"> (opens in a new
+            tab)</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1>Minecraft Server Manager</h1>
+          <p class="hero-lead">
+            A native Windows desktop tool with zero extraction and zero external runtime requirements. Create servers,
+            match Java versions automatically, monitor live consoles, manage mods, and perform rollback-safe backups in
+            a single window.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary"
+              href="https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe"
+              target="_blank" rel="noopener noreferrer">Download Latest (.exe)<span class="visually-hidden"> (opens in a
+                new tab)</span></a>
+            <a class="btn" href="#screenshots">Browse Screenshots</a>
+          </div>
+          <div class="hero-meta-links">
+            <a href="https://github.com/Colin955023/MinecraftServerManager/releases" target="_blank"
+              rel="noopener noreferrer">GitHub Releases<span class="visually-hidden"> (opens in a new tab)</span></a>
+            <a href="https://github.com/Colin955023/MinecraftServerManager" target="_blank"
+              rel="noopener noreferrer">Source Code<span class="visually-hidden"> (opens in a new tab)</span></a>
+            <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/USER_GUIDE.en.md"
+              target="_blank" rel="noopener noreferrer">User Guide<span class="visually-hidden"> (opens in a new
+                tab)</span></a>
+          </div>
+          <ul class="hero-facts" aria-label="Application overview">
+            <li>Windows 10/11 x64 (2004+)</li>
+            <li>Rust + Slint single executable (~16.8 MB)</li>
+            <li>Built-in zero-setup Trial Mode</li>
+            <li>GPL-3.0-only Open Source</li>
+          </ul>
+        </div>
+
+        <figure class="hero-visual">
+          <button type="button" class="hero-visual-btn" command="show-modal" commandfor="screenshot-lightbox"
+            data-shot-src="../assets/screenshots/manage-servers.avif" data-shot-title="Manage Servers"
+            data-shot-desc="Shows registered and running counts, root directory, integrity and Java readiness badges, plus General & JVM, server.properties, Backups & Restore, and Core Upgrade tabs.">
+            <img
+              srcset="../assets/screenshots/manage-servers-640.avif 640w, ../assets/screenshots/manage-servers.avif 1688w"
+              sizes="(width >= 60rem) 54vw, 100vw" src="../assets/screenshots/manage-servers.avif" width="1688"
+              height="990" fetchpriority="high" decoding="async"
+              alt="Minecraft Server Manager main window showing the sidebar navigation, server list, integrity status, and four configuration tabs.">
+            <span class="visual-zoom-hint" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16">
+                <use href="#icon-expand" />
+              </svg>
+              Zoom in
+            </span>
+          </button>
+          <figcaption class="hero-visual-caption">
+            <span>Manage Servers — Windows 11 capture</span>
+            <a href="#screenshots">View 9 more screenshots</a>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section deferred-section">
+      <div class="container">
+        <div class="section-head-row">
+          <hgroup class="section-header">
+            <h2>Feature Tour</h2>
+            <p class="section-lead">Switch categories and click any preview to open the full-resolution lightbox.
+              English UI screenshots will be updated once full i18n is complete.</p>
+          </hgroup>
+
+          <div class="stage-tabs" focusgroup="tablist nomemory" aria-label="Screenshot categories">
+            <button type="button" id="stage-tab-overview" class="stage-tab" aria-selected="true" focusgroupstart>Daily
+              Management</button>
+            <button type="button" id="stage-tab-mods" class="stage-tab" aria-selected="false">Mods & Extensions</button>
+            <button type="button" id="stage-tab-system" class="stage-tab" aria-selected="false">Environment &
+              Trial</button>
+          </div>
+        </div>
+
+        <div class="stage-panels">
+          <div role="tabpanel" id="stage-panel-overview" aria-labelledby="stage-tab-overview" class="stage-panel">
+            <div class="stage-panel-inner">
+              <div class="stage-viewer">
+                <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
+                  data-shot-group="overview" data-shot-index="0"
+                  data-shot-src="../assets/screenshots/create-server.avif" data-shot-title="Create New Server"
+                  data-shot-desc="Uses official Mojang and loader JSON catalogs to show required Java status, memory warnings, EULA notice, and JVM flag safety filtering.">
+                  <img
+                    srcset="../assets/screenshots/create-server-640.avif 640w, ../assets/screenshots/create-server.avif 1600w"
+                    sizes="(width >= 60rem) 86vw, 100vw" src="../assets/screenshots/create-server.avif" width="1600"
+                    height="920" loading="lazy" decoding="async"
+                    alt="Create New Server page showing the EULA notice, Java readiness status, loader selector, and memory configuration.">
+                  <span class="visual-zoom-hint" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16">
+                      <use href="#icon-expand" />
+                    </svg>
+                    Zoom in
+                  </span>
+                </button>
+                <div class="stage-bar">
+                  <div class="stage-caption">
+                    <h3 class="stage-title">Create New Server</h3>
+                    <p class="stage-desc">Fetches official Mojang and loader JSON catalogs, defaults to the latest Paper
+                      release, and shows Java readiness and memory warnings.</p>
+                  </div>
+                  <div class="stage-controls" role="group" aria-label="Switch daily management screenshots">
+                    <button type="button" class="btn btn-sm stage-prev" aria-label="Previous screenshot">Prev</button>
+                    <span class="stage-counter" aria-live="polite">1 / 3</span>
+                    <button type="button" class="btn btn-sm stage-next" aria-label="Next screenshot">Next</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="stage-data" hidden>
+                <span data-shot-src="../assets/screenshots/server-monitor.avif"
+                  data-shot-srcset="../assets/screenshots/server-monitor-640.avif 640w, ../assets/screenshots/server-monitor.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990"
+                  data-shot-alt="Server Monitor page showing CPU and memory metrics, public IP detection, live console log, and the Start Server button."
+                  data-shot-title="Live Console Monitor"
+                  data-shot-desc="Embedded monitor tab with CPU, private working set memory, online player count, public IP & port probing, console zoom, and crash reports."></span>
+                <span data-shot-src="../assets/screenshots/player-management.avif"
+                  data-shot-srcset="../assets/screenshots/player-management-640.avif 640w, ../assets/screenshots/player-management.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990"
+                  data-shot-alt="Players & Lists sub-tab inside Server Monitor showing online/offline player actions and columns for ops, whitelist, banned players, and banned IPs."
+                  data-shot-title="Players & Lists Management"
+                  data-shot-desc="One-click OP, kick, ban, and IP-ban actions alongside direct editing of ops.json, whitelist.json, banned-players.json, and banned-ips.json."></span>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="stage-panel-mods" aria-labelledby="stage-tab-mods" class="stage-panel"
+            hidden="until-found">
+            <div class="stage-panel-inner">
+              <div class="stage-viewer">
+                <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
+                  data-shot-group="mods" data-shot-index="0" data-shot-src="../assets/screenshots/mods-local.avif"
+                  data-shot-title="Installed Mods & Plugins"
+                  data-shot-desc="Manages mods/ for Fabric/Quilt/Forge/NeoForge and plugins/ for Paper with Jar-in-Jar scanning, batch toggle, install queue, updates, and TXT/JSON/HTML/XLSX export.">
+                  <img
+                    srcset="../assets/screenshots/mods-local-640.avif 640w, ../assets/screenshots/mods-local.avif 1688w"
+                    sizes="(width >= 60rem) 86vw, 100vw" src="../assets/screenshots/mods-local.avif" width="1688"
+                    height="990" loading="lazy" fetchpriority="low" decoding="async"
+                    alt="Mods & Plugins page listing installed .jar files, versions, enabled status, and the export toolbar.">
+                  <span class="visual-zoom-hint" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16">
+                      <use href="#icon-expand" />
+                    </svg>
+                    Zoom in
+                  </span>
+                </button>
+                <div class="stage-bar">
+                  <div class="stage-caption">
+                    <h3 class="stage-title">Installed Mods & Plugins</h3>
+                    <p class="stage-desc">Supports batch enable/disable, updates with major-version warnings, and 4
+                      export formats.</p>
+                  </div>
+                  <div class="stage-controls" role="group" aria-label="Switch mods screenshots">
+                    <button type="button" class="btn btn-sm stage-prev" aria-label="Previous screenshot">Prev</button>
+                    <span class="stage-counter" aria-live="polite">1 / 3</span>
+                    <button type="button" class="btn btn-sm stage-next" aria-label="Next screenshot">Next</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="stage-data" hidden>
+                <span data-shot-src="../assets/screenshots/mods-modrinth.avif"
+                  data-shot-srcset="../assets/screenshots/mods-modrinth-640.avif 640w, ../assets/screenshots/mods-modrinth.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990"
+                  data-shot-alt="Modrinth search tab showing the search bar, sort options, and install buttons."
+                  data-shot-title="Modrinth Search & Dependency Install"
+                  data-shot-desc="Search compatible mods or plugins directly from Modrinth, filter out client-only projects, pick versions, and auto-install required dependencies."></span>
+                <span data-shot-src="../assets/screenshots/import-server.avif"
+                  data-shot-srcset="../assets/screenshots/import-server-640.avif 640w, ../assets/screenshots/import-server.avif 1600w"
+                  data-shot-width="1600" data-shot-height="920"
+                  data-shot-alt="Import Server page showing source type selector, path input, and copy or move mode options."
+                  data-shot-title="Import Servers & Modpacks"
+                  data-shot-desc="Import existing folders, ZIP archives, and Modrinth .mrpack modpacks in copy or move mode with safe startup script extraction."></span>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="stage-panel-system" aria-labelledby="stage-tab-system" class="stage-panel"
+            hidden="until-found">
+            <div class="stage-panel-inner">
+              <div class="stage-viewer">
+                <button type="button" class="stage-preview-btn" command="show-modal" commandfor="screenshot-lightbox"
+                  data-shot-group="system" data-shot-index="0"
+                  data-shot-src="../assets/screenshots/initial-setup-trial.avif"
+                  data-shot-title="First Launch & Trial Mode"
+                  data-shot-desc="Choose a production root directory or jump into Trial Mode under %TEMP% with optional cleanup on exit.">
+                  <img
+                    srcset="../assets/screenshots/initial-setup-trial-640.avif 640w, ../assets/screenshots/initial-setup-trial.avif 1600w"
+                    sizes="(width >= 60rem) 86vw, 100vw" src="../assets/screenshots/initial-setup-trial.avif"
+                    width="1600" height="920" loading="lazy" fetchpriority="low" decoding="async"
+                    alt="First launch setup dialog offering a choice between selecting a server root folder and entering Trial Mode.">
+                  <span class="visual-zoom-hint" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16">
+                      <use href="#icon-expand" />
+                    </svg>
+                    Zoom in
+                  </span>
+                </button>
+                <div class="stage-bar">
+                  <div class="stage-caption">
+                    <h3 class="stage-title">First Launch & Trial Mode</h3>
+                    <p class="stage-desc">Pick a production folder or explore safely in Trial Mode with clean-on-exit
+                      support.</p>
+                  </div>
+                  <div class="stage-controls" role="group" aria-label="Switch system screenshots">
+                    <button type="button" class="btn btn-sm stage-prev" aria-label="Previous screenshot">Prev</button>
+                    <span class="stage-counter" aria-live="polite">1 / 3</span>
+                    <button type="button" class="btn btn-sm stage-next" aria-label="Next screenshot">Next</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="stage-data" hidden>
+                <span data-shot-src="../assets/screenshots/java-management.avif"
+                  data-shot-srcset="../assets/screenshots/java-management-640.avif 640w, ../assets/screenshots/java-management.avif 1600w"
+                  data-shot-width="1600" data-shot-height="920"
+                  data-shot-alt="Java Management page listing detected Java versions, vendors, paths, and winget install buttons."
+                  data-shot-title="Java Management"
+                  data-shot-desc="Detects installed JDK/JRE runtimes and lets you install, upgrade, or uninstall OpenJDK via winget."></span>
+                <span data-shot-src="../assets/screenshots/about-settings.avif"
+                  data-shot-srcset="../assets/screenshots/about-settings-640.avif 640w, ../assets/screenshots/about-settings.avif 1688w"
+                  data-shot-width="1688" data-shot-height="990"
+                  data-shot-alt="About & Settings page showing data paths, theme selector, UI scale, accent color, sound, language, and backup settings."
+                  data-shot-title="About & Settings"
+                  data-shot-desc="Displays data paths and cache/log sizes alongside theme, UI scale (90%–150%), accent color, language, backup retention, and auto-update settings."></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="capabilities" class="section deferred-section">
+      <div class="container">
+        <hgroup class="section-header">
+          <h2>Technical Specifications & Build</h2>
+          <p class="section-lead">Built for reliability, strict path safety, and zero-bloat Windows deployment.</p>
+        </hgroup>
+
+        <dl class="spec-grid">
+          <div class="spec-entry">
+            <dt>Dynamic Java Matching</dt>
+            <dd>Reads <code>javaVersion.majorVersion</code> directly from official Mojang JSON (defaulting to Java 8
+              when omitted), filters <code>javapath</code> shims, verifies 64-bit PE binaries, and installs/upgrades
+              JDKs via <code>winget</code>.</dd>
+          </div>
+          <div class="spec-entry">
+            <dt>Safe Launch & Process Tracking</dt>
+            <dd>Generates <code>start_server.bat</code> with absolute Java paths, validates <code>@argfile</code>
+              entries, blocks dangerous JVM flags, isolates <code>JAVA_TOOL_OPTIONS</code>, and tracks running PIDs with
+              start timestamps.</dd>
+          </div>
+          <div class="spec-entry">
+            <dt>Path Safety & Rollback Backups</dt>
+            <dd>Enforces directory boundary checks against symlink traversal and zip bombs. Supports live backups
+              (<code>save-off</code>/<code>save-all</code> → <code>save-on</code>), scheduled intervals, and
+              rollback-safe restores that preserve <code>logs/</code> and <code>crash-reports/</code>.</dd>
+          </div>
+          <div class="spec-entry">
+            <dt>Modrinth Verification & Updates</dt>
+            <dd>Downloads strictly from official HTTPS Modrinth CDNs with hash verification, hash-first matching,
+              Jar-in-Jar dependency scanning, Quilt compatibility, and offline cache fallback.</dd>
+          </div>
+        </dl>
+
+        <h3 id="loader-table-title" class="subsec-heading">Supported Server Loaders</h3>
+        <div class="table-wrapper" role="region" aria-labelledby="loader-table-title" tabindex="0">
+          <table class="data-table table-loaders">
+            <thead>
+              <tr>
+                <th scope="col">Loader</th>
+                <th scope="col">Creation &amp; Launch</th>
+                <th scope="col">Integrity Check Criteria</th>
+                <th scope="col">Mods &amp; Plugins</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Paper</th>
+                <td>One-click create; <code>start_server.bat</code> runs <code>paper.jar</code></td>
+                <td>Checks <code>paper.jar</code> / <code>paper*.jar</code> / <code>server.jar</code> (plus
+                  <code>libraries/</code> once unpacked; missing <code>eula.txt</code> or scripts only raise warnings
+                  while EULA still blocks launch)</td>
+                <td><code>plugins/</code> (recommended for multiplayer survival; searchable on Modrinth)</td>
+              </tr>
+              <tr>
+                <th scope="row">Fabric</th>
+                <td>One-click create; official installer + <code>start_server.bat</code> runs
+                  <code>fabric-server-launch.jar</code></td>
+                <td><code>fabric-server-launch.jar</code> (with <code>server.jar</code> and
+                  <code>libraries/net/fabricmc/fabric-loader</code>) or single-jar launcher
+                  (<code>fabric-server-mc.*.jar</code> / <code>install.properties</code> and
+                  <code>.fabric/server/</code>)</td>
+                <td>Scans <code>fabric.mod.json</code> with Modrinth dependency resolution and updates</td>
+              </tr>
+              <tr>
+                <th scope="row">NeoForge</th>
+                <td>One-click create; official installer + <code>start_server.bat</code> with
+                  <code>user_jvm_args.txt</code> and argfiles</td>
+                <td>Modern: <code>libraries/net/neoforged/neoforge</code> (JAR and <code>win_args.txt</code>); 1.20.1:
+                  <code>libraries/net/neoforged/forge</code> and <code>libraries/net/minecraft/server</code></td>
+                <td>Parses and manages <code>neoforge.mods.toml</code> / <code>mods.toml</code></td>
+              </tr>
+              <tr>
+                <th scope="row">Forge</th>
+                <td>One-click create; <code>start_server.bat</code> (with argfiles or legacy <code>forge*.jar</code>)
+                </td>
+                <td>Modern: <code>libraries/net/minecraftforge/forge</code> (JAR and <code>win_args.txt</code>); 1.20.3
+                  shim: <code>forge-*-shim.jar</code> + libraries; Legacy: <code>forge*.jar</code> +
+                  <code>libraries/</code></td>
+                <td>Supports <code>mods.toml</code>, <code>neoforge.mods.toml</code>, and legacy <code>mcmod.info</code>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Quilt</th>
+                <td>One-click create; official installer + <code>start_server.bat</code> runs
+                  <code>quilt-server-launch.jar</code></td>
+                <td><code>quilt-server-launch.jar</code>, <code>server.jar</code>, and
+                  <code>libraries/org/quiltmc/quilt-loader</code></td>
+                <td>Supports <code>quilt.mod.json</code> with Fabric compatibility</td>
+              </tr>
+              <tr>
+                <th scope="row">Vanilla (Import only)</th>
+                <td>Import and scan existing servers only; runs <code>server.jar</code></td>
+                <td><code>server.jar</code> / <code>minecraft_server*.jar</code> (plus unpacked
+                  <code>versions/versions.list</code>, <code>libraries/libraries.list</code>, and
+                  <code>cache/download-context</code>)</td>
+                <td>Official unmodded server (excluded from Mods &amp; Plugins)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="guide-split">
+          <div class="guide-steps">
+            <h3>Quick Start</h3>
+            <ol>
+              <li>Download <a
+                  href="https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe"
+                  target="_blank" rel="noopener noreferrer"><code>MinecraftServerManager.exe</code><span
+                    class="visually-hidden"> (opens in a new tab)</span></a> from <a
+                  href="https://github.com/Colin955023/MinecraftServerManager/releases" target="_blank"
+                  rel="noopener noreferrer">GitHub Releases<span class="visually-hidden"> (opens in a new
+                    tab)</span></a>.</li>
+              <li>Pick a server root folder on first launch, or enter <strong>Trial Mode</strong> to explore safely in a
+                temporary directory.</li>
+              <li>Create a server (<strong>Paper</strong> recommended), review the EULA notice, and complete
+                initialization.</li>
+              <li>Manage settings, backups, mods, and live console from <strong>Manage Servers</strong>.</li>
+            </ol>
+          </div>
+
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>Run, verify, and build from source (PowerShell 7)</span>
+              <div class="copy-wrap">
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-build"
+                  aria-label="Copy PowerShell commands">
+                  <svg class="icon-copy" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <rect x="5.5" y="5.5" width="8" height="8.5" rx="1.2" fill="none" stroke="currentColor"
+                      stroke-width="1.4" />
+                    <path d="M10.5 3.5V2.8A1.3 1.3 0 0 0 9.2 1.5H3.3A1.3 1.3 0 0 0 2 2.8v6.9A1.3 1.3 0 0 0 3.3 11h.7"
+                      fill="none" stroke="currentColor" stroke-width="1.4" />
+                  </svg>
+                  <svg class="icon-check" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M3 8.5l3.2 3.2L13 4.5" fill="none" stroke="currentColor" stroke-width="1.8"
+                      stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <span>Copy</span>
+                </button>
+                <span class="copy-status" role="status"></span>
+              </div>
+            </div>
+            <pre id="cmd-build"><code>cargo run -p msm-app
+pwsh -NoProfile -File scripts\rust_quality_gate.ps1
+pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
+            <p class="code-foot">
+              Layered architecture: <code>msm-app → msm-infra / msm-win32 / msm-core / msm-domain</code> with static
+              checks in <code>tests/msm-arch-tests</code>. See <a
+                href="https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/TECHNICAL_OVERVIEW.en.md"
+                target="_blank" rel="noopener noreferrer">TECHNICAL_OVERVIEW.en.md<span class="visually-hidden"> (opens
+                  in a new tab)</span></a>.
+            </p>
+          </div>
+        </div>
+
+        <h3 id="arch-table-title" class="subsec-heading">Local Configuration &amp; Cache Paths</h3>
+        <div class="table-wrapper" role="region" aria-labelledby="arch-table-title" tabindex="0">
+          <table class="data-table table-paths">
+            <thead>
+              <tr>
+                <th scope="col">Data Item</th>
+                <th scope="col">Default Path</th>
+                <th scope="col">Storage &amp; Corruption Protection</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">User Settings</th>
+                <td><code>%LOCALAPPDATA%\Programs\MinecraftServerManager\user_settings.json</code></td>
+                <td>Atomic writes; corrupted files are archived as <code>.bad</code> and reset to defaults</td>
+              </tr>
+              <tr>
+                <th scope="row">Server Registry</th>
+                <td><code>&lt;Selected Folder&gt;\servers\servers.json</code></td>
+                <td>Tracks created/imported servers and per-server backup directories with atomic writes</td>
+              </tr>
+              <tr>
+                <th scope="row">Running Processes</th>
+                <td><code>%LOCALAPPDATA%\Programs\MinecraftServerManager\running_servers.json</code></td>
+                <td>Records running server PIDs and start timestamps for orphan detection on relaunch</td>
+              </tr>
+              <tr>
+                <th scope="row">Version &amp; Installer Cache</th>
+                <td><code>%LOCALAPPDATA%\Programs\MinecraftServerManager\Cache\</code></td>
+                <td>12-hour version cache with offline fallback; keeps the latest 2 installers per loader under
+                  <code>Cache\installers\</code> with full <code>.sha256</code> verification</td>
+              </tr>
+              <tr>
+                <th scope="row">Application Logs &amp; Session Marker</th>
+                <td><code>%LOCALAPPDATA%\Programs\MinecraftServerManager\logs\</code></td>
+                <td>Rotating logs (auto-pruned after 30 days) and <code>session.marker</code> for unclean-exit detection
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Mod Index Cache</th>
+                <td><code>&lt;ServerDir&gt;\mods\.modcache\mod_index.json</code> (<code>plugins\</code> for Paper)</td>
+                <td>Skips re-hashing unchanged JARs based on size and UTC mtime (displayed in local time)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section deferred-section">
+      <div class="container">
+        <div class="section-header">
+          <h2>FAQ</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>Do I need to install any runtime or extract files before running the app?</summary>
+            <div class="faq-body">
+              <p>No. It ships as a single self-contained <code>MinecraftServerManager.exe</code>. Standard mode never
+                writes to <code>%TEMP%</code>; Trial Mode uses an isolated temporary folder and lets you clean it up on
+                exit.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Which Windows versions are supported and how is Java chosen?</summary>
+            <div class="faq-body">
+              <p>Supports Windows 10 (2004 / Build 19041+) and Windows 11 x64. Java major versions strictly follow
+                official Mojang version metadata (Java 8 when unspecified), with <code>winget</code> management built
+                into the Java Management page.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Will restoring a backup overwrite previous logs or crash reports?</summary>
+            <div class="faq-body">
+              <p>No. Existing <code>logs/</code> and <code>crash-reports/</code> are preserved and merged back after
+                restore, with full snapshot rollback on failure.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>What happens to running servers if the manager closes unexpectedly?</summary>
+            <div class="faq-body">
+              <p>Running PIDs and start timestamps are recorded so the next launch detects orphaned server processes and
+                helps you handle them safely.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>How do I move servers to another drive or configure an external backup folder?</summary>
+            <div class="faq-body">
+              <p>Stop all servers and use <strong>Manage Servers → Quick Actions & Root Migration</strong>. External
+                backup folders are set in <strong>General & JVM</strong>, and scheduled backups in <strong>Backups &
+                  Restore</strong>.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-flex">
+      <div>
+        <strong>Minecraft Server Manager</strong> <span data-app-version>v3.1.0</span> · Copyright (C) 2025-2027
+        Colin955023 ·
+        <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/LICENSE" target="_blank"
+          rel="noopener noreferrer">GPL-3.0-only<span class="visually-hidden"> (opens in a new tab)</span></a>
+      </div>
+      <div>
+        <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/USER_GUIDE.en.md"
+          target="_blank" rel="noopener noreferrer">User Guide<span class="visually-hidden"> (opens in a new
+            tab)</span></a> ·
+        <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/TECHNICAL_OVERVIEW.en.md"
+          target="_blank" rel="noopener noreferrer">Technical Overview<span class="visually-hidden"> (opens in a new
+            tab)</span></a> ·
+        <a href="https://github.com/Colin955023/MinecraftServerManager/issues" target="_blank"
+          rel="noopener noreferrer">Issues<span class="visually-hidden"> (opens in a new tab)</span></a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="screenshot-lightbox" class="lightbox" closedby="any" aria-labelledby="lightbox-title">
+    <div class="lightbox-header">
+      <div class="lightbox-title-wrap">
+        <h2 id="lightbox-title">Preview</h2>
+        <span id="lightbox-counter" class="stage-counter" aria-live="polite"></span>
+      </div>
+      <div class="lightbox-actions">
+        <button type="button" id="lightbox-prev" class="btn btn-sm" aria-label="Previous screenshot">Prev</button>
+        <button type="button" id="lightbox-next" class="btn btn-sm" aria-label="Next screenshot">Next</button>
+        <button type="button" class="lightbox-close" command="close" commandfor="screenshot-lightbox" autofocus>Close
+          (Esc)</button>
+      </div>
+    </div>
+    <div class="lightbox-content">
+      <img id="lightbox-img" width="1688" height="990" decoding="async" alt="">
+      <p id="lightbox-desc" class="text-muted"></p>
+    </div>
+  </dialog>
+</body>
+
+</html>

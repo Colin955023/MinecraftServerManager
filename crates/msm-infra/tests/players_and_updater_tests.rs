@@ -57,7 +57,6 @@ fn player_config_store_round_trips_and_preserves_corrupt_files() {
     assert_eq!(loaded.whitelist[0].name, "Steve");
     assert_eq!(loaded.banned_ips[0].ip, "198.51.100.10");
 
-    // 損毀 ops.json 應另存 .bad 並回傳錯誤
     fs::write(root.join("ops.json"), "{broken").unwrap();
     assert!(ServerPlayerConfigStore::load_bundle(root).is_err());
     assert!(root.join("ops.json.bad").exists());
@@ -120,7 +119,6 @@ fn github_updater_enforces_immutable_trust_sha256_and_pe_validation() {
     .unwrap();
     assert_eq!(sha.len(), 64);
 
-    // 驗證真實 PE + SHA-256 替換成功，非 PE 內容拒絕且保留原檔
     let temp = common::TempTestDir::new("msm_upd", "exe");
     let root = temp.path();
     let target_exe = root.join("MinecraftServerManager.exe");
@@ -223,4 +221,47 @@ fn release_page_trust_policy_and_null_release_fields_are_handled_safely() {
         .expect("update should be available");
     assert_eq!(info.release_notes, "（無更新紀錄）");
     assert_eq!(info.release_page_url, DEFAULT_RELEASE_PAGE_URL);
+}
+
+#[test]
+fn select_release_notes_for_language_extracts_matching_section_or_falls_back() {
+    use msm_infra::updater::select_release_notes_for_language;
+
+    let mut zh_lines = String::from("### 繁體中文\n");
+    for i in 1..=18 {
+        zh_lines.push_str(&format!("- 修正項目 {i}\n"));
+    }
+    let bilingual = format!("{zh_lines}\n### English\n- Fix A\n- Add B\n");
+    assert_eq!(
+        select_release_notes_for_language(&bilingual, true),
+        "- Fix A\n- Add B"
+    );
+
+    let payload = serde_json::json!({
+        "tag_name": "v3.1.0",
+        "body": bilingual,
+        "html_url": "https://github.com/Colin955023/MinecraftServerManager/releases/tag/v3.1.0",
+        "immutable": true,
+        "assets": [
+            {
+                "name": "MinecraftServerManager.exe",
+                "browser_download_url": "https://github.com/Colin955023/MinecraftServerManager/releases/download/v3.1.0/MinecraftServerManager.exe",
+                "size": 100
+            },
+            {
+                "name": "MinecraftServerManager.exe.sha256",
+                "browser_download_url": "https://github.com/Colin955023/MinecraftServerManager/releases/download/v3.1.0/MinecraftServerManager.exe.sha256",
+                "size": 90
+            }
+        ]
+    });
+    let info_en =
+        AppUpdateService::check_release_json_for_language("3.0.0", &payload.to_string(), true)
+            .expect("parse en")
+            .expect("update available");
+    assert_eq!(info_en.release_notes, "- Fix A\n- Add B");
+
+    let legacy = "### 重大更新\n- 舊版單語內容";
+    assert_eq!(select_release_notes_for_language(legacy, true), legacy);
+    assert_eq!(select_release_notes_for_language(legacy, false), legacy);
 }

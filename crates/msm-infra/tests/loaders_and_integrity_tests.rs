@@ -49,7 +49,6 @@ fn mojang_json_java_requirement_defaults_to_java_8_when_omitted() {
     assert_eq!(releases.len(), 1);
     assert!(releases.contains_key("1.21.4"));
 
-    // 拒絕含路徑穿越或斜線的上游版本字串
     let evil_fabric =
         r#"[{"version":"../evil","stable":true},{"version":"0.16.10","stable":true}]"#;
     assert_eq!(
@@ -113,7 +112,6 @@ fn five_loaders_allowlists_and_creation_workflow_work() {
         "eula=true\r\n"
     );
 
-    // 未放核心 JAR 時完整性檢查必須報錯，放好合法 JAR 後必須通過
     let missing = ServerIntegrityService::inspect(&result.server_dir, LoaderKind::Paper);
     assert!(!missing.is_valid);
     write_test_jar(
@@ -157,10 +155,8 @@ fn forge_strict_integrity_and_paper_priority_detection() {
     fs::write(forge_dir.join("start_server.bat"), "@echo off\n").unwrap();
     fs::write(forge_dir.join("eula.txt"), "eula=true\n").unwrap();
 
-    // 完整時必須通過
     assert!(ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge).is_valid);
 
-    // 缺少 user_jvm_args.txt / eula.txt / start_server.bat 改為警告，不再令結構完整性無效
     fs::remove_file(forge_dir.join("user_jvm_args.txt")).unwrap();
     let warn_jvm = ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge);
     assert!(warn_jvm.is_valid);
@@ -172,7 +168,6 @@ fn forge_strict_integrity_and_paper_priority_detection() {
     );
     fs::write(forge_dir.join("user_jvm_args.txt"), "-Xmx4G\n").unwrap();
 
-    // 缺少 win_args.txt 參照 JAR 仍必須判定結構無效
     fs::remove_file(&req_jar).unwrap();
     assert!(!ServerIntegrityService::inspect(&forge_dir, LoaderKind::Forge).is_valid);
     fs::write(&req_jar, b"jar").unwrap();
@@ -182,7 +177,6 @@ fn forge_strict_integrity_and_paper_priority_detection() {
     assert!(warn_eula.is_valid);
     assert!(warn_eula.warnings.iter().any(|w| w.contains("eula.txt")));
 
-    // set_eula_accepted 原子保留註解更新
     fs::write(
         forge_dir.join("eula.txt"),
         "# Mojang EULA\r\neula=false\r\n",
@@ -195,7 +189,6 @@ fn forge_strict_integrity_and_paper_priority_detection() {
     assert!(updated_eula.contains("# Mojang EULA"));
     assert!(updated_eula.contains("eula=true"));
 
-    // Paper 優先權：同時含 server.jar 與 paper-*.jar 必須偵測為 Paper
     let paper_dir = root.join("PaperWithServerJar");
     fs::create_dir_all(&paper_dir).unwrap();
     fs::write(paper_dir.join("server.jar"), b"jar").unwrap();
@@ -203,14 +196,12 @@ fn forge_strict_integrity_and_paper_priority_detection() {
     let detected = ServerInspector::inspect_directory(&paper_dir);
     assert_eq!(detected.loader_type, LoaderKind::Paper);
 
-    // Paper 以 server.jar 命名且無根目錄 paper-*.jar 時，透過 libraries/io/papermc 仍必偵測為 Paper
     let paper_bundled = root.join("PaperBundled");
     fs::create_dir_all(paper_bundled.join("libraries/io/papermc/paper")).unwrap();
     fs::write(paper_bundled.join("server.jar"), b"jar").unwrap();
     let detected_bundled = ServerInspector::inspect_directory(&paper_bundled);
     assert_eq!(detected_bundled.loader_type, LoaderKind::Paper);
 
-    // EULA 內容檢查
     assert!(!is_eula_accepted(&paper_bundled));
     fs::write(paper_bundled.join("eula.txt"), "#comment\neula=false\n").unwrap();
     assert!(!is_eula_accepted(&paper_bundled));
@@ -262,7 +253,6 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
     let temp = common::TempTestDir::new("msm_loaders", "six_loaders_eras");
     let root = temp.path();
 
-    // 1. Vanilla < 1.18 fat JAR & 1.18+ bundler（未解壓 -> 警告但有效；已解壓缺檔 -> 無效）
     let van_legacy = root.join("Vanilla112");
     write_test_jar(
         &van_legacy.join("minecraft_server.1.12.2.jar"),
@@ -305,7 +295,6 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
     fs::write(van_bundler.join("libraries/org/example/lib.jar"), b"x").unwrap();
     assert!(ServerIntegrityService::inspect(&van_bundler, LoaderKind::Vanilla).is_valid);
 
-    // 2. Paper 26.1+ 目錄標記偵測 + Paper bundler download-context 檢查
     let paper26 = root.join("Paper26World");
     fs::create_dir_all(paper26.join("world/dimensions/minecraft/overworld")).unwrap();
     fs::write(
@@ -339,7 +328,6 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
     fs::write(paper26.join("cache/mojang_26.1.jar"), b"x").unwrap();
     assert!(ServerIntegrityService::inspect(&paper26, LoaderKind::Paper).is_valid);
 
-    // 3. Fabric 執行檔啟動器（未解壓 -> 偵測為 Fabric 且有效＋警告；已解壓驗 ../../libraries）
     let fab_exec = root.join("FabricExec");
     write_test_jar(
         &fab_exec.join("server.jar"),
@@ -383,7 +371,6 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
     .unwrap();
     assert!(ServerIntegrityService::inspect(&fab_exec, LoaderKind::Fabric).is_valid);
 
-    // 4. Quilt 手動安裝器（含 MANIFEST Class-Path 路徑逃逸阻擋）
     let quilt = root.join("QuiltSrv");
     fs::create_dir_all(quilt.join("libraries/org/quiltmc/quilt-loader/0.26.0")).unwrap();
     fs::write(
@@ -414,7 +401,6 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
     );
     assert!(!ServerIntegrityService::inspect(&quilt, LoaderKind::Quilt).is_valid);
 
-    // 5. Forge 1.12.2 舊版 universal JAR & 1.20.3 shim-only
     let forge_legacy = root.join("Forge112");
     fs::create_dir_all(forge_legacy.join("libraries")).unwrap();
     write_test_jar(
@@ -443,7 +429,6 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
     );
     assert!(ServerIntegrityService::inspect(&forge_shim, LoaderKind::Forge).is_valid);
 
-    // Forge win_args.txt 的 -DignoreList=... 結尾含 -shim.jar 不可誤判為缺檔
     let forge_dflag = root.join("ForgeDFlagShim");
     fs::create_dir_all(forge_dflag.join("libraries/net/minecraftforge/forge/1.20.4-49.0.30"))
         .unwrap();
@@ -455,7 +440,6 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
     .unwrap();
     assert!(ServerIntegrityService::inspect(&forge_dflag, LoaderKind::Forge).is_valid);
 
-    // 6. NeoForge 1.20.1 (net/neoforged/forge) & 26.x (net/neoforged/neoforge + 並存 server.jar)
     let neo_1201 = root.join("NeoForge1201");
     fs::create_dir_all(neo_1201.join("libraries/net/neoforged/forge/1.20.1-47.1.106")).unwrap();
     fs::create_dir_all(neo_1201.join("libraries/net/minecraft/server/1.20.1")).unwrap();

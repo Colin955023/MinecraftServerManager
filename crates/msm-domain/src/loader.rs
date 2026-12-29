@@ -1,8 +1,5 @@
-//! 伺服器載入器型別、能力描述與檔案配置（單一真實來源）。
-
 use crate::defaults::ServerDefaults;
 
-/// 支援的 Minecraft 伺服器載入器類型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum LoaderKind {
     #[default]
@@ -15,7 +12,6 @@ pub enum LoaderKind {
     Vanilla,
 }
 
-/// 各載入器的伺服器檔案配置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoaderLayout {
     pub launch_jar_prefix: &'static str,
@@ -34,23 +30,19 @@ impl LoaderLayout {
         excludes_installer_jars: false,
     };
 
-    /// 檔名是否為 Paper 核心 JAR。
     pub fn is_paper_jar_name(file_name: &str) -> bool {
         LoaderKind::Paper.layout().is_launch_jar_name(file_name)
     }
 
-    /// 檔名是否為安裝器 JAR（不分大小寫含 installer）。
     pub fn is_installer_jar(file_name: &str) -> bool {
         file_name.to_ascii_lowercase().contains("installer")
     }
 
-    /// 檔名是否為符合此載入器前綴的 shim 啟動 JAR（例如 Forge 1.20.3+ 的 `forge-*-shim.jar`）。
     pub fn is_shim_jar_name(&self, file_name: &str) -> bool {
         let lower = file_name.to_ascii_lowercase();
         self.is_launch_jar_name(file_name) && lower.ends_with("-shim.jar")
     }
 
-    /// 檔名是否為原版伺服器 JAR。
     pub fn is_vanilla_server_jar_name(file_name: &str) -> bool {
         file_name.eq_ignore_ascii_case(ServerDefaults::SERVER_JAR_FILE)
             || file_name
@@ -58,7 +50,6 @@ impl LoaderLayout {
                 .starts_with("minecraft_server")
     }
 
-    /// 檔名是否符合此載入器的啟動 JAR 規則。
     pub fn is_launch_jar_name(&self, file_name: &str) -> bool {
         !self.launch_jar_prefix.is_empty()
             && file_name
@@ -67,7 +58,6 @@ impl LoaderLayout {
             && (!self.excludes_installer_jars || !Self::is_installer_jar(file_name))
     }
 
-    /// 函式庫相對伺服器根目錄之路徑（以 / 分隔）。
     pub fn library_relative_path(&self) -> String {
         if self.library_segments.is_empty() {
             return format!("{}/", ServerDefaults::LIBRARIES_DIR);
@@ -80,7 +70,6 @@ impl LoaderLayout {
     }
 }
 
-/// 載入器集中能力與中繼資料描述。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoaderDescriptor {
     pub kind: LoaderKind,
@@ -239,7 +228,6 @@ const NEOFORGE_DESC: LoaderDescriptor = LoaderDescriptor {
 };
 
 impl LoaderDescriptor {
-    /// 可建立與升級的五大載入器清單（固定順序）。
     pub const CREATABLE_LOADERS: &'static [Self] = &[
         PAPER_DESC,
         FABRIC_DESC,
@@ -248,7 +236,6 @@ impl LoaderDescriptor {
         NEOFORGE_DESC,
     ];
 
-    /// 依 modrinth.index.json 的相依鍵查詢載入器描述。
     pub fn by_mrpack_key(key: &str) -> Option<&'static Self> {
         let trimmed = key.trim();
         Self::CREATABLE_LOADERS.iter().find(|desc| {
@@ -259,7 +246,6 @@ impl LoaderDescriptor {
 }
 
 impl LoaderKind {
-    /// 取得載入器能力描述。
     pub const fn descriptor(self) -> &'static LoaderDescriptor {
         match self {
             Self::Unknown => &UNKNOWN_DESC,
@@ -272,12 +258,10 @@ impl LoaderKind {
         }
     }
 
-    /// 取得載入器檔案配置。
     pub const fn layout(self) -> &'static LoaderLayout {
         &self.descriptor().layout
     }
 
-    /// 不分大小寫解析載入器名稱。
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "unknown" => Some(Self::Unknown),

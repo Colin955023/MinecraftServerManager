@@ -1,5 +1,3 @@
-//! 模組／外掛管理頁控制器：本機掃描、啟用停用、刪除、4 格式匯出與安裝佇列。
-
 use msm_infra::logging::AppLogger;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,7 +18,6 @@ fn resolve_project_title(titles: &std::collections::HashMap<String, String>, id:
         .unwrap_or_else(|| id.to_owned())
 }
 
-/// 目標伺服器的模組／外掛目錄資訊。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModTargetServer {
     pub name: String,
@@ -31,7 +28,6 @@ pub struct ModTargetServer {
     pub content_dir: PathBuf,
 }
 
-/// 依名稱解析目標伺服器與其 mods/ 或 plugins/ 目錄。
 pub fn resolve_mod_target(servers_root: &Path, server_name: &str) -> CoreResult<ModTargetServer> {
     let trimmed = server_name.trim();
     if trimmed.is_empty() {
@@ -54,7 +50,6 @@ pub fn resolve_mod_target(servers_root: &Path, server_name: &str) -> CoreResult<
     })
 }
 
-/// 掃描目標伺服器已安裝的模組／外掛，並依關鍵字（不分大小寫）篩選。
 pub fn scan_server_mods(
     servers_root: &Path,
     server_name: &str,
@@ -73,13 +68,11 @@ pub fn scan_server_mods(
     Ok((target, items))
 }
 
-/// 切換模組／外掛啟用狀態（.jar ↔ .jar.disabled）。
 pub fn toggle_server_mod(content_dir: &Path, file_name: &str) -> CoreResult<PathBuf> {
     let file_path = validate_mod_file_path(content_dir, file_name)?;
     LocalModScanner::toggle_enabled(&file_path)
 }
 
-/// 刪除指定模組／外掛檔案（限單層合法檔名）。
 pub fn delete_server_mod(content_dir: &Path, file_name: &str) -> CoreResult<()> {
     let file_path = validate_mod_file_path(content_dir, file_name)?;
     if !file_path.is_file() {
@@ -91,7 +84,6 @@ pub fn delete_server_mod(content_dir: &Path, file_name: &str) -> CoreResult<()> 
         .map_err(|e| CoreError::io(format!("刪除模組檔案失敗 {file_name}：{e}")))
 }
 
-/// 匯出目標伺服器模組清單至使用者指定的完整檔案路徑（0=TXT, 1=JSON, 2=HTML, 3=XLSX）。
 pub fn export_server_mods_to_file(
     servers_root: &Path,
     server_name: &str,
@@ -104,7 +96,6 @@ pub fn export_server_mods_to_file(
     Ok(output_file.to_path_buf())
 }
 
-/// 安裝佇列項目狀態。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueItemStatus {
     Pending,
@@ -130,7 +121,6 @@ impl QueueItemStatus {
     }
 }
 
-/// 單筆模組安裝佇列項目（同時支援本機 `.jar` 與 Modrinth 線上專案）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModQueueItem {
     pub id: u64,
@@ -142,18 +132,15 @@ pub struct ModQueueItem {
     pub detail: String,
 }
 
-/// 佇列相容性／相依性／衝突檢查報告（以 O(I + Q + D) 雜湊索引計算）。
 #[derive(Debug, Clone, Default)]
 pub struct QueueCompatibilityReport {
-    pub missing_required: Vec<(String, String)>, // (project_id, display_title)
+    pub missing_required: Vec<(String, String)>,
     pub conflicts: Vec<String>,
     pub checked_count: usize,
 }
 
-/// 單一佇列項目的背景安裝結果 `(id, status, detail)`。
 pub type QueueItemOutcome = (u64, QueueItemStatus, String);
 
-/// 模組與相依項目安裝佇列。
 #[derive(Debug, Clone, Default)]
 pub struct ModInstallQueue {
     next_id: u64,
@@ -169,7 +156,6 @@ impl ModInstallQueue {
         &self.items
     }
 
-    /// 將本機 .jar 加入安裝佇列（自動去重同路徑待安裝項目）。
     pub fn enqueue_local_jar(&mut self, jar_path: &Path) -> CoreResult<u64> {
         if !jar_path.is_file() {
             return Err(CoreError::validation(format!(
@@ -206,7 +192,6 @@ impl ModInstallQueue {
         Ok(id)
     }
 
-    /// 將 Modrinth 線上專案／版本加入安裝佇列（若同 project_id 已在佇列則更新為新選版本）。
     pub fn enqueue_modrinth_project(
         &mut self,
         project_id: &str,
@@ -254,7 +239,6 @@ impl ModInstallQueue {
         Ok((id, false))
     }
 
-    /// 擷取待安裝項目完整快照，供背景相容檢查與執行使用。
     pub fn snapshot_full_pending_items(&self) -> Vec<ModQueueItem> {
         self.items
             .iter()
@@ -263,7 +247,6 @@ impl ModInstallQueue {
             .collect()
     }
 
-    /// 依項目 `id` 套用背景安裝結果（不影響執行期間使用者新增、移除或清空的其他項目）。
     pub fn apply_item_outcomes(&mut self, outcomes: &[QueueItemOutcome]) {
         for (id, status, detail) in outcomes {
             if let Some(item) = self.items.iter_mut().find(|i| i.id == *id) {
@@ -273,7 +256,6 @@ impl ModInstallQueue {
         }
     }
 
-    /// 在背景執行緒處理待安裝項目快照，回傳 `(成功數, 各項目結果)`。
     pub fn process_pending_snapshot(
         pending: &[(u64, String)],
         content_dir: &Path,
@@ -361,7 +343,6 @@ fn validate_mod_file_path(content_dir: &Path, file_name: &str) -> CoreResult<Pat
     Ok(content_dir.join(safe_name))
 }
 
-/// Modrinth 批次更新檢查結果項目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModUpdateCandidate {
     pub local_file_name: String,
@@ -380,7 +361,6 @@ pub struct ModUpdateCandidate {
     pub major_upgrade_note: String,
 }
 
-/// 依排序索引與分頁位移搜尋 Modrinth 專案（sort_index: 0=relevance, 1=downloads, 2=updated, 3=newest）。
 pub fn search_modrinth_paged(
     servers_root: &Path,
     server_name: &str,
@@ -413,7 +393,6 @@ pub fn search_modrinth_paged(
     })
 }
 
-/// 下載並安裝指定 Modrinth 版本（若 version_id 為空則取最新相容版），並遞迴解析安裝多層必裝相依模組（最多 4 層）。
 pub fn install_modrinth_version(
     servers_root: &Path,
     server_name: &str,
@@ -544,7 +523,6 @@ fn install_modrinth_version_with_context(
     ))
 }
 
-/// Modrinth 更新檢查完整結果（含可更新清單與以「全部本地模組」為基準的相容性／相依性報告）。
 #[derive(Debug, Clone, Default)]
 pub struct ModUpdateCheckOutcome {
     pub updates: Vec<ModUpdateCandidate>,
@@ -553,7 +531,6 @@ pub struct ModUpdateCheckOutcome {
     pub compatibility_warnings: Vec<String>,
 }
 
-/// 針對「使用者勾選的模組」執行 Modrinth 更新檢查，同時一律比對「全部本地已安裝模組」的相依性與衝突。
 pub fn check_modrinth_updates_for_selection(
     servers_root: &Path,
     server_name: &str,
@@ -662,11 +639,9 @@ fn collect_installed_tokens_and_hashes(
     };
     let mut cache_dirty = false;
 
-    // 先快速查閱快取命中，未命中項目以 thread::scope 平行計算 SHA-512 後寫回快取。
     let mut uncached_indices: Vec<(usize, u64, i64)> = Vec::new();
     let mut resolved_hashes: Vec<(usize, String)> = Vec::with_capacity(all_items.len());
     for (i, item) in all_items.iter().enumerate() {
-        // 僅將「已啟用」的本機模組與其 Jar-in-Jar 內嵌 ID 視為已滿足相依（停用中的 .jar.disabled 仍會檢查更新）
         if item.enabled {
             all_installed_tokens.insert(item.id.to_ascii_lowercase());
             all_installed_tokens.insert(item.name.to_ascii_lowercase());
@@ -767,8 +742,6 @@ fn enrich_installed_tokens_from_modrinth(
     all_resolved: &std::collections::HashMap<String, ModrinthVersionInfo>,
     all_installed_tokens: &mut std::collections::HashSet<String>,
 ) {
-    // 先呼叫 /v2/version_files/update 取得可更新清單；對未出現在回應中的已啟用模組，
-    // 補呼 /v2/version_files 反查真實 Modrinth project_id，避免漏認無更新或無相容版的已裝模組。
     for (hash, ver) in all_resolved {
         let is_enabled = hash_to_mod
             .get(hash)
@@ -869,7 +842,6 @@ fn build_raw_update_candidates(
             .iter()
             .map(|id| id.to_ascii_lowercase())
             .collect();
-        // 遞迴展開最多 3 層必裝相依，跨候選共用 visited 與節點上限 64，消除重複 API 請求
         if !req_ids.is_empty() {
             let transitive = client.resolve_required_dependencies_recursive_bounded(
                 &msm_infra::mods::DependencyResolutionRequest {
@@ -987,7 +959,6 @@ fn finalize_update_candidates(
     (candidates, compatibility_warnings)
 }
 
-/// Modrinth 版本預覽（附帶與目前全部本地模組比對後的相依性摘要）。
 #[derive(Debug, Clone)]
 pub struct ModrinthVersionWithDeps {
     pub version: ModrinthVersionInfo,
@@ -995,11 +966,11 @@ pub struct ModrinthVersionWithDeps {
     pub has_conflict: bool,
 }
 
-/// 取得專案相容版本並立即比對本機全部已安裝模組的必裝相依與衝突。
 pub fn list_modrinth_project_versions_with_deps(
     servers_root: &Path,
     server_name: &str,
     project_id: &str,
+    release_channel: &str,
 ) -> CoreResult<Vec<ModrinthVersionWithDeps>> {
     let target = resolve_mod_target(servers_root, server_name)?;
     let loader_slug = target.loader_display.to_ascii_lowercase();
@@ -1021,6 +992,17 @@ pub fn list_modrinth_project_versions_with_deps(
             }
         }
     }
+    let ch = release_channel.trim();
+    let versions: Vec<msm_infra::mods::ModrinthVersionInfo> =
+        if !ch.is_empty() && !ch.eq_ignore_ascii_case("all") {
+            versions
+                .iter()
+                .filter(|v| v.matches_release_channel(ch))
+                .cloned()
+                .collect()
+        } else {
+            versions.iter().cloned().collect()
+        };
     let client = Some(client);
     let local_items = match LocalModScanner::scan_directory(&target.content_dir) {
         Ok(items) => items,
@@ -1094,7 +1076,6 @@ pub fn list_modrinth_project_versions_with_deps(
         .collect())
 }
 
-/// 依舊檔名是否已停用決定更新後的目標檔名，避免覆寫更新時靜默重新啟用已停用模組。
 pub fn resolved_update_target_filename(local_file_name: &str, download_filename: &str) -> String {
     let keep_disabled = local_file_name.to_ascii_lowercase().ends_with(".disabled");
     if keep_disabled
@@ -1172,7 +1153,6 @@ fn apply_modrinth_update_with_context(
     Ok(new_path)
 }
 
-/// 批次全部啟用或全部停用指定目錄內的模組／外掛（回傳成功數與失敗清單）。
 pub fn batch_set_mods_enabled(
     content_dir: &Path,
     enable: bool,
@@ -1237,7 +1217,6 @@ fn cached_local_jar_sha512(path: &Path) -> CoreResult<String> {
     Ok(hash)
 }
 
-/// 批次更新結果（含成功項目、失敗項目、補裝依賴數與失敗依賴清單，避免部分失敗被 UI 當成全數成功）。
 #[derive(Debug, Clone, Default)]
 pub struct BatchModUpdateOutcome {
     pub updated_files: Vec<String>,
@@ -1246,7 +1225,6 @@ pub struct BatchModUpdateOutcome {
     pub failed_deps: Vec<(String, String)>,
 }
 
-/// 批次套用已勾選的 Modrinth 更新並透過 `on_progress(done, total, label)` 即時回報下載數量進度。
 pub fn apply_modrinth_updates_batch_with_progress<F>(
     servers_root: &Path,
     server_name: &str,
@@ -1325,7 +1303,6 @@ where
     let updated_files_mutex: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let failed_items_mutex: std::sync::Mutex<Vec<(String, String)>> =
         std::sync::Mutex::new(Vec::new());
-    // 保留 Modrinth 原始 project_id 大小寫（以小寫作為去重 key），避免 API 404。
     let dep_ids_mutex: std::sync::Mutex<std::collections::HashMap<String, String>> =
         std::sync::Mutex::new(std::collections::HashMap::new());
     let worker_count = total_updates.min(4);
@@ -1483,7 +1460,6 @@ where
     )
 }
 
-/// 取得本機已啟用模組的識別 token（含 JAR `id`、`name`、`embedded_ids` 以及透過 SHA-512 批次反查到的 Modrinth 真實 `project_id`）。
 pub fn resolve_enabled_local_project_tokens(
     client: Option<&ModrinthClient>,
     local_items: &[InstalledModInfo],
@@ -1595,7 +1571,6 @@ pub fn resolve_enabled_local_project_tokens(
     tokens
 }
 
-/// 支援提早取消的安裝佇列相容檢查（共用 `visited`、遞迴節點上限 `64`、並透過 SHA-512 反查本機模組真實 Modrinth `project_id`）。
 pub fn analyze_queue_compatibility_cancellable(
     servers_root: &Path,
     server_name: &str,
@@ -1609,7 +1584,6 @@ pub fn analyze_queue_compatibility_cancellable(
     let loader_slug = target.loader_display.to_ascii_lowercase();
     let client = ModrinthClient::new()?;
 
-    // O(I + Q) 雜湊集合快照（僅納入已啟用的本機模組與佇列內項目）
     let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
     let mut known_tokens =
         resolve_enabled_local_project_tokens(Some(&client), &local_items, should_cancel);
@@ -1664,7 +1638,6 @@ fn collect_queue_compatibility_deps(
     }
 
     let mut deps_to_plan: Vec<(String, Vec<ModDependencyRef>)> = Vec::new();
-    // 批次反查本機 JAR（每批最多 50 筆）
     if !local_hashes.is_empty() {
         match client.lookup_versions_by_sha512(&local_hashes) {
             Ok(resolved) => {
@@ -1681,7 +1654,6 @@ fn collect_queue_compatibility_deps(
         }
     }
 
-    // 線上佇列項目查詢相容版本相依（共用單一 visited 與總節點上限 64，並支援提早取消）
     let mut shared_visited: std::collections::HashSet<String> = std::collections::HashSet::new();
     let online_project_ids: Vec<String> = online_to_check
         .iter()
@@ -1705,7 +1677,6 @@ fn collect_queue_compatibility_deps(
                 };
                 if let Some(ver) = picked {
                     deps_to_plan.push((item.display_name.clone(), ver.dependencies.clone()));
-                    // 遞迴展開最多 3 層間接必裝相依與其衝突宣告
                     let transitive = client.resolve_required_dependencies_recursive_bounded(
                         &msm_infra::mods::DependencyResolutionRequest {
                             root_project_id: &item.project_id,
@@ -1810,12 +1781,108 @@ fn build_queue_compatibility_report(
     }
 }
 
-/// 執行混合安裝佇列（同時支援本機 `.jar` 複製與 Modrinth 線上專案／必裝相依性下載；共用 target、client 與增量已安裝集合）。
-pub fn process_mixed_queue_snapshot(
+pub fn resolve_modrinth_project_url(
+    servers_root: &Path,
+    server_name: &str,
+    file_name: &str,
+    fallback_name: &str,
+) -> (String, bool) {
+    let encoded = msm_infra::mods::encode_query_component(fallback_name);
+    let fallback_url = format!("https://modrinth.com/mods?q={encoded}");
+    let Ok(target) = resolve_mod_target(servers_root, server_name) else {
+        return (fallback_url, false);
+    };
+    let Ok(jar_path) = validate_mod_file_path(&target.content_dir, file_name) else {
+        return (fallback_url, false);
+    };
+    let Ok(hash) = cached_local_jar_sha512(&jar_path) else {
+        return (fallback_url, false);
+    };
+    let Ok(client) = ModrinthClient::new() else {
+        return (fallback_url, false);
+    };
+    let Ok(map) = client.lookup_versions_by_sha512(std::slice::from_ref(&hash)) else {
+        return (fallback_url, false);
+    };
+    let Some(ver) = map.get(&hash.to_ascii_lowercase()) else {
+        return (fallback_url, false);
+    };
+    let pid = ver.project_id.trim();
+    if pid.is_empty() {
+        return (fallback_url, false);
+    }
+    let section = if target.loader_display.eq_ignore_ascii_case("paper") {
+        "plugin"
+    } else {
+        "mod"
+    };
+    (format!("https://modrinth.com/{section}/{pid}"), true)
+}
+
+pub type ModListLookupResult = (Vec<(String, String, String)>, Vec<String>);
+
+pub fn lookup_mod_list_matches(
+    servers_root: &Path,
+    server_name: &str,
+    list_file: &Path,
+) -> CoreResult<ModListLookupResult> {
+    let queries = msm_infra::mods::parse_mod_list_file(list_file)?;
+    if queries.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let target = resolve_mod_target(servers_root, server_name)?;
+    let loader_slug = target.loader_display.to_ascii_lowercase();
+    let client = ModrinthClient::new()?;
+    let mut matched = Vec::new();
+    let mut unmatched = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    let project_type = if target.loader_display.eq_ignore_ascii_case("paper") {
+        "plugin"
+    } else {
+        "mod"
+    };
+    let mut iter = queries.into_iter();
+    for query in iter.by_ref().take(100) {
+        let req = msm_infra::mods::ModrinthSearchRequest {
+            query: &query,
+            loader_slug: &loader_slug,
+            mc_version: &target.mc_version,
+            project_type,
+            limit: 3,
+            offset: 0,
+            sort_index: "relevance",
+        };
+        match client.search_projects_paged(&req) {
+            Ok(hits) if !hits.is_empty() => {
+                let hit = &hits[0];
+                if seen_ids.insert(hit.project_id.to_ascii_lowercase()) {
+                    matched.push((hit.project_id.clone(), String::new(), hit.title.clone()));
+                }
+            }
+            Ok(_) => unmatched.push(query),
+            Err(err) => {
+                AppLogger::warn_with_detail(
+                    "mods",
+                    format!("Mod list lookup failed for {query}"),
+                    &err,
+                );
+                unmatched.push(query);
+            }
+        }
+    }
+    unmatched.extend(iter);
+    Ok((matched, unmatched))
+}
+
+pub fn process_mixed_queue_snapshot<F>(
     servers_root: &Path,
     server_name: &str,
     pending: &[ModQueueItem],
-) -> CoreResult<(usize, Vec<QueueItemOutcome>)> {
+    mut on_progress: F,
+) -> CoreResult<(usize, Vec<QueueItemOutcome>)>
+where
+    F: FnMut(usize, usize, &str),
+{
     let target = resolve_mod_target(servers_root, server_name)?;
     let has_online = pending
         .iter()
@@ -1832,15 +1899,17 @@ pub fn process_mixed_queue_snapshot(
         std::collections::HashSet::new()
     };
 
+    let total = pending.len();
     let mut succeeded = 0usize;
-    let mut outcomes = Vec::with_capacity(pending.len());
-    for item in pending {
+    let mut outcomes = Vec::with_capacity(total);
+    for (idx, item) in pending.iter().enumerate() {
+        on_progress(idx, total, &item.display_name);
         if !item.project_id.trim().is_empty() && item.source_path.trim().is_empty() {
             let Some(ref client) = shared_client else {
                 outcomes.push((
                     item.id,
                     QueueItemStatus::Failed,
-                    "無法建立 Modrinth 下載用戶端".to_owned(),
+                    "Failed to initialize Modrinth client".to_owned(),
                 ));
                 continue;
             };
@@ -1882,6 +1951,7 @@ pub fn process_mixed_queue_snapshot(
                 }
             }
         }
+        on_progress(idx + 1, total, &item.display_name);
     }
     Ok((succeeded, outcomes))
 }

@@ -65,11 +65,9 @@ fn open_no_reparse_and_atomic_replace_work() {
     assert!(!is_reparse_point(&replacement).expect("查詢屬性失敗"));
     assert!(is_reparse_point(&dir.0.join("nonexistent.txt")).is_err());
 
-    // 目標不存在：透過 MoveFileExW 移動
     replace_file_atomic(&target, &replacement).expect("原子建立替換失敗");
     assert_eq!(fs::read_to_string(&target).expect("讀取失敗"), "first");
 
-    // 目標已存在：透過 ReplaceFileW 覆蓋替換
     fs::write(&replacement, b"second").expect("寫入新內容失敗");
     replace_file_atomic(&target, &replacement).expect("原子覆蓋替換失敗");
 

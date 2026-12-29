@@ -1,5 +1,3 @@
-//! 視覺化 `server.properties` 表單模型、讀寫與進階屬性編輯輔助。
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -9,7 +7,6 @@ use msm_core::{
 };
 use msm_infra::config::ServerPropertiesStore;
 
-/// 讀取伺服器 server.properties 文字內容供編輯器顯示。
 pub fn load_properties_text(server_dir: &Path) -> CoreResult<String> {
     let props = ServerPropertiesStore::load(server_dir)?;
     if props.is_empty() {
@@ -18,7 +15,6 @@ pub fn load_properties_text(server_dir: &Path) -> CoreResult<String> {
     Ok(PropertiesDocumentCodec::serialize(&props, None))
 }
 
-/// 解析、驗證並原子寫入 server.properties。
 pub fn save_properties_text(server_dir: &Path, raw_text: &str) -> CoreResult<usize> {
     let parsed = PropertiesDocumentCodec::parse(raw_text);
     let count = parsed.len();
@@ -26,14 +22,13 @@ pub fn save_properties_text(server_dir: &Path, raw_text: &str) -> CoreResult<usi
     Ok(count)
 }
 
-/// 視覺化 server.properties 表單模型（與原始純文字雙向無損同步，保留註解與未列出欄位）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerPropertiesForm {
     pub server_port: String,
     pub max_players: String,
     pub motd: String,
-    pub gamemode_index: i32, // 0=survival, 1=creative, 2=adventure, 3=spectator
-    pub difficulty_index: i32, // 0=peaceful, 1=easy, 2=normal, 3=hard
+    pub gamemode_index: i32,
+    pub difficulty_index: i32,
     pub online_mode: bool,
     pub white_list: bool,
     pub pvp: bool,
@@ -197,23 +192,18 @@ fn rewrite_properties_lines<'a>(
     joined
 }
 
-/// 進階 server.properties 圖形化列項目（排除常用設定後的全部官方與自訂屬性）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdvancedPropertyEntry {
     pub key: String,
     pub category: String,
     pub description: String,
     pub value: String,
-    /// 0 = 文字／數字、1 = 布林開關、2 = 列舉下拉選單。
     pub control_kind: i32,
     pub bool_value: bool,
     pub options: Vec<String>,
     pub option_index: i32,
 }
 
-/// 依 server.properties 原文建構進階圖形化屬性清單：
-/// 僅列出檔案中實際存在且非「常用設定」的鍵；有官方歸類者歸入對應分類，未歸類者一律歸入「自訂屬性」，
-/// 確保「常用設定 + 進階設定」的屬性總數與檔案實際屬性數量完全一致。
 pub fn build_advanced_property_entries(raw: &str) -> Vec<AdvancedPropertyEntry> {
     let doc = PropertiesDocumentCodec::parse(raw);
     let mut entries: Vec<AdvancedPropertyEntry> = Vec::new();
@@ -271,7 +261,6 @@ pub fn build_advanced_property_entries(raw: &str) -> Vec<AdvancedPropertyEntry> 
     entries
 }
 
-/// 將進階圖形化屬性的修改合併回 server.properties 原文（保留註解與既有鍵順序）。
 pub fn apply_advanced_property_entries_to_raw(
     raw: &str,
     entries: &[AdvancedPropertyEntry],

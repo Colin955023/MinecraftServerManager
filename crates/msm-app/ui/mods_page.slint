@@ -32,7 +32,7 @@ export struct UiModQueueItem {
     display-name: string,
     source: string,
     status-label: string,
-    status-code: int, // 0=待安裝, 1=已完成, 2=失敗
+    status-code: int,
     detail: string,
 }
 
@@ -77,14 +77,15 @@ export component ModsPage inherits VerticalLayout {
     in property <string> picker-project-id: "";
     in property <string> picker-project-title: "";
     in property <[UiModrinthVersion]> picker-versions: [];
-    in-out property <int> modrinth-sort-index: 0; // 0=相關度, 1=下載數, 2=更新時間, 3=最新發布
+    in-out property <int> picker-channel-index: 0;
+    in-out property <int> modrinth-sort-index: 0;
     in property <int> modrinth-page: 0;
     in property <string> queue-compat-summary: "";
     in property <bool> queue-has-conflict: false;
     in property <bool> update-modal-open: false;
 
-    in-out property <int> active-tab: 0; // 0=已安裝清單, 1=安裝佇列, 2=網路瀏覽
-    in-out property <int> status-filter-index: 0; // 0=全部, 1=已啟用, 2=已停用
+    in-out property <int> active-tab: 0;
+    in-out property <int> status-filter-index: 0;
     in-out property <string> keyword-filter: "";
     in-out property <string> local-jar-input: "";
     in-out property <string> modrinth-query: "";
@@ -96,7 +97,7 @@ export component ModsPage inherits VerticalLayout {
     callback status-filter-changed(int);
     callback toggle-mod-requested(string);
     callback delete-selected-mods-requested();
-    callback export-requested(int); // 0=TXT, 1=JSON, 2=HTML, 3=XLSX
+    callback export-requested(int);
     callback enqueue-jar-requested(string);
     callback browse-jar-requested();
     callback run-queue-requested();
@@ -108,6 +109,8 @@ export component ModsPage inherits VerticalLayout {
     callback modrinth-pick-versions-requested(string, string);
     callback modrinth-install-version-requested(string, string, string);
     callback modrinth-close-picker-requested();
+    callback modrinth-picker-channel-changed(int);
+    callback import-mod-list-requested();
     callback check-updates-requested();
     callback apply-selected-updates-requested();
     callback toggle-update-selected-requested(string, bool);
@@ -225,7 +228,6 @@ export component ModsPage inherits VerticalLayout {
         }
     }
 
-    // 子分頁 0：已安裝清單
     if active-tab == 0: SectionCard {
         heading: "已安裝項目";
 
@@ -482,7 +484,6 @@ export component ModsPage inherits VerticalLayout {
         }
     }
 
-    // 子分頁 1：安裝佇列
     if active-tab == 1: SectionCard {
         heading: "安裝佇列";
         subtitle: "將本機 .jar 加入佇列後批次安裝至目前伺服器的 mods/ 或 plugins/ 目錄。";
@@ -519,6 +520,13 @@ export component ModsPage inherits VerticalLayout {
                 text: "執行安裝";
                 enabled: target-server != "" && queue-items.length > 0;
                 clicked => { root.run-queue-requested(); }
+            }
+
+            Button {
+                height: 30px;
+                text: "從清單匯入";
+                enabled: target-server != "";
+                clicked => { root.import-mod-list-requested(); }
             }
 
             Button {
@@ -634,7 +642,6 @@ export component ModsPage inherits VerticalLayout {
         }
     }
 
-    // 子分頁 2：網路瀏覽 (Modrinth)
     if active-tab == 2: SectionCard {
         heading: "網路瀏覽與安裝（Modrinth）";
         subtitle: "依目前目標伺服器的載入器與 Minecraft 版本搜尋並安全下載驗證 SHA-512。";
@@ -719,10 +726,25 @@ export component ModsPage inherits VerticalLayout {
                         vertical-alignment: center;
                     }
 
-                    Button {
-                        height: 30px;
-                        text: "關閉";
-                        clicked => { root.modrinth-close-picker-requested(); }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+
+                        ComboBox {
+                            width: 112px;
+                            height: 30px;
+                            model: ["全部通道", "Release", "Beta", "Alpha"];
+                            current-index <=> root.picker-channel-index;
+                            selected => {
+                                root.modrinth-picker-channel-changed(root.picker-channel-index);
+                            }
+                        }
+
+                        Button {
+                            height: 30px;
+                            text: "關閉";
+                            clicked => { root.modrinth-close-picker-requested(); }
+                        }
                     }
                 }
 

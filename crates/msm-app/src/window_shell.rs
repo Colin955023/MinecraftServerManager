@@ -1,5 +1,3 @@
-//! 主視窗殼層共用輔助：Confirm/Toast、主題套用、Win32 HWND/關閉防護與資料夾開啟。
-
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
@@ -125,8 +123,6 @@ pub(crate) fn is_shutdown_in_flight() -> bool {
     SHUTDOWN_IN_FLIGHT_COUNT.with(Cell::get) > 0
 }
 
-/// 追蹤停服／試用清理／重啟進行中狀態的 RAII 守衛；綁定於 UI 執行緒（`!Send`），
-/// 確保背景任務 panic（unwind）或回呼提早捨棄時仍會正確釋放關窗防護旗標。
 pub(crate) struct ShutdownFlightGuard {
     _not_send: std::marker::PhantomData<Rc<()>>,
 }
@@ -192,7 +188,6 @@ pub(crate) fn show_toast(window: &MainWindow, title: &str, message: &str, severi
     window.set_toast_severity(severity.as_index());
     window.set_toast_visible(true);
 
-    // 延後至下一輪事件迴圈播放系統音效，確保 Toast 橫幅已繪製後才響起，避免同步對話框或重繪造成先響後跳。
     let sound_timer = Timer::default();
     sound_timer.start(TimerMode::SingleShot, Duration::ZERO, move || {
         let _ = play_system_sound(sound_kind, sound_on);

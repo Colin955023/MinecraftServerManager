@@ -1,6 +1,3 @@
-//! 解析 java -version 輸出與發行廠商辨識。
-
-/// java -version 解析結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JavaVersionDetails {
     pub major_version: u32,
@@ -9,7 +6,6 @@ pub struct JavaVersionDetails {
     pub vendor: Option<String>,
 }
 
-/// 較明確的發行版名稱須排在通用字樣（Oracle、OpenJDK）之前。
 const VENDOR_MARKERS: &[(&str, &str)] = &[
     ("Microsoft", "Microsoft"),
     ("Temurin", "Eclipse Adoptium"),
@@ -33,11 +29,9 @@ const VENDOR_MARKERS: &[(&str, &str)] = &[
     ("OpenJDK", "OpenJDK"),
 ];
 
-/// java -version 輸出解析器。
 pub struct JavaVersionParser;
 
 impl JavaVersionParser {
-    /// 從 java -version 合併文字解析主版本、詳細版本、位元數與發行商。
     pub fn parse_details(output: &str) -> Option<JavaVersionDetails> {
         let detailed_version = extract_quoted_version(output)?;
         let major_version = parse_effective_major(&detailed_version)?;

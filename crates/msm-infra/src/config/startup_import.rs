@@ -1,5 +1,3 @@
-//! 匯入伺服器啟動腳本智慧分析、JVM／記憶體參數抽取、統一腳本驗證與安全清理。
-
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,13 +25,11 @@ const KNOWN_STARTUP_STEMS: &[&str] = &[
 const MAX_SCRIPT_BYTES: u64 = 256 * 1024;
 const VALUE_TAKING_NON_JVM_FLAGS: &[&str] = &["-cp", "-classpath", "-p", "--module-path"];
 
-/// 從匯入伺服器所有啟動相關腳本（含 `user_jvm_args.txt`）抽取出的設定。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ExtractedLaunchSettings {
     pub memory_max_mb: Option<u32>,
     pub memory_min_mb: Option<u32>,
     pub jvm_args: Vec<String>,
-    /// 經內容驗證確認為「啟動伺服器用途」的原始頂層腳本路徑（不含 `user_jvm_args.txt` 與已受管 `start_server.bat`）。
     pub matched_scripts: Vec<PathBuf>,
 }
 
@@ -56,8 +52,6 @@ impl ScriptKind {
     }
 }
 
-/// 掃描 `server_dir` 頂層所有 `.bat`/`.cmd`/`.ps1`/`.sh` 與 `user_jvm_args.txt`：
-/// 僅篩選真正呼叫 Java 並啟動此伺服器關鍵目標的腳本，忽略註解行並展開續行與簡單變數。
 pub fn analyze_server_startup_scripts(
     server_dir: &Path,
     launch_target: Option<&str>,
@@ -65,7 +59,6 @@ pub fn analyze_server_startup_scripts(
     let mut out = ExtractedLaunchSettings::default();
     let mut seen_jvm: HashSet<String> = HashSet::new();
 
-    // 1. 先讀 user_jvm_args.txt（嚴格忽略 # 註解行，避免把範例 # -Xmx4G 當成實際設定）
     let user_jvm_path = server_dir.join(ServerDefaults::USER_JVM_ARGS_FILE);
     if user_jvm_path.is_file()
         && !msm_win32::fs_handle::is_reparse_point(&user_jvm_path).unwrap_or(true)
@@ -75,7 +68,6 @@ pub fn analyze_server_startup_scripts(
         extract_from_user_jvm_args(&text, &mut out, &mut seen_jvm);
     }
 
-    // 2. 列舉頂層所有腳本檔（排除符號連結與已受管 start_server.bat）
     let Ok(entries) = fs::read_dir(server_dir) else {
         return out;
     };
@@ -93,7 +85,6 @@ pub fn analyze_server_startup_scripts(
             Some((p, kind))
         })
         .collect();
-    // 優先排序：start_server.bat -> run.bat -> 其他（穩定排序）
     candidates.sort_unstable_by(|(pa, _), (pb, _)| {
         script_priority(pa)
             .cmp(&script_priority(pb))
@@ -194,7 +185,6 @@ pub fn analyze_server_startup_scripts(
         ));
     }
 
-    // 多輪收斂：已知啟動檔名若透過 call / bash / sh / powershell 轉呼叫已辨識的啟動腳本，也納入清理清單
     if !matched_names.is_empty() {
         for (path, file_name, logical_lines, is_managed_start, matched_already) in parsed_files {
             if is_managed_start || matched_already {
@@ -215,7 +205,6 @@ pub fn analyze_server_startup_scripts(
         }
     }
 
-    // 腳本顯式值優先，缺項再補 user_jvm_args.txt
     if extracted_max.is_some() {
         out.memory_max_mb = extracted_max;
     }
@@ -230,8 +219,6 @@ pub fn analyze_server_startup_scripts(
     out
 }
 
-/// 驗證統一產生的 `start_server.bat` 已包含預期目標、記憶體（MB）與安全 JVM 參數後，
-/// 才刪除已確認為啟動用途的原始腳本；非啟動用途腳本一律保留不動。
 pub fn verify_and_cleanup_startup_scripts(
     server_dir: &Path,
     matched_scripts: &[PathBuf],
@@ -425,7 +412,6 @@ fn extract_from_java_tokens(
             continue;
         }
         if !trimmed.starts_with('-') {
-            // 非 flag 的 token 代表主類別名稱，之後為程式參數不再是 JVM 選項
             break;
         }
         if !is_extractable_jvm_flag(trimmed) {
@@ -488,7 +474,6 @@ fn is_server_startup_invocation(
         .iter()
         .map(|s| s.replace('\\', "/").to_ascii_lowercase())
         .collect();
-    // 排除純查詢版本、說明或安裝器呼叫
     if lowered.iter().any(|t| {
         matches!(
             t.as_str(),
@@ -625,7 +610,6 @@ fn parse_simple_var_assignment(line: &str, kind: ScriptKind) -> Option<(String, 
     match kind {
         ScriptKind::Batch => {
             let mut stripped = line.strip_prefix('@').unwrap_or(line).trim_start();
-            // 支援單行條件賦值（例如：if exist "..." set JAVA="C:\...\java.exe"）
             if stripped
                 .get(..3)
                 .is_some_and(|p| p.eq_ignore_ascii_case("if "))

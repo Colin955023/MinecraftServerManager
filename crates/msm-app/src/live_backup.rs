@@ -1,5 +1,3 @@
-//! 即時熱備份狀態機型別、佇列與執行中伺服器指令輔助函式。
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -18,7 +18,7 @@ export component JavaPage inherits VerticalLayout {
     in property <string> status-text: "";
     in property <bool> status-is-ok: false;
     in-out property <int> selected-install-index: 0;
-    in-out property <int> selected-vendor-index: 0; // 0=Microsoft OpenJDK, 1=Eclipse Temurin
+    in-out property <int> selected-vendor-index: 0;
 
     callback scan-requested();
     callback check-updates-requested();

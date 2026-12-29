@@ -47,7 +47,6 @@ fn scans_jars_toggles_enabled_and_exports_four_formats() {
     let disabled_path = LocalModScanner::toggle_enabled(&mods_dir.join("fabric-api.jar")).unwrap();
     assert!(disabled_path.to_string_lossy().ends_with(".jar.disabled"));
 
-    // 4 格式匯出驗證（含 HTML 轉義與合法 XLSX ZIP 結構）
     let out_txt = root.join("mods.txt");
     let out_json = root.join("mods.json");
     let out_html = root.join("mods.html");
@@ -151,7 +150,6 @@ fn scanner_resolves_forge_jar_version_ignores_dependencies_and_nested_yaml() {
     let temp = common::TempTestDir::new("msm_mods", "toml_yaml");
     let root = temp.path();
 
-    // Forge mods.toml 使用 ${file.jarVersion} 並含 [[dependencies]] 與行尾註解
     let forge_jar = root.join("create-1.21.jar");
     {
         let f = fs::File::create(&forge_jar).unwrap();
@@ -183,7 +181,6 @@ version="[52,)"
         w.finish().unwrap();
     }
 
-    // Paper plugin.yml 含巢狀 commands.name 與行尾註解
     let paper_jar = root.join("essentials.jar");
     {
         let f = fs::File::create(&paper_jar).unwrap();
@@ -301,6 +298,75 @@ fn parse_modrinth_versions_preserves_pinned_dependency_version_id() {
 }
 
 #[test]
+fn parse_mod_list_file_handles_json_and_txt_exports() {
+    let dir = common::TempTestDir::new("msm_mods", "parse_list");
+    let mods = vec![
+        msm_infra::mods::InstalledModInfo {
+            file_name: "sodium.jar.disabled".to_owned(),
+            path: dir.path().join("sodium.jar.disabled"),
+            enabled: false,
+            id: "sodium".to_owned(),
+            name: "Sodium".to_owned(),
+            version: "0.6.0".to_owned(),
+            loader_hint: "Fabric".to_owned(),
+            file_size: 1024,
+            authors: "jellysquid3".to_owned(),
+            description: "Rendering engine".to_owned(),
+            minecraft_version: "1.21".to_owned(),
+            modified_time: "2026-12-29 12:00".to_owned(),
+            embedded_ids: Vec::new(),
+        },
+        msm_infra::mods::InstalledModInfo {
+            file_name: "lithium.jar".to_owned(),
+            path: dir.path().join("lithium.jar"),
+            enabled: true,
+            id: "-".to_owned(),
+            name: "Lithium".to_owned(),
+            version: "0.14.0".to_owned(),
+            loader_hint: "Fabric".to_owned(),
+            file_size: 2048,
+            authors: "jellysquid3".to_owned(),
+            description: "Physics".to_owned(),
+            minecraft_version: "1.21".to_owned(),
+            modified_time: "2026-12-29 12:00".to_owned(),
+            embedded_ids: Vec::new(),
+        },
+    ];
+    let exported_json = dir.path().join("exported.json");
+    ModListExporter::export_with_loader(
+        &mods,
+        ModListExportFormat::Json,
+        &exported_json,
+        msm_domain::LoaderKind::Fabric,
+    )
+    .expect("export json");
+    let parsed_export = msm_infra::mods::parse_mod_list_file(&exported_json).expect("parse export");
+    assert_eq!(parsed_export, vec!["sodium", "Lithium"]);
+
+    let custom_json = dir.path().join("custom.json");
+    fs::write(
+        &custom_json,
+        r#"[
+          {"id": "Unknown", "name": "Iris", "filename": "iris.jar.disabled"},
+          "sodium.disabled",
+          "fabric-api.jar"
+        ]"#,
+    )
+    .expect("write custom json");
+    let parsed_custom = msm_infra::mods::parse_mod_list_file(&custom_json).expect("parse custom");
+    assert_eq!(parsed_custom, vec!["Iris", "sodium", "fabric-api"]);
+
+    let txt_path = dir.path().join("mods.txt");
+    fs::write(
+        &txt_path,
+        "# 模組清單\r\n\r\n[啟用] Sodium (0.6.0) - by jellysquid3\r\n[停用] Lithium.disabled\r\n",
+    )
+    .expect("write txt");
+    let parsed_txt = msm_infra::mods::parse_mod_list_file(&txt_path).expect("parse txt");
+    assert_eq!(parsed_txt, vec!["Sodium", "Lithium"]);
+}
+
+#[test]
 fn scanner_extracts_forge_minecraft_version_range_from_dependencies() {
     let temp = common::TempTestDir::new("msm_mods", "forge_mc_ver");
     let root = temp.path();
@@ -382,6 +448,7 @@ fn recursive_dep_resolution_respects_max_nodes_and_cancel() {
         project_id: "root-proj".to_owned(),
         name: "Root".to_owned(),
         version_number: "1.0.0".to_owned(),
+        version_type: "release".to_owned(),
         game_versions: vec!["1.21.4".to_owned()],
         loaders: vec!["fabric".to_owned()],
         files: Vec::new(),
@@ -491,7 +558,6 @@ fn scanning_empty_directory_does_not_create_modcache() {
 fn normalize_display_mc_version_cleans_fabric_trailing_dash_and_falls_back() {
     use msm_infra::mods::exporter::normalize_display_mc_version;
 
-    // AppleSkin: depends.minecraft 為空時由版本／檔名推斷
     assert_eq!(
         normalize_display_mc_version("", "3.0.6+mc1.21", "appleskin-fabric-mc1.21-3.0.6.jar"),
         "1.21"
@@ -500,12 +566,10 @@ fn normalize_display_mc_version_cleans_fabric_trailing_dash_and_falls_back() {
         normalize_display_mc_version("", "3.0.6", "appleskin-fabric-mc1.21.4-3.0.6.jar"),
         "1.21.4"
     );
-    // Fabric API: 去除 Fabric 預發行 SemVer 尾端孤立 '-'
     assert_eq!(
         normalize_display_mc_version(">=1.21- <1.21.1-", "0.102.0+1.21", "fabric-api.jar"),
         ">=1.21 <1.21.1"
     );
-    // 真正的預發行名稱與複雜範圍維持原狀
     assert_eq!(
         normalize_display_mc_version("1.21-rc1", "1.0.0", "mod.jar"),
         "1.21-rc1"
@@ -514,7 +578,6 @@ fn normalize_display_mc_version_cleans_fabric_trailing_dash_and_falls_back() {
         normalize_display_mc_version("1.21 || 1.21.1", "0.15.2", "lithium.jar"),
         "1.21 || 1.21.1"
     );
-    // 無 mc 前綴的語意化模組版本不可誤判成 MC 版本（如 2.1.10 != MC 1.10）
     assert_eq!(
         normalize_display_mc_version("", "2.1.10", "some-library-2.1.10.jar"),
         ""

@@ -1,12 +1,8 @@
-//! 高頻主控台日誌模型：支援 ANSI 色碼剝除、等級與關鍵字篩選，以及高水位增量修剪。
-
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// 預設日誌高水位上限（行數）。
 pub const DEFAULT_HIGH_WATERMARK: usize = 2200;
 
-/// 日誌等級。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
     Info,
@@ -16,7 +12,6 @@ pub enum LogLevel {
 }
 
 impl LogLevel {
-    /// 由文字行判斷日誌等級。
     pub fn classify(clean_line: &str) -> Self {
         if clean_line.contains("[System]") {
             Self::System
@@ -32,7 +27,6 @@ impl LogLevel {
         }
     }
 
-    /// 供介面顯示的等級代碼。
     pub const fn tag(self) -> &'static str {
         match self {
             Self::Info => "INFO",
@@ -43,7 +37,6 @@ impl LogLevel {
     }
 }
 
-/// 篩選等級選項。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LevelFilter {
     #[default]
@@ -64,14 +57,12 @@ impl LevelFilter {
     }
 }
 
-/// 單筆日誌項目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
     pub level: LogLevel,
     pub text: Arc<str>,
 }
 
-/// 支援增量修剪的高頻日誌緩衝區。
 #[derive(Debug)]
 pub struct ConsoleLogBuffer {
     high_watermark: usize,
@@ -82,7 +73,6 @@ pub struct ConsoleLogBuffer {
 }
 
 impl ConsoleLogBuffer {
-    /// 建立日誌緩衝區（high_watermark 最小為 1）。
     pub fn new(high_watermark: usize) -> Self {
         Self {
             high_watermark: high_watermark.max(1),
@@ -93,12 +83,10 @@ impl ConsoleLogBuffer {
         }
     }
 
-    /// 目前是否未套用等級與關鍵字篩選。
     pub fn is_unfiltered(&self) -> bool {
         self.level_filter == LevelFilter::All && self.keyword_lower.is_empty()
     }
 
-    /// 附加一批原始日誌行；超水位時採增量修剪，不重掃整份清單。
     pub fn push_batch<I, S>(&mut self, lines: I)
     where
         I: IntoIterator<Item = S>,
@@ -127,7 +115,6 @@ impl ConsoleLogBuffer {
         }
     }
 
-    /// 變更等級或關鍵字篩選（變更篩選條件時才重建顯示集合）。
     pub fn set_filter(&mut self, level_filter: LevelFilter, keyword: &str) {
         let next_kw = keyword.trim().to_ascii_lowercase();
         if self.level_filter == level_filter && self.keyword_lower == next_kw {
@@ -138,7 +125,6 @@ impl ConsoleLogBuffer {
         self.rebuild_displayed();
     }
 
-    /// 清空全部紀錄。
     pub fn clear(&mut self) {
         self.all_entries.clear();
         self.displayed_entries.clear();
@@ -202,7 +188,6 @@ fn contains_ignore_case_unicode(hay: &str, needle_lower: &str) -> bool {
     false
 }
 
-/// 剝除常見 ANSI CSI 跳脫序列（例如 \x1b[32m、\x1b[0m）。
 pub fn strip_ansi_codes(input: &str) -> String {
     if !input.as_bytes().contains(&0x1B) {
         return input.to_string();

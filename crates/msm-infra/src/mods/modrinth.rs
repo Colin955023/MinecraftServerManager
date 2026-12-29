@@ -1,5 +1,3 @@
-//! Modrinth API 模型、安全來源白名單與模組相依規劃器。
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,13 +9,11 @@ use serde_json::Value;
 use crate::fs::SafeFileSystem;
 use crate::http::HttpDownloadClient;
 
-/// Modrinth 官方主機白名單。
 pub const MODRINTH_ALLOWED_HOSTS: &[&str] = &["api.modrinth.com", "cdn.modrinth.com"];
 const MODRINTH_USER_AGENT: &str = "MinecraftServerManager/3.0";
 const MAX_API_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_MOD_JAR_BYTES: u64 = 256 * 1024 * 1024;
 
-/// 相依關係類型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DependencyKind {
@@ -27,7 +23,6 @@ pub enum DependencyKind {
     Embedded,
 }
 
-/// 單筆相依宣告。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModDependencyRef {
     pub project_id: String,
@@ -36,7 +31,6 @@ pub struct ModDependencyRef {
     pub dependency_type: DependencyKind,
 }
 
-/// Modrinth 搜尋結果摘要。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModrinthProjectHit {
     pub project_id: String,
@@ -51,7 +45,6 @@ pub struct ModrinthProjectHit {
     pub server_side: String,
 }
 
-/// Modrinth 單一檔案下載資訊。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModrinthVersionFile {
     pub filename: String,
@@ -61,7 +54,6 @@ pub struct ModrinthVersionFile {
     pub primary: bool,
 }
 
-/// Modrinth 專案版本資訊。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModrinthVersionInfo {
     pub id: String,
@@ -69,6 +61,8 @@ pub struct ModrinthVersionInfo {
     pub project_id: String,
     pub version_number: String,
     pub name: String,
+    #[serde(default, deserialize_with = "crate::deserialize_null_default")]
+    pub version_type: String,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub files: Vec<ModrinthVersionFile>,
@@ -76,7 +70,20 @@ pub struct ModrinthVersionInfo {
     pub dependencies: Vec<ModDependencyRef>,
 }
 
-/// 解析 Modrinth /v2/search 回應 JSON。
+impl ModrinthVersionInfo {
+    pub fn matches_release_channel(&self, channel: &str) -> bool {
+        let vt = self.version_type.trim().to_ascii_lowercase();
+        if vt.is_empty() {
+            return true;
+        }
+        match channel.trim().to_ascii_lowercase().as_str() {
+            "release" => vt == "release",
+            "beta" => vt == "release" || vt == "beta",
+            _ => true,
+        }
+    }
+}
+
 pub fn parse_modrinth_search_hits(json: &str) -> CoreResult<Vec<ModrinthProjectHit>> {
     let root: Value = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 Modrinth 搜尋結果失敗：{e}")))?;
@@ -122,7 +129,6 @@ pub fn parse_modrinth_search_hits(json: &str) -> CoreResult<Vec<ModrinthProjectH
     Ok(out)
 }
 
-/// 從單一 Modrinth 版本 JSON 物件解析 `ModrinthVersionInfo`。
 pub fn parse_modrinth_version_value(item: &Value) -> Option<ModrinthVersionInfo> {
     let id = item.get("id").and_then(Value::as_str)?;
     let files: Vec<ModrinthVersionFile> = item
@@ -168,6 +174,11 @@ pub fn parse_modrinth_version_value(item: &Value) -> Option<ModrinthVersionInfo>
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("")
+            .to_owned(),
+        version_type: item
+            .get("version_type")
+            .and_then(Value::as_str)
+            .unwrap_or("release")
             .to_owned(),
         game_versions: item
             .get("game_versions")
@@ -222,7 +233,6 @@ pub fn parse_modrinth_version_value(item: &Value) -> Option<ModrinthVersionInfo>
     })
 }
 
-/// 解析 Modrinth /v2/project/{id}/version 回應 JSON。
 pub fn parse_modrinth_versions(json: &str) -> CoreResult<Vec<ModrinthVersionInfo>> {
     let items: Vec<Value> = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 Modrinth 版本清單失敗：{e}")))?;
@@ -232,14 +242,12 @@ pub fn parse_modrinth_versions(json: &str) -> CoreResult<Vec<ModrinthVersionInfo
         .collect())
 }
 
-/// URL query 元件編碼（複用 `url::form_urlencoded`，空白統一轉為 `%20`）。
 pub fn encode_query_component(raw: &str) -> String {
     url::form_urlencoded::byte_serialize(raw.as_bytes())
         .collect::<String>()
         .replace('+', "%20")
 }
 
-/// 多層遞迴必裝相依解析請求參數。
 pub struct DependencyResolutionRequest<'a> {
     pub root_project_id: &'a str,
     pub root_version: &'a ModrinthVersionInfo,
@@ -249,7 +257,6 @@ pub struct DependencyResolutionRequest<'a> {
     pub max_nodes: usize,
 }
 
-/// Modrinth 專案分頁搜尋請求參數。
 pub struct ModrinthSearchRequest<'a> {
     pub query: &'a str,
     pub loader_slug: &'a str,
@@ -260,7 +267,6 @@ pub struct ModrinthSearchRequest<'a> {
     pub limit: usize,
 }
 
-/// 統一產生 Modrinth API 查詢用的載入器清單（`quilt` 同時相容 `fabric`，安裝／版本選擇與更新檢查共用同一規則）。
 pub fn effective_loaders_for_query(loader_slug: &str) -> Vec<&'static str> {
     let lower = loader_slug.trim().to_ascii_lowercase();
     if let Some(kind) = msm_domain::LoaderKind::parse(&lower) {
@@ -279,7 +285,6 @@ pub fn effective_loaders_for_query(loader_slug: &str) -> Vec<&'static str> {
     }
 }
 
-/// 建立 Modrinth `/v2/search` facets JSON：展開 Quilt 相容 Fabric，並使用官方 `environment` 排除純用戶端／純單人專案。
 pub fn build_modrinth_search_facets(
     loader_slug: &str,
     mc_version: &str,
@@ -301,7 +306,6 @@ pub fn build_modrinth_search_facets(
     if !mc_version.trim().is_empty() {
         facets.push(vec![format!("versions:{}", mc_version.trim())]);
     }
-    // 排除官方標記僅限用戶端／單人模式的專案，降低誤裝純用戶端模組至伺服器的風險。
     if matches!(project_type.trim(), "" | "mod" | "modpack") {
         facets.push(vec!["environment!=client_only".to_owned()]);
         facets.push(vec!["environment!=singleplayer_only".to_owned()]);
@@ -309,7 +313,6 @@ pub fn build_modrinth_search_facets(
     serde_json::to_string(&facets).unwrap_or_else(|_| "[]".to_owned())
 }
 
-/// 判斷模組版本更新是否屬於跨主版本升級（跳過 `mc1.20.1-` / `1.20.1-` 等 MC 版本前綴後比較首段主版號）。
 pub fn detect_major_version_jump(current: &str, latest: &str) -> bool {
     let (Some(cur_maj), Some(lat_maj)) = (
         extract_mod_major_version(current),
@@ -328,7 +331,6 @@ fn extract_mod_major_version(raw: &str) -> Option<u64> {
         .next()
         .unwrap_or("")
         .trim();
-    // 先拆出所有 `-` / `_` 區段，略過明顯是 Minecraft 版本前綴（例如 `1.20.1`、`mc1.20.1`、`forge`、`neoforge`、`fabric`）。
     let parts: Vec<&str> = cleaned
         .split(['-', '_'])
         .filter(|s| !s.is_empty())
@@ -429,7 +431,6 @@ fn version_by_id_cache() -> &'static std::sync::Mutex<VersionByIdCacheMap> {
     VERSION_BY_ID_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// Modrinth 線上搜尋與下載驗證用戶端。
 pub struct ModrinthClient {
     http: HttpDownloadClient,
 }
@@ -441,7 +442,6 @@ impl ModrinthClient {
         })
     }
 
-    /// 取得專案符合指定載入器與 MC 版本的版本清單（以 `Arc` 共享快取，避免鎖內深複製整份清單）。
     pub fn get_project_versions_shared(
         &self,
         project_id: &str,
@@ -507,7 +507,6 @@ impl ModrinthClient {
         Ok(versions)
     }
 
-    /// 批次查詢 Modrinth 專案名稱（`project_id -> title`，具全域記憶體快取與去重，每批最多 50 筆）。
     pub fn resolve_project_titles(
         &self,
         project_ids: &[String],
@@ -528,7 +527,6 @@ impl ModrinthClient {
             }
             normalized_keys.push((key, trimmed.to_owned()));
         }
-        // 僅在鎖內查詢與複製命中項目，避免整份複製 PROJECT_TITLE_CACHE
         if let Ok(guard) = project_title_cache().lock() {
             for (key, orig) in normalized_keys {
                 if let Some(title) = guard.get(&key) {
@@ -635,7 +633,6 @@ impl ModrinthClient {
         result
     }
 
-    /// 批次讀取已快取或向 Modrinth 補查專案 `server_side` 屬性（供佇列／指定 ID 加入時警示純用戶端專案）。
     pub fn resolve_project_server_sides(
         &self,
         project_ids: &[String],
@@ -674,7 +671,6 @@ impl ModrinthClient {
         out
     }
 
-    /// 批次以 SHA-512 反查本機 JAR 對應的 Modrinth 版本與專案資訊（POST /v2/version_files）。
     pub fn lookup_versions_by_sha512(
         &self,
         hashes: &[String],
@@ -705,7 +701,6 @@ impl ModrinthClient {
         Ok(out)
     }
 
-    /// 下載 Modrinth 檔案至目標目錄（驗證 SHA-512 與單一檔名安全檢查）。
     pub fn download_version_file(
         &self,
         file: &ModrinthVersionFile,
@@ -737,7 +732,6 @@ impl ModrinthClient {
         )?;
         Ok(dest)
     }
-    /// 批次依 version_id 查詢 Modrinth 版本資訊（`GET /v2/versions?ids=[...]`，具 5 分鐘 `Arc` 快取，每批上限 50 筆）。
     pub fn get_versions_by_ids_cached(
         &self,
         version_ids: &[String],
@@ -800,7 +794,6 @@ impl ModrinthClient {
         Ok(out)
     }
 
-    /// 依排序索引與分頁位移搜尋 Modrinth 專案（sort_index: relevance / downloads / updated / newest）。
     pub fn search_projects_paged(
         &self,
         req: &ModrinthSearchRequest<'_>,
@@ -834,7 +827,6 @@ impl ModrinthClient {
             .collect())
     }
 
-    /// 批次以 SHA-512 查詢 Modrinth 最新相容版本（POST /v2/version_files/update）。
     pub fn check_updates_by_sha512(
         &self,
         hashes: &[String],
@@ -875,7 +867,6 @@ impl ModrinthClient {
         Ok(out)
     }
 
-    /// 具共用 `visited`、總節點上限 `max_nodes` 與提早取消回呼的多層遞迴相依解析。
     pub fn resolve_required_dependencies_recursive_bounded(
         &self,
         req: &DependencyResolutionRequest<'_>,
@@ -899,7 +890,6 @@ impl ModrinthClient {
             .map(|d| (d.project_id.clone(), d.version_id.clone(), 1))
             .collect();
 
-        // 先批次抓取前緣中帶有釘選 version_id 的版本資訊，避免逐一拉取整份專案歷史版本清單。
         let mut pinned_cache: std::collections::HashMap<
             String,
             std::sync::Arc<ModrinthVersionInfo>,
@@ -1041,7 +1031,6 @@ impl ModrinthClient {
     }
 }
 
-/// 相依規劃結果。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DependencyPlan {
     pub required_to_install: Vec<String>,
@@ -1049,11 +1038,9 @@ pub struct DependencyPlan {
     pub conflicts: Vec<String>,
 }
 
-/// 模組安裝相依規劃器。
 pub struct ModDependencyPlanner;
 
 impl ModDependencyPlanner {
-    /// 依據已安裝專案清單與目標版本相依宣告，計算必裝、選裝與衝突清單。
     pub fn plan(
         installed_project_ids: &[String],
         dependencies: &[ModDependencyRef],

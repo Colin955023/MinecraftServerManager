@@ -18,7 +18,6 @@ fn scan_toggle_delete_export_and_queue_flow() {
     let servers_root = base.join("servers");
     let export_dir = base.join("exports");
 
-    // 建立 Fabric 伺服器（使用 mods/ 目錄）
     let created = ServerCreationWorkflow::initialize_server(
         &servers_root,
         CreateServerRequest {
@@ -43,7 +42,6 @@ fn scan_toggle_delete_export_and_queue_flow() {
     fs::write(mods_dir.join("lithium.jar.disabled"), b"fake-lithium")
         .expect("write lithium.jar.disabled");
 
-    // 掃描與篩選
     let (target, all_mods) =
         scan_server_mods(&servers_root, "FabricModded", "").expect("scan all mods");
     assert_eq!(target.content_dir_name, "mods");
@@ -54,11 +52,9 @@ fn scan_toggle_delete_export_and_queue_flow() {
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].file_name, "sodium.jar");
 
-    // 阻擋路徑穿越
     assert!(toggle_server_mod(&mods_dir, "../evil.jar").is_err());
     assert!(delete_server_mod(&mods_dir, "../evil.jar").is_err());
 
-    // 切換停用／啟用
     let disabled_path = toggle_server_mod(&mods_dir, "sodium.jar").expect("disable sodium");
     assert_eq!(
         disabled_path.file_name().and_then(|s| s.to_str()),
@@ -70,7 +66,6 @@ fn scan_toggle_delete_export_and_queue_flow() {
         Some("sodium.jar")
     );
 
-    // 4 格式匯出
     fs::create_dir_all(&export_dir).expect("create export dir");
     for fmt in 0..=3 {
         let out_file = export_dir.join(format!("FabricModded_mods_{fmt}.out"));
@@ -80,7 +75,6 @@ fn scan_toggle_delete_export_and_queue_flow() {
         assert!(fs::metadata(&out).expect("meta").len() > 0);
     }
 
-    // 安裝佇列：本機 JAR 去重與批次安裝 + 相依規劃
     let external_jar = base.join("iris.jar");
     fs::write(&external_jar, b"fake-iris").expect("write iris.jar");
 
@@ -134,7 +128,6 @@ fn scan_toggle_delete_export_and_queue_flow() {
     queue.clear_finished();
     assert!(queue.items().is_empty());
 
-    // 刪除模組
     delete_server_mod(&mods_dir, "iris.jar").expect("delete iris.jar");
     assert!(!mods_dir.join("iris.jar").exists());
 }

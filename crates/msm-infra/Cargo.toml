@@ -3,7 +3,7 @@ name = "msm-infra"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "MinecraftServerManager 基礎設施層（檔案、ZIP、HTTP、行程、Java、設定檔）"
+description = "MinecraftServerManager infrastructure layer (fs, zip, http, process, java, config)"
 
 [dependencies]
 msm-domain = { path = "../msm-domain" }

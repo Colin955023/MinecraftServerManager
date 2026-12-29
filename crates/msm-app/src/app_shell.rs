@@ -1,5 +1,3 @@
-//! 主視窗外殼狀態管理、設定持久化與導覽頁面定義。
-
 use std::path::{Path, PathBuf};
 
 use msm_core::{CoreResult, RunningServerRegistryPort};
@@ -10,10 +8,8 @@ use msm_infra::{
 
 use crate::theme::{RgbColor, ThemeMode};
 
-/// Windows 單一執行個體 Named Mutex 名稱。
 pub const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\MinecraftServerManager_SingleInstance_Mutex";
 
-/// 關閉視窗請求的決策結果（供主視窗標題列關閉與系統 `WM_CLOSE` 共用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseRequestDecision {
     AllowClose,
@@ -23,10 +19,6 @@ pub enum CloseRequestDecision {
     PromptRunningServers,
 }
 
-/// 依據目前關窗與背景狀態決定應直接放行關閉、阻擋或顯示確認對話框。
-///
-/// 當使用者已完成停服／試用清理／重啟確認並由程式主動發送 `WM_CLOSE` 時，
-/// 必須傳入 `close_confirmed = true`，避免 `on_close_requested` 再次進入確認迴圈。
 pub fn decide_close_request(
     close_confirmed: bool,
     shutdown_in_flight: bool,
@@ -52,7 +44,6 @@ pub fn decide_close_request(
     CloseRequestDecision::AllowClose
 }
 
-/// 主視窗導覽頁面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavPage {
     Create,
@@ -91,7 +82,6 @@ impl NavPage {
     }
 }
 
-/// 右上角通知嚴重等級。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastSeverity {
     Info,
@@ -111,7 +101,6 @@ impl ToastSeverity {
     }
 }
 
-/// 主視窗核心狀態容器，負責串接設定檔、伺服器清單與行程登記。
 pub struct AppShellState {
     user_data_dir: PathBuf,
     settings_manager: SettingsManager,
@@ -125,7 +114,6 @@ pub struct AppShellState {
 }
 
 impl AppShellState {
-    /// 初始化外殼狀態：確保資料目錄存在、載入偏好設定並判斷是否需初次設定伺服器根目錄。
     pub fn bootstrap(user_data_dir: &Path) -> CoreResult<Self> {
         let resolved_dir = SafeFileSystem::resolve_stable_directory(user_data_dir, true)?;
         let settings_manager = SettingsManager::new(&resolved_dir);
@@ -157,8 +145,6 @@ impl AppShellState {
         self.trial_dir.is_some()
     }
 
-    /// 進入隔離試用模式：設定、快取、日誌與伺服器全數放進唯一隨機命名的 `%TEMP%\MinecraftServerManager-Trial-<pid>-<nonce>`。
-    /// 若原本的正式資料夾僅含空預設設定且無任何使用者伺服器資料，關閉並選擇清除時可一併清理。
     pub fn enter_trial_mode(&mut self) -> CoreResult<PathBuf> {
         let orig_dir = self.user_data_dir.clone();
         let can_clean_official = is_empty_fresh_official_dir(&orig_dir);
@@ -201,7 +187,6 @@ impl AppShellState {
         Ok(servers_root)
     }
 
-    /// 取得試用模式清理目標路徑（供背景執行緒清理，避免阻塞 UI 執行緒）。
     pub fn trial_cleanup_targets(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         (self.trial_dir.clone(), self.official_dir_to_clean.clone())
     }
@@ -210,7 +195,6 @@ impl AppShellState {
         self.user_data_dir.join("servers")
     }
 
-    /// 完成初次啟動伺服器存放路徑設定並寫入 user_settings.json（若非 servers 結尾，自動補上 servers 子資料夾）。
     pub fn complete_initial_setup(&mut self, chosen_root: &Path) -> CoreResult<PathBuf> {
         let raw = chosen_root.to_string_lossy();
         let trimmed = raw.trim();
@@ -227,7 +211,6 @@ impl AppShellState {
         Ok(resolved)
     }
 
-    /// 儲存主視窗尺寸（邏輯 DIP）、位置（實體像素）與最大化狀態。
     pub fn set_main_window_settings(
         &mut self,
         width_dip: i32,
@@ -282,7 +265,6 @@ impl AppShellState {
         self.running_count = running_count;
     }
 
-    /// 重新讀取伺服器清單與執行中行程登記數量（讀取失敗時記錄警告，不阻斷介面啟動）。
     pub fn refresh_counts(&mut self) {
         if self.settings.servers_root.trim().is_empty() {
             self.server_count = 0;
@@ -308,18 +290,15 @@ impl AppShellState {
         }
     }
 
-    /// 更新並原子儲存主題模式（system / dark / light）。
     pub fn set_theme_mode(&mut self, mode: ThemeMode) -> CoreResult<()> {
         self.settings.window_preferences.theme_mode = mode.as_setting_str().to_owned();
         self.settings_manager.save(&self.settings)
     }
 
-    /// 取得介面縮放倍率百分比（`None` 代表跟隨系統）。
     pub fn ui_scale(&self) -> Option<u32> {
         self.settings.window_preferences.ui_scale
     }
 
-    /// 更新並原子儲存介面縮放倍率百分比（`None` 代表跟隨系統）。
     pub fn set_ui_scale(&mut self, percent: Option<u32>) -> CoreResult<()> {
         let normalized = match percent {
             Some(90 | 100 | 110 | 125 | 150) => percent,
@@ -329,7 +308,6 @@ impl AppShellState {
         self.settings_manager.save(&self.settings)
     }
 
-    /// 更新並原子儲存強調色（傳入 None 或空字串還原系統預設藍）。
     pub fn set_accent_color(&mut self, hex: Option<&str>) -> CoreResult<Option<String>> {
         let normalized = match hex.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
@@ -345,7 +323,6 @@ impl AppShellState {
         Ok(normalized)
     }
 
-    /// 重新從磁碟載入設定（例如根目錄遷移後同步 servers_root）。
     pub fn reload_settings(&mut self) -> CoreResult<()> {
         let mut settings = self.settings_manager.load()?;
         if settings.servers_root.trim().is_empty() {
@@ -356,25 +333,21 @@ impl AppShellState {
         Ok(())
     }
 
-    /// 更新並原子儲存系統音效開關。
     pub fn set_sound_effects(&mut self, enabled: bool) -> CoreResult<()> {
         self.settings.sound_effects_enabled = Some(enabled);
         self.settings_manager.save(&self.settings)
     }
 
-    /// 更新並原子儲存自動檢查更新開關。
     pub fn set_auto_update_enabled(&mut self, enabled: bool) -> CoreResult<()> {
         self.settings.auto_update_enabled = enabled;
         self.settings_manager.save(&self.settings)
     }
 
-    /// 更新並原子儲存啟動前自動備份開關。
     pub fn set_auto_backup_before_start(&mut self, enabled: bool) -> CoreResult<()> {
         self.settings.auto_backup_before_start = enabled;
         self.settings_manager.save(&self.settings)
     }
 
-    /// 更新並原子儲存備份保留份數（自動夾限於合法範圍）。
     pub fn set_backup_retention_count(&mut self, count: u32) -> CoreResult<u32> {
         let clamped = count.clamp(
             ServerDefaults::MIN_BACKUP_RETENTION_COUNT,
@@ -384,15 +357,29 @@ impl AppShellState {
         self.settings_manager.save(&self.settings)?;
         Ok(clamped)
     }
+
+    pub fn set_backup_retention_days(&mut self, days: u32) -> CoreResult<u32> {
+        let clamped = days.min(3650);
+        self.settings.backup_retention_days = clamped;
+        self.settings_manager.save(&self.settings)?;
+        Ok(clamped)
+    }
+
+    pub fn set_language(&mut self, lang_code: &str) -> CoreResult<()> {
+        let normalized = match lang_code.trim().to_ascii_lowercase().as_str() {
+            "zh-tw" | "zh" | "zh_tw" => "zh-TW",
+            "en" | "en-us" | "en_us" => "en",
+            _ => "system",
+        };
+        self.settings.language = normalized.to_owned();
+        self.settings_manager.save(&self.settings)
+    }
 }
 
-/// 判斷正式資料夾是否僅含剛啟動時建立的空設定／日誌／快取（無使用者伺服器紀錄）。
-/// 清理試用模式臨時目錄與空的正式初始目錄（可於背景執行緒呼叫）。
 pub fn cleanup_trial_dirs(
     trial_dir: Option<&std::path::Path>,
     official_dir_to_clean: Option<&std::path::Path>,
 ) {
-    // 先釋放全域日誌檔案控制代碼，否則 Windows 上會因檔案被鎖住導致 remove_dir_all 失敗。
     msm_infra::AppLogger::close_global_for_cleanup();
     if let Some(trial) = trial_dir
         && trial.exists()

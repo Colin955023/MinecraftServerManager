@@ -1,6 +1,3 @@
-//! 真實 Windows 版本偵測（透過 ntdll.dll 的 RtlGetVersion，不受 manifest 偽裝影響）。
-
-/// 作業系統版本資訊。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowsVersion {
     pub major: u32,
@@ -9,7 +6,6 @@ pub struct WindowsVersion {
 }
 
 impl WindowsVersion {
-    /// 取得目前執行環境的真實 Windows 版本。
     pub fn detect_current() -> Self {
         #[repr(C)]
         struct OsVersionInfoW {
@@ -23,7 +19,7 @@ impl WindowsVersion {
 
         type RtlGetVersionFn = unsafe extern "system" fn(*mut OsVersionInfoW) -> i32;
 
-        // Safety: ntdll.dll 為 Windows 核心模組，且結構體欄位與 OSVERSIONINFOW 完全對齊。
+        // SAFETY: ntdll.dll is a core Windows module and OsVersionInfoW matches OSVERSIONINFOW layout.
         unsafe {
             use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 

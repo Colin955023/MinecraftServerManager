@@ -135,9 +135,7 @@ fn detect_all_fresh_bypasses_stale_cache_and_rewrites_file() {
     let json = serde_json::to_vec_pretty(&payload).unwrap();
     fs::write(root.join(JAVA_CACHE_FILE_NAME), json).unwrap();
 
-    // 一般 detect_all 命中既有磁碟快取
     assert_eq!(detector.detect_all().unwrap().len(), 1);
-    // detect_all_fresh 必須略過舊快取並重新探測／覆寫（假 java 無法執行，會更新為空清單）
     let fresh = detector.detect_all_fresh().unwrap();
     assert!(fresh.is_empty());
     let updated_raw = fs::read_to_string(root.join(JAVA_CACHE_FILE_NAME)).unwrap();

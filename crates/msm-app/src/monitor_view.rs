@@ -1,5 +1,3 @@
-//! 伺服器監控工作階段：高頻主控台緩衝、指令歷史、線上玩家追蹤、崩潰報告與行程監控。
-
 use msm_infra::logging::AppLogger;
 use std::collections::BTreeSet;
 use std::fs;
@@ -24,7 +22,6 @@ use crate::console_log::{ConsoleLogBuffer, DEFAULT_HIGH_WATERMARK, LevelFilter, 
 const MAX_COMMAND_HISTORY: usize = 100;
 const MAX_LOG_READ_BYTES: u64 = 2 * 1024 * 1024;
 
-/// 主控台指令輸入歷史（支援上下鍵切換與連續重複過濾）。
 #[derive(Debug, Default)]
 pub struct CommandHistory {
     items: Vec<String>,
@@ -75,7 +72,6 @@ impl CommandHistory {
     }
 }
 
-/// 透過主控台訊息追蹤的即時線上玩家集合。
 #[derive(Debug, Default)]
 pub struct OnlinePlayerTracker {
     players: BTreeSet<String>,
@@ -115,7 +111,6 @@ impl OnlinePlayerTracker {
     }
 }
 
-/// 靜態玩家名單檔案摘要（ops.json、whitelist.json、banned-players.json）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerListsSummary {
     pub op_names: Vec<String>,
@@ -124,7 +119,6 @@ pub struct PlayerListsSummary {
     pub banned_ips: Vec<String>,
 }
 
-/// 讀取指定伺服器的管理員、白名單與封鎖玩家名單。
 pub fn load_player_lists_summary(server_dir: &Path) -> PlayerListsSummary {
     let bundle = load_player_bundle_cached(server_dir);
     PlayerListsSummary {
@@ -139,7 +133,6 @@ pub fn load_player_lists_summary(server_dir: &Path) -> PlayerListsSummary {
     }
 }
 
-/// 玩家名單分類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerListKind {
     Ops,
@@ -148,7 +141,6 @@ pub enum PlayerListKind {
     BannedIps,
 }
 
-/// 將玩家新增至指定名單並原子寫入（自動從 usercache.json 補齊 UUID）。
 pub fn add_player_to_list(
     server_dir: &Path,
     kind: PlayerListKind,
@@ -235,7 +227,6 @@ pub fn add_player_to_list(
     ServerPlayerConfigStore::save_bundle(server_dir, &bundle)
 }
 
-/// 從指定名單移除玩家並原子寫入。
 pub fn remove_player_from_list(
     server_dir: &Path,
     kind: PlayerListKind,
@@ -260,14 +251,12 @@ pub fn remove_player_from_list(
     ServerPlayerConfigStore::save_bundle(server_dir, &bundle)
 }
 
-/// 崩潰報告清單項目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrashReportItem {
     pub file_name: String,
     pub size_label: String,
 }
 
-/// 列舉 crash-reports/*.txt（依修改時間由新到舊）。
 pub fn list_crash_reports(server_dir: &Path) -> Vec<CrashReportItem> {
     let dir = server_dir.join(ServerDefaults::CRASH_REPORTS_DIR);
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -307,7 +296,6 @@ pub fn list_crash_reports(server_dir: &Path) -> Vec<CrashReportItem> {
     items.into_iter().map(|(_, item)| item).collect()
 }
 
-/// 若崩潰報告預覽超過 128 KB，於安全 UTF-8 邊界截斷並附加提示（避免大型報告卡死文字編輯器）。
 pub fn truncate_crash_report_preview(content: String) -> String {
     const MAX_PREVIEW_BYTES: usize = 128 * 1024;
     if content.len() <= MAX_PREVIEW_BYTES {
@@ -324,7 +312,6 @@ pub fn truncate_crash_report_preview(content: String) -> String {
     )
 }
 
-/// 安全讀取單份崩潰報告（拒絕路徑分隔字元與 ..，上限 2 MB）。
 pub fn read_crash_report(server_dir: &Path, file_name: &str) -> CoreResult<String> {
     let safe_name = SafeFileSystem::sanitize_single_file_name(file_name)
         .map_err(|_| CoreError::validation("崩潰報告檔名無效或包含非法路徑"))?;
@@ -336,7 +323,6 @@ pub fn read_crash_report(server_dir: &Path, file_name: &str) -> CoreResult<Strin
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// 安全刪除單份崩潰報告。
 pub fn delete_crash_report(server_dir: &Path, file_name: &str) -> CoreResult<()> {
     let safe_name = SafeFileSystem::sanitize_single_file_name(file_name)
         .map_err(|_| CoreError::validation("崩潰報告檔名無效或包含非法路徑"))?;
@@ -363,7 +349,6 @@ fn cached_logical_cpu_cores() -> f64 {
     })
 }
 
-/// 監控輪詢增量結果（區分數值更新、主控台新行、玩家變動與狀態切換，避免每秒無謂重建整顆 UI 模型與重讀 JSON）。
 #[derive(Debug, Clone, Default)]
 pub struct MonitorPollDelta {
     pub stats_changed: bool,
@@ -373,7 +358,6 @@ pub struct MonitorPollDelta {
     pub appended_rows: Vec<(String, String, i32)>,
     pub removed_head_count: usize,
     pub full_console_rebuild: bool,
-    /// 本輪未經等級／關鍵字篩選與行數截斷的原始輸出行（供熱備份狀態機判讀）。
     pub raw_output_lines: Vec<String>,
 }
 
@@ -384,14 +368,12 @@ impl MonitorPollDelta {
     }
 }
 
-/// 背景準備完成、可供 UI 主執行緒快速拉起的伺服器啟動規格。
 pub struct PreparedServerLaunch {
     pub server_dir: PathBuf,
     pub java_display: String,
     pub spec: ProcessLaunchSpec,
 }
 
-/// 單一伺服器的監控工作階段。
 pub struct ServerMonitorSession {
     server_name: String,
     server_dir: PathBuf,
@@ -429,7 +411,6 @@ impl ServerMonitorSession {
         }
     }
 
-    /// 取出並清空工作階段累積的警告訊息（供 UI 轉發通知）。
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending_warnings)
     }
@@ -499,7 +480,6 @@ impl ServerMonitorSession {
         self.log_buffer.clear();
     }
 
-    /// 匯出目前顯示中的主控台純文字（單一預估容量緩衝區，減少中間配置）。
     pub fn export_console_text(&self) -> String {
         let entries = self.log_buffer.displayed_entries();
         let mut out = String::with_capacity(entries.len().saturating_mul(64));
@@ -514,7 +494,6 @@ impl ServerMonitorSession {
         out
     }
 
-    /// 回傳符合目前篩選條件的主控台列 (tag, text, severity)。
     pub fn displayed_rows(&self) -> Vec<(String, String, i32)> {
         self.log_buffer
             .displayed_entries()
@@ -535,7 +514,6 @@ impl ServerMonitorSession {
             .collect()
     }
 
-    /// 讀取 logs/latest.log 內容（上限 2 MB；可於背景執行緒呼叫避免阻塞 UI）。
     pub fn read_latest_log_lines(server_dir: &Path) -> CoreResult<Vec<String>> {
         let log_path = server_dir
             .join(ServerDefaults::LOGS_DIR)
@@ -548,12 +526,10 @@ impl ServerMonitorSession {
         Ok(content.lines().map(str::to_owned).collect())
     }
 
-    /// 僅將歷史日誌行加入顯示緩衝（不改變 `is_ready` 與線上玩家狀態）。
     pub fn push_display_lines(&mut self, lines: &[String]) {
         self.log_buffer.push_batch(lines);
     }
 
-    /// 灌入一批原始輸出行，同步更新主控台、就緒狀態與線上玩家（直接掃描原始輸出，避免截斷後漏判訊號）。
     pub fn ingest_lines(&mut self, raw_lines: &[String]) {
         for raw in raw_lines {
             if is_server_ready_line(raw) {
@@ -564,7 +540,6 @@ impl ServerMonitorSession {
         self.log_buffer.push_batch(raw_lines);
     }
 
-    /// 於背景執行緒完成 Java 解析、參數驗證與啟動規格組裝（避免 UI 執行緒卡在 HTTP 或磁碟掃描）。
     pub fn prepare_start_server(
         servers_root: &Path,
         user_data_dir: &Path,
@@ -606,7 +581,6 @@ impl ServerMonitorSession {
         };
         let java_display = java_exe.display().to_string();
 
-        // 啟動前若受管 start_server.bat 已存在，以實際參數刷新（失敗不阻擋啟動）
         let managed_script = server_dir.join(ServerDefaults::START_SERVER_BAT_FILE);
         if managed_script.is_file()
             && let Ok(bytes) = SafeFileSystem::read_bytes_bounded(&managed_script, 256 * 1024)
@@ -693,7 +667,6 @@ impl ServerMonitorSession {
         })
     }
 
-    /// 以背景準備完成的啟動規格快速拉起子行程。
     pub fn spawn_prepared_server(
         &mut self,
         prepared: PreparedServerLaunch,
@@ -728,7 +701,6 @@ impl ServerMonitorSession {
         Ok(pid)
     }
 
-    /// 啟動伺服器子行程（無黑窗、淨化環境變數、寫入 running_servers.json）。
     pub fn start_server(&mut self, servers_root: &Path, user_data_dir: &Path) -> CoreResult<u32> {
         if self.process.is_some() {
             return Err(CoreError::process("伺服器已在執行中"));
@@ -737,7 +709,6 @@ impl ServerMonitorSession {
         self.spawn_prepared_server(prepared, user_data_dir)
     }
 
-    /// 傳送指令至執行中伺服器的標準輸入並記入歷史。
     pub fn send_command(&mut self, raw_cmd: &str) -> CoreResult<()> {
         let trimmed = raw_cmd.trim();
         if trimmed.is_empty() {
@@ -755,13 +726,10 @@ impl ServerMonitorSession {
         Ok(())
     }
 
-    /// 優雅停止伺服器（送出 stop 指令）。
     pub fn stop_server(&mut self) -> CoreResult<()> {
         self.send_command("stop")
     }
 
-    /// 強制終止伺服器行程並移除 running_servers.json 登記。
-    /// 若 `kill()` 失敗，保留 `self.process` 與執行中登記，讓上層仍能追蹤並阻止誤刪資料。
     pub fn force_kill(&mut self, user_data_dir: &Path) -> CoreResult<()> {
         let Some(proc) = self.process.as_ref() else {
             return Ok(());
@@ -823,7 +791,6 @@ impl ServerMonitorSession {
         Ok(())
     }
 
-    /// 檢查 server.properties 設定的 server-port（預設 25565）與 server-ip 目前是否可綁定。
     pub fn check_port_available(server_dir: &Path) -> CoreResult<u16> {
         let (bind_ip, port) = read_server_bind_endpoint(server_dir);
         let host = bind_ip.as_deref().unwrap_or("0.0.0.0");
@@ -835,7 +802,6 @@ impl ServerMonitorSession {
         Ok(port)
     }
 
-    /// 輪詢背景子行程並回傳細粒度變動旗標與增量主控台列。
     pub fn poll_process_detailed(&mut self, user_data_dir: &Path) -> MonitorPollDelta {
         let mut delta = MonitorPollDelta::default();
         let (drained, pid, exit_status) = {
@@ -1027,9 +993,6 @@ impl ServerMonitorSession {
     }
 }
 
-/// 向多個執行中監控工作階段送出 stop 並於指定逾時內等待優雅退出。
-/// 若 `force_kill_on_timeout` 為 true，逾時後強制結束並回傳空陣列；
-/// 否則回傳尚未退出的工作階段，供呼叫端決定繼續等待或強制結束。
 pub fn stop_all_sessions(
     sessions: &mut Vec<ServerMonitorSession>,
     user_data_dir: &Path,
@@ -1097,7 +1060,6 @@ fn extract_player_name(line: &str, suffix: &str) -> Option<String> {
     Some(clean.to_owned())
 }
 
-/// 判斷主控台指令是否會變動玩家線上／權限／白名單／封鎖名單，需觸發玩家列表重新整理。
 pub fn is_player_list_command(raw_cmd: &str) -> bool {
     let trimmed = raw_cmd.trim().trim_start_matches('/').trim();
     if trimmed.is_empty() {
@@ -1122,7 +1084,6 @@ pub fn is_player_list_command(raw_cmd: &str) -> bool {
     false
 }
 
-/// 監控頁整合玩家列表項目（合併線上追蹤、usercache.json、ops.json、whitelist.json、banned-players.json）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerRosterEntry {
     pub name: String,
@@ -1184,7 +1145,6 @@ fn load_player_bundle_cached(
     loaded
 }
 
-/// 建構完整玩家列表：線上玩家優先排序，其次為所有曾連線或名列 OP／白名單／封鎖名單的離線玩家。
 pub fn build_player_roster(server_dir: &Path, online_players: &[String]) -> Vec<PlayerRosterEntry> {
     let online_set: std::collections::HashSet<String> = online_players
         .iter()
@@ -1251,11 +1211,10 @@ pub fn build_player_roster(server_dir: &Path, online_players: &[String]) -> Vec<
     rows
 }
 
-/// 讀取指定伺服器 server.properties 的 server-ip（若未指定為 None）與 server-port（預設 25565）。
 pub fn read_server_bind_endpoint(server_dir: &Path) -> (Option<String>, u16) {
     let props_path = server_dir.join(ServerDefaults::SERVER_PROPERTIES_FILE);
-    let bytes = match SafeFileSystem::read_bytes_bounded(&props_path, 1024 * 1024) {
-        Ok(bytes) => bytes,
+    let doc = match msm_infra::config::ServerPropertiesStore::load(server_dir) {
+        Ok(doc) => doc,
         Err(err) => {
             if props_path.exists() {
                 msm_infra::AppLogger::warn_with_detail(
@@ -1267,8 +1226,6 @@ pub fn read_server_bind_endpoint(server_dir: &Path) -> (Option<String>, u16) {
             return (None, 25565);
         }
     };
-    let raw = String::from_utf8_lossy(&bytes);
-    let doc = msm_core::PropertiesDocumentCodec::parse(&raw);
     let server_ip = doc
         .get("server-ip")
         .map(|v| v.trim().to_owned())

@@ -1,49 +1,29 @@
-# 強制文字檔的換行字元一致性
-
 * text=auto
 
-# Rust / Slint：LF
 *.rs text eol=lf
 *.slint text eol=lf
 Cargo.lock text eol=lf
 
-# PowerShell / Manifest：CRLF（Windows 標準）
 *.ps1 text eol=crlf
 *.manifest text eol=crlf
 
-# 設定檔：LF
 *.toml text eol=lf
 *.json text eol=lf
-*.yaml text eol=lf
 *.yml text eol=lf
 .editorconfig text eol=lf
 .gitattributes text eol=lf
 .gitignore text eol=lf
+.nojekyll text eol=lf
 LICENSE text eol=lf
 .github/CODEOWNERS text eol=lf
 
-# 網頁：LF
 *.html text eol=lf
 *.css text eol=lf
 *.js text eol=lf
 *.svg text eol=lf
 
-# 文件：LF
 *.md text eol=lf
-*.txt text eol=lf
 
-# 二進位檔案（不進行轉換）
-*.exe binary
-*.dll binary
-*.so binary
-*.dylib binary
 *.ico binary
-*.png binary
 *.jpg binary
-*.jpeg binary
-*.gif binary
-*.pdb binary
-*.jar binary
-*.zip binary
-*.7z binary
 *.avif binary

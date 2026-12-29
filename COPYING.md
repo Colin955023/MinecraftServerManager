@@ -1,6 +1,6 @@
 Minecraft Server Manager
-Copyright (C) 2025-2026 Minecraft Server Manager Team
-Copyright (C) 2025-2026 Colin955023
+Copyright (C) 2025-2027 Minecraft Server Manager Team
+Copyright (C) 2025-2027 Colin955023
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
@@ -25,7 +25,7 @@ whole is conveyed under GPL-3.0-only.
 `flex_version.rs` is a Rust translation and modification of `launcher/Version.h`
 and `launcher/Version.cpp` from Prism Launcher
 (<https://github.com/PrismLauncher/PrismLauncher>, GPL-3.0-only).
-Changes: translated from C++ to Rust; module version-string normalization
+Changes: translated from C++ to Rust; mod version-string normalization
 added.
 
     Prism Launcher - Minecraft Launcher

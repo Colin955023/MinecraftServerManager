@@ -1,5 +1,3 @@
-//! 桌面主視窗各頁面回呼註冊模組。
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -20,7 +18,6 @@ pub(crate) mod manage;
 pub(crate) mod mods;
 pub(crate) mod monitor;
 
-/// 共用回呼註冊上下文（借用自 `run_gui`）。
 pub(crate) struct AppContext<'a> {
     pub(crate) window: &'a MainWindow,
     pub(crate) state: &'a Rc<RefCell<AppShellState>>,
@@ -34,7 +31,6 @@ pub(crate) struct AppContext<'a> {
     pub(crate) caps: WindowVisualCapabilities,
 }
 
-/// 依序註冊所有頁面之 Slint 回呼，並回傳須隨主視窗存活的週期計時器。
 pub(crate) fn register_all(ctx: &AppContext<'_>) -> Vec<slint::Timer> {
     create::register(ctx);
     manage::register(ctx);

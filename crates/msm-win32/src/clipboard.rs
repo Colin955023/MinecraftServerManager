@@ -1,6 +1,3 @@
-//! Windows 原生剪貼簿寫入封裝（不啟動任何外部工具或子行程）。
-
-/// 將純文字寫入 Windows 系統剪貼簿（UTF-16 CF_UNICODETEXT）。
 pub fn copy_text_to_clipboard(text: &str) -> bool {
     use std::ptr;
     use windows_sys::Win32::Foundation::GlobalFree;

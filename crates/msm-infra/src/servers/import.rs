@@ -1,5 +1,3 @@
-//! 伺服器匯入工作流（支援資料夾、ZIP 自動剝離單層巢狀根目錄、.mrpack）。
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,17 +11,13 @@ use crate::fs::{SafeFileSystem, SafeZipArchive};
 use crate::servers::inspector::ServerInspector;
 use crate::servers::mrpack::MrpackPackageReader;
 
-/// 匯入檔案處理模式（複製保留原檔，或遷移並於驗證成功後刪除原來源）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ImportTransferMode {
-    /// 複製模式：保留原始資料夾或壓縮檔。
     #[default]
     Copy,
-    /// 遷移模式：完整匯入並驗證後刪除原始資料夾或壓縮檔。
     Move,
 }
 
-/// 匯入後結果。
 #[derive(Debug, Clone)]
 pub struct ImportServerResult {
     pub config: ServerConfig,
@@ -31,7 +25,6 @@ pub struct ImportServerResult {
     pub transfer_note: Option<String>,
 }
 
-/// 伺服器匯入工作流。
 pub struct ServerImportWorkflow;
 
 impl ServerImportWorkflow {
@@ -58,7 +51,6 @@ impl ServerImportWorkflow {
         Ok(dest_dir)
     }
 
-    /// 從既有資料夾匯入伺服器並透過 `on_progress(percent, message)` 回報百分比進度。
     pub fn import_from_directory_with_progress<F>(
         servers_root: &Path,
         source_dir: &Path,
@@ -144,7 +136,6 @@ impl ServerImportWorkflow {
         import_res
     }
 
-    /// 從 ZIP 匯入伺服器並透過 `on_progress(percent, message)` 回報百分比進度。
     pub fn import_from_zip_with_progress<F>(
         servers_root: &Path,
         zip_path: &Path,
@@ -187,7 +178,16 @@ impl ServerImportWorkflow {
             )?;
             on_progress(66, "正在整理伺服器目錄結構...");
             let effective_root = unwrap_single_nested_dir(&staging);
-            if fs::rename(&effective_root, &dest_dir).is_err() {
+            if let Err(err) = fs::rename(&effective_root, &dest_dir) {
+                crate::AppLogger::warn_with_detail(
+                    "import",
+                    format!(
+                        "ZIP 匯入直接搬移失敗，退回逐檔複製 ({} -> {})",
+                        effective_root.display(),
+                        dest_dir.display()
+                    ),
+                    &err,
+                );
                 SafeFileSystem::resolve_stable_directory(&dest_dir, true)?;
                 SafeFileSystem::copy_tree_bounded_with_progress(
                     &effective_root,
@@ -237,7 +237,6 @@ impl ServerImportWorkflow {
         res
     }
 
-    /// 遷移模式成功匯入後安全移除原始來源（資料夾或壓縮檔），避免刪除目標目錄或根目錄。
     pub fn remove_source_after_move(
         source_path: &Path,
         dest_dir: &Path,
@@ -293,7 +292,6 @@ impl ServerImportWorkflow {
         }
     }
 
-    /// 從 .mrpack 建立伺服器目錄並提取 overrides/（待下載檔案清單回傳給上層執行驗證下載）。
     pub fn prepare_from_mrpack(
         servers_root: &Path,
         mrpack_path: &Path,
@@ -463,7 +461,6 @@ impl ServerImportWorkflow {
         })
     }
 
-    /// 以 4 執行緒平行下載並驗證 .mrpack 的 files[]（略過不安全或無 HTTPS 來源）。
     pub fn download_mrpack_files(
         manifest: &crate::servers::mrpack::MrpackManifest,
         dest_dir: &Path,
@@ -569,7 +566,6 @@ impl ServerImportWorkflow {
     }
 }
 
-/// 下載單一 `.mrpack` 檔案條目：`Ok(true)` 成功、`Ok(false)` 觸及累積大小上限須中止、`Err(msg)` 單檔失敗。
 fn download_single_mrpack_entry(
     http: &crate::http::HttpDownloadClient,
     entry: &crate::servers::mrpack::MrpackFileEntry,
@@ -644,7 +640,6 @@ fn unwrap_single_nested_dir(dir: &Path) -> PathBuf {
     }
 }
 
-/// 從匯入來源路徑推導預設伺服器名稱（資料夾名稱、壓縮檔去副檔名，或 .mrpack 模組包名稱）。
 pub fn suggest_import_server_name(source_path: &Path, is_mrpack: bool) -> Option<String> {
     if is_mrpack
         && source_path.is_file()

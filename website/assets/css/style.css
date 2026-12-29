@@ -55,7 +55,6 @@
   :root {
     color-scheme: light dark;
 
-    /* 保留微軟藍 Fluent 基調 */
     --accent-light: #005fb8;
     --accent-dark: #4cc2ff;
     --accent: light-dark(var(--accent-light), var(--accent-dark));
@@ -226,7 +225,6 @@
     inset-block-start: 1rem;
   }
 
-  /* 單行 Sticky 導覽列 */
   .site-header {
     position: sticky;
     inset-block-start: 0;
@@ -429,7 +427,6 @@
     background: color-mix(in oklab, var(--accent) 12%, var(--bg-surface));
   }
 
-  /* 通用按鈕 */
   .btn {
     display: inline-flex;
     align-items: center;
@@ -487,7 +484,6 @@
     font-size: 0.84rem;
   }
 
-  /* 區塊節奏：標題上方留白大於下方 */
   .section {
     padding-block: clamp(3rem, 2.2rem + 2.8vw, 5rem);
     border-block-start: 1px solid var(--border-subtle);
@@ -513,7 +509,6 @@
     margin-block-end: 1.75rem;
   }
 
-  /* Hero 首屏：精煉文字＋單一主視覺 */
   .hero {
     padding-block: clamp(2.5rem, 1.8rem + 3vw, 4.75rem);
   }
@@ -655,7 +650,6 @@
     color: var(--text-muted);
   }
 
-  /* 實機導覽舞台：分類頁籤（錨定滑動底線）＋大圖切換 */
   .stage-tabs {
     position: relative;
     display: flex;
@@ -754,8 +748,6 @@
     }
   }
 
-  /* Tabpanel 本身不設 padding/border/background，避免 hidden="until-found" 留下空白條；
-     hidden="until-found" 使用 content-visibility: hidden，必須搭配 pointer-events 與 z-index 避免攔截點選 */
   .stage-panels {
     display: grid;
   }
@@ -836,7 +828,6 @@
     display: none;
   }
 
-  /* 原生燈箱 <dialog> */
   dialog.lightbox {
     margin: auto;
     inline-size: min(94dvw, 1240px);
@@ -970,7 +961,6 @@
     border: 1px solid var(--border-subtle);
   }
 
-  /* 核心技術規格：以頂部細線分隔取代多餘卡片框 */
   .spec-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1003,7 +993,6 @@
     margin-block: 2.25rem 0.85rem;
   }
 
-  /* 容器查詢回應式表格 */
   .table-wrapper {
     container-type: inline-size;
     overflow-x: auto;
@@ -1118,7 +1107,6 @@
     }
   }
 
-  /* 快速上手與 PowerShell 建置卡 */
   .guide-split {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -1263,7 +1251,6 @@
     background: #b91c1c;
   }
 
-  /* FAQ 手風琴（開放式底線分隔） */
   .faq-list {
     margin-block-start: 1.5rem;
     border-block-start: 1px solid var(--border-subtle);
@@ -1361,7 +1348,6 @@
     gap: 0.75rem 1.25rem;
   }
 
-  /* RWD 斷點 */
   @media (width <=960px) {
 
     .hero-grid,
@@ -1435,7 +1421,6 @@
     }
   }
 
-  /* 高對比模式支援 */
   @media (forced-colors: active) {
 
     .site-header,

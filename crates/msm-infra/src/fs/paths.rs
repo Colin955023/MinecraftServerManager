@@ -1,5 +1,3 @@
-//! 應用程式執行時標準路徑管理（完全相容既有資料目錄配置）。
-
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
@@ -8,14 +6,11 @@ use msm_domain::APP_NAME;
 
 use crate::fs::SafeFileSystem;
 
-/// 覆寫使用者資料目錄的環境變數名稱。
 pub const USER_DATA_ENV_VAR: &str = "MSM_USER_DATA_DIR";
 
-/// 應用程式標準目錄查詢工具。
 pub struct RuntimePaths;
 
 impl RuntimePaths {
-    /// 取得使用者資料目錄；若 MSM_USER_DATA_DIR 有設定但不是完整絕對路徑則回傳錯誤（絕不退回真實目錄）。
     pub fn user_data_dir() -> CoreResult<PathBuf> {
         let override_raw = env::var(USER_DATA_ENV_VAR).ok();
         let local_app_data = env::var("LOCALAPPDATA").ok();
@@ -27,7 +22,6 @@ impl RuntimePaths {
         )
     }
 
-    /// 供單元測試與可預測解析使用的純邏輯版本。
     pub fn resolve_user_data_dir(
         override_raw: Option<&str>,
         local_app_data: Option<&str>,
@@ -60,12 +54,10 @@ impl RuntimePaths {
         Ok(base.join("Programs").join(APP_NAME))
     }
 
-    /// 快取根目錄。
     pub fn cache_dir() -> CoreResult<PathBuf> {
         Ok(Self::user_data_dir()?.join("Cache"))
     }
 
-    /// 載入器安裝器快取目錄（確保安全存在）。
     pub fn installer_cache_dir() -> CoreResult<PathBuf> {
         let path = Self::cache_dir()?.join("installers");
         SafeFileSystem::resolve_stable_directory(&path, true)

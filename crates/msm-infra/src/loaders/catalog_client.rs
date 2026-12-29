@@ -1,5 +1,3 @@
-//! 遠端載入器版本目錄用戶端（含記憶體與磁碟快取）。
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -25,7 +23,6 @@ pub(crate) const MAX_API_JSON_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const HTTP_USER_AGENT: &str = "MinecraftServerManager/3.0";
 pub(crate) const PAPER_FILL_V3_PROJECT_URL: &str = "https://fill.papermc.io/v3/projects/paper";
 
-/// 遠端載入器版本目錄用戶端。
 pub struct LoaderCatalogClient {
     http: HttpDownloadClient,
 }
@@ -37,7 +34,6 @@ impl LoaderCatalogClient {
         })
     }
 
-    /// 取得指定載入器支援的 Minecraft 正式版本清單（最新在前）。
     pub fn fetch_minecraft_versions(&self, loader: LoaderKind) -> CoreResult<Vec<String>> {
         let hosts = allowed_hosts_for_loader(loader);
         match loader {
@@ -47,7 +43,6 @@ impl LoaderCatalogClient {
                         .get_text(PAPER_FILL_V3_PROJECT_URL, hosts, MAX_API_JSON_BYTES)?;
                 let mut candidates = parse_paper_versions(&text)?;
                 candidates.retain(|v| has_official_server_jar(v));
-                // 僅保留至少有一個含 HTTPS 下載連結之 STABLE build 的 Paper 版本，採 4 執行緒有限併發降低串列等待。
                 let next_idx = std::sync::atomic::AtomicUsize::new(0);
                 let ok_flags = std::sync::Mutex::new(vec![false; candidates.len()]);
                 let worker_count = candidates.len().clamp(1, 4);
@@ -166,7 +161,6 @@ impl LoaderCatalogClient {
         }
     }
 
-    /// 優先讀取記憶體或磁碟快取（12 小時 TTL）取得 Minecraft 版本清單；缺少、過期或 force_reload 時才連線抓取並寫回快取。
     pub fn fetch_minecraft_versions_cached(
         &self,
         cache_dir: &Path,
@@ -223,7 +217,6 @@ impl LoaderCatalogClient {
         }
     }
 
-    /// 優先讀取快取取得含 `channel`／`stable` 標註的載入器建置條目；缺少或 force_reload 時才連線抓取。
     pub fn fetch_loader_build_entries_cached(
         &self,
         cache_dir: &Path,
@@ -284,7 +277,6 @@ impl LoaderCatalogClient {
         }
     }
 
-    /// 取得指定載入器與 Minecraft 版本對應的快取條目（含 Forge recommended/latest 與 NeoForge stable/prerelease 標註）。
     pub fn fetch_loader_build_entries(
         &self,
         loader: LoaderKind,

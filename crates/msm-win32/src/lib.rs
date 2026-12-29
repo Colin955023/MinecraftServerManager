@@ -1,5 +1,3 @@
-//! msm-win32：封裝 Windows 10/11 原生 API（視覺偵測、安全 Handle、Job Object、EcoQoS、防睡眠）。
-
 pub mod clipboard;
 pub mod dialogs;
 pub mod fs_handle;
@@ -49,3 +47,10 @@ pub use window_layout::{
     maximize_window, monitor_scale_for_rect, primary_display, resolve_restore_bounds,
     screen_to_workspace_rect, to_pixels, workspace_origin_offset, workspace_to_screen_rect,
 };
+
+pub fn detect_system_ui_language() -> &'static str {
+    // SAFETY: GetUserDefaultUILanguage takes no pointers and has no preconditions.
+    let lang_id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    let primary_lang = lang_id & 0x03FF;
+    if primary_lang == 0x04 { "zh-TW" } else { "en" }
+}

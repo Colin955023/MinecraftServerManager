@@ -1,5 +1,3 @@
-//! msm-domain：純領域資料、版本規則與安全策略（不含任何 I/O 與系統 API）。
-
 pub mod defaults;
 pub mod error;
 pub mod flex_version;
@@ -20,5 +18,4 @@ pub use server_config::{ALLOWED_BACKUP_INTERVALS, ServerConfig, ServerConfigPara
 pub use server_name::{ServerName, is_windows_device_name};
 pub use upgrade_policy::ServerUpgradePolicy;
 
-/// 專案名稱常數。
 pub const APP_NAME: &str = "MinecraftServerManager";

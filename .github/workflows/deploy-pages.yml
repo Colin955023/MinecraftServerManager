@@ -5,9 +5,7 @@ on:
     branches:
       - master
     paths:
-      - "docs/index.html"
-      - "docs/.nojekyll"
-      - "docs/assets/**"
+      - "website/**"
       - ".github/workflows/deploy-pages.yml"
   workflow_dispatch:
 
@@ -47,9 +45,10 @@ jobs:
               Remove-Item -LiteralPath $stageDir -Recurse -Force
           }
           New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-          Copy-Item -LiteralPath "docs/index.html" -Destination (Join-Path $stageDir "index.html")
-          Copy-Item -LiteralPath "docs/.nojekyll" -Destination (Join-Path $stageDir ".nojekyll")
-          Copy-Item -LiteralPath "docs/assets" -Destination (Join-Path $stageDir "assets") -Recurse
+          Copy-Item -Path "website/*" -Destination $stageDir -Recurse -Force
+          if (Test-Path -LiteralPath "website/.nojekyll") {
+              Copy-Item -LiteralPath "website/.nojekyll" -Destination (Join-Path $stageDir ".nojekyll") -Force
+          }
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

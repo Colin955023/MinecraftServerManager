@@ -21,11 +21,9 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     let servers_root = root_base.join("servers");
     fs::create_dir_all(&user_data_dir).expect("create userdata");
 
-    // 阻擋危險 JVM 參數
     let blocked = SafeScriptValidator::validate_jvm_args(&["-javaagent:evil.jar".to_owned()]);
     assert!(blocked.is_err());
 
-    // 正常建立 Paper 伺服器
     let created = ServerCreationWorkflow::initialize_server(
         &servers_root,
         CreateServerRequest {
@@ -46,7 +44,6 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     .expect("create server");
     assert!(created.server_dir.join("eula.txt").is_file());
 
-    // 清單查詢
     let empty_cache = HashMap::new();
     let list =
         list_servers_with_size_cache(&user_data_dir, &servers_root, &empty_cache).expect("list");
@@ -54,10 +51,8 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     assert_eq!(list[0].name, "Alpha");
     assert_eq!(list[0].loader_display, "Paper");
 
-    // 更新記憶體與 JVM 參數
     let external_backup_dir = user_data_dir.parent().unwrap().join("external_backups");
     std::fs::create_dir_all(&external_backup_dir).expect("create external backup dir");
-    // 嚴禁將備份路徑設於程式資料目錄內
     let forbidden_err = update_server_settings(&msm_app::server_pages::UpdateServerSettingsInput {
         servers_root: &servers_root,
         user_data_dir: &user_data_dir,
@@ -87,7 +82,6 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     assert_eq!(updated.memory_max_mb(), 6144);
     assert_eq!(updated.jvm_args(), &["-XX:+UseG1GC"]);
 
-    // 編輯 server.properties（先驗證無效埠號被拒絕，再寫入有效設定）
     assert!(save_properties_text(&created.server_dir, "server-port=99999\n").is_err());
     let saved_count =
         save_properties_text(&created.server_dir, "server-port=25570\nmotd=Rust Server\n")
@@ -96,7 +90,6 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     let loaded = load_properties_text(&created.server_dir).expect("load properties");
     assert!(loaded.contains("server-port=25570"));
 
-    // 離線備份、修改後還原
     let marker = created.server_dir.join("world_marker.txt");
     fs::write(&marker, "before").expect("write marker");
     let backup = create_backup_with_mode(
@@ -122,7 +115,6 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
         .expect("restore backup");
     assert_eq!(fs::read_to_string(&marker).expect("read marker"), "before");
 
-    // 資料夾匯入
     let external_src = root_base.join("external_src");
     fs::create_dir_all(&external_src).expect("create external src");
     fs::write(external_src.join("server.jar"), b"fake").expect("write fake jar");
@@ -141,7 +133,6 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     .expect("import directory");
     assert_eq!(imported.server_name, "Imported");
 
-    // 根目錄遷移（目標非 servers 結尾時應自動建立並使用 servers 子資料夾）
     let chosen_root = root_base.join("servers_moved");
     let new_root = chosen_root.join("servers");
     let moved_count =
@@ -159,7 +150,6 @@ fn create_manage_properties_backup_restore_and_delete_flow() {
     assert_eq!(msm_app::server_pages::suggested_max_memory_mb(32768), 16384);
     assert_eq!(msm_app::server_pages::suggested_max_memory_mb(1024), 1024);
 
-    // 刪除伺服器並連同資料夾刪除
     delete_server(&new_root, "Imported", true).expect("delete imported");
     assert!(!new_root.join("Imported").exists());
     assert_eq!(
@@ -184,7 +174,6 @@ fn format_system_time_ymd_hm_matches_expected_pattern() {
         "epoch date out of range: {epoch_text}"
     );
 
-    // 2026-12-25 13:46:40 UTC（對齊共用資料夾截圖時間戳，絕不可變成 5347 年）
     let sample = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_206_400);
     let sample_text = msm_win32::format_system_time_ymd_hm(sample);
     assert!(

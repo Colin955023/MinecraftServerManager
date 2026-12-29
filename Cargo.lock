@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "msm-app"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "msm-core",
  "msm-domain",
@@ -2682,22 +2682,22 @@ dependencies = [
 
 [[package]]
 name = "msm-arch-tests"
-version = "3.0.0"
+version = "3.1.0"
 
 [[package]]
 name = "msm-core"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "msm-domain",
 ]
 
 [[package]]
 name = "msm-domain"
-version = "3.0.0"
+version = "3.1.0"
 
 [[package]]
 name = "msm-infra"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "msm-core",
  "msm-domain",
@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "msm-win32"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "windows-sys 0.101.0",
 ]

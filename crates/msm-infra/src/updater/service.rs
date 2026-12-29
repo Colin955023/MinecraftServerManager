@@ -1,5 +1,3 @@
-//! GitHub 單一執行檔自動更新服務（不可變 Release 檢查、.sha256 驗證、PE 檢查與失敗回復）。
-
 use std::cmp::Ordering;
 use std::fs;
 use std::path::Path;
@@ -15,7 +13,6 @@ use crate::updater::trust_policy::{
     DEFAULT_RELEASE_PAGE_URL, GitHubReleaseTrustPolicy, RELEASE_EXE_NAME, RELEASE_SHA256_NAME,
 };
 
-/// GitHub Release 資產資訊。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ReleaseAssetInfo {
     pub name: String,
@@ -24,7 +21,6 @@ pub struct ReleaseAssetInfo {
     pub size: u64,
 }
 
-/// GitHub Release JSON 模型。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct GitHubReleasePayload {
     pub tag_name: String,
@@ -42,7 +38,6 @@ pub struct GitHubReleasePayload {
     pub assets: Vec<ReleaseAssetInfo>,
 }
 
-/// 通過安全檢查後的可用更新資訊。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AvailableUpdateInfo {
     pub tag_name: String,
@@ -53,7 +48,39 @@ pub struct AvailableUpdateInfo {
     pub immutable: bool,
 }
 
-/// 清理遠端 Release 說明文字。
+pub fn select_release_notes_for_language(notes: &str, is_english: bool) -> String {
+    let mut target_level: Option<usize> = None;
+    let mut collected: Vec<&str> = Vec::new();
+    for line in notes.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let level = 1 + rest.chars().take_while(|&c| c == '#').count();
+            let heading = trimmed[level..].trim();
+            let is_zh = matches!(heading, "繁體中文" | "中文" | "Traditional Chinese");
+            let is_en = heading.eq_ignore_ascii_case("English");
+            if let Some(active_level) = target_level {
+                if level <= active_level {
+                    break;
+                }
+                collected.push(line);
+                continue;
+            }
+            if (is_english && is_en) || (!is_english && is_zh) {
+                target_level = Some(level);
+            }
+        } else if target_level.is_some() {
+            collected.push(line);
+        }
+    }
+    if target_level.is_some() {
+        let section = collected.join("\n").trim().to_owned();
+        if !section.is_empty() {
+            return section;
+        }
+    }
+    notes.to_owned()
+}
+
 pub fn clean_release_notes(notes: &str) -> String {
     if notes.trim().is_empty() {
         return "（無更新紀錄）".to_owned();
@@ -79,14 +106,20 @@ pub fn clean_release_notes(notes: &str) -> String {
     }
 }
 
-/// 單一 .exe 自動更新驗證與替換工具。
 pub struct AppUpdateService;
 
 impl AppUpdateService {
-    /// 解析 GitHub Release JSON 並驗證是否有更新版本、是否符合信任來源與不可變 Release 條件。
     pub fn check_release_json(
         current_version: &str,
         release_json: &str,
+    ) -> CoreResult<Option<AvailableUpdateInfo>> {
+        Self::check_release_json_for_language(current_version, release_json, false)
+    }
+
+    pub fn check_release_json_for_language(
+        current_version: &str,
+        release_json: &str,
+        is_english: bool,
     ) -> CoreResult<Option<AvailableUpdateInfo>> {
         let payload: GitHubReleasePayload = serde_json::from_str(release_json)
             .map_err(|e| CoreError::http(format!("解析 GitHub Release JSON 失敗：{e}")))?;
@@ -136,7 +169,8 @@ impl AppUpdateService {
             } else {
                 DEFAULT_RELEASE_PAGE_URL.to_owned()
             };
-        let release_notes = clean_release_notes(&payload.body);
+        let localized_notes = select_release_notes_for_language(&payload.body, is_english);
+        let release_notes = clean_release_notes(&localized_notes);
 
         Ok(Some(AvailableUpdateInfo {
             tag_name: payload.tag_name,
@@ -148,7 +182,6 @@ impl AppUpdateService {
         }))
     }
 
-    /// 解析 .sha256 文字檔內容（支援 <hex> 或 <hex>  <filename> 格式）。
     pub fn parse_sha256_text(content: &str) -> CoreResult<String> {
         let token = content
             .lines()
@@ -164,7 +197,6 @@ impl AppUpdateService {
         Ok(token.to_ascii_lowercase())
     }
 
-    /// 直接接受已驗證（SHA-256 已於下載階段核對）的暫存執行檔路徑，避免整檔讀入記憶體與重複寫盤。
     pub fn apply_verified_executable_from_path(
         target_exe: &Path,
         staged_exe: &Path,
@@ -180,7 +212,6 @@ impl AppUpdateService {
             return Err(CoreError::validation("下載的更新檔非 64 位元 PE 執行檔"));
         }
 
-        // 若暫存檔與目標不在同一目錄（或跨磁碟），先移／複製至同目錄暫存檔並重驗 PE 以確保 ReplaceFileW 原子性。
         let replacement = if stable_staged.parent() == stable_target.parent() {
             stable_staged
         } else {
@@ -211,8 +242,6 @@ impl AppUpdateService {
 
         let backup_path = Self::stale_backup_path(&stable_target);
         SafeFileSystem::try_delete_file(&backup_path);
-        // 優先單步呼叫 ReplaceFileW（含 lpBackupFileName）避免 rename 空窗；
-        // 若 Windows 因執行中映像拒絕覆寫則退回 rename(.old) + MoveFileExW。
         if replace_file_atomic_with_backup(&stable_target, &replacement, &backup_path).is_ok() {
             SafeFileSystem::try_delete_file(&backup_path);
             return Ok(());
@@ -253,14 +282,12 @@ impl AppUpdateService {
         Ok(())
     }
 
-    /// 計算執行中自我替換時保留的舊版備份路徑（<target>.old）。
     pub fn stale_backup_path(target_exe: &Path) -> std::path::PathBuf {
         let mut os = target_exe.as_os_str().to_os_string();
         os.push(".old");
         std::path::PathBuf::from(os)
     }
 
-    /// 啟動時清理前次自動更新留下的 .exe.old 舊版殘留檔；若正式執行檔遺失則優先回復而非刪除唯一副本。
     pub fn cleanup_stale_backup(current_exe: &Path) {
         let backup = Self::stale_backup_path(current_exe);
         if !backup.is_file() {

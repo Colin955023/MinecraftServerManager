@@ -1,5 +1,3 @@
-//! 相容設定檔、伺服器清單、行程登記與啟動腳本模組。
-
 pub mod properties_store;
 pub mod running_registry;
 pub mod server_registry;

@@ -1,5 +1,3 @@
-//! Java 執行環境偵測、Oracle javapath／shim 過濾與 java_candidates_cache.json 相容快取。
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -18,7 +16,6 @@ use crate::java::pe_inspector::PortableExecutableInspector;
 use crate::java::version_parser::JavaVersionParser;
 use crate::process::ProcessRunner;
 
-/// 相容快取檔名。
 pub const JAVA_CACHE_FILE_NAME: &str = "java_candidates_cache.json";
 
 const COMMON_VENDOR_DIRS: &[&str] = &[
@@ -41,7 +38,6 @@ const IGNORED_PATH_SEGMENTS: &[&str] = &[
     "\\javapath_target_",
 ];
 
-/// 相容快取單筆欄位（camelCase JSON）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JavaCacheEntry {
     #[serde(alias = "Path")]
@@ -82,7 +78,6 @@ pub struct JavaCacheEntry {
     pub detailed_version: Option<String>,
 }
 
-/// 相容快取整份結構。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JavaCachePayload {
     #[serde(default, alias = "Candidates")]
@@ -96,7 +91,6 @@ pub struct JavaCachePayload {
     pub source_fingerprint: Option<String>,
 }
 
-/// 行程級 Java 偵測記憶體快取（可快取空結果以防止重複掃描 18 個目錄與子行程）。
 struct JavaMemCacheEntry {
     runtimes: Vec<JavaRuntimeInfo>,
     stored_at: Instant,
@@ -108,14 +102,12 @@ const JAVA_MEM_CACHE_TTL_EMPTY: Duration = Duration::from_secs(60);
 static JAVA_MEMORY_CACHE: LazyLock<Mutex<HashMap<(PathBuf, String), JavaMemCacheEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 清除行程級 Java 偵測記憶體快取（供使用者手動重新掃描時呼叫）。
 pub fn invalidate_java_memory_cache() {
     if let Ok(mut guard) = JAVA_MEMORY_CACHE.lock() {
         guard.clear();
     }
 }
 
-/// Java 偵測器。
 pub struct JavaRuntimeDetector {
     cache_dir: PathBuf,
     search_roots: Vec<PathBuf>,
@@ -131,7 +123,6 @@ impl JavaRuntimeDetector {
         }
     }
 
-    /// 使用系統預設搜尋目錄（JAVA_HOME、PATH、Program Files 與 Program Files (x86)）。
     pub fn with_system_defaults(cache_dir: PathBuf) -> Self {
         let mut roots = Vec::new();
         if let Ok(java_home) = env::var("JAVA_HOME")
@@ -157,13 +148,11 @@ impl JavaRuntimeDetector {
         Self::new(cache_dir, roots)
     }
 
-    /// 判斷是否為應忽略的 Oracle javapath 或 shim 轉跳路徑。
     pub fn is_ignored_or_shim_path(path: &str) -> bool {
         let lower = path.replace('/', "\\").to_ascii_lowercase();
         IGNORED_PATH_SEGMENTS.iter().any(|seg| lower.contains(seg))
     }
 
-    /// 計算搜尋來源指紋（用來判斷快取是否需要重掃）。
     pub fn compute_fingerprint(&self) -> String {
         let mut normalized: Vec<String> = self
             .search_roots
@@ -177,7 +166,6 @@ impl JavaRuntimeDetector {
         crate::http::compute_hex_digest(msm_core::HashAlgorithm::Sha256, joined.as_bytes())
     }
 
-    /// 僅讀取記憶體或磁碟快取（絕不啟動 `java.exe -version` 掃描），適合 UI 主執行緒即時顯示。
     pub fn load_cached_only(&self) -> Option<Vec<JavaRuntimeInfo>> {
         let fingerprint = self.compute_fingerprint();
         let mem_key = (
@@ -192,7 +180,6 @@ impl JavaRuntimeDetector {
         self.load_cache(&fingerprint)
     }
 
-    /// 讀取並驗證快取；若指紋符合且各檔案大小／修改時間未變，直接回傳可用清單。
     pub fn load_cache(&self, expected_fingerprint: &str) -> Option<Vec<JavaRuntimeInfo>> {
         let cache_path = self.cache_dir.join(JAVA_CACHE_FILE_NAME);
         if !cache_path.exists() {
@@ -235,7 +222,6 @@ impl JavaRuntimeDetector {
         Some(normalize_runtimes(valid))
     }
 
-    /// 原子寫入 java_candidates_cache.json。
     pub fn save_cache(&self, runtimes: &[JavaRuntimeInfo], fingerprint: &str) -> CoreResult<()> {
         let candidates: Vec<JavaCacheEntry> = runtimes
             .iter()
@@ -274,7 +260,6 @@ impl JavaRuntimeDetector {
         SafeFileSystem::write_atomic(&self.cache_dir.join(JAVA_CACHE_FILE_NAME), &json)
     }
 
-    /// 強制略過記憶體與磁碟快取，重新掃描系統 Java 環境並覆寫快取檔與記憶體快取。
     pub fn detect_all_fresh(&self) -> CoreResult<Vec<JavaRuntimeInfo>> {
         let fingerprint = self.compute_fingerprint();
         let mem_key = (
@@ -443,7 +428,6 @@ fn normalize_runtimes(runtimes: Vec<JavaRuntimeInfo>) -> Vec<JavaRuntimeInfo> {
     unique
 }
 
-/// 將 SystemTime 轉為與 .NET DateTime.UtcTicks 相容之數值。
 pub fn system_time_to_dotnet_ticks(time: std::time::SystemTime) -> i64 {
     const UNIX_TO_DOTNET_TICKS_OFFSET: i64 = 621_355_968_000_000_000;
     let Ok(dur) = time.duration_since(UNIX_EPOCH) else {

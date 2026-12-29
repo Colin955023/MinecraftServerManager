@@ -14,7 +14,7 @@ export component CreatePage inherits VerticalLayout {
     in-out property <string> mc-version: "";
     in-out property <int> mc-version-index: 0;
     in property <[string]> mc-versions: [];
-    in-out property <int> loader-index: 0; // 0=Paper, 1=Fabric, 2=Quilt, 3=Forge, 4=NeoForge
+    in-out property <int> loader-index: 0;
     in-out property <string> loader-version: "";
     in property <[string]> loader-versions: [];
     in-out property <string> memory-max-text: "4096";
@@ -35,6 +35,8 @@ export component CreatePage inherits VerticalLayout {
     callback browse-java-requested();
     callback auto-detect-java-requested();
     callback refresh-jvm-preview-requested();
+    callback recommended-jvm-toggled(bool);
+    callback jvm-args-edited(string);
     callback open-eula-requested();
     callback reset-form-requested();
 
@@ -232,21 +234,16 @@ export component CreatePage inherits VerticalLayout {
 
                 Switch {
                     text: use-recommended-jvm
-                        ? "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動判定 ZGC / G1GC）"
+                        ? "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動填入 ZGC / G1GC）"
                         : "已停用內建推薦 JVM 參數（僅使用下方自訂參數）";
                     checked <=> use-recommended-jvm;
-                }
-
-                if use-recommended-jvm && recommended-jvm-preview != "": Text {
-                    text: recommended-jvm-preview;
-                    font-size: 11px;
-                    font-family: "Consolas";
-                    color: AppTheme.accent;
-                    wrap: word-wrap;
+                    toggled => { root.recommended-jvm-toggled(self.checked); }
                 }
 
                 Text {
-                    text: "自訂額外 JVM 參數（選填，可與上方推薦參數併用）";
+                    text: use-recommended-jvm
+                        ? "JVM 參數（已自動填入推薦參數，可直接編輯或補充，建立時會寫入啟動腳本）"
+                        : "自訂 JVM 參數（選填，建立時會寫入啟動腳本）";
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -254,6 +251,7 @@ export component CreatePage inherits VerticalLayout {
                 LineEdit {
                     placeholder-text: "例如：-Dfile.encoding=UTF-8 -Duser.timezone=Asia/Taipei";
                     text <=> jvm-args-text;
+                    edited(text) => { root.jvm-args-edited(text); }
                 }
             }
 

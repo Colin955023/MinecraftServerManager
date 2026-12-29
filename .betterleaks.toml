@@ -1,5 +1,3 @@
-# Betterleaks v2 安全掃描設定檔
-# 延伸官方預設規則集，並排除非原始碼之暫存建置輸出、本機資料庫、二進位檔案與已確認測試／歷史誤報
 prefilter = '''
 matchesAny(attributes["path"] ?? "", [
   `(?i)(?:^|[/\\])(?:\.git|target|output)(?:[/\\]|$)`,

@@ -1,5 +1,3 @@
-//! 伺服器目錄自動偵測（載入器類型、啟動目標與記憶體設定）。
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,7 +5,6 @@ use msm_domain::{LoaderKind, LoaderLayout, ServerDefaults};
 
 use crate::config::analyze_server_startup_scripts;
 
-/// 伺服器目錄偵測快照。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetectedServerInfo {
     pub loader_type: LoaderKind,
@@ -19,7 +16,6 @@ pub struct DetectedServerInfo {
     pub startup_scripts: Vec<PathBuf>,
 }
 
-/// 掃描既有伺服器資料夾推測核心與設定。
 pub struct ServerInspector;
 
 impl ServerInspector {
@@ -81,7 +77,6 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
             .collect();
         jar_names.sort_unstable();
 
-        // 依明確優先序判斷，避免目錄走訪順序讓 server.jar 蓋過 paper-*.jar 等核心檔案。
         if jar_names.iter().any(|n| LoaderLayout::is_paper_jar_name(n)) {
             return LoaderKind::Paper;
         }
@@ -109,7 +104,6 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
         {
             return LoaderKind::Forge;
         }
-        // Fabric 執行檔啟動器在建立時會存成 server.jar，未首次解壓前透過 install.properties 辨識。
         if jar_names
             .iter()
             .any(|n| n.eq_ignore_ascii_case(ServerDefaults::SERVER_JAR_FILE))
@@ -124,7 +118,6 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
                 return LoaderKind::Paper;
             }
         }
-        // Paper 核心在安裝時會存成 server.jar，因此在判定 Vanilla 前先檢查 Paper 特徵。
         if has_paper_markers(server_dir) {
             return LoaderKind::Paper;
         }
@@ -142,7 +135,6 @@ fn detect_loader_kind(server_dir: &Path) -> LoaderKind {
     LoaderKind::Unknown
 }
 
-/// 檢查伺服器目錄是否包含 Paper / Paperclip 特徵（支援 server.jar 命名、26.1+ 維度目錄與備份還原後偵測）。
 fn has_paper_markers(server_dir: &Path) -> bool {
     if server_dir
         .join(ServerDefaults::LIBRARIES_DIR)
@@ -192,9 +184,7 @@ fn has_paper_markers(server_dir: &Path) -> bool {
     server_dir.join(ServerDefaults::PLUGINS_DIR).is_dir()
 }
 
-/// 嘗試從伺服器目錄的檔案名稱、versions/、libraries/ 或 logs/latest.log 自動推斷 Minecraft 版本。
 pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
-    // 1. 檢查根目錄 JAR 檔名（例如 paper-1.21.4-100.jar、forge-1.20.1-47.2.0.jar、fabric-server-mc.1.21.1-loader...jar）
     if let Ok(entries) = fs::read_dir(server_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -210,7 +200,6 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
         }
     }
 
-    // 2. 檢查 versions/ 子目錄名稱（Paper / Vanilla bundler 解出的版本目錄）
     let versions_dir = server_dir.join("versions");
     if let Ok(entries) = fs::read_dir(&versions_dir) {
         for entry in entries.flatten() {
@@ -222,7 +211,6 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
         }
     }
 
-    // 3. 檢查 libraries/ 內的 Forge / NeoForge / Vanilla 版本目錄
     for rel in [
         "libraries/net/minecraftforge/forge",
         "libraries/net/neoforged/forge",
@@ -246,7 +234,6 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
         }
     }
 
-    // 3.5 若為尚未解壓的 bundler 或 Fabric 執行檔 server.jar，從內部中繼資訊讀取版本
     let server_jar = server_dir.join(ServerDefaults::SERVER_JAR_FILE);
     if server_jar.is_file()
         && let Ok(meta) = crate::loaders::integrity::read_jar_metadata(&server_jar)
@@ -263,7 +250,6 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
         }
     }
 
-    // 4. 檢查 logs/latest.log 內的 "Starting minecraft server version X.Y.Z"（串流讀取前 200 行，避免全檔載入記憶體）
     let latest_log = server_dir
         .join(ServerDefaults::LOGS_DIR)
         .join(ServerDefaults::LATEST_LOG_FILE);
@@ -284,7 +270,6 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
     None
 }
 
-/// 從字串中擷取形如 1.21.4、1.20 或年份版號 26.1／26.4.1 的 Minecraft 正式版本號碼。
 pub(crate) fn extract_mc_version_token(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -338,7 +323,6 @@ pub(crate) fn extract_mc_version_token(text: &str) -> Option<String> {
     None
 }
 
-/// 計算指定伺服器目錄的磁碟佔用總位元組數（串流走訪、零排序、略過 Reparse Point）。
 pub fn calculate_directory_size_bytes(dir: &Path) -> u64 {
     const MAX_ENTRIES: usize = 100_000;
     const MAX_DEPTH: usize = 64;
@@ -376,7 +360,6 @@ pub fn calculate_directory_size_bytes(dir: &Path) -> u64 {
     total
 }
 
-/// 將位元組數格式化為人類可讀大小標籤（B / KB / MB / GB）。
 pub fn format_size_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
@@ -393,19 +376,14 @@ pub fn format_size_bytes(bytes: u64) -> String {
     }
 }
 
-/// 全區伺服器掃描結果摘要。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ServerScanReport {
-    /// 已在 servers.json 登記的伺服器數量。
     pub already_managed: usize,
-    /// 本次新掃描並自動補登至 servers.json 的伺服器名稱清單。
     pub newly_added: Vec<String>,
-    /// 無法辨識或名稱不合法而跳過的資料夾摘要。
     pub skipped: Vec<String>,
 }
 
 impl ServerInspector {
-    /// 掃描 servers/ 根目錄下所有子資料夾，對比 servers.json 並自動補登未登記的有效伺服器。
     pub fn scan_servers_root(servers_root: &Path) -> msm_core::CoreResult<ServerScanReport> {
         use crate::config::ServerRegistryStore;
         use msm_domain::{MinecraftVersion, ServerConfig, ServerConfigParams, ServerName};

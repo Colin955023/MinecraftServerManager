@@ -1,6 +1,3 @@
-//! 視窗版面純幾何計算與 Windows 螢幕列舉、置中夾限與位置還原。
-
-/// 實體像素矩形（左上角座標與寬高）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RectPx {
     pub x: i32,
@@ -9,7 +6,6 @@ pub struct RectPx {
     pub height: i32,
 }
 
-/// 單一螢幕的外框、工作區（扣除工作列）與 DPI 縮放比例。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisplayMetrics {
     pub outer_bounds: RectPx,
@@ -21,7 +17,6 @@ const MIN_VISIBLE_TITLE_BAR_WIDTH_DIP: f64 = 120.0;
 const TITLE_BAR_HEIGHT_DIP: f64 = 40.0;
 const DEFAULT_DPI: f64 = 96.0;
 
-/// 將邏輯尺寸（DIP）換算為實體像素（四捨五入）。
 pub fn to_pixels(dip: f64, scale: f64) -> i32 {
     let safe_scale = if scale.is_finite() && scale > 0.0 {
         scale
@@ -31,7 +26,6 @@ pub fn to_pixels(dip: f64, scale: f64) -> i32 {
     (dip * safe_scale).round() as i32
 }
 
-/// 判斷視窗標題列是否有足夠區域位於螢幕工作區內，避免視窗拖到螢幕外無法拖回。
 pub fn is_title_bar_visible(window: RectPx, work_area: RectPx, scale: f64) -> bool {
     let left = window.x.max(work_area.x);
     let right = (window.x + window.width).min(work_area.x + work_area.width);
@@ -43,8 +37,6 @@ pub fn is_title_bar_visible(window: RectPx, work_area: RectPx, scale: f64) -> bo
         && window.y >= work_area.y - 8
 }
 
-/// 依儲存的實體座標與邏輯尺寸，以標題列中心找出所屬螢幕並換算還原範圍；
-/// 會將寬高夾限在該螢幕工作區內，標題列不可見或找不到螢幕時回傳 None。
 pub fn resolve_restore_bounds(
     displays: &[DisplayMetrics],
     x: i32,
@@ -93,7 +85,6 @@ pub fn resolve_restore_bounds(
     None
 }
 
-/// 計算將指定尺寸置中於參考矩形的座標，並夾限於螢幕工作區內。
 pub fn center_within(reference: RectPx, work_area: RectPx, width: i32, height: i32) -> (i32, i32) {
     let x = reference.x + ((reference.width - width) / 2);
     let y = reference.y + ((reference.height - height) / 2);
@@ -102,7 +93,6 @@ pub fn center_within(reference: RectPx, work_area: RectPx, width: i32, height: i
     (x.clamp(work_area.x, max_x), y.clamp(work_area.y, max_y))
 }
 
-/// 計算螢幕座標與 `WINDOWPLACEMENT` workspace 座標間的偏移量（`rcWork.origin - rcMonitor.origin`）。
 pub const fn workspace_origin_offset(display: DisplayMetrics) -> (i32, i32) {
     (
         display.work_area.x - display.outer_bounds.x,
@@ -110,7 +100,6 @@ pub const fn workspace_origin_offset(display: DisplayMetrics) -> (i32, i32) {
     )
 }
 
-/// 將螢幕座標矩形轉為 `WINDOWPLACEMENT` workspace 座標矩形。
 pub const fn screen_to_workspace_rect(screen: RectPx, offset: (i32, i32)) -> RectPx {
     RectPx {
         x: screen.x - offset.0,
@@ -120,7 +109,6 @@ pub const fn screen_to_workspace_rect(screen: RectPx, offset: (i32, i32)) -> Rec
     }
 }
 
-/// 將 `WINDOWPLACEMENT` workspace 座標矩形轉回螢幕座標矩形。
 pub const fn workspace_to_screen_rect(ws: RectPx, offset: (i32, i32)) -> RectPx {
     RectPx {
         x: ws.x + offset.0,
@@ -130,7 +118,6 @@ pub const fn workspace_to_screen_rect(ws: RectPx, offset: (i32, i32)) -> RectPx 
     }
 }
 
-/// 依儲存值與目前螢幕配置計算主視窗初始目標螢幕矩形（實體像素）、DPI 縮放與是否沿用儲存座標。
 pub fn compute_initial_window_bounds(
     displays: &[DisplayMetrics],
     primary: DisplayMetrics,
@@ -196,7 +183,7 @@ mod win32_impl {
     fn dpi_scale_for_monitor(monitor: HMONITOR) -> f64 {
         let mut dpi_x: u32 = 0;
         let mut dpi_y: u32 = 0;
-        // Safety: 有效 stack out 指標與 HMONITOR。
+        // SAFETY: dpi_x and dpi_y are valid stack out pointers and monitor is a valid HMONITOR.
         let hr =
             unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) };
         if hr == 0 && dpi_x > 0 {
@@ -223,7 +210,7 @@ mod win32_impl {
             },
             dwFlags: 0,
         };
-        // Safety: cbSize 已初始化且 info 指標有效。
+        // SAFETY: cbSize is initialized and info is a valid stack pointer.
         if unsafe { GetMonitorInfoW(monitor, &raw mut info) } == 0 {
             return None;
         }
@@ -249,11 +236,10 @@ mod win32_impl {
         1
     }
 
-    /// 列舉目前系統所有螢幕的外框、工作區與 DPI 縮放比例。
     pub fn enumerate_displays() -> Vec<DisplayMetrics> {
         let mut displays: Vec<DisplayMetrics> = Vec::new();
         let data = (&raw mut displays) as LPARAM;
-        // Safety: displays 活到 EnumDisplayMonitors 返回為止，回呼只會借用它 push。
+        // SAFETY: displays stays alive until EnumDisplayMonitors returns; callback only borrows it mutably to push.
         unsafe {
             EnumDisplayMonitors(
                 std::ptr::null_mut(),
@@ -265,7 +251,6 @@ mod win32_impl {
         displays
     }
 
-    /// 取得主螢幕的工作區與縮放比例；查詢失敗時回傳安全預設值。
     pub fn primary_display() -> DisplayMetrics {
         let pt = POINT { x: 0, y: 0 };
         let monitor = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY) };
@@ -286,7 +271,6 @@ mod win32_impl {
         })
     }
 
-    /// 依矩形取得最接近螢幕的 DPI 縮放比例。
     pub fn monitor_scale_for_rect(rect: RectPx) -> f64 {
         let win_rect = RECT {
             left: rect.x,
@@ -298,12 +282,11 @@ mod win32_impl {
         dpi_scale_for_monitor(monitor)
     }
 
-    /// 取得視窗所屬螢幕的有效 DPI 縮放比例（優先 `GetDpiForWindow`，失敗時回傳 `None`）。
     pub fn get_window_dpi_scale(hwnd: isize) -> Option<f64> {
         if hwnd == 0 {
             return None;
         }
-        // Safety: 傳入有效 HWND。
+        // SAFETY: Caller supplies a valid HWND.
         let dpi = unsafe { GetDpiForWindow(hwnd as HWND) };
         if dpi > 0 {
             Some(dpi as f64 / DEFAULT_DPI)
@@ -325,7 +308,6 @@ mod win32_impl {
             .unwrap_or((0, 0))
     }
 
-    /// 透過 Win32 `GetWindowPlacement` 取得視窗的權威還原矩形（已轉為螢幕座標）與是否最大化。
     pub fn get_window_normal_placement(hwnd: isize) -> Option<(RectPx, bool)> {
         if hwnd == 0 {
             return None;
@@ -342,7 +324,6 @@ mod win32_impl {
         Some((screen_rect, is_max))
     }
 
-    /// 以 `SetWindowPlacement` 成對設定視窗還原矩形（自動轉為 workspace 座標）與顯示狀態。
     pub fn apply_window_placement(hwnd: isize, screen_bounds: RectPx, maximized: bool) -> bool {
         if hwnd == 0 {
             return false;
@@ -366,11 +347,10 @@ mod win32_impl {
                 bottom: ws.y + ws.height.max(1),
             },
         };
-        // Safety: length 已正確設定，傳入 stack 上的 WINDOWPLACEMENT 指標。
+        // SAFETY: length is properly set and wp points to valid stack WINDOWPLACEMENT.
         unsafe { SetWindowPlacement(hwnd as HWND, &raw const wp) != 0 }
     }
 
-    /// 讀取視窗目前實體像素矩形。
     pub fn get_window_rect_px(hwnd: isize) -> Option<RectPx> {
         if hwnd == 0 {
             return None;
@@ -387,12 +367,10 @@ mod win32_impl {
         Some(rect_to_px(rect))
     }
 
-    /// 判斷視窗目前是否為最小化狀態。
     pub fn is_window_minimized(hwnd: isize) -> bool {
         hwnd != 0 && unsafe { IsIconic(hwnd as HWND) } != 0
     }
 
-    /// 將視窗移動並調整至指定實體像素矩形（不改變 Z 序與焦點）。
     pub fn apply_window_bounds(hwnd: isize, bounds: RectPx) {
         if hwnd == 0 {
             return;
@@ -410,7 +388,6 @@ mod win32_impl {
         }
     }
 
-    /// 最大化視窗。
     pub fn maximize_window(hwnd: isize) {
         if hwnd != 0 {
             unsafe {

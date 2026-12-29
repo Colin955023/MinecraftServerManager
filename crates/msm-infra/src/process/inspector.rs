@@ -1,5 +1,3 @@
-//! Win32 行程啟動時間、記憶體／CPU 查詢與防 PID 重用誤殺的行程樹終止。
-
 use std::io;
 use std::process::Command;
 
@@ -10,18 +8,15 @@ use msm_win32::process_safety::{query_process_memory, query_process_times};
 
 use std::os::windows::process::CommandExt;
 
-/// Windows FILETIME（1601-01-01 UTC）與 .NET DateTime.UtcTicks（0001-01-01 UTC）之差（單位：100 奈秒）。
 pub const FILETIME_TO_UTC_TICKS_OFFSET: i64 = 504_911_232_000_000_000;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const ERROR_ACCESS_DENIED: i32 = 5;
 
-/// 將 Windows FILETIME（100ns）轉為相容 running_servers.json 的 UTC ticks。
 pub const fn filetime_to_utc_ticks(filetime_100ns: u64) -> i64 {
     (filetime_100ns as i64).saturating_add(FILETIME_TO_UTC_TICKS_OFFSET)
 }
 
-/// 基於 Win32 原生 API 的行程檢查器。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Win32ProcessInspector;
 
@@ -79,7 +74,6 @@ impl ProcessInspectorPort for Win32ProcessInspector {
             }
             ProcessStartTimeStatus::Found(actual) => {
                 if actual.saturating_sub(expected_start_ticks).abs() > tolerance_ticks {
-                    // 啟動時間超出容差表示 PID 已被其他行程重用，不可誤殺。
                     return Ok(true);
                 }
             }

@@ -1,5 +1,3 @@
-//! Java winget 套件識別碼目錄、白名單驗證與安裝／更新執行器。
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -7,11 +5,9 @@ use msm_core::{CoreError, CoreResult, JavaInstallerPort, ProcessLaunchSpec};
 
 use crate::process::ProcessRunner;
 
-/// Java 發行商與 winget 套件識別碼對照目錄。
 pub struct JavaWingetPackageCatalog;
 
 impl JavaWingetPackageCatalog {
-    /// 依據發行商與 Java 主要版本回傳候選 winget 套件識別碼清單。
     pub fn candidate_package_ids(vendor: &str, major_version: u32) -> Vec<String> {
         let v = vendor.trim().to_ascii_lowercase();
         if v.is_empty() || major_version == 0 {
@@ -44,7 +40,6 @@ impl JavaWingetPackageCatalog {
         }
     }
 
-    /// 依據指定廠商（`microsoft` / `temurin`）與主版本解析 winget 安裝套件識別碼。
     pub fn resolve_install_package_id_with_vendor(
         major_version: u32,
         vendor: &str,
@@ -62,7 +57,6 @@ impl JavaWingetPackageCatalog {
         }
     }
 
-    /// 驗證 winget 套件識別碼僅含安全字元（A-Za-z0-9._-），且不得以 - 開頭或含 ..。
     pub fn is_valid_package_id(package_id: &str) -> bool {
         if package_id.is_empty() || package_id.starts_with('-') || package_id.contains("..") {
             return false;
@@ -73,10 +67,8 @@ impl JavaWingetPackageCatalog {
     }
 }
 
-/// winget upgrade 回傳「無可用更新」的官方結束碼（0x8A15002B）。
 pub const WINGET_EXIT_UPDATE_NOT_APPLICABLE: i32 = 0x8A15_002Bu32 as i32;
 
-/// 判斷 winget 執行結果是否僅代表「目前已是最新版本，無可用升級」。
 pub fn is_no_applicable_upgrade_result(subcommand: &str, exit_code: i32, output: &str) -> bool {
     if !subcommand.eq_ignore_ascii_case("upgrade") {
         return false;
@@ -88,7 +80,6 @@ pub fn is_no_applicable_upgrade_result(subcommand: &str, exit_code: i32, output:
             .contains("no available upgrade found")
 }
 
-/// 判斷 winget list 輸出是否指出指定套件有可用的新版本（支援中英文欄位，不受 CJK 全形欄寬影響）。
 pub fn parse_winget_list_has_update(output: &str, package_id: &str) -> bool {
     let target = package_id.trim().to_ascii_lowercase();
     if target.is_empty() {
@@ -101,7 +92,6 @@ pub fn parse_winget_list_has_update(output: &str, package_id: &str) -> bool {
         };
         let after_id = &line[id_pos + target.len()..];
         let tokens: Vec<&str> = after_id.split_whitespace().collect();
-        // 無更新：<Version> <Source> (2 欄)；有更新：<Version> <Available> <Source> (3 欄以上)
         if tokens.len() >= 3 {
             let avail = tokens[1];
             if avail.chars().any(|c| c.is_ascii_digit()) && !avail.eq_ignore_ascii_case("winget") {
@@ -112,7 +102,6 @@ pub fn parse_winget_list_has_update(output: &str, package_id: &str) -> bool {
     false
 }
 
-/// 透過 winget 安裝或更新 Java 的實作。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct JavaWingetInstaller {
     runner: ProcessRunner,
@@ -141,7 +130,6 @@ impl JavaWingetInstaller {
         }
     }
 
-    /// 透過 winget list 檢查指定套件目前是否有可用更新。
     pub fn check_package_has_update(&self, package_id: &str) -> CoreResult<bool> {
         if !JavaWingetPackageCatalog::is_valid_package_id(package_id) {
             return Err(CoreError::validation(format!(
@@ -175,12 +163,10 @@ impl JavaWingetInstaller {
         Ok(parse_winget_list_has_update(&output, package_id))
     }
 
-    /// 透過 winget install 安裝指定的 Java 套件。
     pub fn install_package(&self, package_id: &str) -> CoreResult<()> {
         self.run_winget("install", package_id)
     }
 
-    /// 透過 winget uninstall 在可見終端機視窗解除安裝指定的 Java 套件。
     pub fn uninstall_package(&self, package_id: &str) -> CoreResult<()> {
         if !JavaWingetPackageCatalog::is_valid_package_id(package_id) {
             return Err(CoreError::validation(format!(

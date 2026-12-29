@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /*
  *  Minecraft Server Manager - FlexVersion
- *  Copyright (C) 2025-2026 Colin955023
+ *  Copyright (C) 2025-2027 Colin955023
  *
  *  This file is a Rust translation and modification of launcher/Version.h and
  *  launcher/Version.cpp from Prism Launcher (https://github.com/PrismLauncher/PrismLauncher).
@@ -25,8 +25,6 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-//! 彈性版本比較（移植自 Prism Launcher，授權見檔案開頭與 COPYING.md）。
-
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -47,7 +45,6 @@ struct Section<'a> {
     value: &'a str,
 }
 
-/// 彈性版本值物件（支援字首正規化、無溢位數字比較、PreRelease 排序與忽略建置中繼資料）。
 #[derive(Debug, Clone)]
 pub struct FlexVersion {
     raw: String,
@@ -100,7 +97,6 @@ impl Hash for FlexVersion {
     }
 }
 
-/// 比較兩個模組或載入器版本字串（零堆積配置）。
 pub fn compare_mod_versions(a: &str, b: &str) -> Ordering {
     if a.eq_ignore_ascii_case(b) {
         return Ordering::Equal;
@@ -141,7 +137,6 @@ pub fn compare_mod_versions(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// 正規化模組版本字串（去除 v/V、mc1.x- 與 1.21- 等常見字首）。
 pub fn normalize_mod_version(raw: &str) -> &str {
     let mut span = raw.trim();
     if span.is_empty() {
@@ -176,7 +171,6 @@ pub fn normalize_mod_version(raw: &str) -> &str {
     span
 }
 
-/// 判斷是否為 Minecraft 正式版號：1.x（x >= 2）或 26.x+ 年份版號，最多三段純數字。
 fn is_minecraft_version_prefix(text: &str) -> bool {
     let mut values = [0u32; 3];
     let mut count = 0usize;
@@ -210,7 +204,6 @@ fn next_section<'a>(span: &'a str, index: &mut usize) -> Option<Section<'a>> {
     while *index < len {
         let c = bytes[*index];
         if c == b'+' {
-            // 忽略 '+' 之後的建置中繼資料（Build Metadata）
             *index = len;
             break;
         }
@@ -266,7 +259,6 @@ fn compare_section(a: Section<'_>, b: Section<'_>) -> Ordering {
         return Ordering::Equal;
     }
 
-    // 正式版（Null）優先於 PreRelease 版
     if a.kind == SectionType::Null {
         return if b.kind == SectionType::PreRelease {
             Ordering::Greater

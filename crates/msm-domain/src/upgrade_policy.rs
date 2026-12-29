@@ -1,5 +1,3 @@
-//! 核心一鍵升級規則判斷。
-
 use std::cmp::Ordering;
 
 use crate::error::DomainError;
@@ -7,14 +5,9 @@ use crate::flex_version::compare_mod_versions;
 use crate::loader::LoaderKind;
 use crate::minecraft_version::MinecraftVersion;
 
-/// 伺服器核心升級策略。
 pub struct ServerUpgradePolicy;
 
 impl ServerUpgradePolicy {
-    /// 檢查是否允許執行同載入器核心升級。
-    ///
-    /// 僅允許支援升級的載入器（Paper、Fabric、Quilt、Forge、NeoForge），
-    /// 且目標 Minecraft 版本須較新，或同 Minecraft 版本下目標載入器版本較新。
     pub fn validate_upgrade(
         loader: LoaderKind,
         current_mc: &MinecraftVersion,

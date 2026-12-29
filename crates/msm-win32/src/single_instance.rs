@@ -1,21 +1,16 @@
-//! Win32 Named Mutex 單一執行個體防護。
-
 use std::io;
 
-/// 持有期間獨佔指定名稱的系統 Mutex，離開作用域自動釋放。
 pub struct SingleInstanceGuard {
     _handle: crate::fs_handle::OwnedHandle,
 }
 
 impl SingleInstanceGuard {
-    /// 嘗試取得單一執行個體鎖；若已被其他執行個體持有，回傳 Ok(None)。
     pub fn try_acquire(mutex_name: &str) -> io::Result<Option<Self>> {
         use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
         use windows_sys::Win32::System::Threading::CreateMutexW;
 
         let wide = crate::dialogs::os_to_wide_null(mutex_name);
-
-        // Safety: wide 為以 null 結尾之有效 UTF-16 名稱，建立後立即檢查 ERROR_ALREADY_EXISTS。
+        // SAFETY: wide is a valid null-terminated UTF-16 name; checks ERROR_ALREADY_EXISTS immediately after creation.
         unsafe {
             let raw = CreateMutexW(std::ptr::null(), 0, wide.as_ptr());
             if raw.is_null() {
@@ -39,7 +34,7 @@ fn os_user_name() -> String {
     }
     let mut buf = [0u16; 257];
     let mut len = buf.len() as u32;
-    // Safety: 傳入有效 stack buffer 與其長度，成功時回傳含 null 結尾字元數。
+    // SAFETY: buf is a valid stack buffer of length len; returns character count including null terminator on success.
     let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &raw mut len) };
     if ok != 0 && len > 1 && (len as usize) <= buf.len() {
         let end = (len as usize - 1).min(buf.len());
@@ -65,7 +60,6 @@ fn scoped_pipe_name(pipe_name: &str) -> String {
     }
 }
 
-/// 喚醒既有的單一執行個體視窗（透過 Named Pipe 傳送喚醒訊號）。
 pub fn notify_existing_instance(pipe_name: &str) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING, WriteFile};
@@ -73,7 +67,7 @@ pub fn notify_existing_instance(pipe_name: &str) -> bool {
 
     let scoped = scoped_pipe_name(pipe_name);
     let wide = crate::dialogs::os_to_wide_null(&scoped);
-    // Safety: 透過 Named Pipe 連線既有執行個體並寫入單一喚醒位元組。
+    // SAFETY: Connects to the existing instance's named pipe and writes a single wakeup byte.
     unsafe {
         let _ = WaitNamedPipeW(wide.as_ptr(), 500);
         let handle = CreateFileW(
@@ -102,7 +96,6 @@ pub fn notify_existing_instance(pipe_name: &str) -> bool {
     }
 }
 
-/// 在背景啟動 Named Pipe 監聽執行緒，收到重複啟動訊號時呼叫 on_wakeup。
 pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'static) {
     let pipe = pipe_name.to_owned();
     if let Err(err) = std::thread::Builder::new()
@@ -125,7 +118,7 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
 
             let mut fail_count: u32 = 0;
             loop {
-                // Safety: 建立僅允許本機入站且拒絕遠端用戶端的單一實例 Named Pipe。
+                // SAFETY: Creates a single-instance local-only named pipe rejecting remote clients.
                 let handle = unsafe {
                     CreateNamedPipeW(
                         wide.as_ptr(),
@@ -152,7 +145,7 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
                 }
                 fail_count = 0;
                 let pipe_handle = crate::fs_handle::OwnedHandle::new(handle);
-                // Safety: 等待下一個執行個體連線。
+                // SAFETY: Waits for the next instance to connect to the pipe.
                 let connected = unsafe {
                     ConnectNamedPipe(pipe_handle.as_raw(), std::ptr::null_mut()) != 0
                         || GetLastError() == ERROR_PIPE_CONNECTED
@@ -160,7 +153,7 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
                 if connected {
                     let mut buf = [0u8; 16];
                     let mut read: u32 = 0;
-                    // Safety: 讀取喚醒位元組後中斷連線並觸發回呼；handle 離開作用域時由 OwnedHandle 關閉。
+                    // SAFETY: Reads the wakeup byte and disconnects; OwnedHandle closes the handle on drop.
                     unsafe {
                         let _ = ReadFile(
                             pipe_handle.as_raw(),
@@ -180,7 +173,6 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
     }
 }
 
-/// 還原最小化狀態並將指定視窗帶至前景。
 pub fn restore_and_focus_window(hwnd: isize) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -190,7 +182,7 @@ pub fn restore_and_focus_window(hwnd: isize) {
         return;
     }
     let raw = hwnd as HWND;
-    // Safety: 傳入呼叫端持有的有效主視窗 HWND。
+    // SAFETY: Caller supplies a valid main window HWND.
     unsafe {
         if IsIconic(raw) != 0 {
             let _ = ShowWindow(raw, SW_RESTORE);

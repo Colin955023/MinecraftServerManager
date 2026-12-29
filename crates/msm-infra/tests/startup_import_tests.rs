@@ -15,14 +15,12 @@ fn analyzes_scripts_skips_comments_converts_units_and_keeps_helper_scripts() {
     let dir = temp.path();
     fs::write(dir.join("server.jar"), b"fake").expect("write server.jar");
 
-    // 註解行含 # -Xmx4G 不應被當成實際設定
     fs::write(
         dir.join(ServerDefaults::USER_JVM_ARGS_FILE),
         "# -Xmx4G\r\n# Example comment\r\n-XX:+ParallelRefProcEnabled\r\n",
     )
     .expect("write user_jvm_args");
 
-    // 非啟動輔助腳本（含檔名以 start 開頭但並非啟動伺服器）
     fs::write(
         dir.join("backup.bat"),
         "@echo off\r\necho backing up world\r\n",
@@ -39,7 +37,6 @@ fn analyzes_scripts_skips_comments_converts_units_and_keeps_helper_scripts() {
     )
     .expect("write update.ps1");
 
-    // 真正的啟動腳本（含註解、簡單變數、續行、G/M 單位與危險參數）
     fs::write(
         dir.join("launch_my_pack.bat"),
         concat!(
@@ -99,7 +96,6 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
     assert!(extracted.jvm_args.contains(&"-XX:+UseZGC".to_owned()));
     assert_eq!(extracted.matched_scripts.len(), 1);
 
-    // 驗證失敗時不可刪除原始啟動腳本
     StartScriptWriter::write_start_bat(
         dir,
         &StartScriptParams {
@@ -126,7 +122,6 @@ fn parses_k_unit_in_shell_and_ps1_continuations() {
     assert!(bad_verify.is_err());
     assert!(dir.join("custom_run.sh").is_file());
 
-    // 驗證成功後才會移除原始啟動腳本
     let removed = verify_and_cleanup_startup_scripts(
         dir,
         &extracted.matched_scripts,

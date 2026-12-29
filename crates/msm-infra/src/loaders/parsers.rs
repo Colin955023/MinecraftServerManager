@@ -1,11 +1,8 @@
-//! 5 大載入器官方 API JSON 與 Maven XML 清單純解析函式。
-
 use msm_core::{CoreError, CoreResult};
 use serde_json::Value;
 
 use crate::loaders::version_cache::{CachedLoaderVersion, is_official_release_version};
 
-/// 建立精簡的載入器版本快取條目（減少重複結構體樣板）。
 pub(crate) fn make_loader_entry(
     version: String,
     minecraft_version: Option<String>,
@@ -24,7 +21,6 @@ pub(crate) fn make_loader_entry(
     }
 }
 
-/// 解析 Paper 專案 JSON 的 Minecraft 正式版本清單（支援 Fill v3 群組物件與舊版陣列格式，最新在前）。
 pub fn parse_paper_versions(json: &str) -> CoreResult<Vec<String>> {
     let root: Value = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 Paper 清單失敗：{e}")))?;
@@ -61,7 +57,6 @@ pub fn parse_paper_versions(json: &str) -> CoreResult<Vec<String>> {
     Ok(versions)
 }
 
-/// Paper Fill v3 單一建置下載描述。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaperBuildDownload {
     pub build_id: String,
@@ -69,7 +64,6 @@ pub struct PaperBuildDownload {
     pub sha256: Option<String>,
 }
 
-/// 擷取 Paper Fill v3 build 物件中的 server 下載資訊（優先 server:application）。
 fn extract_paper_download(build_elem: &Value) -> Option<(String, Option<String>)> {
     let downloads = build_elem.get("downloads")?.as_object()?;
     let target = downloads
@@ -93,7 +87,6 @@ fn extract_paper_download(build_elem: &Value) -> Option<(String, Option<String>)
     Some((url.to_owned(), sha256))
 }
 
-/// 解析 Paper Fill v3 builds 陣列，只保留 STABLE 且含 server 下載連結的建置（最新在前）。
 pub fn parse_paper_fill_v3_builds(json: &str) -> CoreResult<Vec<PaperBuildDownload>> {
     let arr: Vec<Value> = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 Paper builds 失敗：{e}")))?;
@@ -125,7 +118,6 @@ pub fn parse_paper_fill_v3_builds(json: &str) -> CoreResult<Vec<PaperBuildDownlo
     Ok(builds.into_iter().map(|(_, b)| b).collect())
 }
 
-/// 解析 Paper 單一 Minecraft 版本的 build 編號清單（支援 Fill v3 陣列與舊版 v2 物件格式，最新在前）。
 pub fn parse_paper_builds(json: &str) -> CoreResult<Vec<String>> {
     let trimmed = json.trim();
     if trimmed.starts_with('[') {
@@ -151,7 +143,6 @@ pub fn parse_paper_builds(json: &str) -> CoreResult<Vec<String>> {
     Ok(builds)
 }
 
-/// 解析 Fabric／Quilt versions/game 正式穩定版本清單（維持官方最新在前順序）。
 pub fn parse_fabric_game_versions(json: &str) -> CoreResult<Vec<String>> {
     let items: Vec<Value> = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 Fabric/Quilt MC 版本清單失敗：{e}")))?;
@@ -167,7 +158,6 @@ pub fn parse_fabric_game_versions(json: &str) -> CoreResult<Vec<String>> {
         .collect())
 }
 
-/// 驗證上游版本字串僅含安全字元（`[A-Za-z0-9._+-]` 且禁止 `..`），防止組入 URL 或快取路徑時逃逸。
 pub(crate) fn is_safe_version_token(raw: &str) -> bool {
     let trimmed = raw.trim();
     !trimmed.is_empty()
@@ -178,7 +168,6 @@ pub(crate) fn is_safe_version_token(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
 }
 
-/// 解析 Fabric／Quilt 載入器版本清單（穩定版優先）。
 pub fn parse_fabric_loader_versions(json: &str) -> CoreResult<Vec<String>> {
     let items: Vec<Value> = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 Fabric/Quilt 載入器版本失敗：{e}")))?;
@@ -215,7 +204,6 @@ pub fn parse_fabric_loader_versions(json: &str) -> CoreResult<Vec<String>> {
     }
 }
 
-/// 解析 Forge promotions_slim.json 取得支援的 Minecraft 版本清單（最新在前）。
 pub fn parse_forge_mc_versions(json: &str) -> CoreResult<Vec<String>> {
     let root: Value = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 Forge promotions 失敗：{e}")))?;
@@ -237,8 +225,6 @@ pub fn parse_forge_mc_versions(json: &str) -> CoreResult<Vec<String>> {
     Ok(versions)
 }
 
-/// 解析 Forge promotions_slim.json，僅保留 recommended / latest 並標註 `channel`。
-/// 若兩者版本號碼相同，合併為單筆並標記 `channel = "recommended+latest"`。
 pub fn parse_forge_loader_entries(
     json: &str,
     mc_version: &str,
@@ -306,7 +292,6 @@ pub fn parse_forge_loader_entries(
     Ok(out)
 }
 
-/// 解析 NeoForge maven 版本清單，回傳所有版本（最新在前）。
 pub fn parse_neoforge_versions(json: &str) -> CoreResult<Vec<String>> {
     let root: Value = serde_json::from_str(json)
         .map_err(|e| CoreError::http(format!("解析 NeoForge 版本清單失敗：{e}")))?;
@@ -323,7 +308,6 @@ pub fn parse_neoforge_versions(json: &str) -> CoreResult<Vec<String>> {
     Ok(versions)
 }
 
-/// 判斷 Minecraft 版本是否支援 NeoForge（>= 1.20.1，含 26.x 以上）。
 pub fn is_neoforge_compatible(mc_version: &str) -> bool {
     let trimmed = mc_version.trim();
     if trimmed.is_empty() {
@@ -346,11 +330,6 @@ pub fn is_neoforge_compatible(mc_version: &str) -> bool {
     major > 1 || (major == 1 && (minor > 20 || (minor == 20 && patch >= 1)))
 }
 
-/// 由單一 NeoForge 版本號碼推導對應的 Minecraft 版本。
-///
-/// - `47.x.y` → `1.20.1`
-/// - `26.x.y.z`（`major >= 26`）→ `26.x.y`（若修訂號為 0 則為 `26.x`）
-/// - `20.x.y`／`21.x.y`（`major >= 20`）→ `1.major` 或 `1.major.minor`
 pub fn derive_mc_version_from_neoforge(neoforge_version: &str) -> Option<String> {
     let trimmed = neoforge_version.trim();
     if trimmed.is_empty() {
@@ -390,7 +369,6 @@ pub fn derive_mc_version_from_neoforge(neoforge_version: &str) -> Option<String>
     None
 }
 
-/// 由 NeoForge 版本號碼清單推導並排序對應的 Minecraft 版本清單（最新在前、去重）。
 pub fn neoforge_mc_versions(all_versions: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -405,7 +383,6 @@ pub fn neoforge_mc_versions(all_versions: &[String]) -> Vec<String> {
     out
 }
 
-/// 判斷載入器版本是否包含預發行關鍵字。
 fn contains_prerelease_keyword(version: &str) -> bool {
     let lower = version.to_ascii_lowercase();
     ["alpha", "beta", "snapshot", "rc", "pre", "prerelease"]
@@ -413,7 +390,6 @@ fn contains_prerelease_keyword(version: &str) -> bool {
         .any(|kw| lower.contains(kw))
 }
 
-/// 篩選符合指定 Minecraft 版本的 NeoForge 載入器版本（支援 1.20.1 / 47.x、1.20.2+、1.21.x 與 26.x）。
 pub fn filter_neoforge_for_mc(all_versions: &[String], mc_version: &str) -> Vec<String> {
     let trimmed = mc_version.trim();
     if !is_neoforge_compatible(trimmed) {
@@ -442,7 +418,6 @@ pub fn filter_neoforge_for_mc(all_versions: &[String], mc_version: &str) -> Vec<
     matched
 }
 
-/// 精簡 NeoForge 版本清單：僅保留「最新 1 筆穩定版 + 最新 3 筆預發行版」，並標註 `stable` 與 `channel`。
 pub fn select_neoforge_compact_entries(
     all_versions: &[String],
     mc_version: &str,
@@ -484,7 +459,6 @@ pub fn select_neoforge_compact_entries(
     out
 }
 
-/// 從 Maven maven-metadata.xml 擷取 <release> 或 <latest>（僅接受安全版本字元）。
 pub fn parse_maven_metadata_release(xml: &str) -> Option<String> {
     extract_xml_tag(xml, "release")
         .filter(|v| is_safe_version_token(v))

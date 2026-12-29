@@ -1,5 +1,3 @@
-//! 伺服器清單檔（servers.json）相容讀寫、mtime+size 快取與損毀保護。
-
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
@@ -19,7 +17,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::fs::SafeFileSystem;
 use crate::logging::AppLogger;
 
-/// 保留登記順序（JSON 物件鍵順序）的伺服器設定表，零額外套件依賴。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrderedRegistryMap {
     entries: Vec<(String, ServerConfigPayload)>,
@@ -56,7 +53,6 @@ impl OrderedRegistryMap {
         self.entries.into_iter().map(|(_, v)| v)
     }
 
-    /// 依名稱（不分大小寫）原地更新既有位置；不存在時附加至尾端。
     pub fn upsert_in_place(&mut self, key: String, value: ServerConfigPayload) {
         if let Some(slot) = self
             .entries
@@ -66,7 +62,6 @@ impl OrderedRegistryMap {
             let target_key = key.clone();
             slot.0 = key;
             slot.1 = value;
-            // 若檔案內曾有重複的大小寫變體鍵，清掉後方多餘副本
             let mut seen_first = false;
             self.entries.retain(|(k, v)| {
                 let matches =
@@ -127,7 +122,6 @@ impl<'de> Deserialize<'de> for OrderedRegistryMap {
     }
 }
 
-/// servers.json 單筆 JSON 資料（完全相容 camelCase 欄位名）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerConfigPayload {
@@ -306,7 +300,6 @@ fn shared_cache_for(file_path: &Path) -> Arc<Mutex<RegistryCache>> {
         .clone()
 }
 
-/// 執行緒安全的 servers.json 存取器。
 pub struct ServerRegistryStore {
     servers_root: PathBuf,
     file_path: PathBuf,
@@ -324,7 +317,6 @@ impl ServerRegistryStore {
         }
     }
 
-    /// 依名稱字串（不分大小寫）直接查詢單一伺服器設定（於鎖內查找，只複製命中項目）。
     pub fn find_by_str(&self, name: &str) -> CoreResult<Option<ServerConfig>> {
         let target = name.trim();
         if target.is_empty() {
@@ -346,13 +338,11 @@ impl ServerRegistryStore {
         &self.file_path
     }
 
-    /// 取出最近一次讀取 `servers.json` 時產生的損毀復原警告訊息（供 UI 顯示通知）。
     pub fn take_last_warning(&self) -> Option<String> {
         let mut guard = self.cache.lock().ok()?;
         guard.last_warning.take()
     }
 
-    /// 取得目前清單內所有原始 JSON 條目複本（保留登記順序）。
     pub fn snapshot(&self) -> CoreResult<OrderedRegistryMap> {
         let mut guard = self
             .cache
@@ -362,7 +352,6 @@ impl ServerRegistryStore {
         Ok(guard.map.clone())
     }
 
-    /// 新增或更新指定伺服器設定（原地更新保留登記順序；讀取失敗或損毀無法備份 .bad 時拒絕覆寫）。
     pub fn set(&self, config: &ServerConfig) -> CoreResult<()> {
         let mut guard = self
             .cache
@@ -376,7 +365,6 @@ impl ServerRegistryStore {
         self.save_locked(&mut guard)
     }
 
-    /// 依名稱（不分大小寫）移除伺服器設定。
     pub fn remove_by_name(&self, name: &str) -> CoreResult<()> {
         let mut guard = self
             .cache

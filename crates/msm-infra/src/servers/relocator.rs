@@ -1,5 +1,3 @@
-//! 伺服器根目錄遷移（防重疊路徑檢查、批次搬移並同步更新 servers.json 與 user_settings.json）。
-
 use std::fs;
 use std::path::Path;
 
@@ -12,11 +10,9 @@ use crate::config::{
 };
 use crate::fs::SafeFileSystem;
 
-/// 伺服器根目錄遷移器。
 pub struct ServersRootRelocator;
 
 impl ServersRootRelocator {
-    /// 檢查新舊根目錄是否合法、是否重疊或互為父子目錄（目標路徑若非 servers 結尾會先自動補上）。
     pub fn validate_target(old_root: &Path, new_root: &Path) -> CoreResult<()> {
         let exact_old = normalize_exact_servers_root_path(&old_root.to_string_lossy());
         let normalized_new = normalize_servers_root_path(&new_root.to_string_lossy());
@@ -48,8 +44,6 @@ impl ServersRootRelocator {
         Ok(())
     }
 
-    /// 搬移所有已登記伺服器至新根目錄（若目標結尾非 servers 自動建立並使用 servers 子資料夾），
-    /// 並同步更新 servers.json 與 user_settings.json。
     pub fn relocate(user_data_dir: &Path, old_root: &Path, new_root: &Path) -> CoreResult<usize> {
         let exact_old = normalize_exact_servers_root_path(&old_root.to_string_lossy());
         let normalized_new = normalize_servers_root_path(&new_root.to_string_lossy());
@@ -64,7 +58,6 @@ impl ServersRootRelocator {
         let stable_old = SafeFileSystem::resolve_stable_directory(&exact_old, false)?;
         let stable_new = SafeFileSystem::resolve_stable_directory(&normalized_new, true)?;
 
-        // 先讀取並驗證 user_settings.json，避免搬移目錄後載入失敗導致狀態分裂。
         let settings_mgr = SettingsManager::new(user_data_dir);
         let mut settings = settings_mgr.load()?;
 
@@ -114,7 +107,6 @@ impl ServersRootRelocator {
             return Err(err);
         }
 
-        // 遷移完成後：僅在原始 servers.json 筆數與已遷移筆數一致且無其他檔案時，才刪除舊 servers.json 與原目錄。
         let has_unmigrated_entries = raw_registry_count.is_some_and(|raw_n| raw_n > moved);
         cleanup_old_servers_root_if_empty(&stable_old, has_unmigrated_entries);
 

@@ -1,5 +1,3 @@
-//! 安全 HTTP 下載與來源驗證模組。
-
 pub mod circuit_breaker;
 pub mod client;
 pub mod policy;

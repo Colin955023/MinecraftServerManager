@@ -1,5 +1,3 @@
-//! 執行中伺服器行程登記（running_servers.json），以 PID 與啟動時間辨識遺留行程。
-
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -14,10 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::fs::SafeFileSystem;
 
-/// 啟動時間比對容差（1 秒，以 100ns UTC ticks 計）。
 pub const START_TIME_TOLERANCE_TICKS: i64 = 10_000_000;
 
-/// running_servers.json 單筆相容序列化結構（輸出 PascalCase，輸入相容 camelCase／PascalCase）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackedServerProcessPayload {
     #[serde(rename = "ServerName", alias = "serverName")]
@@ -63,7 +59,6 @@ struct RegistryState {
     removed: HashSet<String>,
 }
 
-/// 執行中伺服器行程登記實作（原子寫入）。
 pub struct RunningServerRegistry {
     file_path: PathBuf,
     inspector: Arc<dyn ProcessInspectorPort>,
@@ -84,7 +79,6 @@ impl RunningServerRegistry {
         }
     }
 
-    /// 以預設 Win32ProcessInspector 建立執行中伺服器登記表。
     pub fn with_win32(user_data_dir: &Path) -> Self {
         Self::new(
             user_data_dir,
@@ -231,7 +225,6 @@ impl RunningServerRegistryPort for RunningServerRegistry {
             entry.live_backup_active = active;
             return self.persist_merged(&guard.session, &guard.removed, None);
         }
-        // 支援跨獨立實例在檔案鎖保護下直接更新磁碟紀錄（不加入 guard.session，避免干擾 find_orphans 或復活已移除紀錄）
         if guard.removed.contains(&key) {
             return Ok(());
         }

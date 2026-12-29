@@ -1,5 +1,3 @@
-//! 安全 ZIP 讀寫模組（防 Zip Slip、Symlink、路徑碰撞、Zip Bomb 與串流壓縮）。
-
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -13,17 +11,11 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::fs::SafeFileSystem;
 
-/// 預設單一壓縮檔最多成員數。
 pub const DEFAULT_MAX_MEMBERS: usize = 100_000;
-/// 預設單一成員未壓縮大小上限（2 GiB）。
 pub const DEFAULT_MAX_MEMBER_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-/// 預設整份壓縮檔未壓縮總大小上限（32 GiB）。
 pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024 * 1024;
-/// 預設壓縮檔本身檔案大小上限（32 GiB + 64 MiB）。
 pub const DEFAULT_MAX_ARCHIVE_BYTES: u64 = DEFAULT_MAX_TOTAL_BYTES + (64 * 1024 * 1024);
-/// 預設最大壓縮比上限。
 pub const DEFAULT_MAX_COMPRESSION_RATIO: f64 = 200.0;
-/// 壓縮比檢查最低門檻（64 MiB，避免全零小檔誤殺）。
 pub const RATIO_CHECK_MIN_MEMBER_BYTES: u64 = 64 * 1024 * 1024;
 
 const UNIX_FILE_TYPE_MASK: u32 = 0xF000;
@@ -36,7 +28,6 @@ const ALREADY_COMPRESSED_EXTS: &[&str] = &[
     "7z", "zst", "bz2", "rar",
 ];
 
-/// 安全 ZIP 檢查限制。
 #[derive(Debug, Clone, Copy)]
 pub struct ZipLimits {
     pub max_members: usize,
@@ -60,7 +51,6 @@ impl Default for ZipLimits {
     }
 }
 
-/// 成員路徑大小寫碰撞檢查器。
 #[derive(Default)]
 struct PathCollisionTracker {
     paths: HashMap<String, bool>,
@@ -112,17 +102,14 @@ impl PathCollisionTracker {
     }
 }
 
-/// 安全 ZIP 讀取與解壓縮入口。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SafeZipArchive;
 
 impl SafeZipArchive {
-    /// 依預設限制解壓縮至目標目錄。
     pub fn extract_to_directory(archive_path: &Path, destination_dir: &Path) -> CoreResult<()> {
         Self::extract_to_directory_with_limits(archive_path, destination_dir, ZipLimits::default())
     }
 
-    /// 依預設限制解壓縮至目標目錄，並回報 `(extracted, total)` 進度。
     pub fn extract_to_directory_with_progress<F>(
         archive_path: &Path,
         destination_dir: &Path,
@@ -139,7 +126,6 @@ impl SafeZipArchive {
         )
     }
 
-    /// 依自訂限制解壓縮至目標目錄，串流階段即時驗證位元組與壓縮比。
     pub fn extract_to_directory_with_limits(
         archive_path: &Path,
         destination_dir: &Path,
@@ -153,7 +139,6 @@ impl SafeZipArchive {
         )
     }
 
-    /// 依自訂限制解壓縮至目標目錄，並於解壓縮期間節流回報 `(extracted, total)`。
     pub fn extract_to_directory_with_limits_and_progress<F>(
         archive_path: &Path,
         destination_dir: &Path,
@@ -281,7 +266,6 @@ impl SafeZipArchive {
         Ok(())
     }
 
-    /// 建立目錄壓縮檔（原子替換目標檔；skip_locked 為 true 時排除 .lock 並略過被鎖定檔案）。
     pub fn create_directory_archive(
         source_dir: &Path,
         archive_path: &Path,
@@ -295,7 +279,6 @@ impl SafeZipArchive {
         )
     }
 
-    /// 依自訂限制建立目錄壓縮檔。
     pub fn create_directory_archive_with_limits(
         source_dir: &Path,
         archive_path: &Path,
@@ -327,7 +310,6 @@ impl SafeZipArchive {
         Ok(summary)
     }
 
-    /// 單次遍歷備份範圍內所有有效檔案，回傳 `(已過濾項目清單, 未壓縮總位元組數)` 以避免重複掃描。
     pub fn enumerate_backup_entries(
         source_dir: &Path,
     ) -> CoreResult<(Vec<(String, PathBuf)>, u64)> {
@@ -351,7 +333,6 @@ impl SafeZipArchive {
         Ok((filtered, total))
     }
 
-    /// 依已列舉的備份項目清單建立壓縮檔（避免與空間預檢重複掃描目錄）。
     pub fn create_backup_archive_from_entries(
         entries: &[(String, PathBuf)],
         archive_path: &Path,
@@ -372,7 +353,6 @@ impl SafeZipArchive {
         writer.finish(skipped_locked)
     }
 
-    /// 判斷副檔名是否屬於已壓縮格式（適合使用 Stored 免重複壓縮）。
     pub fn is_already_compressed_extension(name: &str) -> bool {
         Path::new(name)
             .extension()
@@ -400,7 +380,6 @@ impl ZipPort for SafeZipArchive {
     }
 }
 
-/// 寫入暫存檔後再原子替換目標的有界 ZIP 寫入器。
 pub struct BoundedZipWriter {
     target_path: PathBuf,
     temp_path: PathBuf,
@@ -437,7 +416,6 @@ impl BoundedZipWriter {
         })
     }
 
-    /// 串流寫入本機檔案；skip_locked 為 true 且遭遇短暫鎖定或已刪除時回傳 Ok(None)。
     pub fn write_file(
         &mut self,
         member_name: &str,
@@ -536,7 +514,6 @@ impl BoundedZipWriter {
         Ok(Some(written))
     }
 
-    /// 完成寫入並原子替換目標檔案。
     pub fn finish(mut self, skipped_locked_files: Vec<String>) -> CoreResult<ZipWriteSummary> {
         let writer = self
             .writer
@@ -645,7 +622,6 @@ pub(crate) fn is_link_or_special_node<R: Read>(entry: &ZipFile<'_, R>) -> bool {
             return true;
         }
     }
-    // Windows FILE_ATTRIBUTE_REPARSE_POINT (0x0400) 位於 DOS/NTFS 外部屬性低 16 位元，不可與 unix_mode() 混用。
     matches!(entry.system(), zip::System::Dos | zip::System::WindowsNTFS)
         && (entry.external_attributes() & WINDOWS_REPARSE_POINT_ATTR) != 0
 }
@@ -675,7 +651,6 @@ fn copy_entry_bounded<R: Read>(
         .create_new(true)
         .open(temp_path)
         .map_err(|e| CoreError::archive(format!("建立解壓縮暫存檔失敗：{e}")))?;
-    // 依壓縮尺寸動態決定緩衝（8 KB～256 KB），兼顧大檔合併寫入與大量小檔低配置。
     let writer_cap = compressed_size
         .saturating_mul(2)
         .clamp(8 * 1024, 256 * 1024) as usize;
@@ -708,7 +683,6 @@ fn copy_entry_bounded<R: Read>(
                 "壓縮檔成員實際壓縮比超過上限：{raw_name}"
             )));
         }
-        // 整包壓縮比防護：避免將高壓縮炸彈拆成大量低於單檔門檻的成員繞過檢查。
         if *total_extracted > limits.ratio_check_min_member_bytes
             && archive_len > 0
             && (*total_extracted as f64) / (archive_len as f64) > limits.max_compression_ratio
@@ -726,7 +700,6 @@ fn copy_entry_bounded<R: Read>(
     Ok(member_bytes)
 }
 
-/// 判斷相對路徑是否屬於備份一律排除項目（根目錄 logs/、crash-reports/、backups/，或 .tmp / .lock）。
 fn is_backup_excluded_relative_path(member: &str) -> bool {
     let trimmed = member.trim_start_matches('/');
     let lower = trimmed.to_ascii_lowercase();

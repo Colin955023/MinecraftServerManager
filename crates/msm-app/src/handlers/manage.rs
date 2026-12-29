@@ -1,5 +1,3 @@
-//! 管理伺服器、屬性、玩家名單、備份與升級回呼。
-
 use crate::*;
 
 pub(crate) fn register(ctx: &super::AppContext<'_>) {
@@ -47,7 +45,6 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
                 "正在載入可升級版本清單...",
                 move || {
                     let all_mc = fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, false)?;
-                    // 只保留大於等於目前版本的目標，阻擋降級選項
                     let cur_ver = msm_domain::FlexVersion::new(&current_mc);
                     let mc_list: Vec<String> = all_mc
                         .into_iter()
@@ -232,7 +229,6 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
     let background_monitors = ctx.background_monitors;
     let pending_confirm = ctx.pending_confirm;
 
-    // 排程備份間隔
     {
         let state_bi = state.clone();
         let weak_bi = window.as_weak();
@@ -272,7 +268,6 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 建立備份（離線使用完整壓縮；執行中自動以 save-off / save-all flush / save-on 進行即時熱備份）
     {
         let state_bak = state.clone();
         let monitor_bak = monitor.clone();
@@ -430,7 +425,6 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 還原選定備份（阻擋執行中伺服器，並跳確認視窗）
     {
         let monitor_rst = monitor.clone();
         let bg_mon_rst = background_monitors.clone();
@@ -475,7 +469,6 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 刪除選定備份（跳確認視窗）
     {
         let confirm_dbk = pending_confirm.clone();
         let weak_dbk = window.as_weak();
@@ -507,7 +500,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
     let background_monitors = ctx.background_monitors;
     let pending_confirm = ctx.pending_confirm;
 
-    // 管理頁重新整理
     {
         let state_refresh = state.clone();
         let weak_refresh = window.as_weak();
@@ -518,7 +510,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 根目錄遷移
     {
         let state_reloc = state.clone();
         let monitor_reloc = monitor.clone();
@@ -611,7 +602,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 選取伺服器（已選取同一列時略過重建 VecModel，避免中斷雙擊開啟監控）
     {
         let state_sel = state.clone();
         let weak_sel = window.as_weak();
@@ -626,7 +616,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 開啟指定伺服器目錄
     {
         let weak_srv_dir = window.as_weak();
         window.on_open_server_dir_requested(move |path_str| {
@@ -636,7 +625,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 刪除伺服器（先檢查是否執行中，再顯示確認對話框）
     {
         let monitor_del = monitor.clone();
         let bg_mon_del = background_monitors.clone();
@@ -674,7 +662,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：從管理頁開啟
     {
         let state_mon = state.clone();
         let monitor_open = monitor.clone();
@@ -705,7 +692,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
                 .as_ref()
                 .is_none_or(|s| !s.server_name().eq_ignore_ascii_case(name.as_str()));
             if needs_switch {
-                // 將原本仍在背景執行的監控工作階段移至暫存表，避免 Drop 強殺執行中的伺服器
                 if let Some(prev) = monitor_open.borrow_mut().take()
                     && prev.is_running()
                 {
@@ -776,7 +762,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 管理頁：頂部「重新偵測」（掃描伺服器存放區：已管理、新增、跳過）
     {
         let state_scan = state.clone();
         let weak_scan = window.as_weak();
@@ -813,7 +798,6 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 管理頁：單一伺服器「重新偵測伺服器」
     {
         let state_rd = state.clone();
         let weak_rd = window.as_weak();
@@ -856,7 +840,6 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
 
-    // 管理伺服器：自動偵測 Java
     {
         let state_mj = state.clone();
         let weak_mj = window.as_weak();
@@ -896,7 +879,6 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 儲存伺服器設定（依「啟用系統推薦 JVM 參數」開關自動合併或僅套用自訂參數）
     {
         let state_save = state.clone();
         let weak_save = window.as_weak();
@@ -926,7 +908,7 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
                 w.get_edit_java_path().as_str(),
                 mem_max_mb,
                 loader_kind,
-                w.get_edit_use_recommended_jvm(),
+                false,
                 w.get_edit_jvm_args().as_str(),
             ) {
                 Ok(v) => v,
@@ -955,7 +937,6 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 重建啟動腳本（常駐按鈕：強制依目前設定重寫 start_server.bat 與必要的 user_jvm_args.txt）
     {
         let state_rb = state.clone();
         let weak_rb = window.as_weak();
@@ -1007,7 +988,6 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 切換 Minecraft EULA 同意狀態（原子寫入 eula.txt 並立即更新警告摘要）
     {
         let state_eula = state.clone();
         let weak_eula = window.as_weak();
@@ -1061,7 +1041,6 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
 fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
 
-    // 重新載入 server.properties
     {
         let weak_reload_prop = window.as_weak();
         window.on_reload_properties_requested(move || {
@@ -1089,7 +1068,6 @@ fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 進階 server.properties 圖形化設定：單項修改與分類／關鍵字篩選
     {
         window.on_advanced_prop_changed(move |key, val| {
             ADVANCED_PROPS_CACHE.with(|cell| {
@@ -1121,7 +1099,6 @@ fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 儲存視覺化 server.properties 表單（常用設定 + 進階圖形化設定無損合併）
     {
         let weak_vp = window.as_weak();
         window.on_save_visual_properties_requested(move || {

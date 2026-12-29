@@ -1,5 +1,3 @@
-//! start_server.bat 與 user_jvm_args.txt 安全生成與驗證。
-
 use std::path::Path;
 
 use msm_core::{CoreError, CoreResult, JvmOptionPolicy};
@@ -9,18 +7,15 @@ use crate::fs::SafeFileSystem;
 
 const VALID_JAVA_EXES: &[&str] = &["java", "java.exe", "javaw", "javaw.exe"];
 
-/// 啟動腳本與 Java 路徑安全驗證器。
 pub struct SafeScriptValidator;
 
 impl SafeScriptValidator {
-    /// 判斷純檔名是否為允許的 Java 執行檔名稱。
     pub fn is_java_executable_name(file_name: &str) -> bool {
         VALID_JAVA_EXES
             .iter()
             .any(|name| file_name.eq_ignore_ascii_case(name))
     }
 
-    /// 僅允許標準本機磁碟機絕對路徑（例如 C:\...），拒絕 UNC 與裝置路徑。
     pub fn is_local_drive_absolute_path(path: &str) -> bool {
         let bytes = path.as_bytes();
         if bytes.len() < 3 {
@@ -34,7 +29,6 @@ impl SafeScriptValidator {
             && (bytes[2] == b'\\' || bytes[2] == b'/')
     }
 
-    /// 驗證單一 JVM 參數清單不包含命令執行選項或批次特殊字元。
     pub fn validate_jvm_args(args: &[String]) -> CoreResult<()> {
         for arg in args {
             if JvmOptionPolicy::is_rejected_custom_argument(arg) {
@@ -46,7 +40,6 @@ impl SafeScriptValidator {
         Ok(())
     }
 
-    /// 驗證 JVM 啟動命令本身：接受純指令名稱（如 `java.exe`），否則必須為本機磁碟絕對路徑且檔名符合白名單。
     pub fn validate_java_command(java_path: &str) -> CoreResult<()> {
         let trimmed = java_path.trim();
         Self::validate_quoted_script_token(trimmed, "Java 路徑")?;
@@ -77,8 +70,6 @@ impl SafeScriptValidator {
         Ok(())
     }
 
-    /// 驗證啟動目標（`server.jar` 或 `@libraries/.../win_args.txt`）：
-    /// 拒絕 UNC、裝置路徑、`..` 穿越，並展開驗證 `@argfile` 內的所有參數與路徑邊界。
     pub fn validate_launch_target(server_dir: &Path, launch_target: &str) -> CoreResult<()> {
         let trimmed = launch_target.trim();
         Self::validate_quoted_script_token(trimmed, "啟動目標")?;
@@ -99,7 +90,6 @@ impl SafeScriptValidator {
         Ok(())
     }
 
-    /// 展開並驗證 Java `@argfile`（明確將 `\x0B` 垂直定位字元視為空白分隔符，避免解析脫鉤）。
     pub fn validate_java_argfile(server_dir: &Path, rel_path: &str) -> CoreResult<()> {
         let stable_root = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
         let resolved = SafeFileSystem::resolve_under_root(&stable_root, rel_path)?;
@@ -140,7 +130,6 @@ impl SafeScriptValidator {
         Ok(())
     }
 
-    /// 驗證雙引號包住的批次檔 token（禁止換行、NUL、%、"）。
     pub fn validate_quoted_script_token(token: &str, label: &str) -> CoreResult<()> {
         if token.trim().is_empty() {
             return Err(CoreError::validation(format!("{label} 不可為空")));
@@ -157,7 +146,6 @@ impl SafeScriptValidator {
         Ok(())
     }
 
-    /// 判斷既有 `start_server.bat` 是否為本程式產生的受管格式（依固定表頭辨識）。
     pub fn is_managed_start_script(content: &str) -> bool {
         const HEADER: [&str; 3] = ["@echo off", "chcp 65001 > nul", "cd /d \"%~dp0\""];
         let mut lines = content.lines();
@@ -167,7 +155,6 @@ impl SafeScriptValidator {
     }
 }
 
-/// `start_server.bat` 產生參數。
 pub struct StartScriptParams<'a> {
     pub launch_target: &'a str,
     pub memory_max_mb: u32,
@@ -178,11 +165,9 @@ pub struct StartScriptParams<'a> {
     pub java_major: Option<u32>,
 }
 
-/// 統一規範之 start_server.bat 與 user_jvm_args.txt 寫入器。
 pub struct StartScriptWriter;
 
 impl StartScriptWriter {
-    /// 產生 start_server.bat（與直接啟動共用安全檢查邏輯）。
     pub fn write_start_bat(server_dir: &Path, params: &StartScriptParams<'_>) -> CoreResult<()> {
         let StartScriptParams {
             launch_target,
@@ -239,7 +224,6 @@ impl StartScriptWriter {
         SafeFileSystem::write_atomic(&script_path, content.as_bytes())
     }
 
-    /// 產生 Forge / NeoForge 使用的 user_jvm_args.txt。
     pub fn write_user_jvm_args(
         server_dir: &Path,
         memory_max_mb: u32,
@@ -281,7 +265,6 @@ fn format_batch_arg(arg: &str) -> String {
     }
 }
 
-/// 依 OpenJDK `args.c` 規則拆解 `@argfile`（明確將 `\x0B` 垂直定位字元視為空白分隔符）。
 fn tokenize_java_argfile(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();

@@ -1,15 +1,9 @@
-//! Windows 10 / 11 視窗視覺能力偵測、圖示與 DWM 樣式優雅降級。
-
 use crate::WindowsVersion;
 
-/// Windows 10 2004（支援深色標題列屬性 20）。
 pub const WIN10_2004_BUILD: u32 = 19041;
-/// Windows 11 21H2（支援系統圓角外框與標題列著色）。
 pub const WIN11_21H2_BUILD: u32 = 22000;
-/// Windows 11 22H2（支援原生 Mica 材質）。
 pub const WIN11_22H2_BUILD: u32 = 22621;
 
-/// 視窗視覺能力旗標，集中控制 Win10 / Win11 降級策略。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowVisualCapabilities {
     pub build_number: u32,
@@ -19,7 +13,6 @@ pub struct WindowVisualCapabilities {
 }
 
 impl WindowVisualCapabilities {
-    /// 依據組建編號計算支援的視窗視覺能力。
     pub const fn from_build_number(build_number: u32) -> Self {
         Self {
             build_number,
@@ -29,14 +22,12 @@ impl WindowVisualCapabilities {
         }
     }
 
-    /// 偵測目前 Windows 系統的視窗視覺能力。
     pub fn detect_current() -> Self {
         let ver = WindowsVersion::detect_current();
         Self::from_build_number(ver.build)
     }
 }
 
-/// 偵測目前 Windows 應用程式預設是否為深色模式（讀取 AppsUseLightTheme）。
 pub fn is_system_dark_mode() -> bool {
     use std::ffi::c_void;
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
@@ -48,7 +39,7 @@ pub fn is_system_dark_mode() -> bool {
 
     let mut value: u32 = 0;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
-    // Safety: 傳入皆為 null 結尾靜態 UTF-16 字串與有效 stack DWORD 緩衝區。
+    // SAFETY: All strings are static null-terminated UTF-16 literals and buffers live on the stack.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -67,7 +58,6 @@ pub fn is_system_dark_mode() -> bool {
     }
 }
 
-/// 將 RGB 轉為 Win32 COLORREF（0x00BBGGRR）。
 pub const fn rgb_to_colorref(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
@@ -81,7 +71,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageW, WM_CANCELMODE, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_SETICON,
 };
 
-/// 視窗八方向邊緣縮放區域（對應 Win32 HT* 命中代碼）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum WindowResizeEdge {
@@ -111,25 +100,23 @@ impl WindowResizeEdge {
     }
 }
 
-/// 打包滑鼠螢幕座標為 WM_NCLBUTTONDOWN 所需之 lParam。
 #[inline]
 fn current_cursor_lparam() -> isize {
     let mut pt = POINT { x: 0, y: 0 };
-    // Safety: 傳入有效的 stack POINT 指標。
+    // SAFETY: pt is a valid stack POINT pointer.
     unsafe {
         let _ = GetCursorPos(&mut pt);
     }
     (((pt.y as i16 as u16) as usize) << 16 | ((pt.x as i16 as u16) as usize)) as isize
 }
 
-/// 執行非客戶區左鍵拖曳或縮放，並在完成後補發放開與取消訊息避免 Slint 卡住 pointer capture。
 fn dispatch_nonclient_left_drag(hwnd: isize, hit_test: u32) {
     if hwnd == 0 {
         return;
     }
     let handle: HWND = hwnd as HWND;
     let lparam = current_cursor_lparam();
-    // Safety: 呼叫端傳入有效頂層視窗控制代碼，同步交由 DWM 處理拖曳／縮放後解除 Slint 指標鎖定。
+    // SAFETY: Caller supplies a valid top-level HWND; delegates drag/resize to DWM after releasing capture.
     unsafe {
         let _ = ReleaseCapture();
         let _ = SendMessageW(handle, WM_NCLBUTTONDOWN, hit_test as usize, lparam);
@@ -138,7 +125,6 @@ fn dispatch_nonclient_left_drag(hwnd: isize, hit_test: u32) {
     }
 }
 
-/// 將指定槽位（ICON_SMALL / ICON_BIG）設為執行檔內嵌 ICON，並釋放被取代的舊 HICON。
 unsafe fn set_window_icon_slot(
     handle: HWND,
     hinstance: *mut std::ffi::c_void,
@@ -160,7 +146,6 @@ unsafe fn set_window_icon_slot(
     }
 }
 
-/// 從目前 .exe 的內嵌圖示資源套用標題列小圖示與工作列大圖示，並釋放被取代的舊 HICON。
 pub fn apply_window_icon_from_resource(hwnd: isize, resource_id: u16) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 
@@ -168,7 +153,7 @@ pub fn apply_window_icon_from_resource(hwnd: isize, resource_id: u16) {
         return;
     }
 
-    // Safety: 載入目前執行檔內嵌之 ICON 資源並設給有效視窗控制代碼；若舊圖示非空則安全釋放避免洩漏。
+    // SAFETY: Loads embedded ICON resources for a valid HWND and destroys any replaced old icon.
     unsafe {
         let hinstance = GetModuleHandleW(std::ptr::null());
         if hinstance.is_null() {
@@ -188,7 +173,6 @@ pub fn apply_window_icon_from_resource(hwnd: isize, resource_id: u16) {
     }
 }
 
-/// 直接從 .exe 內嵌圖示資源解碼為 RGBA 像素緩衝（供 Slint 標題列與對話框單一來源顯示）。
 pub fn load_icon_rgba_from_resource(resource_id: u16, size: u32) -> Option<(u32, u32, Vec<u8>)> {
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
@@ -201,7 +185,7 @@ pub fn load_icon_rgba_from_resource(resource_id: u16, size: u32) -> Option<(u32,
         return None;
     }
 
-    // Safety: 透過 Win32 GDI 擷取內嵌 HICON 的 32-bit BGRA 像素，並保證釋放所有 GDI / Icon 控制代碼。
+    // SAFETY: Extracts 32-bit BGRA pixels from the embedded HICON via GDI and releases all GDI/icon handles.
     unsafe {
         let hinstance = GetModuleHandleW(std::ptr::null());
         if hinstance.is_null() {
@@ -235,7 +219,7 @@ pub fn load_icon_rgba_from_resource(resource_id: u16, size: u32) -> Option<(u32,
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                         biWidth: size as i32,
-                        biHeight: -(size as i32), // top-down DIB
+                        biHeight: -(size as i32),
                         biPlanes: 1,
                         biBitCount: 32,
                         biCompression: BI_RGB,
@@ -262,7 +246,6 @@ pub fn load_icon_rgba_from_resource(resource_id: u16, size: u32) -> Option<(u32,
                 );
                 let _ = DeleteDC(hdc);
                 if rows == size as i32 {
-                    // BGRA -> RGBA 原地轉換
                     for px in pixels.as_chunks_mut::<4>().0 {
                         px.swap(0, 2);
                     }
@@ -288,7 +271,6 @@ pub fn load_icon_rgba_from_resource(resource_id: u16, size: u32) -> Option<(u32,
     }
 }
 
-/// 依目標能力套用 DWM 視窗樣式（可主動切換圓角／直角與原生 Mica／停用，單項失敗安全忽略）。
 pub fn apply_window_visual_style(
     hwnd: isize,
     dark_mode: bool,
@@ -308,7 +290,7 @@ pub fn apply_window_visual_style(
     let handle: HWND = hwnd as HWND;
     let host_caps = WindowVisualCapabilities::detect_current();
 
-    // Safety: 呼叫端傳入有效之頂層視窗 HWND，屬性值皆為 stack 上的 4-byte 整數。
+    // SAFETY: Caller supplies a valid top-level HWND; attribute values are 4-byte stack integers.
     unsafe {
         if host_caps.supports_dark_titlebar && caps.supports_dark_titlebar {
             let value: i32 = i32::from(dark_mode);
@@ -362,17 +344,14 @@ pub fn apply_window_visual_style(
     }
 }
 
-/// 啟動原生視窗拖曳（支援 Windows Aero Snap 與螢幕貼邊，並自動解除指標抓取）。
 pub fn begin_window_drag(hwnd: isize) {
     dispatch_nonclient_left_drag(hwnd, HTCAPTION);
 }
 
-/// 啟動原生視窗八方向邊緣縮放（並自動解除指標抓取）。
 pub fn begin_window_resize(hwnd: isize, edge: WindowResizeEdge) {
     dispatch_nonclient_left_drag(hwnd, edge as i32 as u32);
 }
 
-/// 最小化指定視窗。
 pub fn minimize_window(hwnd: isize) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_MINIMIZE, ShowWindow};
@@ -380,13 +359,12 @@ pub fn minimize_window(hwnd: isize) {
     if hwnd == 0 {
         return;
     }
-    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
+    // SAFETY: Caller supplies a valid top-level HWND.
     unsafe {
         let _ = ShowWindow(hwnd as HWND, SW_MINIMIZE);
     }
 }
 
-/// 查詢視窗目前是否為最大化狀態。
 pub fn is_window_maximized(hwnd: isize) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed;
@@ -394,11 +372,10 @@ pub fn is_window_maximized(hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
     }
-    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
+    // SAFETY: Caller supplies a valid top-level HWND.
     unsafe { IsZoomed(hwnd as HWND) != 0 }
 }
 
-/// 切換視窗最大化／還原狀態，回傳切換後是否為最大化。
 pub fn toggle_maximize_window(hwnd: isize) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_MAXIMIZE, SW_RESTORE, ShowWindow};
@@ -412,14 +389,13 @@ pub fn toggle_maximize_window(hwnd: isize) -> bool {
     } else {
         SW_MAXIMIZE
     };
-    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
+    // SAFETY: Caller supplies a valid top-level HWND.
     unsafe {
         let _ = ShowWindow(hwnd as HWND, cmd);
     }
     !currently_max
 }
 
-/// 傳送 WM_CLOSE 請求視窗正常關閉；回傳是否成功排入訊息佇列。
 pub fn close_window(hwnd: isize) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
@@ -427,6 +403,6 @@ pub fn close_window(hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
     }
-    // Safety: 呼叫端傳入有效頂層視窗控制代碼。
+    // SAFETY: Caller supplies a valid top-level HWND.
     unsafe { PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0) != 0 }
 }

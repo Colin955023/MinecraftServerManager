@@ -1,10 +1,4 @@
 ﻿#Requires -Version 7.1
-<#
-.SYNOPSIS
-    建置 MinecraftServerManager 單一 Release 執行檔並複製至 output\。
-.PARAMETER SmokeTest
-    建置完成後，於隔離暫存資料目錄並強制軟體渲染執行 --smoke-test 驗證啟動不閃退（CI 預設不啟用）。
-#>
 [CmdletBinding()]
 param(
     [switch]$SmokeTest
@@ -41,22 +35,22 @@ function Write-BuildLog
 Push-Location $repoRoot
 try
 {
-    Write-BuildLog "[1/$totalSteps] 建置單一 Release 執行檔 (v$version)..." -ForegroundColor Cyan
+    Write-BuildLog "[1/$totalSteps] Building single Release executable (v$version)..." -ForegroundColor Cyan
     cargo build --quiet --release --locked -p msm-app
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     if (-not (Test-Path -LiteralPath $targetExe -PathType Leaf))
     {
-        throw "找不到建置產物：$targetExe"
+        throw "Build artifact not found: $targetExe"
     }
 
-    Write-BuildLog "[2/$totalSteps] 複製到 output\..." -ForegroundColor Cyan
+    Write-BuildLog "[2/$totalSteps] Copying to output\..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
     Copy-Item -LiteralPath $targetExe -Destination $destExe -Force
 
     if ($SmokeTest)
     {
-        Write-BuildLog "[3/$totalSteps] 執行隔離煙霧測試（軟體渲染備援）..." -ForegroundColor Cyan
+        Write-BuildLog "[3/$totalSteps] Running isolated smoke test (software renderer fallback)..." -ForegroundColor Cyan
         $prevBackend = $env:SLINT_BACKEND
         try
         {
@@ -74,19 +68,19 @@ try
                 $env:SLINT_BACKEND = $prevBackend
             }
         }
-        Write-BuildLog "煙霧測試通過。" -ForegroundColor Green
+        Write-BuildLog "Smoke test passed." -ForegroundColor Green
     }
 
-    Write-BuildLog "[$totalSteps/$totalSteps] 計算檔案資訊..." -ForegroundColor Cyan
+    Write-BuildLog "[$totalSteps/$totalSteps] Computing artifact metadata..." -ForegroundColor Cyan
     $sizeMb = [math]::Round((Get-Item -LiteralPath $destExe).Length / 1MB, 2)
     $hash = Get-Sha256Hex -LiteralPath $destExe
     $buildCompletedAt = Get-Date
     $elapsed = $buildCompletedAt - $buildStartedAt
     $elapsedText = "{0:00}:{1:00}:{2:00}" -f [math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
-    Write-BuildLog "版本：v$version"
-    Write-BuildLog "輸出：$destExe ($sizeMb MB)" -ForegroundColor Green
-    Write-BuildLog "SHA-256：$hash"
-    Write-BuildLog "耗時：$elapsedText"
+    Write-BuildLog "Version: v$version"
+    Write-BuildLog "Output: $destExe ($sizeMb MB)" -ForegroundColor Green
+    Write-BuildLog "SHA-256: $hash"
+    Write-BuildLog "Elapsed: $elapsedText"
 }
 finally
 {

@@ -1,11 +1,8 @@
-//! 伺服器清單、備份清單與 server.properties UI 同步函式。
-
 use msm_core::{JavaDetectorPort, ServerRegistryPort};
 
 use crate::*;
 
 thread_local! {
-    static EDIT_JVM_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BACKUP_LIST_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -158,7 +155,6 @@ fn spawn_server_size_scan(window: &MainWindow, rows: &[msm_app::server_pages::Se
 }
 
 fn spawn_server_runtime_refresh(window: &MainWindow, user_dir: &Path, root: &Path) {
-    // 背景更新 Java 偵測快取與執行中孤兒名稱（避免在 UI 主執行緒呼叫 java.exe -version 或 find_orphans）
     if root.as_os_str().is_empty() {
         return;
     }
@@ -257,7 +253,6 @@ fn sync_selected_server_panel(
         window.set_selected_server_name("".into());
         window.set_selected_server_path("".into());
         window.set_selected_server_status("".into());
-        window.set_edit_use_recommended_jvm(false);
         window.set_edit_eula_accepted(false);
         window.set_properties_text("".into());
         window.set_backup_files(to_empty_model::<SharedString>());
@@ -284,7 +279,6 @@ fn sync_selected_server_panel(
     );
     window.set_edit_java_path(row.java_path.clone().into());
     window.set_edit_backup_path(row.backup_path.clone().into());
-    window.set_edit_use_recommended_jvm(false);
     window.set_edit_jvm_args(row.jvm_args_joined.clone().into());
     window.set_edit_eula_accepted(msm_infra::loaders::is_eula_accepted(Path::new(&row.path)));
 
@@ -302,14 +296,6 @@ fn sync_selected_server_panel(
     };
     apply_visual_properties_to_ui(window, &props);
     window.set_properties_text(props.into());
-    refresh_edit_jvm_preview(
-        window,
-        user_dir.to_path_buf(),
-        row.name.clone(),
-        row.minecraft_version.clone(),
-        row.java_path.clone(),
-        row.memory_max_mb,
-    );
     let interval_hours = row.backup_interval_hours;
     let interval_idx = match interval_hours {
         1 => 1,
@@ -323,64 +309,6 @@ fn sync_selected_server_panel(
     window.set_manage_backup_schedule_status(format_backup_schedule_status(interval_hours).into());
     refresh_backups_for(window, root, user_dir, &row.name);
     Some(row.clone())
-}
-
-fn refresh_edit_jvm_preview(
-    window: &MainWindow,
-    user_dir: PathBuf,
-    server_name: String,
-    mc_ver: String,
-    java_path: String,
-    mem_max: u32,
-) {
-    let edit_gen = EDIT_JVM_PREVIEW_GEN.with(|g| {
-        let next = g.get().wrapping_add(1);
-        g.set(next);
-        next
-    });
-    let Some(edit_reset) = BG_TASKS.edit_jvm_preview.try_start_or_pend() else {
-        return;
-    };
-    let weak_edit_preview = window.as_weak();
-    let weak_rerun = window.as_weak();
-    let user_rerun = user_dir.clone();
-    std::thread::spawn(move || {
-        let _reset = edit_reset;
-        let (_, edit_preview) =
-            preview_java_and_recommended_jvm(&user_dir, &mc_ver, &java_path, mem_max, 0);
-        let _ = slint::invoke_from_event_loop(move || {
-            let _reset = _reset;
-            if EDIT_JVM_PREVIEW_GEN.with(|g| g.get()) == edit_gen
-                && let Some(w) = weak_edit_preview.upgrade()
-                && w.get_selected_server_name().as_str() == server_name
-            {
-                w.set_edit_recommended_jvm_preview(edit_preview.into());
-            }
-            if _reset.finish_and_take_pending()
-                && let Some(w) = weak_rerun.upgrade()
-            {
-                let latest_name = w.get_selected_server_name().to_string();
-                let latest_java = w.get_edit_java_path().to_string();
-                let latest_mem = w.get_edit_memory_max().parse::<u32>().unwrap_or(0);
-                let latest_mc = w
-                    .get_server_items()
-                    .iter()
-                    .find(|i| i.name.as_str() == latest_name)
-                    .map(|i| i.mc_version.to_string())
-                    .unwrap_or_default();
-                if !latest_name.is_empty() && !latest_mc.is_empty() {
-                    refresh_edit_jvm_preview(
-                        &w,
-                        user_rerun,
-                        latest_name,
-                        latest_mc,
-                        latest_java,
-                        latest_mem,
-                    );
-                }
-            }
-        });
-    });
 }
 
 pub(crate) fn refresh_backups_for(

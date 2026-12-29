@@ -1,7 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! msm-app：MinecraftServerManager 桌面程式進入點。
-
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -181,7 +179,7 @@ fn main() {
     let smoke_test = args.iter().any(|a| a == "--smoke-test");
 
     if force_software {
-        // Safety: 程式啟動最前端、尚未建立任何執行緒時設定渲染後端環境變數。
+        // SAFETY: Called at startup before any background threads are spawned.
         unsafe {
             std::env::set_var("SLINT_BACKEND", "winit-software");
         }
@@ -251,7 +249,7 @@ fn main() {
             _ => None,
         };
         if let Some(val) = factor {
-            // Safety: 程式啟動最前端、尚未建立任何執行緒與視窗之前設定 Slint 縮放倍率。
+            // SAFETY: Called at startup before any threads or windows are created.
             unsafe {
                 std::env::set_var("SLINT_SCALE_FACTOR", val);
             }
@@ -335,7 +333,6 @@ fn run_smoke_test(
     sync_static_metadata(&window, shell, backend_name);
     apply_theme_to_ui(&window, &resolved, &caps);
 
-    // 驗證主要頁面（含匯入、監控、Java 管理）索引切換與屬性初始化
     for page in [
         NavPage::Create,
         NavPage::Manage,
@@ -350,7 +347,6 @@ fn run_smoke_test(
     }
     assert_eq!(window.get_server_count(), shell.server_count() as i32);
 
-    // 真正顯示視窗並短暫執行事件迴圈，確保不會於啟動或渲染時閃退
     window.show()?;
     let timer = Timer::default();
     timer.start(TimerMode::SingleShot, Duration::from_millis(150), || {
@@ -418,7 +414,6 @@ fn run_gui(
     Ok(())
 }
 
-/// 初始化主視窗主題、靜態中繼資料、偏好設定與伺服器清單。
 fn init_gui_state_and_theme(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -467,6 +462,12 @@ fn init_gui_state_and_theme(
                 .to_string()
                 .into(),
         );
+        window.set_backup_retention_days_input(
+            borrowed.settings().backup_retention_days.to_string().into(),
+        );
+        window.set_language_index(msm_app::i18n::UiLanguage::setting_to_index(
+            &borrowed.settings().language,
+        ));
     }
     refresh_server_list(window, state, None);
 
@@ -480,7 +481,6 @@ fn init_gui_state_and_theme(
     }
 }
 
-/// 啟動時偵測殘留的孤兒伺服器行程並警示使用者。
 fn check_and_prompt_orphan_servers(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -559,7 +559,6 @@ fn check_and_prompt_orphan_servers(
     }
 }
 
-/// 啟動時依設定背景自動檢查更新（開啟自動更新時自動觸發，關閉時不主動檢查）。
 fn spawn_startup_update_check(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -640,7 +639,7 @@ fn spawn_startup_update_check(
                     show_toast(
                         &w,
                         "發現新版本",
-                        &format!("{tag} 已發布，請至「設定與關於」檢視更新說明並進行更新"),
+                        &format!("{tag} 已發布，請至「關於與設定」檢視更新說明並進行更新"),
                         ToastSeverity::Info,
                     );
                 } else {
@@ -659,7 +658,6 @@ fn spawn_startup_update_check(
     Some(upd_timer_slot)
 }
 
-/// 註冊初次啟動伺服器存放位置引導與試用模式回呼。
 fn register_initial_setup_callbacks(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -742,7 +740,6 @@ fn register_initial_setup_callbacks(
     }
 }
 
-/// 註冊原生檔案與資料夾瀏覽按鈕回呼。
 fn register_browse_callbacks(window: &MainWindow) {
     const JAVA_FILTERS: &[(&str, &str)] = &[("Java 執行檔", "java.exe"), ("所有檔案", "*.*")];
     const BACKUP_TITLE: &str = "選擇外部備份目錄";
@@ -809,7 +806,6 @@ fn register_browse_callbacks(window: &MainWindow) {
     );
 }
 
-/// 註冊主導覽列切換與上/下一頁歷史紀錄回呼。
 fn register_navigation_callbacks(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -901,14 +897,12 @@ fn register_navigation_callbacks(
     });
 }
 
-/// 註冊外殼快捷開啟目錄、主題、縮放倍率、強調色與提示音設定回呼。
 fn register_shell_preference_callbacks(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
     pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
     caps: WindowVisualCapabilities,
 ) {
-    // 快捷動作：開啟伺服器根目錄
     {
         let state_folder = state.clone();
         let weak_folder = window.as_weak();
@@ -920,7 +914,6 @@ fn register_shell_preference_callbacks(
         });
     }
 
-    // 設定頁：點選主程式資料路徑開啟檔案總管
     {
         let state_data_dir = state.clone();
         let weak_data_dir = window.as_weak();
@@ -932,7 +925,6 @@ fn register_shell_preference_callbacks(
         });
     }
 
-    // 主題模式切換
     {
         let state_theme = state.clone();
         let weak_theme = window.as_weak();
@@ -956,7 +948,6 @@ fn register_shell_preference_callbacks(
         });
     }
 
-    // 介面縮放倍率切換（透過 SLINT_SCALE_FACTOR，確認後儲存並自動重新啟動生效）
     {
         let state_scale = state.clone();
         let confirm_scale = pending_confirm.clone();
@@ -1014,7 +1005,6 @@ fn register_shell_preference_callbacks(
         });
     }
 
-    // 強調色切換
     {
         let state_accent = state.clone();
         let weak_accent = window.as_weak();
@@ -1040,7 +1030,6 @@ fn register_shell_preference_callbacks(
         });
     }
 
-    // 系統提示音開關
     {
         let state_sound = state.clone();
         let weak_sound = window.as_weak();
@@ -1059,7 +1048,6 @@ fn register_shell_preference_callbacks(
         });
     }
 
-    // 試聽系統提示音
     {
         let state_test_sound = state.clone();
         let weak_test_sound = window.as_weak();
@@ -1087,7 +1075,6 @@ fn register_shell_preference_callbacks(
     }
 }
 
-/// 啟動時於背景預熱版本與官方 Java 需求快取。
 fn spawn_startup_version_prewarm(window: &MainWindow, state: &Rc<RefCell<AppShellState>>) {
     let user_dir_prewarm = state.borrow().user_data_dir().clone();
     let initial_loader_idx = window.get_create_loader_index();
@@ -1171,7 +1158,6 @@ fn spawn_startup_version_prewarm(window: &MainWindow, state: &Rc<RefCell<AppShel
     });
 }
 
-/// 註冊標題列原生拖曳/縮放/最大化與視窗關閉及 Toast 關閉回呼。
 fn register_window_chrome_and_close_callbacks(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
@@ -1180,7 +1166,6 @@ fn register_window_chrome_and_close_callbacks(
     pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
     restored_bounds: &Rc<RefCell<Option<RectPx>>>,
 ) {
-    // 標題列原生控制回呼（支援 Win10 / Win11 拖曳、Aero Snap、最大化與關閉）
     {
         let weak_drag = window.as_weak();
         window.on_titlebar_drag_requested(move || {
@@ -1359,15 +1344,12 @@ fn handle_close_request(
     }
 }
 
-/// 顯示主視窗、啟動單一實例喚醒監聽，並套用圖示、還原大小位置與 DWM 樣式。
 fn show_and_restore_main_window(
     window: &MainWindow,
     state: &Rc<RefCell<AppShellState>>,
     restored_bounds: &Rc<RefCell<Option<RectPx>>>,
     caps: WindowVisualCapabilities,
 ) -> Result<Option<Rc<Timer>>, slint::PlatformError> {
-    // 先在 show() 前設定明確的實體尺寸與位置，讓 winit 標記 has_explicit_size=true，
-    // 避免建窗時先以 preferred-width/height 在預設 (128,128) 顯示後再覆寫還原矩形。
     let saved_mw = state
         .borrow()
         .settings()
@@ -1393,7 +1375,6 @@ fn show_and_restore_main_window(
         initial_bounds.y,
     ));
 
-    // 視窗建立完成後僅初始化套用一次圖示、SetWindowPlacement 還原大小位置與最大化狀態，並套用 DWM 樣式
     window.show()?;
     {
         let weak_wake = window.as_weak();
@@ -1409,8 +1390,6 @@ fn show_and_restore_main_window(
         });
     }
 
-    // 在 i-slint-backend-winit 中，window.show() 僅排程建窗，HWND 要等到 run_event_loop() 啟動後才會建立；
-    // 因此若當下 window_hwnd() 為 None，則透過 event loop 計時器重試直到取得 HWND 再套用圖示、SetWindowPlacement 與 DWM 樣式。
     let init_done = Rc::new(std::cell::Cell::new(false));
     let init_attempts = Rc::new(std::cell::Cell::new(0u32));
     let weak_init = window.as_weak();
@@ -1453,7 +1432,6 @@ fn show_and_restore_main_window(
                 initial_bounds.x, initial_bounds.y, initial_bounds.width, initial_bounds.height,
             ),
         );
-        // 首拍事件處理完後再次核對，防止 winit 初始化事件覆寫最大化狀態或還原矩形。
         let weak_verify = w.as_weak();
         Timer::single_shot(Duration::from_millis(60), move || {
             if let Some(wv) = weak_verify.upgrade()
@@ -1722,7 +1700,6 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
     });
     std::thread::spawn(move || {
         let _reset = preview_reset;
-        // 1. 先立即以本機快取計算並更新 UI（零網路延遲）
         let (hint, preview) = preview_java_and_recommended_jvm(
             &user_dir_bg,
             &mc_ver,
@@ -1730,17 +1707,28 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
             mem_max,
             loader_idx,
         );
+        let apply_preview_to_ui = |w: &MainWindow, hint: String, preview: String| {
+            w.set_create_java_hint(hint.into());
+            w.set_create_recommended_jvm_preview(preview.clone().into());
+            if w.get_create_use_recommended_jvm() {
+                let raw_flags = preview
+                    .split_once('：')
+                    .map(|(_, args)| args.trim())
+                    .unwrap_or("");
+                if !raw_flags.is_empty() {
+                    w.set_create_jvm_args(raw_flags.into());
+                }
+            }
+        };
         let weak_first = weak.clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(w) = weak_first.upgrade()
                 && CREATE_JVM_PREVIEW_GEN.with(std::cell::Cell::get) == preview_gen
             {
-                w.set_create_java_hint(hint.into());
-                w.set_create_recommended_jvm_preview(preview.into());
+                apply_preview_to_ui(&w, hint, preview);
             }
         });
 
-        // 2. 若選取的 MC 版本尚未命中快取，立即於背景單筆補抓 Mojang 官方 JSON 並寫入快取後再更新 UI
         if !mc_ver.trim().is_empty()
             && msm_app::server_pages::resolve_required_java_major_cached_only(&user_dir_bg, &mc_ver)
                 .is_none()
@@ -1757,8 +1745,7 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
                 if let Some(w) = weak.upgrade()
                     && CREATE_JVM_PREVIEW_GEN.with(std::cell::Cell::get) == preview_gen
                 {
-                    w.set_create_java_hint(updated_hint.into());
-                    w.set_create_recommended_jvm_preview(updated_preview.into());
+                    apply_preview_to_ui(&w, updated_hint, updated_preview);
                 }
             });
         }

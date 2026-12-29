@@ -3,7 +3,7 @@ name = "msm-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "MinecraftServerManager Slint 桌面應用程式"
+description = "MinecraftServerManager Slint desktop application"
 
 [dependencies]
 msm-domain = { path = "../msm-domain" }

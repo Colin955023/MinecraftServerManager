@@ -1,5 +1,3 @@
-//! 伺服器備份、還原、輪替與外部備份目錄嚴格檢查邏輯。
-
 use std::path::{Path, PathBuf};
 
 use msm_core::{BackupMode, CoreError, CoreResult};
@@ -10,7 +8,6 @@ use msm_infra::servers::{BackupResult, ServerBackupService};
 
 use crate::server_pages::require_server_config;
 
-/// 檢查伺服器是否有記錄備份路徑且該目錄內存在至少一個備份檔。
 pub fn get_server_backup_files_if_any(
     servers_root: &Path,
     server_name: &str,
@@ -45,7 +42,6 @@ pub fn get_server_backup_files_if_any(
     }
 }
 
-/// 刪除伺服器登記並可選擇連同已記錄的備份資料夾一併刪除。
 pub fn delete_server_backups_for(
     servers_root: &Path,
     server_name: &str,
@@ -82,7 +78,6 @@ pub fn delete_server_backups_for(
     Ok(removed)
 }
 
-/// 解析並嚴格驗證已設定的外部備份目錄；嚴禁任何程式預設路徑或寫入 %LOCALAPPDATA%\Programs\MinecraftServerManager。
 pub fn require_configured_backup_dir(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -103,7 +98,6 @@ pub fn require_configured_backup_dir(
     )
 }
 
-/// 驗證並寫入指定伺服器的外部備份路徑（供初次備份彈出視窗詢問使用者後儲存）。
 pub fn save_server_backup_path(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -135,7 +129,6 @@ pub fn save_server_backup_path(
     Ok(validated)
 }
 
-/// 為指定伺服器建立離線或即時熱備份並依保留數量輪替。
 pub fn create_backup_with_mode(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -161,7 +154,6 @@ pub fn create_backup_with_mode(
     )
 }
 
-/// 備份清單單筆摘要（檔名、格式化大小與建立時間 `YYYY/MM/DD hh:mm`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupListEntry {
     pub file_name: String,
@@ -169,7 +161,6 @@ pub struct BackupListEntry {
     pub created_text: String,
 }
 
-/// 列出指定伺服器可用的備份檔名、檔案大小與建立時間（由新到舊）。
 pub fn list_server_backup_entries(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -204,7 +195,6 @@ pub fn list_server_backup_entries(
         .collect())
 }
 
-/// 安全還原選定之備份檔（保留現場 logs/ 與 crash-reports/）。
 pub fn restore_server_backup(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -228,7 +218,6 @@ pub fn restore_server_backup(
     )
 }
 
-/// 刪除指定伺服器的單一備份壓縮檔（禁止路徑逃逸與刪除他服備份）。
 pub fn delete_server_backup(
     servers_root: &Path,
     backup_dir: &Path,

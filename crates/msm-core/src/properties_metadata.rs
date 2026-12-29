@@ -1,6 +1,3 @@
-//! server.properties 官方屬性中繼資料（分類、預設值、繁體中文說明、型別與列舉選項）。
-
-/// 屬性編輯控制項類型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropertyControlKind {
     Boolean,
@@ -8,7 +5,6 @@ pub enum PropertyControlKind {
     Text,
 }
 
-/// 單一 server.properties 屬性的中繼資料。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PropertyMeta {
     pub key: &'static str,
@@ -32,10 +28,8 @@ impl PropertyMeta {
     }
 }
 
-/// 未知或自訂屬性的分類名稱。
 pub const CUSTOM_PROPERTY_CATEGORY: &str = "自訂屬性";
 
-/// 所有分類名稱（依顯示順序排列）。
 pub const PROPERTY_CATEGORIES: &[&str] = &[
     "基本設定",
     "遊戲設定",
@@ -45,7 +39,6 @@ pub const PROPERTY_CATEGORIES: &[&str] = &[
     CUSTOM_PROPERTY_CATEGORY,
 ];
 
-/// 「常用設定」分頁已獨立呈現的 15 項核心鍵值。
 pub const COMMON_PROPERTY_KEYS: &[&str] = &[
     "motd",
     "server-port",
@@ -74,7 +67,6 @@ const LEVEL_TYPE_OPTS: &[&str] = &[
 ];
 const COMPRESSION_OPTS: &[&str] = &["deflate", "lz4", "none"];
 
-/// 全部已知官方 server.properties 屬性定義表。
 pub const KNOWN_PROPERTIES: &[PropertyMeta] = &[
     PropertyMeta {
         key: "accepts-transfers",
@@ -686,11 +678,9 @@ pub const KNOWN_PROPERTIES: &[PropertyMeta] = &[
     },
 ];
 
-/// server.properties 中繼資料查詢工具。
 pub struct ServerPropertiesMetadata;
 
 impl ServerPropertiesMetadata {
-    /// 依鍵名（不分大小寫）查詢官方屬性中繼資料。
     #[must_use]
     pub fn find(key: &str) -> Option<&'static PropertyMeta> {
         KNOWN_PROPERTIES
@@ -698,7 +688,6 @@ impl ServerPropertiesMetadata {
             .find(|meta| meta.key.eq_ignore_ascii_case(key))
     }
 
-    /// 判斷是否屬於「常用設定」分頁的鍵值。
     #[must_use]
     pub fn is_common_key(key: &str) -> bool {
         COMMON_PROPERTY_KEYS
@@ -706,7 +695,6 @@ impl ServerPropertiesMetadata {
             .any(|k| k.eq_ignore_ascii_case(key))
     }
 
-    /// 取得屬性說明文字。
     #[must_use]
     pub fn description_of(key: &str) -> String {
         Self::find(key).map_or_else(

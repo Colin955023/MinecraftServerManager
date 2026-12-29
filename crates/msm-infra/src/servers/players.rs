@@ -1,5 +1,3 @@
-//! Minecraft 原生玩家名單檔案讀寫（ops.json、whitelist.json、banned-players.json、banned-ips.json、usercache.json）。
-
 use std::path::Path;
 
 use msm_core::{CoreError, CoreResult};
@@ -16,7 +14,6 @@ where
     Ok(Option::<u8>::deserialize(deserializer)?.unwrap_or_else(default_op_level))
 }
 
-/// usercache.json 單筆紀錄。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerUserCacheEntry {
     pub name: String,
@@ -29,7 +26,6 @@ pub struct ServerUserCacheEntry {
     pub expires_on: String,
 }
 
-/// ops.json 單筆紀錄。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerOperatorEntry {
     pub uuid: String,
@@ -47,14 +43,12 @@ pub struct ServerOperatorEntry {
     pub bypasses_player_limit: bool,
 }
 
-/// whitelist.json 單筆紀錄。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerWhitelistEntry {
     pub uuid: String,
     pub name: String,
 }
 
-/// banned-players.json 單筆紀錄。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerBannedPlayerEntry {
     pub uuid: String,
@@ -69,7 +63,6 @@ pub struct ServerBannedPlayerEntry {
     pub reason: String,
 }
 
-/// banned-ips.json 單筆紀錄。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerBannedIpEntry {
     pub ip: String,
@@ -83,7 +76,6 @@ pub struct ServerBannedIpEntry {
     pub reason: String,
 }
 
-/// 單一伺服器的完整玩家名單組合。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ServerPlayerConfigBundle {
     pub user_cache: Vec<ServerUserCacheEntry>,
@@ -93,11 +85,9 @@ pub struct ServerPlayerConfigBundle {
     pub banned_ips: Vec<ServerBannedIpEntry>,
 }
 
-/// Minecraft 玩家名單設定儲存。
 pub struct ServerPlayerConfigStore;
 
 impl ServerPlayerConfigStore {
-    /// 載入所有玩家名單檔案；可編輯檔案損毀時另存 .bad 並回傳錯誤。
     pub fn load_bundle(server_dir: &Path) -> CoreResult<ServerPlayerConfigBundle> {
         Ok(ServerPlayerConfigBundle {
             user_cache: read_list(server_dir, ServerDefaults::USER_CACHE_FILE, false)?,
@@ -108,7 +98,6 @@ impl ServerPlayerConfigStore {
         })
     }
 
-    /// 原子寫入所有可編輯名單（不修改唯讀的 usercache.json）。
     pub fn save_bundle(server_dir: &Path, bundle: &ServerPlayerConfigBundle) -> CoreResult<()> {
         write_list(server_dir, ServerDefaults::OPS_FILE, &bundle.operators)?;
         write_list(

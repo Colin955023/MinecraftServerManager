@@ -1,5 +1,3 @@
-//! 模組頁面清單與下載佇列 UI 同步函式。
-
 use msm_core::ServerRegistryPort;
 
 use crate::*;
@@ -78,7 +76,6 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
     let mut servers = ServerRegistryStore::new(&root)
         .get_all()
         .unwrap_or_default();
-    // 模組／外掛管理頁僅顯示模組伺服器（Fabric/Quilt/Forge/NeoForge 等）與外掛伺服器（PaperMC），排除原版 Vanilla。
     servers.retain(|s| s.loader_type() != msm_domain::LoaderKind::Vanilla);
     let names: Vec<SharedString> = servers.iter().map(|s| s.name().as_str().into()).collect();
     window.set_mods_available_servers(to_model(names));

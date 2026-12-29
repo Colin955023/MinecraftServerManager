@@ -20,7 +20,6 @@ fn process_runner_captures_output_and_sanitizes_environment() {
         vec!["MSM_SECRET".to_owned(), "JAVA_TOOL_OPTIONS".to_owned()],
         None,
     );
-    // 確保會移除危險注入變數與 MSM_* 變數
     assert_eq!(sanitized.get("JAVA_TOOL_OPTIONS"), Some(&None));
     assert_eq!(sanitized.get("MSM_SECRET"), Some(&None));
 
@@ -67,7 +66,6 @@ fn win32_process_inspector_reads_current_process_and_guards_pid_reuse() {
     assert!(res.working_set_bytes > 0);
     assert_eq!(filetime_to_utc_ticks(0), FILETIME_TO_UTC_TICKS_OFFSET);
 
-    // 啟動時間明顯不符時必須拒絕誤殺並安全回傳 Ok(true)
     assert!(inspector.kill_process_tree(pid, 1, 10_000_000).unwrap());
 }
 

@@ -1,5 +1,3 @@
-//! 伺服器目錄結構與啟動目標完整性檢查（支援 6 種伺服器跨世代結構與共用驗證原語）。
-
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -16,7 +14,6 @@ use crate::loaders::parsers::is_safe_version_token;
 const MAX_ARGFILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PROPS_BYTES: u64 = 64 * 1024;
 
-/// 結構完整性檢查結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerIntegrityReport {
     pub is_valid: bool,
@@ -25,12 +22,9 @@ pub struct ServerIntegrityReport {
     pub warnings: Vec<String>,
 }
 
-/// 伺服器檔案結構檢查器。
 pub struct ServerIntegrityService;
 
 impl ServerIntegrityService {
-    /// 依載入器與磁碟實際世代檢查核心 JAR、libraries/、引數檔與 MANIFEST 參照檔案。
-    /// `eula.txt`、`start_server.bat` 與 `user_jvm_args.txt` 與結構完整性脫鉤，改列為 `warnings`。
     pub fn inspect(server_dir: &Path, loader: LoaderKind) -> ServerIntegrityReport {
         let mut missing_items = Vec::new();
         let mut warnings = Vec::new();
@@ -107,7 +101,6 @@ impl ServerIntegrityService {
             },
         }
 
-        // 統一脫鉤警告檢查：不影響結構完整性 is_valid，避免未同意 EULA 時誤觸發載入器重裝。
         if uses_argfile
             && !server_dir
                 .join(ServerDefaults::USER_JVM_ARGS_FILE)
@@ -212,7 +205,6 @@ fn inspect_fabric(
     missing_items: &mut Vec<String>,
     warnings: &mut Vec<String>,
 ) {
-    // 優先檢查執行檔啟動器（meta.fabricmc.net 單一 JAR，本專案建立伺服器預設下載格式）
     let exec_candidate = jar_names.iter().find(|n| {
         let lower = n.to_ascii_lowercase();
         lower == ServerDefaults::SERVER_JAR_FILE || lower.starts_with("fabric-server-mc.")
@@ -263,7 +255,6 @@ fn inspect_fabric(
         return;
     }
 
-    // 否則檢查手動安裝器（fabric-server-launch.jar + libraries/ + server.jar）
     let launch_jar_name = LoaderKind::Fabric.layout().launcher_jar_file_name;
     let has_manual_jar = jar_names
         .iter()
@@ -359,7 +350,6 @@ fn inspect_forge(
     let forge_lib_dir =
         join_library_segments(server_dir, LoaderKind::Forge.layout().library_segments);
 
-    // 世代 A：win_args.txt（1.17–1.20.1、1.20.4–1.21.11、26.x）
     if let Some(argfile_rel) = win_args_rel {
         if !forge_lib_dir.is_dir() {
             missing_items.push(format!(
@@ -371,7 +361,6 @@ fn inspect_forge(
         return true;
     }
 
-    // 世代 B：1.20.3 shim-only（無 win_args.txt，僅根目錄 forge-*-shim.jar + libraries/）
     if let Some(shim_jar) = jar_names
         .iter()
         .find(|n| LoaderKind::Forge.layout().is_shim_jar_name(n))
@@ -388,7 +377,6 @@ fn inspect_forge(
         return false;
     }
 
-    // 世代 C：1.7.10–1.16.5 舊版可執行 universal / forge-*.jar + libraries/
     if let Some(legacy_jar) = jar_names
         .iter()
         .find(|n| LoaderKind::Forge.layout().is_launch_jar_name(n))
@@ -638,7 +626,6 @@ fn list_root_jar_names(server_dir: &Path) -> Vec<String> {
     jar_names
 }
 
-/// 檢查 win_args.txt 內的 `-cp` / `-classpath` / `-p` / `--module-path` 參照 JAR 是否真實存在（Windows 僅以 `;` 分隔避免切斷 `C:\`）。
 fn verify_win_args_classpath_jars(server_dir: &Path, content: &str) -> Vec<String> {
     let mut missing = Vec::new();
     let tokens = split_argfile_tokens(content);
@@ -703,7 +690,6 @@ fn split_argfile_tokens(content: &str) -> Vec<String> {
     out
 }
 
-/// 檢查指定伺服器目錄內的 `eula.txt` 是否已明確同意（包含非註解之 `eula=true`）。
 pub fn is_eula_accepted(server_dir: &Path) -> bool {
     let eula_path = server_dir.join(ServerDefaults::EULA_FILE);
     let Ok(bytes) = SafeFileSystem::read_bytes_bounded(&eula_path, MAX_PROPS_BYTES) else {
@@ -723,7 +709,6 @@ pub fn is_eula_accepted(server_dir: &Path) -> bool {
     })
 }
 
-/// 以原子寫入方式更新指定伺服器目錄的 `eula.txt` 同意狀態（保留既有註解行）。
 pub fn set_eula_accepted(server_dir: &Path, accepted: bool) -> CoreResult<()> {
     if !server_dir.is_dir() {
         return Err(CoreError::validation("伺服器根目錄不存在"));
@@ -760,7 +745,6 @@ pub fn set_eula_accepted(server_dir: &Path, accepted: bool) -> CoreResult<()> {
     SafeFileSystem::write_atomic(&eula_path, content.as_bytes())
 }
 
-/// 偵測伺服器目錄內的啟動目標（JAR 檔名或 @libraries/.../win_args.txt）。
 pub fn detect_launch_target(server_dir: &Path, loader: LoaderKind) -> Option<String> {
     let win_args_rel = if loader.descriptor().uses_win_args_library {
         find_win_args_file(server_dir, loader)

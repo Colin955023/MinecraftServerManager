@@ -1,14 +1,16 @@
-# 安全通報（Vulnerability Disclosure）
+# 安全性政策（Vulnerability Disclosure）
 
-只支援最新版本。請透過 GitHub [Security Advisory](https://github.com/Colin955023/MinecraftServerManager/security/advisories/new) 私下回報；修補發布前不要在 Issue、Discussion 或 PR 公開漏洞或 POC。
+**繁體中文** | [English](../docs/SECURITY.en.md)
 
-請提供：
+僅針對最新版本提供安全支援。請透過 GitHub [Security Advisory](https://github.com/Colin955023/MinecraftServerManager/security/advisories/new) 私下回報；在修補版本發布前，請勿於 Issue、Discussion 或 Pull Request 中公開漏洞細節或 PoC。
 
-- 受影響版本與功能
+回報時請提供：
+
+- 受影響的版本與功能模組
 - 最小重現步驟
-- 影響與錯誤資訊
-- 可行的修補或緩解方式（選填）
+- 影響範圍與錯誤訊息
+- 可行的修補或緩解建議（選填）
 
-範圍：任意檔案存取、路徑穿越、命令注入、敏感資料洩漏、遠端程式碼執行、權限繞過。
+涵蓋範圍：任意檔案存取、路徑逃逸、命令注入、敏感資料外洩、遠端程式碼執行、權限繞過。
 
-時程目標：7 個工作天內確認、14 個工作天內初步評估、有效漏洞通常 60 天內修補。若已遭利用或需要更多時間，會在 Advisory 提供狀態與暫行措施。
+回應與處理時程目標：7 個工作天內確認收件、14 個工作天內完成初步評估，有效漏洞通常於 60 天內發布修補。若漏洞已遭利用或需要額外時間，將於 Advisory 中更新進度與暫行緩解措施。

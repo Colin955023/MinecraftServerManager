@@ -1,5 +1,3 @@
-//! JVM 啟動參數安全政策、GC 建議與子行程環境變數淨化。
-
 use std::collections::BTreeMap;
 
 use msm_domain::LoaderKind;
@@ -59,7 +57,6 @@ pub const CONSOLE_UTF8_PROPERTY_PREFIXES: &[&str] = &[
     "-Dsun.stderr.encoding=",
 ];
 
-/// Java 啟動器會自動讀取的選項注入環境變數。
 pub const INJECTED_JAVA_OPTION_VARIABLES: &[&str] = &[
     "JAVA_TOOL_OPTIONS",
     "JDK_JAVA_OPTIONS",
@@ -81,11 +78,9 @@ const SENSITIVE_INHERITED_ENV_NAMES: &[&str] = &[
     "NUGET_API_KEY",
 ];
 
-/// 集中管理 Minecraft 伺服器 JVM 參數驗證與建議。
 pub struct JvmOptionPolicy;
 
 impl JvmOptionPolicy {
-    /// 補上主控台 UTF-8 輸出屬性；若 custom_args 已指定則略過。
     pub fn add_utf8_encoding_args(args: &mut Vec<String>, custom_args: &[String]) {
         for prefix in CONSOLE_UTF8_PROPERTY_PREFIXES {
             if !custom_args.iter().any(|arg| arg.starts_with(prefix)) {
@@ -94,7 +89,6 @@ impl JvmOptionPolicy {
         }
     }
 
-    /// 產生清除選項注入變數的 Java 子行程環境覆寫表（None 表示移除）。
     pub fn create_java_process_env_overrides(
         overrides: Option<&BTreeMap<String, Option<String>>>,
     ) -> BTreeMap<String, Option<String>> {
@@ -110,7 +104,6 @@ impl JvmOptionPolicy {
         env
     }
 
-    /// 產生伺服器子行程環境覆寫表：同時清除選項注入與敏感憑證環境變數。
     pub fn create_server_process_env_overrides(
         current_env_keys: impl IntoIterator<Item = String>,
         overrides: Option<&BTreeMap<String, Option<String>>>,
@@ -131,19 +124,14 @@ impl JvmOptionPolicy {
         env
     }
 
-    /// 判斷單一參數是否為可執行外部命令、載入原生程式庫或展開引數檔的危險 JVM 選項。
     pub fn is_command_execution_option(argument: &str) -> bool {
         is_blocked_option_inner(argument, true)
     }
 
-    /// 判斷官方載入器 argfile（如 `win_args.txt`）內的單一參數是否危險。
-    /// 與自訂參數不同，此處允許 `-jar`／`-cp`／`-classpath`／`-p`／`--module-path`，
-    /// 並由呼叫端立即對其路徑值執行目錄邊界驗證。
     pub fn is_rejected_argfile_argument(argument: &str) -> bool {
         Self::contains_script_unsafe_chars(argument) || is_blocked_option_inner(argument, false)
     }
 
-    /// 判斷參數是否含換行、NUL、批次特殊字元，或含空白且以反斜線結尾。
     pub fn contains_script_unsafe_chars(argument: &str) -> bool {
         argument.chars().any(|c| {
             matches!(
@@ -153,12 +141,10 @@ impl JvmOptionPolicy {
         }) || (argument.contains([' ', '\t']) && argument.ends_with('\\'))
     }
 
-    /// 判斷參數是否不得寫入啟動腳本或引數檔。
     pub fn is_rejected_custom_argument(argument: &str) -> bool {
         Self::contains_script_unsafe_chars(argument) || Self::is_command_execution_option(argument)
     }
 
-    /// 依引號規則拆分自訂 JVM 參數；未閉合引號之尾段保留原文以利安全檢查攔截。
     pub fn normalize_jvm_args(raw_args: &str) -> Vec<String> {
         if raw_args.trim().is_empty() {
             return Vec::new();
@@ -211,7 +197,6 @@ impl JvmOptionPolicy {
         tokens
     }
 
-    /// 判斷參數清單中是否已包含已知 GC 選項。
     pub fn has_gc_option(args: &[String]) -> bool {
         args.iter().any(|arg| {
             let trimmed = arg.trim();
@@ -226,7 +211,6 @@ impl JvmOptionPolicy {
         })
     }
 
-    /// 取得建議的 JVM 參數與繁體中文說明。
     pub fn recommended_jvm_args_details(
         java_major: Option<u32>,
         memory_max_mb: u32,
@@ -346,7 +330,6 @@ impl JvmOptionPolicy {
         args
     }
 
-    /// 依記憶體、Java 版本與載入器產生建議 GC 參數；若已含 GC 選項則回傳空清單。
     pub fn recommend_gc_args(
         memory_max_mb: u32,
         java_major: Option<u32>,

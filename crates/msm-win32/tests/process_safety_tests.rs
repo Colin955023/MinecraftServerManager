@@ -19,7 +19,6 @@ fn job_object_memory_times_and_power_helpers_work() {
         let _guard = SleepInhibitor::acquire();
     }
 
-    // 僅確認 API 呼叫安全不崩潰，並於結束前復原
     let _ = set_current_process_eco_qos(true);
     let _ = set_current_process_eco_qos(false);
 }

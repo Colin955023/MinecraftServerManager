@@ -1,12 +1,3 @@
-//! 伺服器網路連線位址與通訊埠狀態探測服務。
-//!
-//! 安全與選擇原則：
-//! 1. 若 server.properties 的 server-ip 已明確指定非空位址，則**僅顯示該指定 IP**，
-//!    不額外探測其他 VPN／公網介面，只針對該指定 IP 檢查伺服器設定的 server-port 是否開啟。
-//! 2. 若 server-ip 為空，依使用者篩選模式（自動／僅 VPN／僅公網 IP／僅區網）收集候選 IP，
-//!    並針對伺服器設定的 server-port 逐一檢查；若有多個候選 IP，優先選取通訊埠確實已開通者。
-//! 3. 查詢公網 IP 時僅透過強制 HTTPS + 嚴格 IPv4 解析，不傳送任何主機識別資訊。
-
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
@@ -15,24 +6,18 @@ use reqwest::Client;
 
 use crate::logging::AppLogger;
 
-/// 僅允許純文字回傳 IPv4 的 HTTPS 端點清單。
 const PUBLIC_IP_ENDPOINTS: &[&str] = &[
     "https://api.ipify.org",
     "https://ipv4.icanhazip.com",
     "https://checkip.amazonaws.com",
 ];
 
-/// 監控頁 IP 顯示來源篩選模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkFilterMode {
-    /// 自動：優先選取指定通訊埠已開啟的候選 IP（順序：VPN → 公網 IP → 區網 IP）。
     #[default]
     Auto,
-    /// 僅顯示 VPN 介面（如 Radmin VPN / Tailscale / ZeroTier）。
     VpnOnly,
-    /// 僅顯示公網 IP。
     PublicOnly,
-    /// 僅顯示本機區網 IP。
     LanOnly,
 }
 
@@ -48,7 +33,6 @@ impl NetworkFilterMode {
     }
 }
 
-/// 單一網路候選介面資訊（供監控頁清單切換與詳細顯示）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkCandidateInfo {
     pub id: String,
@@ -63,7 +47,6 @@ pub struct NetworkCandidateInfo {
     pub port_status_label: String,
 }
 
-/// 監控頁網路位址與通訊埠探測結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerNetworkStatus {
     pub source_label: String,
@@ -108,11 +91,9 @@ fn format_adapter_detail(adapter: &NetworkAdapterCandidate) -> String {
     parts.join(" · ")
 }
 
-/// 網路探測服務。
 pub struct NetworkProbeService;
 
 impl NetworkProbeService {
-    /// 依伺服器指定的 server-ip、目標 server-port 與篩選模式同步阻塞執行探測。
     #[must_use]
     pub fn probe_with_options_blocking(
         configured_server_ip: Option<&str>,
@@ -160,13 +141,11 @@ impl NetworkProbeService {
         ))
     }
 
-    /// 探測目標伺服器可連線位址與指定通訊埠是否開通。
     pub async fn probe_with_options(
         configured_server_ip: Option<&str>,
         port: u16,
         filter: NetworkFilterMode,
     ) -> ServerNetworkStatus {
-        // 1. 若 server.properties 已明確指定 server-ip，嚴格只顯示該 IP 且不額外探測其他 IP
         if let Some(bound_raw) = configured_server_ip
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -174,7 +153,6 @@ impl NetworkProbeService {
             return Self::probe_bound_server_ip(bound_raw, port).await;
         }
 
-        // 2. 未指定 server-ip：先檢查本機 127.0.0.1:port 是否正在監聽
         let local_port_open = tokio::task::spawn_blocking(move || {
             is_tcp_port_reachable(
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -215,7 +193,6 @@ impl NetworkProbeService {
             };
         }
 
-        // 3. 並行檢查所有候選 IP 的目標通訊埠開通狀態；再依優先權選取通訊埠已開啟之最高優先候選
         let probed = Self::probe_candidates_parallel(candidates, port, local_port_open).await;
         let Some((selected, selected_open)) = probed
             .iter()
@@ -509,7 +486,6 @@ static PUBLIC_IP_CLIENT: std::sync::LazyLock<Option<Client>> = std::sync::LazyLo
         .ok()
 });
 
-/// 以純 HTTPS 並行競速查詢公網 IPv4（複用 TLS 連線池，限制回應 128 位元組），首個有效 IPv4 即立即返回。
 async fn fetch_public_ipv4() -> Option<Ipv4Addr> {
     let client = PUBLIC_IP_CLIENT.as_ref()?.clone();
     let mut join_set = tokio::task::JoinSet::new();
@@ -540,7 +516,6 @@ async fn fetch_public_ipv4() -> Option<Ipv4Addr> {
     None
 }
 
-/// 嘗試於短逾時內建立 TCP 連線以確認通訊埠是否開啟。
 fn is_tcp_port_reachable(ip: IpAddr, port: u16, timeout: Duration) -> bool {
     if port == 0 {
         return false;
@@ -548,7 +523,6 @@ fn is_tcp_port_reachable(ip: IpAddr, port: u16, timeout: Duration) -> bool {
     TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout).is_ok()
 }
 
-/// 支援 IPv4 / IPv6 / 主機名稱的短逾時 TCP 連線探測。
 fn is_host_port_reachable(host: &str, port: u16, timeout: Duration) -> bool {
     use std::net::ToSocketAddrs;
     if port == 0 || host.trim().is_empty() {
@@ -568,7 +542,6 @@ fn is_host_port_reachable(host: &str, port: u16, timeout: Duration) -> bool {
     false
 }
 
-/// 將 IPv4 遮罩為 •••.•••.•••.123 以保護實況與截圖隱私。
 #[must_use]
 pub fn mask_ipv4(ip: &str) -> String {
     let mut parts = ip.split('.');
@@ -584,7 +557,6 @@ pub fn mask_ipv4(ip: &str) -> String {
     }
 }
 
-/// 遮罩任意位址（IPv4 保留末段，其他主機名稱或 IPv6 保留最後 4 字元）。
 #[must_use]
 pub fn mask_address(raw: &str) -> String {
     let trimmed = raw.trim();

@@ -1,5 +1,3 @@
-//! 5 載入器伺服器建立工作流（安全目錄建立、eula.txt、啟動腳本與清單登記）。
-
 use std::path::{Path, PathBuf};
 
 use msm_core::{CoreError, CoreResult, resolve_effective_min_memory_mb};
@@ -10,7 +8,6 @@ use msm_domain::{
 use crate::config::{ServerRegistryStore, StartScriptWriter};
 use crate::fs::SafeFileSystem;
 
-/// 建服請求參數。
 #[derive(Debug, Clone)]
 pub struct CreateServerRequest {
     pub name: ServerName,
@@ -27,18 +24,15 @@ pub struct CreateServerRequest {
     pub accept_eula: bool,
 }
 
-/// 建服完成結果。
 #[derive(Debug, Clone)]
 pub struct CreateServerResult {
     pub config: ServerConfig,
     pub server_dir: PathBuf,
 }
 
-/// 伺服器建立工作流。
 pub struct ServerCreationWorkflow;
 
 impl ServerCreationWorkflow {
-    /// 於 servers_root 下安全建立伺服器目錄、標準設定檔、啟動腳本並寫入 servers.json。
     pub fn initialize_server(
         servers_root: &Path,
         request: CreateServerRequest,

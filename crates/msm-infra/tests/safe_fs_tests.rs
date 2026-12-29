@@ -81,9 +81,7 @@ fn bounded_tree_enumeration_and_retry_work() {
     let all = SafeFileSystem::enumerate_tree_bounded(root, 10, 5).unwrap();
     assert!(all.len() >= 4);
     assert!(SafeFileSystem::enumerate_tree_bounded(root, 2, 5).is_err());
-    // 超過深度上限且目錄非空時應明確失敗，避免 Move／搬移靜默遺失深層檔案
     assert!(SafeFileSystem::enumerate_tree_bounded(root, 10, 1).is_err());
-    // 剛好達到深度上限且僅有檔案（不含更深子項）時應允許通過
     assert!(SafeFileSystem::enumerate_tree_bounded(root, 10, 2).is_ok());
 
     let mut attempts = 0;
@@ -124,21 +122,17 @@ fn checked_file_and_dir_ops_enforce_overwrite_and_root_boundary() {
     let dst = sub.join("dst.txt");
     fs::write(&src, b"data").unwrap();
 
-    // copy_file_checked: 正常複製 + 拒絕覆寫既有目標
     assert_eq!(SafeFileSystem::copy_file_checked(&src, &dst).unwrap(), 4);
     assert!(SafeFileSystem::copy_file_checked(&src, &dst).is_err());
 
-    // copy_file_checked: 帶 .. 路徑正規化後若指向既有檔案仍須拒絕覆寫
     assert!(SafeFileSystem::copy_file_checked(&src, &sub.join("../sub/dst.txt")).is_err());
 
-    // rename_file_checked: 正常改名 + 拒絕不存在來源
     let renamed = sub.join("renamed.txt");
     SafeFileSystem::rename_file_checked(&dst, &renamed).unwrap();
     assert!(renamed.is_file());
     assert!(!dst.exists());
     assert!(SafeFileSystem::rename_file_checked(&dst, &sub.join("ghost.txt")).is_err());
 
-    // remove_dir_under_root: 拒絕根目錄本身、.. 回到根目錄與超出根目錄之目標，允許嚴格子目錄
     let other_temp = common::TempTestDir::new("msm_safe_fs", "outside_root");
     assert!(SafeFileSystem::remove_dir_under_root(root, root).is_err());
     assert!(SafeFileSystem::remove_dir_under_root(root, other_temp.path()).is_err());
@@ -156,19 +150,16 @@ fn rename_file_checked_normalizes_parent_segments_and_rejects_invalid_sources() 
     let src = sub.join("src.txt");
     fs::write(&src, b"payload").unwrap();
 
-    // 來源與目標含 .. 時應先正規化再安全改名
     let normalized_src = sub.join("../sub/src.txt");
     let normalized_dst = sub.join("../sub/moved.txt");
     SafeFileSystem::rename_file_checked(&normalized_src, &normalized_dst).unwrap();
     assert!(!src.exists());
     assert_eq!(fs::read(sub.join("moved.txt")).unwrap(), b"payload");
 
-    // 拒絕不存在的來源（含 .. 正規化後）
     assert!(
         SafeFileSystem::rename_file_checked(&sub.join("../sub/missing.txt"), &sub.join("out.txt"))
             .is_err()
     );
 
-    // 拒絕非檔案來源（目錄不可改名為既有檔案目標）
     assert!(SafeFileSystem::rename_file_checked(&sub, &sub.join("moved.txt")).is_err());
 }

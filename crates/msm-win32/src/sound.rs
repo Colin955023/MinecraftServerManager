@@ -1,6 +1,3 @@
-//! Windows 系統提示音效封裝（遵循使用者開關）。
-
-/// 系統提示音效類型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemSoundKind {
     Ok,
@@ -9,7 +6,6 @@ pub enum SystemSoundKind {
     Error,
 }
 
-/// 播放 Windows 系統提示音效；enabled 為 false 時直接略過並回傳 false。
 pub fn play_system_sound(kind: SystemSoundKind, enabled: bool) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -27,6 +23,6 @@ pub fn play_system_sound(kind: SystemSoundKind, enabled: bool) -> bool {
         SystemSoundKind::Error => MB_ICONHAND,
     };
 
-    // Safety: MessageBeep 為無副作用指標之系統音效呼叫。
+    // SAFETY: MessageBeep takes no pointers and only triggers a system sound.
     unsafe { MessageBeep(sound_type) != 0 }
 }

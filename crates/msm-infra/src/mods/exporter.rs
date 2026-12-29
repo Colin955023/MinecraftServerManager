@@ -1,5 +1,3 @@
-//! 模組／外掛清單 4 格式匯出器（TXT / JSON / HTML 防 XSS / 最小合法 OpenXML XLSX）。
-
 use std::io::Write;
 use std::path::Path;
 
@@ -13,7 +11,6 @@ use crate::fs::SafeFileSystem;
 use crate::mods::scanner::InstalledModInfo;
 use crate::servers::format_size_bytes;
 
-/// 支援的匯出格式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModListExportFormat {
     Txt,
@@ -23,7 +20,6 @@ pub enum ModListExportFormat {
 }
 
 impl ModListExportFormat {
-    /// 從 UI 索引解析匯出格式（0=TXT, 1=JSON, 2=HTML, 3=XLSX）。
     pub fn from_index(index: i32) -> CoreResult<Self> {
         match index {
             0 => Ok(Self::Txt),
@@ -71,11 +67,9 @@ struct CleanExportRow {
     description: String,
 }
 
-/// 模組／外掛清單匯出器。
 pub struct ModListExporter;
 
 impl ModListExporter {
-    /// 依指定格式與載入器類型匯出模組／外掛清單到 output_path。
     pub fn export_with_loader(
         items: &[InstalledModInfo],
         format: ModListExportFormat,
@@ -133,8 +127,6 @@ fn sanitize_row(item: &InstalledModInfo) -> CleanExportRow {
     }
 }
 
-/// 正規化匯出用 Minecraft 版本顯示：移除 Fabric SemVer 範圍尾端孤立 `-`（如 `>=1.21-` → `>=1.21`），
-/// 若宣告欄位為空則由模組版本或檔名推斷 MC 版本（不改動內部相依比對用原始字串）。
 pub fn normalize_display_mc_version(raw: &str, mod_version: &str, file_name: &str) -> String {
     let cleaned = clean_placeholder(raw);
     if !cleaned.is_empty() {
@@ -187,7 +179,6 @@ fn clean_placeholder(raw: &str) -> String {
     }
 }
 
-/// 移除 Minecraft §x 色碼與格式控制碼。
 pub fn strip_mc_formatting_codes(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
@@ -387,7 +378,6 @@ fn append_xlsx_row(out: &mut String, row_num: usize, cols: &[&str]) {
     out.push_str("</row>");
 }
 
-/// 防止 Excel / LibreOffice 公式注入並移除 XML 1.0 無效控制字元。
 fn neutralize_xlsx_formula(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -414,4 +404,102 @@ fn escape_xml(raw: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+const MAX_MOD_LIST_IMPORT_BYTES: u64 = 2 * 1024 * 1024;
+
+pub fn parse_mod_list_file(path: &Path) -> CoreResult<Vec<String>> {
+    let bytes = SafeFileSystem::read_bytes_bounded(path, MAX_MOD_LIST_IMPORT_BYTES)?;
+    let content = String::from_utf8(bytes)
+        .map_err(|e| CoreError::validation(format!("Mod list file is not valid UTF-8: {e}")))?;
+    let trimmed = content.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let is_json = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        || trimmed.starts_with('[')
+        || trimmed.starts_with('{');
+
+    let mut seen = std::collections::HashSet::new();
+    let mut queries = Vec::new();
+    let mut push_unique = |raw: &str| {
+        let q = raw.trim();
+        if q.is_empty() {
+            return;
+        }
+        let key = q.to_ascii_lowercase();
+        if seen.insert(key) {
+            queries.push(q.to_owned());
+        }
+    };
+
+    let strip_mod_suffixes = |s: &str| -> String {
+        let no_disabled = s.strip_suffix(".disabled").unwrap_or(s);
+        no_disabled
+            .strip_suffix(".jar")
+            .unwrap_or(no_disabled)
+            .to_owned()
+    };
+
+    if is_json {
+        let value: serde_json::Value = serde_json::from_str(trimmed)
+            .map_err(|e| CoreError::validation(format!("Invalid JSON mod list: {e}")))?;
+        let items = value
+            .as_array()
+            .or_else(|| value.get("mods").and_then(serde_json::Value::as_array))
+            .or_else(|| value.get("items").and_then(serde_json::Value::as_array))
+            .ok_or_else(|| CoreError::validation("JSON mod list must be an array of entries"))?;
+        for item in items {
+            if let Some(s) = item.as_str() {
+                push_unique(&strip_mod_suffixes(s));
+            } else if let Some(obj) = item.as_object() {
+                let picked = ["id", "mod_id", "name", "filename", "file_name"]
+                    .into_iter()
+                    .find_map(|k| {
+                        obj.get(k)
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| {
+                                !s.is_empty()
+                                    && *s != "未知"
+                                    && *s != "-"
+                                    && !s.eq_ignore_ascii_case("unknown")
+                            })
+                    });
+                if let Some(val) = picked {
+                    push_unique(&strip_mod_suffixes(val));
+                }
+            }
+        }
+    } else {
+        for raw_line in trimmed.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let without_status = line
+                .strip_prefix("[啟用]")
+                .or_else(|| line.strip_prefix("[停用]"))
+                .or_else(|| line.strip_prefix("[Enabled]"))
+                .or_else(|| line.strip_prefix("[Disabled]"))
+                .unwrap_or(line)
+                .trim();
+            let before_author = without_status
+                .split(" - by ")
+                .next()
+                .unwrap_or(without_status)
+                .trim();
+            let before_version = before_author
+                .rfind(" (")
+                .map(|idx| before_author[..idx].trim())
+                .unwrap_or(before_author);
+            push_unique(&strip_mod_suffixes(before_version));
+        }
+    }
+
+    Ok(queries)
 }

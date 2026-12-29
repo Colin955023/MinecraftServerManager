@@ -1,5 +1,21 @@
 # Changelog
 
+## v3.1.0 - 2026-12-29
+
+### 繁體中文
+- **刪除伺服器預設行為**：管理頁面刪除伺服器開關預設調整為「同時刪除資料夾」（仍保留開關供使用者改選僅移除清單登記）。
+- **建立伺服器推薦 JVM 參數開關同步**：手動關閉開關時清空輸入框；啟用狀態下若輸入框內容與推薦參數不同（忽略大小寫與順序），自動改為已停用且保留輸入框內容。
+- **模組與外掛管理強化**：新增 Modrinth 專案直連（Paper 導向 `/plugin/<id>`、其餘 `/mod/<id>`）、安裝佇列 `X / Y` 下載進度與完成後自動重算／清除相容性警告、版本選擇器發行通道篩選（全部／Release／Beta／Alpha），以及從匯出清單（JSON／TXT）批次反查加入佇列。
+- **多語系基礎架構與備份保留**：新增系統語系偵測與「關於與設定」語言切換選項（跟隨系統／繁體中文／English）、備份保留天數欄位與雙語更新說明段落支援。
+- **安全性與品質工程強化**：建立伺服器前驗證非空 `loader_version` 格式、新增 `cargo-fuzz` + `ClusterFuzzLite` 解析器模糊測試、補齊 `unsafe` 英文 `SAFETY` 註解，並將非介面程式碼日誌與腳本輸出統一改為英文。
+
+### English
+- **Server deletion default**: The delete-server dialog toggle now defaults to removing both the registry entry and the server directory (still configurable to unregister only).
+- **Recommended JVM flags toggle sync**: Turning off the toggle clears the input box; editing the input to differ from recommended flags (ignoring case and order) automatically disables the toggle while preserving user edits.
+- **Mod & plugin management enhancements**: Added direct Modrinth project links (`/plugin/<id>` for Paper, `/mod/<id>` otherwise), `X / Y` install queue progress with automatic compatibility warning refresh, release channel filtering (All / Release / Beta / Alpha) in the version picker, and batch lookup/enqueue from exported JSON/TXT mod lists.
+- **i18n foundation & backup retention**: Added system UI language detection and a Language selector in Settings (System / Traditional Chinese / English), configurable backup retention days, and bilingual release notes section selection.
+- **Security & quality engineering**: Added pre-submit validation for non-empty `loader_version`, added `cargo-fuzz` + `ClusterFuzzLite` targets for core parsers, restored English `SAFETY` comments on `unsafe` blocks, and standardized non-UI logs and script outputs in English.
+
 ## v3.0.0 - 2026-12-29
 
 ### 重大更新

@@ -1,9 +1,5 @@
-//! 主題模式、強調色解析與 Windows 10/11 視覺配色計算。
-
-/// 預設 Fluent 強調色（Windows 11 經典藍）。
 pub const DEFAULT_ACCENT_HEX: &str = "#0078D4";
 
-/// 主題模式（與 user_settings.json 的 theme_mode 欄位完全對應）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeMode {
     System,
@@ -12,7 +8,6 @@ pub enum ThemeMode {
 }
 
 impl ThemeMode {
-    /// 從設定檔字串解析主題模式，未知值安全退回 System。
     pub fn from_setting(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "dark" => Self::Dark,
@@ -21,7 +16,6 @@ impl ThemeMode {
         }
     }
 
-    /// 轉回設定檔字串。
     pub const fn as_setting_str(self) -> &'static str {
         match self {
             Self::System => "system",
@@ -30,7 +24,6 @@ impl ThemeMode {
         }
     }
 
-    /// 對應導覽／設定頁索引（0=跟隨系統、1=深色、2=淺色）。
     pub const fn as_index(self) -> i32 {
         match self {
             Self::System => 0,
@@ -39,7 +32,6 @@ impl ThemeMode {
         }
     }
 
-    /// 從索引轉回主題模式。
     pub const fn from_index(index: i32) -> Self {
         match index {
             1 => Self::Dark,
@@ -48,7 +40,6 @@ impl ThemeMode {
         }
     }
 
-    /// 依系統深淺色狀態決定實際是否為深色模式。
     pub const fn resolves_to_dark(self, system_dark: bool) -> bool {
         match self {
             Self::System => system_dark,
@@ -58,7 +49,6 @@ impl ThemeMode {
     }
 }
 
-/// 8-bit RGB 色彩值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RgbColor {
     pub r: u8,
@@ -71,7 +61,6 @@ impl RgbColor {
         Self { r, g, b }
     }
 
-    /// 解析 #RRGGBB 或 RRGGBB 色碼。
     pub fn parse_hex(input: &str) -> Option<Self> {
         let trimmed = input.trim();
         let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
@@ -84,12 +73,10 @@ impl RgbColor {
         Some(Self { r, g, b })
     }
 
-    /// 轉為標準大寫 #RRGGBB 字串。
     pub fn to_hex(self) -> String {
         format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
     }
 
-    /// 計算滑鼠懸停時的強調色變化。
     pub const fn hover_variant(self, dark_mode: bool) -> Self {
         if dark_mode {
             Self {
@@ -107,7 +94,6 @@ impl RgbColor {
     }
 }
 
-/// 經解析後的完整執行期主題配色。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedTheme {
     pub mode: ThemeMode,
@@ -118,7 +104,6 @@ pub struct ResolvedTheme {
 }
 
 impl ResolvedTheme {
-    /// 依據設定檔欄位與系統深淺色解析最終主題（Windows 10/11 統一採用中性 Fluent 色票）。
     pub fn resolve(mode_str: &str, custom_accent: Option<&str>, system_dark: bool) -> Self {
         let mode = ThemeMode::from_setting(mode_str);
         let dark_mode = mode.resolves_to_dark(system_dark);

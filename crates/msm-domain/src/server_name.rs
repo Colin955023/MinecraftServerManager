@@ -1,5 +1,3 @@
-//! 經驗證的伺服器名稱值物件（符合 Windows 檔名與內部保留路徑規則）。
-
 use std::fmt;
 
 use crate::defaults::ServerDefaults;
@@ -7,19 +5,16 @@ use crate::error::DomainError;
 
 const RESERVED_DEVICES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"];
 
-/// 經驗證的伺服器名稱。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ServerName(String);
 
 impl ServerName {
     pub const DEFAULT_MAX_LENGTH: usize = 100;
 
-    /// 使用預設上限驗證並建立 ServerName。
     pub fn parse(value: &str) -> Result<Self, DomainError> {
         Self::parse_with_max_len(value, Self::DEFAULT_MAX_LENGTH)
     }
 
-    /// 使用指定字元上限驗證並建立 ServerName。
     fn parse_with_max_len(value: &str, max_len: usize) -> Result<Self, DomainError> {
         if max_len == 0 {
             return Err(DomainError::new("伺服器名稱上限必須大於 0"));
@@ -35,7 +30,6 @@ impl ServerName {
             )));
         }
 
-        // 內部保留路徑先檢查，避免 .issues、.msm- 被誤報為一般檔名錯誤。
         if value.eq_ignore_ascii_case(".issues")
             || value.eq_ignore_ascii_case(ServerDefaults::REGISTRY_FILE)
             || value.eq_ignore_ascii_case(ServerDefaults::LEGACY_REGISTRY_FILE)
@@ -80,7 +74,6 @@ impl AsRef<str> for ServerName {
     }
 }
 
-/// 檢查字串是否為 Windows 保留裝置名稱（CON、PRN、COM1、COM¹、LPT1 等）。
 pub fn is_windows_device_name(value: &str) -> bool {
     let trimmed = value.trim_end_matches([' ', '.']);
     is_device_base_name(base_name_before_dot(trimmed))

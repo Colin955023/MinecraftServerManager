@@ -33,6 +33,8 @@ export component SettingsPage inherits VerticalLayout {
     in property <int> update-status-kind: 0;
     in-out property <bool> auto-backup-before-start: false;
     in-out property <string> backup-retention-input: "10";
+    in-out property <string> backup-retention-days-input: "0";
+    in-out property <int> language-index: 0;
 
     callback open-data-dir-requested();
     callback theme-mode-selected(int);
@@ -43,6 +45,8 @@ export component SettingsPage inherits VerticalLayout {
     callback test-sound-requested();
     callback auto-update-toggled(bool);
     callback check-update-requested();
+    callback backup-retention-days-applied(string);
+    callback language-selected(int);
     callback apply-update-requested();
     callback auto-backup-toggled(bool);
     callback backup-retention-applied(string);
@@ -70,7 +74,6 @@ export component SettingsPage inherits VerticalLayout {
         spacing: 18px;
         alignment: start;
 
-        // 左欄：關於、技術與授權（以父容器精確半寬強制 50/50 均分）
         VerticalLayout {
             width: max(260px, (pane-width - 76px) / 2);
             spacing: 14px;
@@ -112,7 +115,7 @@ export component SettingsPage inherits VerticalLayout {
                     spacing: 6px;
 
                     Text {
-                        text: "• Copyright (C) 2025-2026 Colin955023";
+                        text: "• Copyright (C) 2025-2027 Colin955023";
                         font-size: 13px;
                         color: AppTheme.text-muted;
                     }
@@ -166,7 +169,6 @@ export component SettingsPage inherits VerticalLayout {
             }
         }
 
-        // 右欄：外觀主題、強調色、音效、自動更新與備份（與左欄嚴格 50/50 均分）
         VerticalLayout {
             width: max(260px, (pane-width - 76px) / 2);
             spacing: 14px;
@@ -390,6 +392,47 @@ export component SettingsPage inherits VerticalLayout {
                         AccentButton {
                             text: "套用";
                             clicked => { root.backup-retention-applied(backup-retention-input); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Text {
+                            text: "備份保留天數（0=不限）：";
+                            font-size: 13px;
+                            color: AppTheme.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        LineEdit {
+                            width: 76px;
+                            text <=> backup-retention-days-input;
+                        }
+
+                        AccentButton {
+                            text: "套用";
+                            clicked => { root.backup-retention-days-applied(backup-retention-days-input); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Text {
+                            text: "語言 / Language：";
+                            font-size: 13px;
+                            color: AppTheme.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        ComboBox {
+                            width: 180px;
+                            model: ["跟隨系統", "繁體中文", "English"];
+                            current-index <=> language-index;
+                            selected => { root.language-selected(self.current-index); }
                         }
                     }
                 }

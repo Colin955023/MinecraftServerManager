@@ -1,16 +1,12 @@
-//! Windows 原生網路介面偵測（支援列舉 VPN、Wi-Fi、有線區網與虛擬 IPv4 介面，並優先辨識 Radmin VPN）。
-
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 
-/// 網路介面分類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkInterfaceKind {
     Vpn,
     Lan,
 }
 
-/// 偵測到的本機 IPv4 介面候選資訊。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkAdapterCandidate {
     pub adapter_name: String,
@@ -24,7 +20,6 @@ pub struct NetworkAdapterCandidate {
     pub is_radmin: bool,
 }
 
-/// 列舉本機所有已連線的 IPv4 網路介面（含 VPN 與區網，依優先順序排序並去除重複 IP）。
 #[must_use]
 pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
@@ -182,7 +177,6 @@ fn ansi_ptr_to_string(ptr: *const u8) -> String {
     }
 }
 
-/// 透過 Windows Native Wifi API 查詢各已連線 Wi-Fi 介面的目前 SSID（key 為小寫 `{guid}`）。
 fn query_connected_wifi_ssids() -> HashMap<String, String> {
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::NetworkManagement::WiFi::{
@@ -337,7 +331,6 @@ fn wide_ptr_to_string(ptr: *const u16) -> String {
     }
 }
 
-/// 判斷是否為僅供虛擬機器／容器內部通訊的虛擬網路卡（降低優先順序）。
 fn is_virtual_host_adapter(combined_lower: &str) -> bool {
     combined_lower.contains("hyper-v")
         || combined_lower.contains("vethernet")
@@ -348,7 +341,6 @@ fn is_virtual_host_adapter(combined_lower: &str) -> bool {
         || combined_lower.contains("loopback")
 }
 
-/// 優先順序越低越優先：1 = Radmin VPN，2 = Tailscale / ZeroTier / Hamachi，3 = WireGuard / OpenVPN。
 fn classify_vpn(combined_lower: &str, friendly: &str, ip: Ipv4Addr) -> Option<(u8, String, bool)> {
     let octets = ip.octets();
     if combined_lower.contains("radmin") || (octets[0] == 26 && combined_lower.contains("vpn")) {

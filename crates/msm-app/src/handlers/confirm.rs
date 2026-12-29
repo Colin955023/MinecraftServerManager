@@ -1,5 +1,3 @@
-//! 確認對話框統一分派回呼。
-
 use crate::*;
 
 fn collect_running_sessions(
@@ -581,7 +579,6 @@ fn handle_confirm_reset_create_form(w: &MainWindow, user_dir: &Path) {
         let mc_model: Vec<SharedString> = cached_mc.iter().map(|v| v.clone().into()).collect();
         w.set_create_mc_versions(to_model(mc_model));
     }
-    // 同時重設 current-index 與 value，強制 Slint ComboBox 切回最新預設版本
     w.set_create_mc_version_index(0);
     w.set_create_mc_version(picked_mc.clone().into());
     w.set_create_name(default_server_name_for(0, &picked_mc).into());
@@ -661,7 +658,6 @@ fn handle_confirm_apply_ui_scale(
         );
         return;
     };
-    // 關閉日誌檔控制代碼、釋放單一執行個體鎖並移除繼承之舊 SLINT_SCALE_FACTOR，避免新行程遭遇 os error 32
     AppLogger::close_global_for_cleanup();
     INSTANCE_GUARD.with(|cell| {
         let _ = cell.borrow_mut().take();

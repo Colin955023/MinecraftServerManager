@@ -1,5 +1,3 @@
-//! 建立與匯入伺服器頁面回呼。
-
 use crate::*;
 
 fn dispatch_init_boot_event(
@@ -175,7 +173,6 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
 
-    // 建立伺服器：單獨重新比對並更新目前載入器與 MC 版本的建置清單
     {
         let state_rl = state.clone();
         let weak_rl = window.as_weak();
@@ -240,7 +237,6 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 建立伺服器：僅強制重整 Minecraft 版本清單（不覆蓋載入器版本快取與筆數通知）
     {
         let state_cat = state.clone();
         let weak_cat = window.as_weak();
@@ -324,7 +320,6 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                 return;
             };
             let user_dir = state_lc.borrow().user_data_dir().clone();
-            // 優先同步讀取記憶體／磁碟快取（毫秒級秒切，不需等待網路）
             if let Some(mc_list) = try_read_cached_mc_versions(&user_dir, loader_idx) {
                 let picked_mc = mc_list.first().cloned().unwrap_or_default();
                 let mc_model: Vec<SharedString> = mc_list.into_iter().map(Into::into).collect();
@@ -516,7 +511,6 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
     let state = ctx.state;
     let pending_confirm = ctx.pending_confirm;
 
-    // 外部 HTTPS 超連結開啟（例如 Minecraft EULA 官方頁面）
     let weak_url = window.as_weak();
     window.on_open_url_requested(move |raw_url| {
         let url = raw_url.trim();
@@ -557,7 +551,6 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
         }
     });
 
-    // 建立伺服器：自動偵測 Java 與即時更新推薦 JVM 參數預覽
     {
         let state_cj = state.clone();
         let weak_cj = window.as_weak();
@@ -602,6 +595,39 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
     {
+        let state_jt = state.clone();
+        let weak_jt = window.as_weak();
+        window.on_create_recommended_jvm_toggled(move |enabled| {
+            if let Some(w) = weak_jt.upgrade() {
+                if enabled {
+                    let user_dir = state_jt.borrow().user_data_dir().clone();
+                    refresh_create_jvm_preview(&w, &user_dir);
+                } else {
+                    w.set_create_jvm_args("".into());
+                }
+            }
+        });
+    }
+    {
+        let weak_je = window.as_weak();
+        window.on_create_jvm_args_edited(move |text| {
+            if let Some(w) = weak_je.upgrade()
+                && w.get_create_use_recommended_jvm()
+            {
+                let preview = w.get_create_recommended_jvm_preview().to_string();
+                let raw_flags = preview
+                    .split_once('：')
+                    .map(|(_, args)| args.trim())
+                    .unwrap_or("");
+                if !raw_flags.is_empty()
+                    && !jvm_args_match_ignoring_case_and_order(text.as_str(), raw_flags)
+                {
+                    w.set_create_use_recommended_jvm(false);
+                }
+            }
+        });
+    }
+    {
         let confirm_rf = pending_confirm.clone();
         let weak_rf = window.as_weak();
         window.on_create_reset_form_requested(move || {
@@ -623,13 +649,40 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
     }
 }
 
+fn is_valid_loader_version_format(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return false;
+    }
+    if trimmed.contains("..") || trimmed.starts_with('.') || trimmed.starts_with('-') {
+        return false;
+    }
+    let has_digit = trimmed.chars().any(|c| c.is_ascii_digit());
+    let chars_ok = trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'));
+    has_digit && chars_ok
+}
+
+fn normalize_jvm_tokens(raw: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = raw
+        .split_whitespace()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    tokens.sort();
+    tokens
+}
+
+fn jvm_args_match_ignoring_case_and_order(a: &str, b: &str) -> bool {
+    normalize_jvm_tokens(a) == normalize_jvm_tokens(b)
+}
+
 fn register_create_submit(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let state = ctx.state;
     let monitor = ctx.monitor;
     let background_monitors = ctx.background_monitors;
 
-    // 建立伺服器提交（背景下載並安裝 5 大載入器核心＋Mojang 官方 Java 檢查）
     let state_create = state.clone();
     let monitor_create = monitor.clone();
     let bg_mon_create = background_monitors.clone();
@@ -742,13 +795,15 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
             );
             return;
         }
+        let use_rec_on_submit =
+            w.get_create_use_recommended_jvm() && w.get_create_jvm_args().trim().is_empty();
         let combined_jvm = match combine_recommended_and_custom_jvm_args(
             &user_dir,
             &mc_ver_str,
             &java_path_str,
             mem_max_mb,
             loader_kind,
-            w.get_create_use_recommended_jvm(),
+            use_rec_on_submit,
             w.get_create_jvm_args().as_str(),
         ) {
             Ok(v) => v,
@@ -757,14 +812,27 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
                 return;
             }
         };
+        let stripped_loader_version = msm_infra::loaders::strip_loader_version_label(
+            w.get_create_loader_version().as_str(),
+        )
+        .trim()
+        .to_owned();
+        if !stripped_loader_version.is_empty()
+            && !is_valid_loader_version_format(&stripped_loader_version)
+        {
+            show_toast(
+                &w,
+                "Invalid loader version",
+                "Loader version may only contain letters, digits, '.', '-', '_', '+' and must include a digit.",
+                ToastSeverity::Warning,
+            );
+            return;
+        }
         let input = CreateServerFormInput {
             name: w.get_create_name().to_string(),
             minecraft_version: mc_ver_str,
             loader_index: loader_idx,
-            loader_version: msm_infra::loaders::strip_loader_version_label(
-                w.get_create_loader_version().as_str(),
-            )
-            .to_owned(),
+            loader_version: stripped_loader_version,
             memory_max_mb_text: mem_max,
             memory_min_mb_text: w.get_create_memory_min().to_string(),
             jvm_args_text: combined_jvm,
@@ -875,6 +943,8 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
                             w.set_create_name("".into());
                             w.set_create_loader_version("".into());
                             w.set_create_jvm_args("".into());
+                            let user_dir_done = state_done.borrow().user_data_dir().clone();
+                            refresh_create_jvm_preview(&w, &user_dir_done);
                             w.invoke_navigate_requested(NavPage::Manage.as_index());
                         }
                         refresh_server_list(&w, &state_done, Some(&created_name));
@@ -915,7 +985,6 @@ fn register_import_submit(ctx: &super::AppContext<'_>) {
     let background_monitors = ctx.background_monitors;
     let pending_confirm = ctx.pending_confirm;
 
-    // 匯入伺服器提交
     let state_import = state.clone();
     let monitor_import = monitor.clone();
     let bg_mon_import = background_monitors.clone();
@@ -1041,14 +1110,15 @@ fn start_import_server_task(
     let weak_imp_prog = w.as_weak();
     let (boot_tx, drain_boot) = spawn_init_boot_pump(w, &state_done, &monitor_done, &bg_mon_done);
     w.set_busy_progress(5);
+    let user_dir_bg = user_dir;
     spawn_ui_task(
         w,
         "正在準備匯入伺服器...",
         move || {
             let _import_reset = import_reset;
-            import_server_online_with_events(
+            let outcome = import_server_online_with_events(
                 &root,
-                &user_dir,
+                &user_dir_bg,
                 &input,
                 |pct, msg| {
                     let msg_owned = msg.to_owned();
@@ -1063,12 +1133,18 @@ fn start_import_server_task(
                 move |ev| {
                     let _ = boot_tx.send(ev);
                 },
+            )?;
+            let missing_java = msm_app::server_pages::resolve_required_java_major(
+                &user_dir_bg,
+                &outcome.minecraft_version,
             )
+            .filter(|&req| !msm_app::server_pages::has_exact_java_runtime(&user_dir_bg, req));
+            Ok::<_, msm_core::CoreError>((outcome, missing_java))
         },
         move |w, res| {
             drain_boot(&w);
             match res {
-                Ok(outcome) => {
+                Ok((outcome, missing_java)) => {
                     w.set_import_source_path("".into());
                     w.set_import_server_name("".into());
                     let init_failed = outcome.init_verified_ready == Some(false);
@@ -1113,6 +1189,7 @@ fn start_import_server_task(
                             &w,
                             outcome,
                             selected_row.as_ref(),
+                            missing_java,
                             followup_ctx,
                         );
                     });
@@ -1130,34 +1207,23 @@ fn handle_post_import_followups(
     w: &MainWindow,
     outcome: msm_app::server_pages::ImportServerOutcome,
     selected_row: Option<&msm_app::server_pages::ServerSummaryRow>,
+    resolved_missing_java: Option<u32>,
     ctx: ImportFollowupCtx,
 ) {
     let state_follow = ctx.state.clone();
     let confirm_follow = ctx.pending_confirm.clone();
     let matched_row = selected_row.filter(|r| r.name.eq_ignore_ascii_case(&outcome.server_name));
-    let (mem_info, missing_java) = if let Some(row) = matched_row {
-        (
-            Some((row.memory_max_mb, row.memory_min_mb)),
-            row.required_java_major
-                .filter(|_| !row.has_exact_64bit_java),
-        )
+    let mem_info = if let Some(row) = matched_row {
+        Some((row.memory_max_mb, row.memory_min_mb))
     } else {
-        let (srv_root, u_dir) = {
-            let b = state_follow.borrow();
-            (b.servers_root_path(), b.user_data_dir().clone())
-        };
-        let fallback_mem = ServerRegistryStore::new(&srv_root)
+        let srv_root = state_follow.borrow().servers_root_path();
+        ServerRegistryStore::new(&srv_root)
             .find_by_str(&outcome.server_name)
             .ok()
             .flatten()
-            .map(|c| (c.memory_max_mb(), c.memory_min_mb()));
-        let fallback_java = msm_app::server_pages::resolve_required_java_major_cached_only(
-            &u_dir,
-            &outcome.minecraft_version,
-        )
-        .filter(|&req| !msm_app::server_pages::has_exact_java_runtime(&u_dir, req));
-        (fallback_mem, fallback_java)
+            .map(|c| (c.memory_max_mb(), c.memory_min_mb()))
     };
+    let missing_java = resolved_missing_java;
     let sys_total_mb = msm_win32::process_safety::query_system_total_memory_mb();
     if let Some((mem_max_mb, mem_min_mb)) = mem_info
         && sys_total_mb > 0
@@ -1328,16 +1394,14 @@ fn prompt_import_eula_or_java(
                         );
                         return;
                     }
-                    if let Some(required_major) = missing_java {
-                        show_toast(
+                    if missing_java.is_some() {
+                        prompt_missing_java_after_import(
                             win,
-                            &format!("缺少 Java {required_major}"),
-                            &format!(
-                                "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，請至「Java 管理」安裝。",
-                                outcome_ok.server_name, outcome_ok.minecraft_version
-                            ),
-                            ToastSeverity::Warning,
+                            &outcome_ok,
+                            missing_java,
+                            &confirm_ok,
                         );
+                        return;
                     }
                     let (init_root, init_user_dir) = {
                         let b = state_follow.borrow();

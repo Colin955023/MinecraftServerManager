@@ -1,8 +1,5 @@
-//! Windows 行程安全與系統整合：Job Object、記憶體／CPU 查詢、EcoQoS、防睡眠與行程緩解。
-
 use std::io;
 
-/// 行程記憶體用量快照。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessMemoryStats {
     pub working_set_bytes: u64,
@@ -10,7 +7,6 @@ pub struct ProcessMemoryStats {
     pub private_bytes: u64,
 }
 
-/// 行程 CPU 時間與啟動時間（單位：100 奈秒）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessCpuTimes {
     pub kernel_100ns: u64,
@@ -18,20 +14,17 @@ pub struct ProcessCpuTimes {
     pub creation_100ns: u64,
 }
 
-/// 行程緩解策略套用結果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MitigationReport {
     pub no_remote_images: bool,
     pub disable_extension_points: bool,
 }
 
-/// Job Object RAII 包裝：設定 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE，避免子行程成為孤兒。
 pub struct JobObject {
     handle: crate::fs_handle::OwnedHandle,
 }
 
 impl JobObject {
-    /// 建立隨主行程關閉自動終止子行程的 Job Object。
     pub fn new_kill_on_close() -> io::Result<Self> {
         use windows_sys::Win32::System::JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -39,7 +32,7 @@ impl JobObject {
             SetInformationJobObject,
         };
 
-        // Safety: 建立匿名 Job Object 並設定延伸限制資訊。
+        // SAFETY: Creates an anonymous Job Object and configures extended limit info.
         unsafe {
             let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if raw.is_null() {
@@ -64,14 +57,13 @@ impl JobObject {
         }
     }
 
-    /// 將指定 PID 加入此 Job Object。
     pub fn assign_pid(&self, pid: u32) -> io::Result<()> {
         use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
         };
 
-        // Safety: 開啟目標行程控制代碼，指派完成後交由 OwnedHandle 自動關閉。
+        // SAFETY: Opens the target process handle; OwnedHandle closes it after assignment.
         unsafe {
             let raw_proc = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
             if raw_proc.is_null() {
@@ -88,7 +80,6 @@ impl JobObject {
     }
 }
 
-/// 查詢指定 PID 的記憶體用量（優先使用 `PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize` 對齊工作管理員）。
 pub fn query_process_memory(pid: u32) -> io::Result<ProcessMemoryStats> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::ProcessStatus::{
@@ -114,7 +105,7 @@ pub fn query_process_memory(pid: u32) -> io::Result<ProcessMemoryStats> {
         SharedCommitUsage: u64,
     }
 
-    // Safety: 查詢限定資訊，完成後立即關閉行程 handle。
+    // SAFETY: Queries limited process info and closes the handle immediately afterward.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
@@ -156,7 +147,6 @@ pub fn query_process_memory(pid: u32) -> io::Result<ProcessMemoryStats> {
     }
 }
 
-/// 查詢指定 PID 的 CPU 時間與啟動時間（GetProcessTimes）。
 pub fn query_process_times(pid: u32) -> io::Result<ProcessCpuTimes> {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
     use windows_sys::Win32::System::Threading::{
@@ -167,7 +157,7 @@ pub fn query_process_times(pid: u32) -> io::Result<ProcessCpuTimes> {
         ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
     }
 
-    // Safety: 傳入有效 stack 上 FILETIME 結構，完成後立即關閉行程 handle。
+    // SAFETY: Passes valid stack FILETIME structs and closes the process handle immediately afterward.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
@@ -198,7 +188,6 @@ pub fn query_process_times(pid: u32) -> io::Result<ProcessCpuTimes> {
     }
 }
 
-/// 防系統自動睡眠 RAII Guard（備份或大型壓縮期間使用，離開作用域自動復原）。
 pub struct SleepInhibitor {
     active: bool,
     _not_send: std::marker::PhantomData<*const ()>,
@@ -209,7 +198,7 @@ impl SleepInhibitor {
         use windows_sys::Win32::System::Power::{
             ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
         };
-        // Safety: 僅調整目前執行緒之系統電源要求狀態。
+        // SAFETY: Adjusts only the calling thread's execution state flags.
         let prev = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
         Self {
             active: prev != 0,
@@ -222,7 +211,7 @@ impl Drop for SleepInhibitor {
     fn drop(&mut self) {
         if self.active {
             use windows_sys::Win32::System::Power::{ES_CONTINUOUS, SetThreadExecutionState};
-            // Safety: 清除 ES_SYSTEM_REQUIRED 旗標恢復系統自動睡眠。
+            // SAFETY: Clears ES_SYSTEM_REQUIRED to restore automatic system sleep.
             unsafe {
                 let _ = SetThreadExecutionState(ES_CONTINUOUS);
             }
@@ -231,7 +220,6 @@ impl Drop for SleepInhibitor {
     }
 }
 
-/// 對目前主程式啟用或停用 EcoQoS 節能排程（**絕不可呼叫在子行程 Java 上**）。
 pub fn set_current_process_eco_qos(enabled: bool) -> bool {
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -249,7 +237,7 @@ pub fn set_current_process_eco_qos(enabled: bool) -> bool {
         },
     };
 
-    // Safety: 僅針對 GetCurrentProcess() 套用電源節流提示。
+    // SAFETY: Applies EcoQoS throttling hint to GetCurrentProcess() with a valid stack struct.
     let ok = unsafe {
         SetProcessInformation(
             GetCurrentProcess(),
@@ -261,18 +249,15 @@ pub fn set_current_process_eco_qos(enabled: bool) -> bool {
     ok != 0
 }
 
-/// 逐項套用行程安全緩解策略（禁止遠端載入 DLL、停用擴充點注入）；個別失敗不影響啟動。
 pub fn apply_process_mitigations() -> MitigationReport {
     use windows_sys::Win32::System::Threading::{
         ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, SetProcessMitigationPolicy,
     };
 
-    // PROCESS_MITIGATION_IMAGE_LOAD_POLICY: bit 0 = NoRemoteImages
     let image_load_flags: u32 = 0x1;
-    // PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY: bit 0 = DisableExtensionPoints
     let ext_point_flags: u32 = 0x1;
 
-    // Safety: 兩政策結構在 Win32 ABI 上皆為單一 4-byte DWORD 位元遮罩。
+    // SAFETY: Both mitigation policies expect a single 4-byte DWORD bitmask on Win32 ABI.
     unsafe {
         let no_remote_images = SetProcessMitigationPolicy(
             ProcessImageLoadPolicy,
@@ -293,7 +278,6 @@ pub fn apply_process_mitigations() -> MitigationReport {
     }
 }
 
-/// 查詢本機實體記憶體總量（MB）；失敗時回傳 0。
 pub fn query_system_total_memory_mb() -> u64 {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
@@ -301,7 +285,7 @@ pub fn query_system_total_memory_mb() -> u64 {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
-    // Safety: status 結構已完成 dwLength 初始化且為可寫堆疊記憶體。
+    // SAFETY: status.dwLength is initialized and status points to writable stack memory.
     let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) };
     if ok != 0 {
         status.ullTotalPhys / (1024 * 1024)

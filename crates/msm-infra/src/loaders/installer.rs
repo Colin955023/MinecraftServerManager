@@ -1,5 +1,3 @@
-//! 5 大載入器核心 JAR／安裝器下載執行服務（含進度估算與 .sha256 快取重用）。
-
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -83,7 +81,6 @@ fn validate_safe_version_token(label: &str, value: &str) -> CoreResult<String> {
     Ok(trimmed.to_owned())
 }
 
-/// 依 Forge / NeoForge / Quilt 安裝器輸出文字推算進度百分比。
 #[derive(Debug, Clone)]
 pub struct InstallerProgressEstimator {
     current: i32,
@@ -176,7 +173,6 @@ fn extract_percentage(text: &str) -> Option<i32> {
     None
 }
 
-/// 安裝器快取管理政策（per-loader 前後綴與保留數量）。
 #[derive(Debug, Clone, Copy)]
 struct InstallerCachePolicy {
     prefix: &'static str,
@@ -280,7 +276,6 @@ fn fetch_optional_upstream_sha256(
     }
 }
 
-/// 清理指定載入器過舊的快取安裝器與殘留 `.part`（保留 current 與最近 N-1 個，略過使用中檔案）。
 pub fn cleanup_old_cached_installers(cache_dir: &Path, loader: LoaderKind, current_jar: &Path) {
     let Some(policy) = cache_policy_for(loader) else {
         return;
@@ -365,7 +360,6 @@ pub fn cleanup_old_cached_installers(cache_dir: &Path, loader: LoaderKind, curre
     }
 }
 
-/// 取得快取中的安裝器（若完整則直接重用，否則下載、建立 `.sha256` sidecar 並清理舊檔）。
 fn obtain_cached_installer(
     http: &HttpDownloadClient,
     hosts: &[&str],
@@ -426,7 +420,6 @@ fn obtain_cached_installer(
     Ok((cached_path, guard))
 }
 
-/// 5 大載入器核心 JAR／安裝器下載與安裝執行器。
 pub struct LoaderInstallerService;
 
 struct JavaInstallerArgs<'a> {
@@ -438,7 +431,6 @@ struct JavaInstallerArgs<'a> {
 }
 
 impl LoaderInstallerService {
-    /// 下載並安裝指定載入器核心，並透過 `on_progress(percent, message)` 回報安裝進度。
     pub fn install_loader_with_progress<F>(
         server_dir: &Path,
         loader: LoaderKind,

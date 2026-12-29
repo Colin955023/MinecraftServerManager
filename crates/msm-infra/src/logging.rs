@@ -1,5 +1,3 @@
-//! 應用程式輪替檔案日誌與工作階段標記（session.marker）診斷。
-
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,12 +8,10 @@ const LOG_RETENTION_DAYS: u64 = 30;
 const LOG_MAX_FILES: usize = 30;
 const SESSION_MARKER_FILE: &str = "session.marker";
 
-/// 依目前系統時區（含歷史夏令時間，無寫死偏移量）格式化現在時間。
 pub fn format_local_now(for_filename: bool) -> String {
     format_system_time_local(SystemTime::now(), for_filename)
 }
 
-/// 依目前系統時區格式化指定 `SystemTime`（檔名：`YYYY-MM-DD-HH-MM-SS`；行內：`YYYY-MM-DD HH:MM:SS.mmm`）。
 pub fn format_system_time_local(time: SystemTime, for_filename: bool) -> String {
     let dur = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
     let secs = dur.as_secs() as i64;
@@ -42,13 +38,11 @@ struct LoggerInner {
     marker_path: PathBuf,
 }
 
-/// 執行緒安全的檔案日誌記錄器，支援自動清理、敏感資料遮罩與異常結束偵測。
 pub struct AppLogger {
     inner: Mutex<LoggerInner>,
 }
 
 impl AppLogger {
-    /// 建立獨立日誌記錄器實例（可供測試或初始化使用）。
     pub fn open(log_dir: &Path) -> std::io::Result<Self> {
         fs::create_dir_all(log_dir)?;
         cleanup_old_logs(log_dir, LOG_MAX_FILES.saturating_sub(1), LOG_RETENTION_DAYS);
@@ -64,7 +58,6 @@ impl AppLogger {
             .append(true)
             .open(&log_path)?;
 
-        // 寫入工作階段標記，若下次啟動仍存在代表未正常關閉。
         let _ = fs::write(&marker_path, format!("pid={pid}\nstarted={stamp}\n"));
 
         let logger = Self {
@@ -84,7 +77,6 @@ impl AppLogger {
         Ok(logger)
     }
 
-    /// 初始化全域日誌記錄器；若已初始化且先前的檔案控制代碼已關閉，則重新開啟既有日誌檔。
     pub fn init_global(log_dir: &Path) -> std::io::Result<PathBuf> {
         if let Some(existing) = GLOBAL_LOGGER.get() {
             existing.reopen_if_closed()?;
@@ -96,12 +88,10 @@ impl AppLogger {
         Ok(path)
     }
 
-    /// 取得目前全域日誌檔路徑。
     pub fn current_log_path() -> Option<PathBuf> {
         GLOBAL_LOGGER.get().map(Self::log_path)
     }
 
-    /// 取得本實例之日誌檔路徑。
     pub fn log_path(&self) -> PathBuf {
         self.inner
             .lock()
@@ -109,28 +99,24 @@ impl AppLogger {
             .unwrap_or_default()
     }
 
-    /// 寫入一筆 INFO 等級日誌。
     pub fn info(target: &str, message: impl AsRef<str>) {
         if let Some(logger) = GLOBAL_LOGGER.get() {
             logger.write_line("INFO", target, message.as_ref());
         }
     }
 
-    /// 寫入一筆 WARN 等級日誌。
     pub fn warn(target: &str, message: impl AsRef<str>) {
         if let Some(logger) = GLOBAL_LOGGER.get() {
             logger.write_line("WARN", target, message.as_ref());
         }
     }
 
-    /// 寫入一筆 ERROR 等級日誌。
     pub fn error(target: &str, message: impl AsRef<str>) {
         if let Some(logger) = GLOBAL_LOGGER.get() {
             logger.write_line("ERROR", target, message.as_ref());
         }
     }
 
-    /// 寫入一筆附帶完整錯誤鏈（Display + Debug）的 WARN 等級日誌，便於精準除錯。
     pub fn warn_with_detail<E: std::fmt::Display + std::fmt::Debug>(
         target: &str,
         summary: impl AsRef<str>,
@@ -142,7 +128,6 @@ impl AppLogger {
         }
     }
 
-    /// 寫入一筆附帶完整錯誤鏈（Display + Debug）的 ERROR 等級日誌，便於精準除錯。
     pub fn error_with_detail<E: std::fmt::Display + std::fmt::Debug>(
         target: &str,
         summary: impl AsRef<str>,
@@ -154,14 +139,12 @@ impl AppLogger {
         }
     }
 
-    /// 標記本工作階段已正常結束並移除 session.marker。
     pub fn mark_clean_shutdown() {
         if let Some(logger) = GLOBAL_LOGGER.get() {
             logger.finish_clean();
         }
     }
 
-    /// 釋放本實例的日誌檔案控制代碼並移除 session.marker。
     pub fn close_for_cleanup(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.file = None;
@@ -171,7 +154,6 @@ impl AppLogger {
         }
     }
 
-    /// 若先前已釋放檔案控制代碼，則重新開啟既有日誌檔並補寫 session.marker。
     pub fn reopen_if_closed(&self) -> std::io::Result<()> {
         let mut guard = self
             .inner
@@ -194,14 +176,12 @@ impl AppLogger {
         Ok(())
     }
 
-    /// 釋放全域日誌檔案控制代碼並移除 session.marker（供試用模式清理資料夾前呼叫）。
     pub fn close_global_for_cleanup() {
         if let Some(logger) = GLOBAL_LOGGER.get() {
             logger.close_for_cleanup();
         }
     }
 
-    /// 寫入單行日誌並立即 flush（確保崩潰前資訊不遺失）。
     pub fn write_line(&self, level: &str, target: &str, message: &str) {
         let ts = format_local_now(false);
         let masked = mask_sensitive_data(message);
@@ -214,7 +194,6 @@ impl AppLogger {
         }
     }
 
-    /// 清除 session.marker 並記錄正常結束訊息。
     pub fn finish_clean(&self) {
         self.write_line("INFO", "session", "應用程式已正常結束");
         if let Ok(guard) = self.inner.lock()
@@ -225,7 +204,6 @@ impl AppLogger {
     }
 }
 
-/// 遮罩常見敏感資訊（Bearer ...、token=...、password=...、rcon.password=...、secret=...、api_key=...、authorization:... 與對應 JSON 欄位）。
 pub fn mask_sensitive_data(input: &str) -> String {
     let mut result = mask_authorization_header(input);
     result = mask_key_value_ci(&result, "bearer ", ' ');
@@ -312,7 +290,6 @@ fn mask_authorization_header(input: &str) -> String {
         while val_start < input.len() && matches!(input.as_bytes()[val_start], b' ' | b'\t') {
             val_start += 1;
         }
-        // 若帶有 Bearer 認證方案，保留方案字樣以便相容既有日誌檢視並遮罩實際憑證。
         if lower[val_start..].starts_with("bearer ") {
             val_start += "bearer ".len();
             while val_start < input.len() && matches!(input.as_bytes()[val_start], b' ' | b'\t') {

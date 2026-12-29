@@ -1,20 +1,11 @@
 ﻿#Requires -Version 7.1
-<#
-.SYNOPSIS
-    Minecraft Server Manager 共用 PowerShell 函式庫
-#>
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# 共用 UTF-8 無 BOM 編碼
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 function Get-RepoRoot
 {
-    <#
-    .SYNOPSIS
-        取得儲存庫根目錄完整路徑。
-    #>
     [CmdletBinding()]
     param()
 
@@ -23,10 +14,6 @@ function Get-RepoRoot
 
 function Initialize-ScriptEnvironment
 {
-    <#
-    .SYNOPSIS
-        統一設定 UTF-8 主控台編碼。
-    #>
     [CmdletBinding()]
     param()
 
@@ -37,8 +24,7 @@ function Initialize-ScriptEnvironment
     }
     catch [System.IO.IOException]
     {
-        # 無主控台（如輸出重新導向的背景行程）時無法設定，不影響後續執行
-        Write-Verbose "略過主控台編碼設定：$($_.Exception.Message)"
+        Write-Verbose "Skipping console encoding setup: $($_.Exception.Message)"
     }
     Set-Variable -Name OutputEncoding -Value $Utf8NoBom -Scope 1
 }
@@ -59,18 +45,18 @@ function Get-ProjectVersion
     $cargoPath = Join-Path $RepoRoot "Cargo.toml"
     if (-not (Test-Path -LiteralPath $cargoPath))
     {
-        throw "找不到版本定義檔案 Cargo.toml ($cargoPath)"
+        throw "Version definition file not found: Cargo.toml ($cargoPath)"
     }
 
     $cargoText = Get-Content -LiteralPath $cargoPath -Raw -Encoding UTF8
     if ($cargoText -notmatch '(?ms)^\[workspace\.package\]\s*(.*?)(?=^\[|\Z)')
     {
-        throw "無法在 Cargo.toml 找到 [workspace.package] 區段"
+        throw "Could not find [workspace.package] section in Cargo.toml"
     }
     $section = $Matches[1]
     if ($section -notmatch '(?m)^\s*version\s*=\s*"([^"]+)"')
     {
-        throw "無法從 Cargo.toml 的 [workspace.package] 解析 version"
+        throw "Could not parse version from [workspace.package] in Cargo.toml"
     }
 
     return $Matches[1].Trim()
@@ -78,10 +64,6 @@ function Get-ProjectVersion
 
 function Get-ChangelogSection
 {
-    <#
-    .SYNOPSIS
-        取得 CHANGELOG 中指定版本章節的內文；找不到或內文空白回傳 $null。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -92,7 +74,6 @@ function Get-ChangelogSection
     )
 
     $escaped = [regex]::Escape($Version)
-    # 版本號碼後須為非版本字元，避免 2.2.1 誤配 2.2.10 或 2.3.0 誤配 2.3.0-beta
     $pattern = "(?ms)^##\s+\[?v?$escaped(?![\w.\-])\]?[^\r\n]*\r?\n(.*?)(?=^##\s+|\Z)"
     if ($Changelog -notmatch $pattern)
     {
@@ -105,10 +86,6 @@ function Get-ChangelogSection
 
 function Get-Sha256Hex
 {
-    <#
-    .SYNOPSIS
-        計算指定檔案的 SHA-256 小寫十六進位雜湊字串。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -118,7 +95,7 @@ function Get-Sha256Hex
     $fullPath = [System.IO.Path]::GetFullPath($LiteralPath)
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf))
     {
-        throw "找不到要計算雜湊的檔案：$fullPath"
+        throw "File not found for hashing: $fullPath"
     }
 
     return (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -126,10 +103,6 @@ function Get-Sha256Hex
 
 function Write-Sha256File
 {
-    <#
-    .SYNOPSIS
-        產生 sha256sum 相容格式（小寫雜湊、兩個空白、檔名、LF 結尾、UTF-8 無 BOM）的 <檔名>.sha256。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -149,10 +122,6 @@ function Write-Sha256File
 
 function Invoke-SmokeTest
 {
-    <#
-    .SYNOPSIS
-        以暫存的 MSM_USER_DATA_DIR 執行主程式 --smoke-test，逾時即終止並於失敗時擲出例外；結束後清理暫存。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -164,12 +133,11 @@ function Invoke-SmokeTest
     $fullExePath = [System.IO.Path]::GetFullPath($ExePath)
     if (-not (Test-Path -LiteralPath $fullExePath -PathType Leaf))
     {
-        throw "找不到煙霧測試的執行檔：$fullExePath"
+        throw "Smoke test executable not found: $fullExePath"
     }
 
     $smokeDataDir = Join-Path ([System.IO.Path]::GetTempPath()) ("msm_smoke_" + [Guid]::NewGuid().ToString("N"))
     $null = [System.IO.Directory]::CreateDirectory($smokeDataDir)
-    # 預寫設定：伺服器目錄指向暫存、停用自動更新（避免連網）
     $settingsJson = [ordered]@{
         servers_root        = Join-Path $smokeDataDir "servers"
         auto_update_enabled = $false
@@ -186,13 +154,12 @@ function Invoke-SmokeTest
         if (-not $proc.WaitForExit($TimeoutSeconds * 1000))
         {
             $proc.Kill($true)
-            # 等待行程樹結束釋放檔案鎖，避免清理暫存目錄失敗
             $null = $proc.WaitForExit(5000)
-            throw "煙霧測試逾時（$TimeoutSeconds 秒）"
+            throw "Smoke test timed out after $TimeoutSeconds seconds"
         }
         if ($proc.ExitCode -ne 0)
         {
-            throw "煙霧測試失敗，結束代碼：$($proc.ExitCode)"
+            throw "Smoke test failed with exit code: $($proc.ExitCode)"
         }
     }
     finally
@@ -206,7 +173,7 @@ function Invoke-SmokeTest
             }
             catch
             {
-                Write-Warning "無法清理煙霧測試暫存目錄 ${smokeDataDir}：$($_.Exception.Message)"
+                Write-Warning "Failed to clean up smoke test temp directory ${smokeDataDir}: $($_.Exception.Message)"
             }
         }
     }
@@ -214,10 +181,6 @@ function Invoke-SmokeTest
 
 function Get-ReleaseExeName
 {
-    <#
-    .SYNOPSIS
-        發布單一執行檔名稱（固定不含版本號碼，自動更新與 releases/latest/download 連結皆依此名稱）。
-    #>
     [CmdletBinding()]
     param()
 
@@ -226,10 +189,6 @@ function Get-ReleaseExeName
 
 function Get-ReleaseAssetNames
 {
-    <#
-    .SYNOPSIS
-        GitHub Release 必要資產清單（發布與發布後驗證共用的單一事實來源）。
-    #>
     [CmdletBinding()]
     param()
 
@@ -245,10 +204,6 @@ function Get-ReleaseAssetNames
 
 function Invoke-WithRetry
 {
-    <#
-    .SYNOPSIS
-        執行動作，擲出例外或原生指令結束代碼非 0 時重試（等待秒數遞增），全部失敗則擲出例外。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -272,13 +227,13 @@ function Invoke-WithRetry
             {
                 return
             }
-            $lastError = "結束代碼 $LASTEXITCODE"
+            $lastError = "exit code $LASTEXITCODE"
         }
         catch
         {
             $lastError = $_.Exception.Message
         }
-        Write-Warning "${Description}失敗（第 $attempt 次）：$lastError"
+        Write-Warning "${Description} failed (attempt $attempt): $lastError"
 
         if ($attempt -lt $MaxAttempts)
         {
@@ -286,15 +241,11 @@ function Invoke-WithRetry
         }
     }
 
-    throw "${Description}失敗（已嘗試 $MaxAttempts 次）：$lastError"
+    throw "${Description} failed after $MaxAttempts attempts: $lastError"
 }
 
 function Save-VerifiedDownload
 {
-    <#
-    .SYNOPSIS
-        下載檔案（失敗重試）並驗證 SHA-256；下載失敗或雜湊不符即刪除檔案並擲出例外。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -316,7 +267,7 @@ function Save-VerifiedDownload
         $parsedUri.Scheme -ne 'https' -or
         -not [string]::IsNullOrEmpty($parsedUri.UserInfo))
     {
-        throw "$Description 下載位址必須為不含帳密的 HTTPS 網址：$Uri"
+        throw "$Description download URL must be an HTTPS URL without credentials: $Uri"
     }
 
     $targetPath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutFile)
@@ -324,11 +275,11 @@ function Save-VerifiedDownload
     $expected = $ExpectedSha256.ToLowerInvariant()
     try
     {
-        Invoke-WithRetry -Description "下載 $Description" -Action { Invoke-WebRequest -Uri $parsedUri.AbsoluteUri -OutFile $tempPath }
+        Invoke-WithRetry -Description "Download $Description" -Action { Invoke-WebRequest -Uri $parsedUri.AbsoluteUri -OutFile $tempPath }
         $actual = Get-Sha256Hex -LiteralPath $tempPath
         if ($actual -ne $expected)
         {
-            throw "$Description SHA-256 不符：預期 $expected，實際 $actual"
+            throw "$Description SHA-256 mismatch: expected $expected, got $actual"
         }
 
         [System.IO.File]::Move($tempPath, $targetPath, $true)
@@ -345,27 +296,19 @@ function Save-VerifiedDownload
 
 function Get-HeadCommit
 {
-    <#
-    .SYNOPSIS
-        取得目前 HEAD 的 commit SHA，失敗即擲出例外。
-    #>
     [CmdletBinding()]
     param()
 
     $commit = git rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($commit))
     {
-        throw "無法取得目前 HEAD commit"
+        throw "Failed to determine current HEAD commit"
     }
     return ([string]$commit).Trim()
 }
 
 function Get-RemoteTagCommit
 {
-    <#
-    .SYNOPSIS
-        單點查詢遠端目標 tag 指向的 commit SHA（含 annotated tag 解引用）；tag 不存在則回傳 $null。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -383,7 +326,7 @@ function Get-RemoteTagCommit
                 $global:LASTEXITCODE = 0
                 return $null
             }
-            throw "透過 GitHub API 查詢標籤 $Tag 失敗：$refJson"
+            throw "Failed to query tag $Tag via GitHub API: $refJson"
         }
 
         $refObj = $refJson | ConvertFrom-Json
@@ -392,7 +335,7 @@ function Get-RemoteTagCommit
             $tagJson = gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$($refObj.object.sha)" 2>&1
             if ($LASTEXITCODE -ne 0)
             {
-                throw "透過 GitHub API 解引用附註標籤 $Tag 失敗：$tagJson"
+                throw "Failed to dereference annotated tag $Tag via GitHub API: $tagJson"
             }
             $tagObj = $tagJson | ConvertFrom-Json
             return ([string]$tagObj.object.sha).Trim()
@@ -400,16 +343,11 @@ function Get-RemoteTagCommit
         return ([string]$refObj.object.sha).Trim()
     }
 
-    throw "Get-RemoteTagCommit 僅支援於具備 gh CLI 的 GitHub Actions 環境執行。"
+    throw "Get-RemoteTagCommit is only supported in GitHub Actions with gh CLI available."
 }
 
 function Test-ReleaseTagAtHead
 {
-    <#
-    .SYNOPSIS
-        單點查詢遠端發行標籤並檢查是否指向 HEAD：已指向 HEAD 回傳 $true、尚未建立回傳 $false、指向其他 commit 擲出例外。
-        正常結果一律將 $LASTEXITCODE 設為 0，避免 CI 步驟結尾沿用原生指令的結束代碼而失敗。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -420,7 +358,7 @@ function Test-ReleaseTagAtHead
     $tagCommit = Get-RemoteTagCommit -Tag $Tag
     if ($null -ne $tagCommit -and $tagCommit -ne $headCommit)
     {
-        throw "Tag $Tag 已存在且指向不同 commit [$tagCommit]，請更新版本號碼"
+        throw "Tag $Tag already exists and points to a different commit [$tagCommit]; update the version number"
     }
 
     $global:LASTEXITCODE = 0
@@ -429,10 +367,6 @@ function Test-ReleaseTagAtHead
 
 function Assert-ReleaseAssets
 {
-    <#
-    .SYNOPSIS
-        確認目錄內含所有必要的 Release 資產，缺少即擲出例外。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -443,16 +377,12 @@ function Assert-ReleaseAssets
     $missing = @(Get-ReleaseAssetNames | Where-Object { $_ -notin $actualNames })
     if ($missing.Count -gt 0)
     {
-        throw "缺少必要的 Release 資產：$($missing -join ', ')"
+        throw "Missing required release assets: $($missing -join ', ')"
     }
 }
 
 function Assert-Sha256File
 {
-    <#
-    .SYNOPSIS
-        依 sha256sum 格式的雜湊檔驗證同目錄的目標檔案，不符即擲出例外。
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -462,26 +392,25 @@ function Assert-Sha256File
     $content = (Get-Content -LiteralPath $ShaPath -Raw -Encoding UTF8).Trim()
     if ($content -notmatch '^([0-9a-fA-F]{64})\s+[\*]?(.*)$')
     {
-        throw "無法解析雜湊檔：$ShaPath"
+        throw "Failed to parse checksum file: $ShaPath"
     }
 
     $expected = $Matches[1]
     $targetName = $Matches[2].Trim()
-    # 僅接受同目錄的純檔名，阻擋路徑穿越
     if ([string]::IsNullOrEmpty($targetName) -or $targetName -match '[\\/:]' -or $targetName -in '.', '..')
     {
-        throw "雜湊檔的目標檔名不合法：$targetName"
+        throw "Invalid target filename in checksum file: $targetName"
     }
     $target = Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($ShaPath))) $targetName
     if (-not (Test-Path -LiteralPath $target -PathType Leaf))
     {
-        throw "雜湊檔指定的檔案不存在：$targetName"
+        throw "File specified in checksum file does not exist: $targetName"
     }
 
     $actual = Get-Sha256Hex -LiteralPath $target
     if ($actual -ne $expected.ToLowerInvariant())
     {
-        throw "雜湊不符：$targetName 預期 $expected，實際 $actual"
+        throw "Hash mismatch for ${targetName}: expected $expected, got $actual"
     }
-    Write-Host " [SHA256 驗證通過] $targetName"
+    Write-Host " [SHA256 OK] $targetName"
 }

@@ -31,7 +31,6 @@ fn converts_dip_to_pixels_and_centers_within_work_area() {
     let (x, y) = center_within(area, area, 1350, 820);
     assert_eq!((x, y), (285, 110));
 
-    // 超大視窗需夾限至工作區左上角
     let (cx, cy) = center_within(area, area, 2400, 1400);
     assert_eq!((cx, cy), (0, 0));
 }
@@ -59,16 +58,13 @@ fn validates_title_bar_visibility_and_clamps_restored_bounds() {
     let restored_clip = resolve_restore_bounds(&[display], 100, -8, 1200, 800).unwrap();
     assert_eq!(restored_clip.0, RectPx { y: 0, ..visible });
 
-    // 正常座標直接還原
     let restored = resolve_restore_bounds(&[display], 100, 80, 1200, 800).unwrap();
     assert_eq!(restored.0, visible);
 
-    // 尺寸超出螢幕時夾限在工作區內
     let clamped = resolve_restore_bounds(&[display], 0, 0, 3000, 2000).unwrap();
     assert_eq!(clamped.0.width, 1920);
     assert_eq!(clamped.0.height, 1040);
 
-    // 找不到螢幕（例如外接螢幕拔除）回傳 None
     assert!(resolve_restore_bounds(&[display], 2500, 100, 1200, 800).is_none());
 }
 

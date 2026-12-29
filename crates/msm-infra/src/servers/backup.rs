@@ -1,5 +1,3 @@
-//! 伺服器離線／即時備份、輪替清理與保留 logs/、crash-reports/ 之安全還原。
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,17 +8,14 @@ use msm_win32::{SleepInhibitor, clear_readonly_attribute, get_disk_free_space_by
 
 use crate::fs::{SafeFileSystem, SafeZipArchive};
 
-/// 備份建立結果。
 #[derive(Debug, Clone)]
 pub struct BackupResult {
     pub archive_path: PathBuf,
     pub file_name: String,
     pub summary: ZipWriteSummary,
-    /// 即時備份中因鎖定而略過的重要核心／設定檔相對路徑。
     pub critical_skipped: Vec<String>,
 }
 
-/// 伺服器備份與還原服務。
 pub struct ServerBackupService {
     servers_root: PathBuf,
 }
@@ -32,7 +27,6 @@ impl ServerBackupService {
         }
     }
 
-    /// 驗證備份目錄嚴格位於伺服器目錄之外（避免遞迴壓縮自己）。
     pub fn validate_external_backup_dir(
         server_dir: &Path,
         backup_dir: &Path,
@@ -52,7 +46,6 @@ impl ServerBackupService {
         Ok(stable_backup)
     }
 
-    /// 驗證備份目錄同時不得位於 servers/ 根目錄或其任何子目錄內（根目錄解析失敗採 fail-closed）。
     pub fn validate_outside_servers_root(
         &self,
         server_dir: &Path,
@@ -77,8 +70,6 @@ impl ServerBackupService {
         Ok(stable_backup)
     }
 
-    /// 嚴格驗證備份目錄：不得為空、不得位於伺服器目錄內、不得位於 servers/ 根目錄內，
-    /// 且嚴禁位於程式資料目錄（如 %LOCALAPPDATA%\Programs\MinecraftServerManager）內（解析失敗採 fail-closed）。
     pub fn validate_strict_backup_dir(
         &self,
         server_dir: &Path,
@@ -106,7 +97,6 @@ impl ServerBackupService {
         Ok(stable_backup)
     }
 
-    /// 建立離線或即時備份並依 retention_count 輪替舊檔。
     pub fn create_backup(
         &self,
         server_name: &str,
@@ -119,7 +109,6 @@ impl ServerBackupService {
         let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
         let stable_backup = self.validate_outside_servers_root(&stable_server, backup_dir)?;
 
-        // 單次列舉備份項目並以未壓縮總量預檢目標磁碟可用空間，避免重複掃描目錄
         let (backup_entries, estimated_bytes) =
             SafeZipArchive::enumerate_backup_entries(&stable_server)?;
         match get_disk_free_space_bytes(&stable_backup) {
@@ -189,7 +178,6 @@ impl ServerBackupService {
         })
     }
 
-    /// 列出屬於指定伺服器的所有備份壓縮檔與中繼資料（路徑、位元組大小、建立時間），由新到舊排序。
     pub fn list_backups_with_meta(
         &self,
         server_name: &str,
@@ -228,7 +216,6 @@ impl ServerBackupService {
         Ok(files.into_iter().map(|(p, b, c, _)| (p, b, c)).collect())
     }
 
-    /// 列出屬於指定伺服器的所有備份壓縮檔（由新到舊排序）。
     pub fn list_backups(&self, server_name: &str, backup_dir: &Path) -> CoreResult<Vec<PathBuf>> {
         Ok(self
             .list_backups_with_meta(server_name, backup_dir)?
@@ -237,7 +224,6 @@ impl ServerBackupService {
             .collect())
     }
 
-    /// 安全刪除指定伺服器的單一備份壓縮檔。
     pub fn delete_backup(
         &self,
         server_name: &str,
@@ -258,7 +244,6 @@ impl ServerBackupService {
         Ok(())
     }
 
-    /// 安全還原備份（5 階段：暫存現場診斷日誌 → 解壓縮至 staging → 現況快照至 rollback → 移入 staging → 合併移回 logs/ 與 crash-reports/）。
     pub fn restore_backup(
         &self,
         server_name: &str,
@@ -312,9 +297,9 @@ impl ServerBackupService {
         let mut snapshot_started = false;
         let mut staging_move_started = false;
         let mut has_preserved = false;
+        let mut diag_preserve_failed = false;
 
         let result = (|| -> CoreResult<()> {
-            // 階段 0：清除唯讀屬性並暫存現場 logs/ 與 crash-reports/
             clear_readonly_recursive(&stable_server);
             for diag in [ServerDefaults::LOGS_DIR, ServerDefaults::CRASH_REPORTS_DIR] {
                 let src = stable_server.join(diag);
@@ -325,10 +310,8 @@ impl ServerBackupService {
                 }
             }
 
-            // 階段 1：先於 staging 解壓縮驗證完整性（失敗時原伺服器完全未動）
             SafeZipArchive::extract_to_directory(&backup_path, &staging_dir)?;
 
-            // 階段 2：建立 rollback 快照（略過既有 backups/）
             SafeFileSystem::resolve_stable_directory(&rollback_dir, true)?;
             snapshot_started = true;
             move_children(
@@ -337,7 +320,6 @@ impl ServerBackupService {
                 Some(ServerDefaults::BACKUPS_DIR),
             )?;
 
-            // 階段 3：將 staging 內容移入伺服器目錄（略過備份內的 backups/）
             staging_move_started = true;
             move_children(
                 &staging_dir,
@@ -345,9 +327,11 @@ impl ServerBackupService {
                 Some(ServerDefaults::BACKUPS_DIR),
             )?;
 
-            // 階段 4：安全合併移回現場暫存的 logs/ 與 crash-reports/（latest.log 若已存在則保留為 latest.log.pre-restore）
-            if has_preserved {
-                merge_preserved_diagnostics(&preserved_dir, &stable_server)?;
+            if has_preserved
+                && let Err(err) = merge_preserved_diagnostics(&preserved_dir, &stable_server)
+            {
+                diag_preserve_failed = true;
+                return Err(err);
             }
             Ok(())
         })();
@@ -360,10 +344,50 @@ impl ServerBackupService {
             preserved_dir: &preserved_dir,
             snapshot_started,
             staging_move_started,
+            diag_preserve_failed,
         };
         cleanup_and_rollback_restore(&result, &work);
 
         result
+    }
+
+    pub fn prune_old_backups_with_days(
+        &self,
+        server_name: &str,
+        backup_dir: &Path,
+        keep_count: usize,
+        keep_days: u32,
+    ) -> CoreResult<()> {
+        let backups = self.list_backups(server_name, backup_dir)?;
+        let now = std::time::SystemTime::now();
+        let max_age = if keep_days > 0 {
+            Some(std::time::Duration::from_secs(
+                u64::from(keep_days) * 86_400,
+            ))
+        } else {
+            None
+        };
+        for (idx, old) in backups.into_iter().enumerate() {
+            let over_count = idx >= keep_count;
+            let over_days = max_age.is_some_and(|limit| {
+                fs::metadata(&old)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| now.duration_since(t).ok())
+                    .is_some_and(|age| age > limit)
+            });
+            if over_count || over_days {
+                clear_readonly_attribute(&old);
+                if let Err(err) = fs::remove_file(&old) {
+                    crate::AppLogger::warn_with_detail(
+                        "backup",
+                        format!("Failed to prune old backup ({})", old.display()),
+                        &err,
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     fn prune_old_backups(
@@ -372,24 +396,12 @@ impl ServerBackupService {
         backup_dir: &Path,
         keep: usize,
     ) -> CoreResult<()> {
-        let backups = self.list_backups(server_name, backup_dir)?;
-        for old in backups.into_iter().skip(keep) {
-            clear_readonly_attribute(&old);
-            if let Err(err) = fs::remove_file(&old) {
-                crate::AppLogger::warn(
-                    "backup",
-                    format!("輪替刪除舊備份失敗 ({})：{err}", old.display()),
-                );
-            }
-        }
-        Ok(())
+        self.prune_old_backups_with_days(server_name, backup_dir, keep, 0)
     }
 }
 
-/// 判斷檔名是否嚴格屬於指定伺服器的備份檔（防 `mc` 前綴誤匹配 `mc_backup_1`）。
 fn is_backup_file_for_server(server_name: &str, file_name: &str) -> bool {
     parse_backup_timestamp_key(server_name, file_name).is_some() || {
-        // 相容舊版非標準時間戳但以 `{server}_backup_{YYYY}` 開頭的 .zip 備份，排除 `{server}_backup_1_backup_...`
         let prefix = format!("{server_name}_backup_");
         let lower = file_name.to_ascii_lowercase();
         let prefix_lower = prefix.to_ascii_lowercase();
@@ -405,7 +417,6 @@ fn is_backup_file_for_server(server_name: &str, file_name: &str) -> bool {
     }
 }
 
-/// 從標準 `{server}_backup_{YYYYMMDD}_{HHMMSS}_{6hex}.zip` 檔名抽出可排序 UTC 時間鍵。
 fn parse_backup_timestamp_key(server_name: &str, file_name: &str) -> Option<u64> {
     let prefix = format!("{server_name}_backup_").to_ascii_lowercase();
     let lower = file_name.to_ascii_lowercase();
@@ -427,7 +438,6 @@ fn parse_backup_timestamp_key(server_name: &str, file_name: &str) -> Option<u64>
     }
 }
 
-/// 產生與 C# 相容的備份檔名：{server}_backup_{YYYYMMDD_HHMMSS}_{6hex}.zip。
 fn build_backup_file_name(server_name: &str) -> String {
     let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -447,7 +457,6 @@ fn unix_secs_to_utc_ymdhms(secs: u64) -> (i64, i64, i64, u32, u32, u32) {
     (year, month, day, rem / 3_600, (rem % 3_600) / 60, rem % 60)
 }
 
-/// 判斷執行中備份略過的相對路徑是否屬於重要核心、函式庫或關鍵設定檔案。
 fn is_critical_backup_relative_path(relative_path: &str) -> bool {
     let normalized = relative_path.replace('\\', "/");
     let trimmed = normalized.trim_start_matches('/');
@@ -487,6 +496,7 @@ struct RestoreWorkContext<'a> {
     preserved_dir: &'a Path,
     snapshot_started: bool,
     staging_move_started: bool,
+    diag_preserve_failed: bool,
 }
 
 fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkContext<'_>) {
@@ -497,10 +507,7 @@ fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkConte
     let preserved_dir = work.preserved_dir;
     let snapshot_started = work.snapshot_started;
     let staging_move_started = work.staging_move_started;
-    let diag_preserve_failed = result
-        .as_ref()
-        .err()
-        .is_some_and(|e| e.to_string().contains("保留現場診斷暫存目錄"));
+    let diag_preserve_failed = work.diag_preserve_failed;
     let mut rollback_succeeded = true;
     if result.is_err() && snapshot_started && !diag_preserve_failed {
         if staging_move_started {

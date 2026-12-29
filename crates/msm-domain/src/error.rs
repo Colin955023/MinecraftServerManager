@@ -1,15 +1,11 @@
-//! 領域驗證錯誤型別。
-
 use std::fmt;
 
-/// 領域值物件或設定驗證失敗時回傳的錯誤。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomainError {
     message: String,
 }
 
 impl DomainError {
-    /// 建立新的領域錯誤訊息。
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),

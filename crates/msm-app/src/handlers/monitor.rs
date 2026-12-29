@@ -1,5 +1,3 @@
-//! 監控頁面、網路探測、主控台、玩家與崩潰報告回呼。
-
 use crate::*;
 
 thread_local! {
@@ -14,7 +12,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) -> Vec<Timer> {
     register_console_callbacks(ctx);
     register_players_and_crashes_callbacks(ctx);
 
-    // 排程自動備份狀態（觸發時接入 PENDING_LIVE_BACKUPS，由 poll_timer 統一等待存檔完成後執行備份與 save-on）
     let scheduled_next_runs: Rc<RefCell<HashMap<String, SystemTime>>> =
         Rc::new(RefCell::new(HashMap::new()));
     let scheduled_in_flight: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
@@ -30,7 +27,6 @@ fn register_network_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let monitor = ctx.monitor;
 
-    // 監控視窗：網路與通訊埠重新探測、複製連線位址、複製玩家名稱
     {
         let monitor_net = monitor.clone();
         let weak_net = window.as_weak();
@@ -117,7 +113,6 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
     let background_monitors = ctx.background_monitors;
     let pending_confirm = ctx.pending_confirm;
 
-    // 監控視窗：啟動伺服器
     {
         let state_start = state.clone();
         let monitor_start = monitor.clone();
@@ -356,7 +351,6 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                         return;
                     }
                     refresh_backups_for(&w, &root, &user_dir, &srv_name);
-                    // 備份期間可能有其他伺服器佔用相同通訊埠，於背景重新準備啟動規格與 Java 解析
                     spawn_start_server_task(
                         &w,
                         StartServerTaskCtx {
@@ -374,7 +368,6 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：停止伺服器
     {
         let monitor_stop = monitor.clone();
         let weak_stop = window.as_weak();
@@ -409,7 +402,6 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：強制終止伺服器（二次確認）
     {
         let monitor_kill = monitor.clone();
         let confirm_kill = pending_confirm.clone();
@@ -454,7 +446,6 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
     let window = ctx.window;
     let monitor = ctx.monitor;
 
-    // 監控視窗：切換回主控台分頁時延遲一幀強制捲動至最新底部輸出
     {
         let weak_tab = window.as_weak();
         window.on_monitor_console_tab_activated(move || {
@@ -469,7 +460,6 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：重新整理名單與崩潰報告
     {
         let monitor_ref = monitor.clone();
         let weak_ref = window.as_weak();
@@ -480,7 +470,6 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：等級與關鍵字篩選
     {
         let monitor_flt = monitor.clone();
         let weak_flt = window.as_weak();
@@ -520,7 +509,6 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：清除主控台
     {
         let monitor_clr = monitor.clone();
         let weak_clr = window.as_weak();
@@ -534,7 +522,6 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：複製主控台輸出
     {
         let monitor_copy = monitor.clone();
         let weak_copy = window.as_weak();
@@ -574,7 +561,6 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：送出指令
     {
         let monitor_cmd = monitor.clone();
         let weak_cmd = window.as_weak();
@@ -605,7 +591,6 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：指令歷史上下切換
     {
         let monitor_prev = monitor.clone();
         let weak_prev = window.as_weak();
@@ -641,7 +626,6 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
     let monitor = ctx.monitor;
     let pending_confirm = ctx.pending_confirm;
 
-    // 監控視窗：新增／移除玩家名單（執行中直接送出遊戲指令 op/deop/whitelist/ban/pardon/ban-ip/pardon-ip）
     {
         let monitor_ap = monitor.clone();
         let weak_ap = window.as_weak();
@@ -743,7 +727,6 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：刪除崩潰報告（確認對話框）
     {
         let monitor_dcr = monitor.clone();
         let confirm_dcr = pending_confirm.clone();
@@ -774,7 +757,6 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 監控視窗：選擇並讀取崩潰報告
     {
         let monitor_cr = monitor.clone();
         let weak_cr = window.as_weak();
@@ -832,7 +814,6 @@ fn spawn_monitor_poll_timer(
     ctx: &super::AppContext<'_>,
     scheduled_in_flight: Rc<RefCell<HashSet<String>>>,
 ) -> Timer {
-    // 定時輪詢執行中伺服器主控台與資源狀態（250ms）
     let poll_timer = Timer::default();
     let last_minimized = Rc::new(Cell::new(false));
     let state_poll = ctx.state.clone();
@@ -1044,7 +1025,6 @@ fn spawn_monitor_poll_timer(
                 }
                 actions
             });
-            // 先重試上一 tick 送出失敗的 save-on，避免本 tick 剛失敗就立即重複寫入。
             let retry_names: Vec<String> = PENDING_SAVE_ON_RETRY.with(|slot| {
                 let mut list = slot.borrow_mut();
                 std::mem::take(&mut *list)
@@ -1087,7 +1067,6 @@ fn spawn_monitor_poll_timer(
                 });
             }
 
-            // 釋放 PENDING_LIVE_BACKUPS 借用後再執行指令與 UI 更新，防止重入 RefCell panic。
             let mut ready_backups: Vec<PendingLiveBackup> = Vec::new();
             for act in tick_actions {
                 match act {
@@ -1284,7 +1263,6 @@ fn spawn_scheduled_backup_timer(
     scheduled_next_runs: Rc<RefCell<HashMap<String, SystemTime>>>,
     scheduled_in_flight: Rc<RefCell<HashSet<String>>>,
 ) -> Timer {
-    // 排程自動備份計時器（每 60 秒依 ScheduledBackupPolicy 檢查執行中且就緒的伺服器）
     let scheduled_backup_timer = Timer::default();
     let state_sched = ctx.state.clone();
     let monitor_sched = ctx.monitor.clone();

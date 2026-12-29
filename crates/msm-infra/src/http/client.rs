@@ -1,5 +1,3 @@
-//! 安全 HTTPS 下載用戶端（強制 TLS 1.2+、手動白名單重導向、熔斷限流與串流雜湊驗證）。
-
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr};
@@ -24,7 +22,6 @@ use crate::http::circuit_breaker::HostCircuitBreaker;
 use crate::http::policy::{HttpUrlPolicy, TrustedHostPolicy};
 use crate::http::rate_limiter::HostRateLimitPacer;
 
-/// 最大手動重導向跳數。
 pub const MAX_REDIRECT_HOPS: usize = 5;
 
 static SHARED_HTTP_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -101,7 +98,6 @@ fn shared_http_client() -> CoreResult<&'static Client> {
     Ok(SHARED_HTTP_CLIENT.get_or_init(|| client))
 }
 
-/// 支援熔斷、限流與雜湊串流驗證的安全 HTTP 用戶端（共用全域 Tokio 執行期、熔斷器與限流器）。
 pub struct HttpDownloadClient {
     client: &'static Client,
     user_agent: String,
@@ -112,7 +108,6 @@ pub struct HttpDownloadClient {
 }
 
 impl HttpDownloadClient {
-    /// 建立預設用戶端（強制 TLS 1.2+、停用自動重導向、共用全域連線池／Tokio 執行期與熔斷／限流狀態）。
     pub fn new(user_agent: &str, timeout: Duration) -> CoreResult<Self> {
         let client = shared_http_client()?;
         let runtime = shared_runtime()?;
@@ -127,7 +122,6 @@ impl HttpDownloadClient {
         })
     }
 
-    /// 執行安全 GET 並驗證每跳重導向主機與公開 IP。
     pub async fn send_get_with_redirects(
         &self,
         initial_url: &str,
@@ -209,7 +203,6 @@ impl HttpDownloadClient {
 }
 
 impl HttpDownloadClient {
-    /// 以 HTTPS POST 送出 JSON 並讀取回應文字（受主機白名單、熔斷器與限速節流保護）。
     pub fn post_json_text(
         &self,
         url: &str,
@@ -306,7 +299,6 @@ impl HttpDownloadClient {
         String::from_utf8(out).map_err(|e| CoreError::http(format!("{label}非有效 UTF-8：{e}")))
     }
 
-    /// 下載檔案至指定路徑（原子替換、限制大小與主機白名單；供未附雜湊之官方安裝器使用）。
     pub fn download_to_file(
         &self,
         url: &str,
@@ -318,7 +310,6 @@ impl HttpDownloadClient {
         Ok(())
     }
 
-    /// 下載檔案並於串流寫入時同步計算 SHA-256（避免寫檔後重讀計算 sidecar 雜湊）。
     pub fn download_to_file_returning_sha256(
         &self,
         url: &str,
@@ -449,7 +440,6 @@ impl HttpPort for HttpDownloadClient {
     }
 }
 
-/// 串流讀取並驗證雜湊後原子寫入目標（供離線測試與共用下載驗證邏輯使用）。
 pub fn copy_stream_verified<R: Read>(
     mut reader: R,
     destination: &Path,
@@ -515,14 +505,12 @@ pub fn copy_stream_verified<R: Read>(
     result
 }
 
-/// 計算指定位元組的十六進位雜湊值（小寫）。
 pub fn compute_hex_digest(algorithm: HashAlgorithm, data: &[u8]) -> String {
     let mut hasher = StreamingHasher::new(algorithm);
     hasher.update(data);
     hasher.finalize_hex()
 }
 
-/// 串流讀取檔案並計算小寫十六進位雜湊值。
 pub fn compute_file_hash_hex(path: &Path, algorithm: HashAlgorithm) -> CoreResult<String> {
     let mut file = std::fs::File::open(path)
         .map_err(|e| CoreError::io(format!("開啟檔案計算雜湊失敗 ({})：{e}", path.display())))?;
@@ -602,7 +590,6 @@ fn ensure_ip_literal_public(host: &str) -> CoreResult<()> {
     Ok(())
 }
 
-/// 驗證重導向目標是否為受信任來源（供上層共用檢查）。
 pub fn resolve_redirect_url(
     current_url: &str,
     location: &str,

@@ -26,7 +26,7 @@ env:
 
 jobs:
   betterleaks:
-    name: 隱私與機密資訊檢查 (Betterleaks)
+    name: Secret Scan (Betterleaks)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,13 +36,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: 隱私與機密資訊檢查 (Betterleaks)
+      - name: Secret Scan (Betterleaks)
         env:
           # renovate: datasource=github-release-attachments depName=betterleaks/betterleaks
           BETTERLEAKS_VERSION: v2.0.3
           BETTERLEAKS_SHA256: 08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac
         run: |
-          # 直接下載釘選版本並以寫死的 SHA-256 驗證後執行
           . ./scripts/lib/Common.ps1
           $versionNoV = $env:BETTERLEAKS_VERSION.TrimStart('v')
           $archive = Join-Path $env:RUNNER_TEMP "betterleaks.tar.gz"
@@ -51,19 +50,19 @@ jobs:
           $toolDir = Join-Path $env:RUNNER_TEMP "betterleaks"
           New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
           tar -xzf $archive -C $toolDir betterleaks
-          if ($LASTEXITCODE -ne 0) { throw "解壓縮 Betterleaks 失敗" }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract Betterleaks" }
           & (Join-Path $toolDir "betterleaks") git --config .betterleaks.toml --redact --exit-code 1 .
-          if ($LASTEXITCODE -ne 0) { throw "Betterleaks 偵測到機密資訊" }
+          if ($LASTEXITCODE -ne 0) { throw "Betterleaks detected secrets" }
 
-      - name: 檢查網站 JavaScript 語法
+      - name: Check website JavaScript syntax
         run: |
-          $jsFiles = @(Get-ChildItem -LiteralPath "docs/assets/js" -Filter "*.js" -Recurse -File | Sort-Object FullName)
-          if ($jsFiles.Count -eq 0) { throw "找不到任何網站 JS 檔案" }
+          $jsFiles = @(Get-ChildItem -LiteralPath "website/assets/js" -Filter "*.js" -Recurse -File | Sort-Object FullName)
+          if ($jsFiles.Count -eq 0) { throw "No website JS files found" }
           foreach ($file in $jsFiles) {
               node --check $file.FullName
-              if ($LASTEXITCODE -ne 0) { throw "JavaScript 語法檢查失敗：$($file.FullName)" }
+              if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $($file.FullName)" }
           }
-          Write-Host "已通過 $($jsFiles.Count) 個 JavaScript 檔案語法檢查"
+          Write-Host "Passed syntax check for $($jsFiles.Count) JavaScript file(s)"
 
   quality:
     name: Rust Quality & Tests
@@ -81,14 +80,12 @@ jobs:
           shared-key: "ci-quality"
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: 安裝釘選版 cargo-machete
+      - name: Install pinned cargo-machete
         env:
-          # 注意：MACHETE_SHA256 須維持小寫十六進位，避免 Renovate 誤中上游大寫且無檔名的 .sha256 文字檔
           # renovate: datasource=github-release-attachments depName=bnjbvr/cargo-machete
           MACHETE_VERSION: v0.10.1
           MACHETE_SHA256: 64bd4ceae7680af1d1468cc1edbe09c9bea6221f4f525231c8213666eb01fa5a
         run: |
-          # 直接下載釘選版本並以寫死的 SHA-256 驗證後放入 CARGO_HOME\bin
           . ./scripts/lib/Common.ps1
           $archive = Join-Path $env:RUNNER_TEMP "cargo-machete.tar.gz"
           $url = "https://github.com/bnjbvr/cargo-machete/releases/download/$env:MACHETE_VERSION/cargo-machete-$env:MACHETE_VERSION-x86_64-pc-windows-msvc.tar.gz"
@@ -96,18 +93,18 @@ jobs:
           $toolDir = Join-Path $env:RUNNER_TEMP "cargo-machete"
           New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
           tar -xzf $archive -C $toolDir
-          if ($LASTEXITCODE -ne 0) { throw "解壓縮 cargo-machete 失敗" }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract cargo-machete" }
           $exe = Get-ChildItem -LiteralPath $toolDir -Filter "cargo-machete.exe" -Recurse -File | Select-Object -First 1
-          if ($null -eq $exe) { throw "解壓縮結果找不到 cargo-machete.exe" }
+          if ($null -eq $exe) { throw "cargo-machete.exe not found in archive" }
           $cargoBin = if ([string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { Join-Path $env:USERPROFILE ".cargo\bin" } else { Join-Path $env:CARGO_HOME "bin" }
           New-Item -ItemType Directory -Path $cargoBin -Force | Out-Null
           Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $cargoBin "cargo-machete.exe") -Force
 
-      - name: Rust 品質門禁 (Format, Clippy, Machete, Tests, Version, Website JS)
+      - name: Rust Quality Gate (Format, Clippy, Machete, Tests, Version, Website JS)
         run: ./scripts/rust_quality_gate.ps1
 
   publish-check:
-    name: Rust 單一執行檔建置驗證
+    name: Rust Single Executable Build Check
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -122,11 +119,11 @@ jobs:
           shared-key: "win-release"
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: 建置 Release 單一執行檔
+      - name: Build release single executable
         run: ./scripts/rust_build.ps1
 
   dependency-audit:
-    name: Rust 相依套件弱點檢查 (cargo-audit)
+    name: Rust Dependency Audit (cargo-audit)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -142,9 +139,9 @@ jobs:
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: 執行 cargo-audit
+      - name: Run cargo-audit
         run: |
           cargo install --locked cargo-audit --version 0.23.0
-          if ($LASTEXITCODE -ne 0) { throw "安裝 cargo-audit 失敗" }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to install cargo-audit" }
           cargo audit
-          if ($LASTEXITCODE -ne 0) { throw "cargo-audit 偵測到相依套件安全弱點" }
+          if ($LASTEXITCODE -ne 0) { throw "cargo-audit detected security vulnerabilities" }

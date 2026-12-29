@@ -1,5 +1,7 @@
 # Minecraft 伺服器管理器技術手冊（Rust + Slint）
 
+**繁體中文** | [English](TECHNICAL_OVERVIEW.en.md)
+
 ## 技術堆疊
 
 | 項目 | 技術 |
@@ -7,7 +9,7 @@
 | **系統** | Windows 10（2004 / Build 19041+）與 Windows 11 x64 |
 | **語言** | Rust（edition 2024）、靜態 CRT（`+crt-static`） |
 | **介面** | Slint（`FemtoVG` ＋ `Software` 自動備援）、自訂無框 `FluentTitleBar` |
-| **打包** | 真正單一 `.exe`，一般正式模式不解壓、不寫 `%TEMP%`（僅「試用模式」使用 `%TEMP%` 獨立暫存目錄） |
+| **打包** | 真正單一 `.exe`，一般正式模式不解壓縮、不寫 `%TEMP%`（僅「試用模式」使用 `%TEMP%` 獨立暫存目錄） |
 | **安全編譯** | `control-flow-guard`、`/CETCOMPAT`、`lto = "fat"`、`panic = "abort"`、`strip = "symbols"` |
 | **授權** | `GPL-3.0-only` |
 
@@ -31,9 +33,9 @@ tests/
 ## 核心設計重點
 
 1. **資料相容**：固定放 `%LOCALAPPDATA%\Programs\MinecraftServerManager`（支援 `MSM_USER_DATA_DIR` 覆寫），100% 相容 C# v2.3.3 的 `user_settings.json`、`servers.json`、`running_servers.json` 與啟動腳本。
-2. **安全檔案與壓縮**：用 Win32 控制代碼驗證真實路徑（防路徑逃逸與 Junction），原子替換寫檔；解壓防 Zip Slip、Zip Bomb，還原前先暫存 `logs/` 與 `crash-reports/`。
+2. **安全檔案與壓縮**：用 Win32 控制代碼驗證真實路徑（防路徑逃逸與 Junction），原子替換寫檔；解壓縮防 Zip Slip、Zip Bomb，還原前先暫存 `logs/` 與 `crash-reports/`。
 3. **行程與安全**：直接呼叫 `CreateProcessW` 啟動 `java.exe`（不經 `cmd.exe`）；短命工具綁定 Job Object；過濾危險 JVM 參數與敏感環境變數；Java 版本只依 Mojang 官方 JSON 判斷（快取未命中時於背景單筆補抓，且安裝／升級／手動掃描會強制略過快取重掃並覆寫 `java_candidates_cache.json`）。
-4. **網路與更新**：僅走公開 HTTPS、TLS 1.2/1.3、逐跳檢查重新導向主機、限流與熔斷；自動更新只接受 GitHub 不可變 Release 並驗證 `.sha256`（不買商業憑證）。
+4. **網路與更新**：僅走公開 HTTPS、TLS 1.2/1.3、逐跳檢查重新導向主機、限流與熔斷；自動更新只接受 GitHub 不可變 Release 並驗證 `.sha256` 與 64 位元 PE 標頭（不買商業憑證）。
 5. **Win10/11 視覺與 DPI**：啟動時用 `RtlGetVersion` 判斷真實版本；Win11 用原生 Mica 與圓角，Win10 用深色標題列與模擬 Mica 柔和底色；主視窗於事件迴圈取得 `HWND` 後透過 `SetWindowPlacement` 還原座標、大小與最大化狀態；介面縮放倍率透過 `SLINT_SCALE_FACTOR` 套用，變更確認後會釋放單一執行個體鎖並移除繼承的舊環境變數後自動重新啟動。
 6. **模組與相依解析**：掃描 Jar-in-Jar 內嵌相依（`embedded_ids`），並與 Modrinth 查詢流程整合（Hash-first 補查、批次版本快取、Quilt 展開 `["quilt", "fabric"]`、NeoForge 維持 `["neoforge"]`、排除僅限用戶端／單人模組與跨主版本升級警示）。
 
@@ -46,9 +48,9 @@ tests/
 | R1 | 分層相依 | `msm-domain` 零內部依賴；`msm-core` 僅依賴 `msm-domain`；`msm-win32` 不依賴 `msm-core`/`msm-infra`/`msm-app`；`msm-infra` 不依賴 `msm-app` | 自動 | 無 |
 | R2 | 原始碼與測試分離 | 所有 `crates/*/src/` 禁止內嵌 `#[cfg(test)]` | 自動 | 無 |
 | R3 | 單一平台目標 | 僅支援 Windows 10/11 x64，正式碼禁止冗餘 `#[cfg(windows)]` 或 `#[cfg(not(windows))]` | 自動 | 無 |
-| R4 | `unsafe` 封裝 | Win32 `unsafe` 集中封裝於 `msm-win32` 並附 `// Safety:` 註解 | 人工／審查 | `crates/msm-app/src/main.rs`（啟動單執行緒前端設定環境變數） |
+| R4 | `unsafe` 封裝 | Win32 `unsafe` 集中封裝於 `msm-win32` 並附 `// SAFETY:` 註解 | 人工／審查 | `crates/msm-app/src/main.rs`（啟動單執行緒前端設定環境變數） |
 | R5 | 檔案 I/O 與防符號連結 | 讀寫／邊界驗證統一經 `SafeFileSystem`（`read_bytes_bounded`、`write_atomic`、`resolve_stable_*`、`sanitize_*`）；防重剖析開檔用 `msm_win32::open_file_no_reparse`；目錄屬性用 `fs::symlink_metadata`；`FILE_ATTRIBUTE_REPARSE_POINT` 常數唯一來源為 `msm_win32::FILE_ATTRIBUTE_REPARSE_POINT` | 自動（常數與 `ZipArchive::extract`） | `crates/msm-infra/src/logging.rs`（日誌與 `session.marker` 直接呼叫 `std::fs`）；試用模式／底層串流／既有目錄操作（`app_shell.rs`、`backup.rs`、`import.rs`、`relocator.rs`、`updater/service.rs`、`safe_zip.rs`、`mrpack.rs`、`http/client.rs`、`exporter.rs`、`pe_inspector.rs`、`inspector.rs`） |
-| R6 | ZIP / JAR 安全 | 禁止 `ZipArchive::extract(`（防 `RUSTSEC-2026-0546` / CVE-2026-115909）；解壓統一複用 `SafeZipArchive`（含 `is_link_or_special_node` 與壓縮炸彈檢查）；JAR MANIFEST 解析統一用 `integrity_jar::parse_manifest_headers`（支援 RFC 續行） | 自動 | `crates/msm-infra/src/servers/mrpack.rs`（逐項解壓 `.mrpack` 覆寫檔，共用 `is_link_or_special_node`） |
+| R6 | ZIP / JAR 安全 | 禁止 `ZipArchive::extract(`（防 `RUSTSEC-2026-0546` / CVE-2026-115909）；解壓縮統一複用 `SafeZipArchive`（含 `is_link_or_special_node` 與壓縮炸彈檢查）；JAR MANIFEST 解析統一用 `integrity_jar::parse_manifest_headers`（支援 RFC 續行） | 自動 | `crates/msm-infra/src/servers/mrpack.rs`（逐項解壓縮 `.mrpack` 覆寫檔，共用 `is_link_or_special_node`） |
 | R7 | 外部行程安全 | 禁止 `cmd.exe /c` 或 `cmd /c`；直接呼叫 `CreateProcessW` 或 `ProcessRunner`（短命工具綁定 `JobObject`） | 自動 | 無 |
 | R8 | HTTP 與重導向安全 | 統一經 `HttpDownloadClient` + `TrustedHostPolicy` + `resolve_redirect_url`；強制 TLS 1.2/1.3、逐跳驗證公開 IP 與主機白名單 | 審查／整合測試 | `crates/msm-infra/src/network.rs`（`PUBLIC_IP_CLIENT`：並行 HTTPS 競速探測公網 IP，已掛載共用 `PublicIpDnsResolver`，強制 HTTPS/TLS 1.2+、禁止重導向、4 秒逾時） |
 | R9 | 載入器規則單一來源 | 載入器解析、檔案配置與 Modrinth 查詢清單統一經 `LoaderKind::parse`、`LoaderKind::descriptor()`、`LoaderKind::layout()` | 審查／單元測試 | `crates/msm-infra/src/mods/modrinth.rs`（額外支援 `spigot`／`purpur`／`velocity`／`waterfall`／`bungeecord` 查詢別名） |

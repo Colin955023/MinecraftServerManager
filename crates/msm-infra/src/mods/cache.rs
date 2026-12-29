@@ -1,5 +1,3 @@
-//! 模組快取索引持久化（相容 .modcache/mod_index.json）。
-
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -8,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::fs::SafeFileSystem;
 
-/// .modcache/mod_index.json 單筆快取項目。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ModCacheEntry {
     #[serde(rename = "FileSizeBytes", alias = "fileSizeBytes", default)]
@@ -28,7 +25,6 @@ pub struct ModCacheEntry {
 static MOD_INDEX_SAVE_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
 
-/// 模組快取索引管理器。
 pub struct ModIndexPersistence {
     index_path: PathBuf,
     entries: BTreeMap<String, ModCacheEntry>,

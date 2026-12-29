@@ -1,5 +1,3 @@
-//! Java 管理、外觀設定與自動更新回呼。
-
 use crate::*;
 
 pub(crate) fn refresh_java_install_versions(
@@ -84,7 +82,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             );
         });
     }
-    // Java 管理回呼（背景執行緒避免凍結 UI）
     {
         let state_js = state.clone();
         let weak_js = window.as_weak();
@@ -215,7 +212,6 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         });
     }
 
-    // 自動更新與備份偏好設定回呼
     {
         let state_au = state.clone();
         let weak_au = window.as_weak();
@@ -380,8 +376,74 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     w.set_backup_retention_input(saved.to_string().into());
                 }
                 Err(err) => {
-                    show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
+                    show_toast(
+                        &w,
+                        "Failed to save setting",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
                 }
+            }
+        });
+    }
+    {
+        let state_bd = state.clone();
+        let weak_bd = window.as_weak();
+        window.on_backup_retention_days_applied(move |raw_text| {
+            let Some(w) = weak_bd.upgrade() else {
+                return;
+            };
+            let Ok(parsed) = raw_text.trim().parse::<u32>() else {
+                show_toast(
+                    &w,
+                    "Invalid number",
+                    "Enter an integer between 0 and 3650 (0 = unlimited).",
+                    ToastSeverity::Warning,
+                );
+                return;
+            };
+            match state_bd.borrow_mut().set_backup_retention_days(parsed) {
+                Ok(saved) => {
+                    w.set_backup_retention_days_input(saved.to_string().into());
+                }
+                Err(err) => {
+                    show_toast(
+                        &w,
+                        "Failed to save setting",
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
+            }
+        });
+    }
+    {
+        let state_lg = state.clone();
+        let weak_lg = window.as_weak();
+        window.on_language_selected(move |idx| {
+            let Some(w) = weak_lg.upgrade() else {
+                return;
+            };
+            let code = msm_app::i18n::UiLanguage::from_index(idx);
+            let active = msm_app::i18n::UiLanguage::from_setting(code);
+            if let Err(err) = state_lg.borrow_mut().set_language(code) {
+                show_toast(
+                    &w,
+                    active.tr("儲存語言設定失敗", "Failed to save language"),
+                    &err.to_string(),
+                    ToastSeverity::Error,
+                );
+            } else {
+                let msg = active.tr(
+                    "語言設定已儲存，重新啟動後套用完整介面文字。",
+                    "Language saved. Restart to apply full UI text.",
+                );
+                show_toast(
+                    &w,
+                    active.tr("語言已更新", "Language updated"),
+                    msg,
+                    ToastSeverity::Success,
+                );
             }
         });
     }

@@ -1,5 +1,3 @@
-//! 本機模組／外掛 JAR 掃描、中繼資料解析與啟用／停用切換。
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufReader, Read};
@@ -12,7 +10,6 @@ use zip::ZipArchive;
 
 use crate::mods::cache::ModIndexPersistence;
 
-/// 本機已安裝模組或外掛資訊。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledModInfo {
     pub file_name: String,
@@ -32,11 +29,9 @@ pub struct InstalledModInfo {
 
 const MAX_META_BYTES: u64 = 512 * 1024;
 
-/// 本機模組／外掛掃描器。
 pub struct LocalModScanner;
 
 impl LocalModScanner {
-    /// 掃描指定 mods/ 或 plugins/ 目錄中的 .jar 與 .jar.disabled。
     pub fn scan_directory(dir: &Path) -> CoreResult<Vec<InstalledModInfo>> {
         if !dir.is_dir() {
             return Ok(Vec::new());
@@ -116,7 +111,6 @@ impl LocalModScanner {
             }
         }
 
-        // 未命中快取的模組數 > 16 時，以有限執行緒（最多 4 條）平行解析 JAR metadata
         for (task, parsed) in parse_uncached_mods(uncached) {
             results.push(record_parsed_mod(
                 cache.as_mut(),
@@ -142,7 +136,6 @@ impl LocalModScanner {
         Ok(results)
     }
 
-    /// 切換模組／外掛的啟用狀態（.jar ↔ .jar.disabled），回傳新路徑。
     pub fn toggle_enabled(path: &Path) -> CoreResult<PathBuf> {
         if msm_win32::is_reparse_point(path).unwrap_or(true) {
             return Err(CoreError::validation(
@@ -369,7 +362,6 @@ fn record_parsed_mod(
     }
 }
 
-/// 擷取 Jar-in-Jar 內嵌模組 ID（支援 Forge/NeoForge `META-INF/jarjar/metadata.json` 與 Fabric/Quilt `jars[]`）。
 fn read_embedded_jar_ids<R: Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     fabric_json: Option<&Value>,
@@ -439,7 +431,6 @@ fn read_embedded_jar_ids<R: Read + std::io::Seek>(
 fn embedded_jar_file_to_id(file_path: &str) -> Option<String> {
     let base = file_path.rsplit(['/', '\\']).next()?;
     let stem = base.strip_suffix(".jar").unwrap_or(base);
-    // 截取版本數字段之前的模組名稱（如 flywheel-forge-1.20.1-1.0.5 -> flywheel）
     let mut end = stem.len();
     for (idx, part) in stem.match_indices('-') {
         if let Some(next_ch) = stem[idx + part.len()..].chars().next()
@@ -731,7 +722,6 @@ fn parse_toml_field_in_mods_section(content: &str, key_target: &str) -> Option<S
     top_level_fallback
 }
 
-/// 支援 TOML 多行常值字串（`'''...'''`）、多行基本字串（`"""..."""`）、單雙引號與行內註解剝離。
 fn extract_toml_value_at(content: &str, mut pos: usize) -> (String, usize) {
     let bytes = content.as_bytes();
     while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r' | b'\n') {
@@ -829,7 +819,6 @@ fn unescape_toml_string(value: &str) -> String {
     out
 }
 
-/// 計算指定檔案的小寫十六進位 SHA-512 雜湊（供 Modrinth 批次更新檢查使用）。
 pub fn compute_file_sha512(path: &Path) -> CoreResult<String> {
     crate::http::compute_file_hash_hex(path, msm_core::HashAlgorithm::Sha512)
 }
@@ -847,7 +836,6 @@ fn read_zip_text<R: Read + std::io::Seek>(
     Some(text)
 }
 
-/// 僅解析第一個 [[mods]] 區塊中的 modId、displayName、version，避免誤抓 [[dependencies.*]] 與行尾註解。
 fn parse_forge_mods_toml(content: &str) -> (String, String, String) {
     let mut in_first_mods = false;
     let mut seen_mods = false;
@@ -916,7 +904,6 @@ fn parse_forge_mods_toml(content: &str) -> (String, String, String) {
     (id, name, ver)
 }
 
-/// 從 Forge / NeoForge `mods.toml` 的 `[[dependencies.*]]` 區塊解析 `modId = "minecraft"` 的 `versionRange`。
 fn parse_forge_minecraft_dependency_range(content: &str) -> Option<String> {
     let mut in_dep_section = false;
     let mut current_mod_id: Option<String> = None;
@@ -987,7 +974,6 @@ fn parse_forge_minecraft_dependency_range(content: &str) -> Option<String> {
     None
 }
 
-/// 僅解析頂層 YAML 鍵值（無前導空白），忽略巢狀區塊如 commands: / dependencies: 與行尾 # 註解。
 fn parse_top_level_yaml_kv(content: &str, key: &str) -> Option<String> {
     for raw in content.lines() {
         if raw.starts_with(' ') || raw.starts_with('\t') {
@@ -1032,7 +1018,6 @@ fn clean_scalar_value(rhs: &str) -> String {
         .to_owned()
 }
 
-/// 優先從 `.modcache/mod_index.json` 讀取符合檔案大小與修改時間的 SHA-512，未命中時才計算並寫回快取。
 pub fn compute_file_sha512_cached(
     path: &Path,
     file_name: &str,

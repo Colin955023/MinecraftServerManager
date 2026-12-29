@@ -3,7 +3,7 @@ name = "msm-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "MinecraftServerManager 工作流程與介面（僅依賴 msm-domain）"
+description = "MinecraftServerManager workflows and interfaces (depends only on msm-domain)"
 
 [dependencies]
 msm-domain = { path = "../msm-domain" }

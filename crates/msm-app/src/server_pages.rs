@@ -1,5 +1,3 @@
-//! 建立伺服器、匯入伺服器與管理伺服器的純業務流程控制器。
-
 use msm_infra::logging::AppLogger;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -38,7 +36,6 @@ pub use crate::server_pages_properties::{
     build_advanced_property_entries, load_properties_text, save_properties_text,
 };
 
-/// 介面支援建立的 5 種伺服器載入器（順序對應 UI 選項索引）。
 pub const CREATABLE_LOADERS: [LoaderKind; 5] = [
     LoaderKind::Paper,
     LoaderKind::Fabric,
@@ -47,7 +44,6 @@ pub const CREATABLE_LOADERS: [LoaderKind; 5] = [
     LoaderKind::NeoForge,
 ];
 
-/// 建立伺服器表單輸入。
 #[derive(Debug, Clone)]
 pub struct CreateServerFormInput {
     pub name: String,
@@ -62,7 +58,6 @@ pub struct CreateServerFormInput {
     pub accept_eula: bool,
 }
 
-/// 匯入來源類型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportSourceKind {
     Directory,
@@ -80,7 +75,6 @@ impl ImportSourceKind {
     }
 }
 
-/// 匯入伺服器表單輸入。
 #[derive(Debug, Clone)]
 pub struct ImportServerFormInput {
     pub source_kind: ImportSourceKind,
@@ -91,7 +85,6 @@ pub struct ImportServerFormInput {
     pub transfer_mode: ImportTransferMode,
 }
 
-/// 匯入完成摘要。
 #[derive(Debug, Clone)]
 pub struct ImportServerOutcome {
     pub server_name: String,
@@ -103,7 +96,6 @@ pub struct ImportServerOutcome {
     pub init_verified_ready: Option<bool>,
 }
 
-/// 管理頁伺服器列表列摘要。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerSummaryRow {
     pub name: String,
@@ -128,7 +120,6 @@ pub struct ServerSummaryRow {
     pub size_label: String,
 }
 
-/// 從資料夾、ZIP 或 .mrpack 匯入既有伺服器，並透過 `on_progress(percent, message)` 回報進度。
 pub fn import_server_with_progress<F>(
     servers_root: &Path,
     input: &ImportServerFormInput,
@@ -225,7 +216,6 @@ where
 static CACHED_RUNNING_NAMES: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> =
     std::sync::OnceLock::new();
 
-/// 更新背景執行緒查詢到的執行中伺服器名稱快取（供 `list_servers_with_size_cache` 免阻塞 UI）。
 pub fn set_cached_running_names(names: BTreeSet<String>) {
     let lock = CACHED_RUNNING_NAMES.get_or_init(|| std::sync::Mutex::new(BTreeSet::new()));
     if let Ok(mut guard) = lock.lock() {
@@ -233,7 +223,6 @@ pub fn set_cached_running_names(names: BTreeSet<String>) {
     }
 }
 
-/// 快速列出伺服器清單（使用記憶體容量／Java／執行中狀態快取，避免於 UI 主執行緒阻塞掃描或呼叫 java.exe）。
 pub fn list_servers_with_size_cache(
     user_data_dir: &Path,
     servers_root: &Path,
@@ -320,7 +309,6 @@ pub fn list_servers_with_size_cache(
     Ok(rows)
 }
 
-/// 更新指定伺服器設定的輸入參數。
 pub struct UpdateServerSettingsInput<'a> {
     pub servers_root: &'a Path,
     pub user_data_dir: &'a Path,
@@ -332,7 +320,6 @@ pub struct UpdateServerSettingsInput<'a> {
     pub java_path: &'a str,
 }
 
-/// 更新指定伺服器的記憶體、JVM 參數、Java 與備份路徑，並於偵測到啟動目標時同步更新啟動腳本。
 pub fn update_server_settings(input: &UpdateServerSettingsInput<'_>) -> CoreResult<ServerConfig> {
     let UpdateServerSettingsInput {
         servers_root,
@@ -386,7 +373,6 @@ pub fn update_server_settings(input: &UpdateServerSettingsInput<'_>) -> CoreResu
     Ok(updated)
 }
 
-/// 依目前 `servers.json` 設定強制重建伺服器的 `start_server.bat`（與必要的 `user_jvm_args.txt`）。
 pub fn rebuild_server_start_scripts(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -406,7 +392,6 @@ pub fn rebuild_server_start_scripts(
     })
 }
 
-/// 切換並原子寫入指定伺服器的 `eula.txt` 同意狀態。
 pub fn set_server_eula_accepted(
     servers_root: &Path,
     server_name: &str,
@@ -490,7 +475,6 @@ fn write_managed_start_scripts(
     Ok(Some(target))
 }
 
-/// 移除伺服器登記；delete_files 為 true 時會先驗證路徑位於 servers_root 內才刪除資料夾。
 pub fn delete_server(servers_root: &Path, server_name: &str, delete_files: bool) -> CoreResult<()> {
     let store = ServerRegistryStore::new(servers_root);
     let existing = require_server_config(&store, server_name)?;
@@ -507,7 +491,6 @@ pub fn delete_server(servers_root: &Path, server_name: &str, delete_files: bool)
     store.remove_by_name(existing.name().as_str())
 }
 
-/// 同一伺服器＋MC 版本缺少相容 Java 時僅記錄一次警告，避免介面連續觸發時洗版。
 fn log_missing_java_once(server_name: &str, mc_version: &str, detail: &str) {
     static WARNED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();
@@ -524,7 +507,6 @@ fn log_missing_java_once(server_name: &str, mc_version: &str, detail: &str) {
     );
 }
 
-/// 確認新的 `start_server.bat` 已驗證無誤後，僅清理經內容確認屬於啟動用途的舊腳本（非啟動輔助腳本保留不動）。
 pub(crate) fn cleanup_legacy_startup_scripts(
     server_dir: &Path,
     expected_target: &str,
@@ -555,7 +537,6 @@ pub(crate) fn cleanup_legacy_startup_scripts(
     }
 }
 
-/// 遷移伺服器根目錄並更新 servers.json 與 user_settings.json。
 pub fn relocate_servers_root(
     user_data_dir: &Path,
     old_root: &Path,
@@ -572,12 +553,10 @@ pub fn loader_from_index(index: i32) -> CoreResult<LoaderKind> {
     Ok(CREATABLE_LOADERS[idx])
 }
 
-/// 依系統實體總記憶體計算建議最大記憶體（總量一半、無條件捨去至 256 MB 倍數、下限 1024 MB）。
 pub fn suggested_max_memory_mb(sys_total_mb: u64) -> u32 {
     (((sys_total_mb / 2).max(1024) / 256) * 256) as u32
 }
 
-/// 驗證最大／最小記憶體是否超過系統實體總記憶體（超過時強制阻擋）。
 pub fn validate_memory_against_system(max_mb: u32, min_mb: Option<u32>) -> CoreResult<()> {
     if let Some(min) = min_mb
         && min > max_mb
@@ -637,7 +616,6 @@ pub(crate) fn require_server_config(
         .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{target}")))
 }
 
-/// 產生建立伺服器預設名稱。
 pub fn default_server_name_for(loader_index: i32, mc_version: &str) -> String {
     let loader_name = loader_from_index(loader_index)
         .map(|l| l.descriptor().display_name)
@@ -650,12 +628,10 @@ pub fn default_server_name_for(loader_index: i32, mc_version: &str) -> String {
     }
 }
 
-/// 取得版本快取目錄（<user_data_dir>/Cache/versions）。
 pub fn versions_cache_dir(user_data_dir: &Path) -> PathBuf {
     user_data_dir.join("Cache").join("versions")
 }
 
-/// 同步讀取指定載入器的快取 Minecraft 版本清單（記憶體 → 磁碟，0ms 秒切用）。
 pub fn try_read_cached_mc_versions(user_data_dir: &Path, loader_index: i32) -> Option<Vec<String>> {
     let loader = loader_from_index(loader_index).ok()?;
     let cache_dir = versions_cache_dir(user_data_dir);
@@ -663,7 +639,6 @@ pub fn try_read_cached_mc_versions(user_data_dir: &Path, loader_index: i32) -> O
         .map(|items| items.into_iter().map(|v| v.version).collect())
 }
 
-/// 同步讀取指定載入器與 MC 版本的記憶體快取建置清單（含建議／最新標註，0ms 秒切用）。
 pub fn try_read_cached_loader_versions(
     user_data_dir: &Path,
     loader_index: i32,
@@ -681,7 +656,6 @@ pub fn try_read_cached_loader_versions(
     )
 }
 
-/// 查詢指定載入器支援的 Minecraft 版本清單（優先讀快取，缺少／過期／強制重整時才連線並寫入快取 JSON）。
 pub fn fetch_mc_versions_for_loader_cached(
     user_data_dir: &Path,
     loader_index: i32,
@@ -692,7 +666,6 @@ pub fn fetch_mc_versions_for_loader_cached(
     LoaderCatalogClient::new()?.fetch_minecraft_versions_cached(&cache_dir, loader, force_reload)
 }
 
-/// 查詢指定載入器與 Minecraft 版本對應的載入器版本清單（優先讀快取，含建議／最新標註）。
 pub fn fetch_loader_versions_for_mc_cached(
     user_data_dir: &Path,
     loader_index: i32,
@@ -708,7 +681,6 @@ pub fn fetch_loader_versions_for_mc_cached(
         .collect())
 }
 
-/// 啟動時預抓所有載入器與原版 MC 版本快取至 <user_data_dir>/Cache/versions/，避免切換載入器時等待。
 pub fn prewarm_version_caches(user_data_dir: &Path) {
     let cache_dir = versions_cache_dir(user_data_dir);
     let Ok(client) = LoaderCatalogClient::new() else {
@@ -743,7 +715,6 @@ pub fn prewarm_version_caches(user_data_dir: &Path) {
     });
 }
 
-/// 依 Mojang 官方 JSON 解析指定 Minecraft 版本所需 Java 主版本，並找出本機對應之絕對 java.exe。
 pub fn resolve_java_exe_for_mc(
     user_data_dir: &Path,
     mc_version: &str,
@@ -777,7 +748,6 @@ pub fn resolve_java_exe_for_mc(
     Ok((PathBuf::from(matched.path), required_major))
 }
 
-/// 依伺服器自訂 Java 路徑、Mojang 官方需求與本機偵測結果計算 `(java_ready, java_status_label)`。
 pub fn evaluate_java_status(
     custom_java: &str,
     required_java: Option<u32>,
@@ -810,7 +780,6 @@ pub fn evaluate_java_status(
     }
 }
 
-/// 完整線上建立伺服器，並透過 `on_progress(percent, message)` 回報下載與安裝器進度。
 pub fn create_server_online_with_progress<F>(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -915,7 +884,6 @@ where
     Ok(created)
 }
 
-/// 完整線上匯入伺服器，並透過 `on_progress` 與 `on_boot_event` 即時回報進度與初次啟動主控台輸出。
 pub fn import_server_online_with_events<F, E>(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -1119,7 +1087,6 @@ fn cleanup_failed_mrpack_import(
     }
 }
 
-/// 執行伺服器核心一鍵安全升級（驗證 Java、強制備份、下載新核心、驗證完整性、失敗自動回復）。
 pub fn upgrade_server_core(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -1156,7 +1123,6 @@ pub fn upgrade_server_core(
     )
 }
 
-/// 依 Minecraft 版本自動偵測本機最相容的 Java 執行檔路徑與提示文字（快取未命中時自動補抓單筆 Mojang 官方 JSON）。
 pub fn auto_detect_java_for_mc(
     user_data_dir: &Path,
     mc_version: &str,
@@ -1214,7 +1180,6 @@ fn auto_detect_java_for_mc_with_network(
     ))
 }
 
-/// 依目前 Minecraft 版本、自訂 Java 路徑、記憶體與載入器，產生即時 Java 需求提示與系統推薦 JVM 參數預覽。
 pub fn preview_java_and_recommended_jvm(
     user_data_dir: &Path,
     mc_version: &str,
@@ -1229,7 +1194,6 @@ pub fn preview_java_and_recommended_jvm(
     let runtimes = detector.detect_all().unwrap_or_default();
 
     let trimmed_java = java_path.trim();
-    // 推薦 JVM 參數一律以 MC 版本官方所需 Java 為準；僅在尚未取得官方需求時才退回手動指定之 Java 版本
     let (recommended_major, java_hint) = if !trimmed_java.is_empty() {
         let matched = runtimes
             .iter()
@@ -1292,7 +1256,6 @@ pub fn preview_java_and_recommended_jvm(
     (java_hint, preview)
 }
 
-/// 組合系統推薦 JVM 參數與使用者自訂參數（自動去重並套用安全過濾）。
 pub fn combine_recommended_and_custom_jvm_args(
     user_data_dir: &Path,
     mc_version: &str,
@@ -1336,7 +1299,6 @@ pub fn combine_recommended_and_custom_jvm_args(
     Ok(merged.join(" "))
 }
 
-/// 依 Mojang 官方版本 JSON 快取解析所需 Java 主版本（僅讀快取，絕不發起網路請求）。
 pub fn resolve_required_java_major_cached_only(
     user_data_dir: &Path,
     mc_version: &str,
@@ -1349,7 +1311,6 @@ pub fn resolve_required_java_major_cached_only(
     svc.get_cached_only(trimmed)
 }
 
-/// 依 Mojang 官方版本 JSON 快取解析所需 Java 主版本（絕不以 MC 版號硬猜）。
 pub fn resolve_required_java_major(user_data_dir: &Path, mc_version: &str) -> Option<u32> {
     let trimmed = mc_version.trim();
     if trimmed.is_empty() {
@@ -1369,7 +1330,6 @@ pub fn resolve_required_java_major(user_data_dir: &Path, mc_version: &str) -> Op
     }
 }
 
-/// 重新偵測單一已登記伺服器的核心載入器與 Minecraft 版本並寫回 servers.json。
 pub fn redetect_single_server(servers_root: &Path, server_name: &str) -> CoreResult<ServerConfig> {
     let store = ServerRegistryStore::new(servers_root);
     let existing = require_server_config(&store, server_name)?;
@@ -1418,7 +1378,6 @@ pub fn redetect_single_server(servers_root: &Path, server_name: &str) -> CoreRes
     Ok(updated)
 }
 
-/// 掃描伺服器存放區域。
 pub fn scan_servers_directory(servers_root: &Path) -> CoreResult<ServerScanReport> {
     ServerInspector::scan_servers_root(servers_root)
 }

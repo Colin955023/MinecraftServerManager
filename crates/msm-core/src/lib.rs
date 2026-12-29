@@ -1,5 +1,3 @@
-//! msm-core：核心工作流程、備份協調與抽象介面（僅依賴 msm-domain）。
-
 pub mod backup_coordinator;
 pub mod error;
 pub mod jvm_policy;

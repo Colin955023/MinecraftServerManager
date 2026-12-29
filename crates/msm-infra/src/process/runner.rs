@@ -1,5 +1,3 @@
-//! 無黑窗直接行程啟動、環境變數淨化、Job Object 綁定與背景輸出串流。
-
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -46,21 +44,18 @@ impl OutputBuffer {
     }
 }
 
-/// 輸出資料流來源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputStreamKind {
     Stdout,
     Stderr,
 }
 
-/// 單行子行程輸出。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOutputLine {
     pub stream: OutputStreamKind,
     pub text: String,
 }
 
-/// 受管子行程控制包裝（含 JobObject 與背景 stdout/stderr 串流）。
 pub struct ManagedProcess {
     pid: u32,
     child: Mutex<Child>,
@@ -71,7 +66,6 @@ pub struct ManagedProcess {
 }
 
 impl ManagedProcess {
-    /// 取出目前累積的所有輸出行並清空緩衝區。
     pub fn drain_output_lines(&self) -> Vec<ProcessOutputLine> {
         let Ok(mut guard) = self.lines.lock() else {
             return Vec::new();
@@ -79,7 +73,6 @@ impl ManagedProcess {
         guard.drain_all()
     }
 
-    /// 有限時間等待背景輸出讀取執行緒結束；逾時時回傳 false，避免管線未關閉造成永久卡死。
     pub fn join_output_readers_timeout(&self, timeout: Duration) -> bool {
         let mut handles = match self.readers.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -103,7 +96,6 @@ impl ManagedProcess {
         }
     }
 
-    /// 方便快速取得結束代碼與合併文字輸出（供短行程偵測與工具呼叫，預設 60 秒逾時並終止）。
     pub fn wait_with_collected_output(&self) -> CoreResult<(i32, String)> {
         self.wait_with_collected_output_timeout(DEFAULT_COLLECT_TIMEOUT)
     }
@@ -151,7 +143,6 @@ impl ManagedProcess {
         Ok(code)
     }
 
-    /// 以指定逾時輪詢等待子行程結束，並即時將每行輸出交給回呼（適合安裝器進度估算）。
     pub fn wait_with_line_callback_timeout<F>(
         &self,
         timeout: Duration,
@@ -177,7 +168,6 @@ impl ManagedProcess {
         Ok((code, combined))
     }
 
-    /// 以指定逾時輪詢等待子行程結束；逾時則強制終止並回傳錯誤，避免卡死執行緒。
     pub fn wait_with_collected_output_timeout(
         &self,
         timeout: Duration,
@@ -238,7 +228,6 @@ impl ManagedProcessPort for ManagedProcess {
     }
 }
 
-/// 統一的無黑窗行程執行器（不經 cmd.exe）。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProcessRunner;
 
@@ -247,10 +236,6 @@ impl ProcessRunner {
         Self
     }
 
-    /// 在獨立可見的終端機視窗執行子行程（不重導向 stdio，讓 CLI 進度條與狀態直接顯示），
-    /// 並於指定逾時內等待結束；逾時則強制終止並回傳錯誤。
-    ///
-    /// 刻意不綁定 `KILL_ON_JOB_CLOSE`，避免管理員關閉時意外中斷 OS 套件安裝交易。
     pub fn run_in_new_console_timeout(
         &self,
         program: &Path,
@@ -290,7 +275,6 @@ impl ProcessRunner {
         }
     }
 
-    /// 依規格啟動受管子行程並回傳具名 ManagedProcess。
     pub fn spawn_managed(&self, spec: &ProcessLaunchSpec) -> CoreResult<ManagedProcess> {
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args)

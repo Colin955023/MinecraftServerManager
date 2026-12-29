@@ -1,12 +1,10 @@
-//! 模組與外掛管理（掃描、.modcache 快取、Modrinth 相依規劃與 4 格式匯出）。
-
 pub mod cache;
 pub mod exporter;
 pub mod modrinth;
 pub mod scanner;
 
 pub use cache::{ModCacheEntry, ModIndexPersistence};
-pub use exporter::{ModListExportFormat, ModListExporter};
+pub use exporter::{ModListExportFormat, ModListExporter, parse_mod_list_file};
 pub use modrinth::{
     DependencyKind, DependencyPlan, DependencyResolutionRequest, MODRINTH_ALLOWED_HOSTS,
     ModDependencyPlanner, ModDependencyRef, ModrinthClient, ModrinthProjectHit,

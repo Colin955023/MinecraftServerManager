@@ -60,7 +60,7 @@ export component MainWindow inherits Window {
 
     in property <image> app-icon;
     in-out property <bool> window-maximized: false;
-    in-out property <int> active-page: 0; // 0=建立, 1=管理, 2=模組, 3=關於與設定, 4=匯入, 5=監控, 6=Java
+    in-out property <int> active-page: 0;
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in-out property <bool> sidebar-compact: false;
@@ -68,8 +68,8 @@ export component MainWindow inherits Window {
     in-out property <string> initial-setup-path: "";
     in-out property <string> busy-message: "";
     in-out property <int> busy-progress: -1;
-    in-out property <int> theme-mode-index: 0; // 0=跟隨系統, 1=深色, 2=淺色
-    in-out property <int> ui-scale-index: 0; // 0=跟隨系統, 1=90%, 2=100%, 3=110%, 4=125%, 5=150%
+    in-out property <int> theme-mode-index: 0;
+    in-out property <int> ui-scale-index: 0;
     in property <int> system-scale-percent: 100;
     in-out property <string> accent-hex: "#0078D4";
     in-out property <string> accent-input: "#0078D4";
@@ -84,7 +84,6 @@ export component MainWindow inherits Window {
     in property <int> server-count: 0;
     in property <int> running-count: 0;
 
-    // 伺服器管理狀態
     in property <[UiServerItem]> server-items: [];
     in-out property <string> selected-server-name: "";
     in property <string> selected-server-path: "";
@@ -96,9 +95,7 @@ export component MainWindow inherits Window {
     in-out property <string> edit-memory-min: "";
     in-out property <string> edit-java-path: "";
     in-out property <string> edit-backup-path: "";
-    in-out property <bool> edit-use-recommended-jvm: true;
     in-out property <bool> edit-eula-accepted: false;
-    in property <string> edit-recommended-jvm-preview: "";
     in-out property <string> edit-jvm-args: "";
     in-out property <string> properties-text: "";
     in-out property <bool> properties-raw-mode: false;
@@ -126,7 +123,6 @@ export component MainWindow inherits Window {
     in-out property <string> upgrade-target-mc: "";
     in-out property <string> upgrade-target-loader-ver: "";
 
-    // 建立伺服器表單
     in-out property <string> create-name: "";
     in-out property <string> create-mc-version: "";
     in-out property <int> create-mc-version-index: 0;
@@ -143,7 +139,6 @@ export component MainWindow inherits Window {
     in-out property <string> create-java-path: "";
     in-out property <bool> create-accept-eula: true;
 
-    // 匯入伺服器表單
     in-out property <int> import-source-kind: 0;
     in-out property <string> import-source-path: "";
     in-out property <string> import-server-name: "";
@@ -151,7 +146,6 @@ export component MainWindow inherits Window {
     in-out property <int> import-loader-override-index: 0;
     in-out property <int> import-transfer-mode: 0;
 
-    // 監控視窗狀態
     in property <string> monitor-server-name: "";
     in property <bool> monitor-is-running: false;
     in property <bool> monitor-is-ready: false;
@@ -190,7 +184,6 @@ export component MainWindow inherits Window {
     in property <string> monitor-crash-report-content: "";
     in-out property <string> monitor-command-input: "";
 
-    // 模組管理狀態
     in property <[string]> mods-available-servers: [];
     in property <string> mods-target-server: "";
     in property <string> mods-content-dir: "";
@@ -207,11 +200,11 @@ export component MainWindow inherits Window {
     in property <string> mods-picker-project-id: "";
     in property <string> mods-picker-project-title: "";
     in property <[UiModrinthVersion]> mods-picker-versions: [];
+    in-out property <int> mods-picker-channel-index: 0;
     in-out property <int> mods-modrinth-sort-index: 0;
     in property <int> mods-modrinth-page: 0;
     in-out property <string> mods-local-jar-input: "";
 
-    // Java 管理狀態
     in property <[UiJavaItem]> java-items: [];
     in property <[string]> java-install-versions: [];
     in-out property <int> java-vendor-index: 0;
@@ -220,15 +213,15 @@ export component MainWindow inherits Window {
     in property <string> java-status-text: "";
     in property <bool> java-status-is-ok: false;
 
-    // 更新與備份偏好設定
     in-out property <bool> auto-update-enabled: true;
     in property <string> update-check-status: "尚未檢查更新";
     in-out property <int> update-status-kind: 0;
     in property <bool> update-available: false;
     in-out property <bool> auto-backup-before-start: false;
     in-out property <string> backup-retention-input: "10";
+    in-out property <string> backup-retention-days-input: "0";
+    in-out property <int> language-index: 0;
 
-    // 確認對話框狀態
     in-out property <bool> confirm-visible: false;
     in property <string> confirm-title: "";
     in property <string> confirm-message: "";
@@ -243,7 +236,6 @@ export component MainWindow inherits Window {
     in property <string> toast-message: "";
     in property <int> toast-severity: 0;
 
-    // 標題列原生控制回呼
     callback titlebar-drag-requested();
     callback titlebar-minimize-requested();
     callback titlebar-toggle-maximize-requested();
@@ -261,7 +253,6 @@ export component MainWindow inherits Window {
     callback test-sound-requested();
     callback dismiss-toast();
 
-    // 建立／匯入／管理回呼
     callback create-server-submitted();
     callback create-loader-changed(int);
     callback create-mc-version-changed(string);
@@ -269,6 +260,8 @@ export component MainWindow inherits Window {
     callback create-reload-loader-versions-requested();
     callback create-auto-detect-java-requested();
     callback create-refresh-jvm-preview-requested();
+    callback create-recommended-jvm-toggled(bool);
+    callback create-jvm-args-edited(string);
     callback create-reset-form-requested();
     callback open-data-dir-requested();
     callback open-url-requested(string);
@@ -301,7 +294,6 @@ export component MainWindow inherits Window {
     callback upgrade-mc-changed(string);
     callback execute-upgrade-requested(string, string);
 
-    // 監控視窗回呼
     callback open-monitor-requested(string);
     callback monitor-start-requested();
     callback monitor-stop-requested();
@@ -319,7 +311,6 @@ export component MainWindow inherits Window {
     callback monitor-add-player-requested(int, string);
     callback monitor-remove-player-requested(int, string);
 
-    // 模組管理回呼
     callback mods-select-server-requested(string);
     callback mods-refresh-requested();
     callback mods-open-dir-requested();
@@ -338,6 +329,8 @@ export component MainWindow inherits Window {
     callback mods-modrinth-pick-versions-requested(string, string);
     callback mods-modrinth-install-version-requested(string, string, string);
     callback mods-modrinth-close-picker-requested();
+    callback mods-modrinth-picker-channel-changed(int);
+    callback mods-import-mod-list-requested();
     callback mods-check-updates-requested();
     callback mods-apply-selected-updates-requested();
     callback mods-toggle-update-selected-requested(string, bool);
@@ -351,21 +344,20 @@ export component MainWindow inherits Window {
     callback mods-toggle-selected-requested(string, bool);
     callback mods-select-all-requested(bool);
 
-    // Java 管理回呼
     callback java-scan-requested();
     callback java-check-updates-requested();
     callback java-install-label-requested(string);
     callback java-upgrade-requested(string);
     callback java-uninstall-package-requested(string);
 
-    // 更新與備份偏好回呼
     callback auto-update-toggled(bool);
     callback check-update-requested();
     callback apply-update-requested();
     callback auto-backup-toggled(bool);
     callback backup-retention-applied(string);
+    callback backup-retention-days-applied(string);
+    callback language-selected(int);
 
-    // 確認對話框與初次設定回呼
     callback confirm-accepted();
     callback confirm-secondary-clicked();
     callback confirm-cancelled();
@@ -373,7 +365,6 @@ export component MainWindow inherits Window {
     callback initial-setup-confirm-requested(string);
     callback initial-setup-trial-requested();
 
-    // 視窗縮放與原生檔案瀏覽回呼
     callback window-resize-requested(int);
     callback browse-create-java-requested();
     callback browse-import-source-requested();
@@ -388,6 +379,7 @@ export component MainWindow inherits Window {
 
     init => {
         Palette.color-scheme = AppTheme.dark-mode ? ColorScheme.dark : ColorScheme.light;
+        global-shortcuts.focus();
     }
 
     Rectangle {
@@ -473,8 +465,7 @@ export component MainWindow inherits Window {
             }
 
             VerticalLayout {
-            // 整合式 Fluent 標題列（Win10 / Win11 呈現完全一致）
-            FluentTitleBar {
+                FluentTitleBar {
                     app-icon: root.app-icon;
                     is-maximized: window-maximized;
                     is-trial-mode: root.is-trial-mode;
@@ -491,14 +482,11 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     vertical-stretch: 1;
 
-                    // 左側可收合導覽列（統一採用內嵌向量 SVG 圖示）
-                Rectangle {
+                    Rectangle {
                         width: sidebar-compact ? 60px : 236px;
                         background: AppTheme.bg-sidebar;
 
-                        // 移除 width 動畫以避免每幀觸發整頁重新排版與 FemtoVG 路徑重建造成的卡頓
-
-                    Rectangle {
+                        Rectangle {
                             x: parent.width - 1px;
                             width: 1px;
                             height: parent.height;
@@ -559,6 +547,7 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     active-page = 0;
                                     navigate-requested(0);
+                                    global-shortcuts.focus();
                                 }
                             }
 
@@ -571,6 +560,7 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     active-page = 1;
                                     navigate-requested(1);
+                                    global-shortcuts.focus();
                                 }
                             }
 
@@ -582,6 +572,7 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     active-page = 2;
                                     navigate-requested(2);
+                                    global-shortcuts.focus();
                                 }
                             }
 
@@ -593,6 +584,7 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     active-page = 6;
                                     navigate-requested(6);
+                                    global-shortcuts.focus();
                                 }
                             }
 
@@ -609,6 +601,7 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     active-page = 4;
                                     navigate-requested(4);
+                                    global-shortcuts.focus();
                                 }
                             }
 
@@ -638,13 +631,13 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     active-page = 3;
                                     navigate-requested(3);
+                                    global-shortcuts.focus();
                                 }
                             }
                         }
                     }
 
-                    // 右側主要內容區 + 懸浮通知
-                content-pane := Rectangle {
+                    content-pane := Rectangle {
                         horizontal-stretch: 1;
                         background: AppTheme.bg-root;
                         clip: true;
@@ -684,6 +677,8 @@ export component MainWindow inherits Window {
                                     browse-java-requested => { root.browse-create-java-requested(); }
                                     auto-detect-java-requested => { root.create-auto-detect-java-requested(); }
                                     refresh-jvm-preview-requested => { root.create-refresh-jvm-preview-requested(); }
+                                    recommended-jvm-toggled(enabled) => { root.create-recommended-jvm-toggled(enabled); }
+                                    jvm-args-edited(text) => { root.create-jvm-args-edited(text); }
                                     reset-form-requested => { root.create-reset-form-requested(); }
                                     open-eula-requested => { root.open-url-requested("https://www.minecraft.net/eula"); }
                                 }
@@ -704,9 +699,7 @@ export component MainWindow inherits Window {
                                     system-total-memory-mb: root.system-total-memory-mb;
                                     edit-java-path <=> edit-java-path;
                                     edit-backup-path <=> edit-backup-path;
-                                    edit-use-recommended-jvm <=> edit-use-recommended-jvm;
                                     edit-eula-accepted <=> edit-eula-accepted;
-                                    edit-recommended-jvm-preview: edit-recommended-jvm-preview;
                                     edit-jvm-args <=> edit-jvm-args;
                                     properties-raw-mode <=> properties-raw-mode;
                                     prop-port <=> prop-port;
@@ -779,6 +772,7 @@ export component MainWindow inherits Window {
                                     picker-project-id: mods-picker-project-id;
                                     picker-project-title: mods-picker-project-title;
                                     picker-versions: mods-picker-versions;
+                                    picker-channel-index <=> root.mods-picker-channel-index;
                                     modrinth-sort-index <=> mods-modrinth-sort-index;
                                     modrinth-page: mods-modrinth-page;
                                     queue-compat-summary: mods-queue-compat-summary;
@@ -804,6 +798,8 @@ export component MainWindow inherits Window {
                                     modrinth-pick-versions-requested(pid, title) => { root.mods-modrinth-pick-versions-requested(pid, title); }
                                     modrinth-install-version-requested(pid, vid, title) => { root.mods-modrinth-install-version-requested(pid, vid, title); }
                                     modrinth-close-picker-requested => { root.mods-modrinth-close-picker-requested(); }
+                                    modrinth-picker-channel-changed(idx) => { root.mods-modrinth-picker-channel-changed(idx); }
+                                    import-mod-list-requested => { root.mods-import-mod-list-requested(); }
                                     check-updates-requested => { root.mods-check-updates-requested(); }
                                     apply-selected-updates-requested => { root.mods-apply-selected-updates-requested(); }
                                     toggle-update-selected-requested(f, sel) => { root.mods-toggle-update-selected-requested(f, sel); }
@@ -819,8 +815,7 @@ export component MainWindow inherits Window {
                                     scroll-top-requested => { main-scroll.content-y = 0px; }
                                 }
 
-                                // 雙欄「關於與設定」頁
-                            if active-page == 3: SettingsPage {
+                                if active-page == 3: SettingsPage {
                                     pane-width: content-pane.width;
                                     app-version: root.app-version;
                                     renderer-label: root.renderer-label;
@@ -840,6 +835,8 @@ export component MainWindow inherits Window {
                                     update-status-kind: root.update-status-kind;
                                     auto-backup-before-start <=> root.auto-backup-before-start;
                                     backup-retention-input <=> root.backup-retention-input;
+                                    backup-retention-days-input <=> root.backup-retention-days-input;
+                                    language-index <=> root.language-index;
                                     open-data-dir-requested => { root.open-data-dir-requested(); }
                                     theme-mode-selected(idx) => { root.theme-mode-selected(idx); }
                                     ui-scale-selected(idx) => { root.ui-scale-selected(idx); }
@@ -852,6 +849,8 @@ export component MainWindow inherits Window {
                                     apply-update-requested => { root.apply-update-requested(); }
                                     auto-backup-toggled(en) => { root.auto-backup-toggled(en); }
                                     backup-retention-applied(val) => { root.backup-retention-applied(val); }
+                                    backup-retention-days-applied(val) => { root.backup-retention-days-applied(val); }
+                                    language-selected(idx) => { root.language-selected(idx); }
                                 }
 
                                 if active-page == 4: ImportPage {
@@ -1004,8 +1003,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // 初次啟動伺服器存放路徑引導對話框
-        if needs-initial-setup: InitialSetupDialog {
+            if needs-initial-setup: InitialSetupDialog {
                 width: parent.width;
                 height: parent.height;
                 app-icon: root.app-icon;
@@ -1015,8 +1013,7 @@ export component MainWindow inherits Window {
                 trial-requested => { root.initial-setup-trial-requested(); }
             }
 
-            // 全視窗模態確認對話框（置於最頂層，遮罩側邊欄、標題列與初次設定對話框，避免誤觸或無法點選）
-        if mods-update-modal-open: ModsUpdateModal {
+            if mods-update-modal-open: ModsUpdateModal {
                 width: parent.width;
                 height: parent.height;
                 update-items: mods-update-items;
@@ -1052,8 +1049,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // 無框視窗八方向邊緣縮放熱區（非最大化時啟用）
-        if !window-maximized: ResizeHandle {
+            if !window-maximized: ResizeHandle {
                 x: 0px;
                 y: 6px;
                 width: 5px;

@@ -9,12 +9,15 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <script src="assets/js/theme-init.js"></script>
-  <title data-app-version>Minecraft 伺服器管理器 v3.0.0 — Windows 原生管理工具</title>
+  <title data-app-version>Minecraft 伺服器管理器 v3.1.0 — Windows 原生管理工具</title>
   <meta name="description"
     content="以 Rust 與 Slint 打造的免解壓縮單一執行檔 Windows 10/11 Minecraft 伺服器管理工具：支援 Paper、Fabric、Quilt、Forge、NeoForge、執行中與排程備份、核心一鍵升級、.mrpack 模組包匯入、Modrinth 模組與 Paper 外掛管理、試用模式，以及 winget Java 管理與更新。">
   <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://colin955023.github.io/MinecraftServerManager/">
+  <link rel="alternate" hreflang="zh-Hant" href="https://colin955023.github.io/MinecraftServerManager/">
+  <link rel="alternate" hreflang="en" href="https://colin955023.github.io/MinecraftServerManager/en/">
+  <link rel="alternate" hreflang="x-default" href="https://colin955023.github.io/MinecraftServerManager/">
   <meta property="og:image" content="https://colin955023.github.io/MinecraftServerManager/assets/og-image.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -39,7 +42,7 @@
         "alternateName": "Minecraft Server Manager",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "Windows 10 (2004+) / Windows 11 x64",
-        "softwareVersion": "3.0.0",
+        "softwareVersion": "3.1.0",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
         "url": "https://colin955023.github.io/MinecraftServerManager/",
         "downloadUrl": "https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe",
@@ -71,12 +74,12 @@
             "name": "支援哪些 Windows 版本，且啟動伺服器時如何決定 Java 版本？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "支援 Windows 10（2004 / Build 19041+）與 Windows 11 x64。介面採用 Rust + Slint（FemtoVG 硬體加速＋軟體渲染自動備援）。Java 主要版本完全依據 Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以 winget 安裝、升級或解除安裝 JDK（Windows 10 21H1 及以下版本需先從 Microsoft Store 更新或安裝 App Installer／winget），也可為個別伺服器指定專用 Java。"
+              "text": "支援 Windows 10（2004 / Build 19041+）與 Windows 11 x64。介面採用 Rust + Slint（FemtoVG 硬體加速＋軟體渲染自動備援）。Java 主要版本完全依據 Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以 winget 安裝、升級或解除安裝 JDK（Windows 10 21H1 及較舊版本需先從 Microsoft Store 更新或安裝 App Installer／winget），也可為個別伺服器指定專用 Java。"
             }
           },
           {
             "@type": "Question",
-            "name": "還原伺服器備份時會不會覆蓋掉先前的當機日誌或除錯紀錄？",
+            "name": "還原伺服器備份時會不會覆蓋掉先前的崩潰報告或除錯紀錄？",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "不會。進行還原前程式會先解壓縮檢查壓縮檔安全並建立目前目錄快照，同時暫存現有的 logs/ 與 crash-reports/，還原完成後再合併移回。若中途發生檔案鎖定或寫入失敗，會自動從快照復原。"
@@ -132,7 +135,7 @@
           <use href="#icon-gear" />
         </svg>
         <span>Minecraft 伺服器管理器</span>
-        <span class="brand-version" data-app-version>v3.0.0</span>
+        <span class="brand-version" data-app-version>v3.1.0</span>
       </a>
 
       <nav class="site-nav" aria-label="主導覽">
@@ -151,6 +154,7 @@
       </nav>
 
       <div class="nav-actions">
+        <a class="btn btn-sm" href="en/" hreflang="en" lang="en">English</a>
         <button type="button" id="site-theme-toggle" class="btn btn-sm theme-toggle" aria-pressed="false">
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
             <use href="#icon-theme" />
@@ -234,7 +238,6 @@
         </div>
 
         <div class="stage-panels">
-          <!-- 分類 1：日常管理 -->
           <div role="tabpanel" id="stage-panel-overview" aria-labelledby="stage-tab-overview" class="stage-panel">
             <div class="stage-panel-inner">
               <div class="stage-viewer">
@@ -281,7 +284,6 @@
             </div>
           </div>
 
-          <!-- 分類 2：模組與擴充 -->
           <div role="tabpanel" id="stage-panel-mods" aria-labelledby="stage-tab-mods" class="stage-panel"
             hidden="until-found">
             <div class="stage-panel-inner">
@@ -329,7 +331,6 @@
             </div>
           </div>
 
-          <!-- 分類 3：環境與試用 -->
           <div role="tabpanel" id="stage-panel-system" aria-labelledby="stage-tab-system" class="stage-panel"
             hidden="until-found">
             <div class="stage-panel-inner">
@@ -614,14 +615,14 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
             <div class="faq-body">
               <p>支援 Windows 10（2004 / Build 19041+）與 Windows 11 x64。介面採用 Rust + Slint（FemtoVG 硬體加速＋軟體渲染自動備援）。Java
                 主要版本完全依據 Mojang 官方版本資料自動選擇（未標註的舊版使用 Java 8）；找不到合適 64 位元 Java 時可在側邊欄「Java 管理」頁以
-                <code>winget</code> 安裝、升級或解除安裝 JDK（Windows 10 21H1 及以下版本需先從 Microsoft Store 更新或安裝 App
+                <code>winget</code> 安裝、升級或解除安裝 JDK（Windows 10 21H1 及較舊版本需先從 Microsoft Store 更新或安裝 App
                 Installer／<code>winget</code>）；也可為個別伺服器指定專用 Java。
               </p>
             </div>
           </details>
 
           <details class="faq-item">
-            <summary>還原伺服器備份時會不會覆蓋掉先前的當機日誌或除錯紀錄？</summary>
+            <summary>還原伺服器備份時會不會覆蓋掉先前的崩潰報告或除錯紀錄？</summary>
             <div class="faq-body">
               <p>不會。進行還原前程式會先解壓縮檢查壓縮檔安全並建立目前目錄快照，同時暫存現有的 <code>logs/</code> 與
                 <code>crash-reports/</code>，還原完成後再合併移回。若中途發生檔案鎖定或寫入失敗，會自動從快照復原。
@@ -654,7 +655,7 @@ pwsh -NoProfile -File scripts\rust_build.ps1</code></pre>
   <footer class="site-footer">
     <div class="container footer-flex">
       <div>
-        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v3.0.0</span> · Copyright (C) 2025-2026 Colin955023 ·
+        <strong>Minecraft 伺服器管理器</strong> <span data-app-version>v3.1.0</span> · Copyright (C) 2025-2027 Colin955023 ·
         <a href="https://github.com/Colin955023/MinecraftServerManager/blob/master/LICENSE" target="_blank"
           rel="noopener noreferrer">GPL-3.0-only<span class="visually-hidden">（開啟新分頁）</span></a>
       </div>

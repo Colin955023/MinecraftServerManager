@@ -1,5 +1,3 @@
-//! 伺服器偵測、匯入（資料夾／ZIP／.mrpack）與根目錄遷移模組。
-
 pub mod backup;
 pub mod import;
 pub mod inspector;

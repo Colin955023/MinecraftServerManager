@@ -1,5 +1,3 @@
-//! Windows 原生現代化檔案／資料夾選擇對話框（COM IFileOpenDialog / IFileSaveDialog）與錯誤訊息框。
-
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::null_mut;
@@ -15,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::{GUID, HRESULT};
 
 const S_OK: HRESULT = 0;
-const RPC_E_CHANGED_MODE: HRESULT = -2147417850; // 0x80010106
+const RPC_E_CHANGED_MODE: HRESULT = -2147417850;
 
 const FOS_OVERWRITEPROMPT: u32 = 0x0000_0002;
 const FOS_PICKFOLDERS: u32 = 0x0000_0020;
@@ -53,17 +51,13 @@ struct IShellItemVtbl {
     compare: usize,
 }
 
-/// IModalWindow -> IFileDialog -> IFileOpenDialog / IFileSaveDialog 共用前段 vtable。
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct IFileDialogVtbl {
-    // IUnknown (0..2)
     query_interface: usize,
     add_ref: usize,
     release: unsafe extern "system" fn(this: *mut c_void) -> u32,
-    // IModalWindow (3)
     show: unsafe extern "system" fn(this: *mut c_void, hwnd_owner: HWND) -> HRESULT,
-    // IFileDialog (4..26)
     set_file_types: unsafe extern "system" fn(
         this: *mut c_void,
         c_file_types: u32,
@@ -99,7 +93,6 @@ pub(crate) fn os_to_wide_null(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
         .collect()
 }
 
-/// 將 (顯示名稱, 副檔名模式) 陣列編碼為 UTF-16 null 結尾緩衝區。
 pub fn encode_dialog_filters(filters: &[(&str, &str)]) -> Vec<(Vec<u16>, Vec<u16>)> {
     filters
         .iter()
@@ -113,7 +106,7 @@ struct ComGuard {
 
 impl ComGuard {
     fn init_sta() -> Option<Self> {
-        // Safety: 初始化目前執行緒為 STA 以支援 IFileDialog；若已初始化為 MTA 則仍可安全略過 uninit。
+        // SAFETY: Initializes current thread as STA for IFileDialog; skips uninit if already MTA.
         let hr = unsafe { CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED as u32) };
         if hr == S_OK || hr == 1 {
             Some(Self {
@@ -132,7 +125,7 @@ impl ComGuard {
 impl Drop for ComGuard {
     fn drop(&mut self) {
         if self.should_uninit {
-            // Safety: 僅於本次成功呼叫 CoInitializeEx 時配對釋放。
+            // SAFETY: Paired only when CoInitializeEx succeeded for this guard.
             unsafe { CoUninitialize() };
         }
     }
@@ -183,7 +176,7 @@ struct FileDialogRequest<'a> {
 fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
     let _com = ComGuard::init_sta()?;
     let mut dialog: *mut c_void = null_mut();
-    // Safety: 透過標準 CLSID / IID 建立系統內建之 IFileOpenDialog / IFileSaveDialog。
+    // SAFETY: Creates the built-in IFileOpenDialog / IFileSaveDialog using standard CLSID / IID.
     let hr = unsafe {
         CoCreateInstance(
             req.clsid,
@@ -267,7 +260,6 @@ fn run_file_dialog(req: &FileDialogRequest<'_>) -> Option<PathBuf> {
     }
 }
 
-/// 開啟原生「選擇資料夾」對話框（IFileOpenDialog + FOS_PICKFOLDERS）。
 pub fn pick_folder(owner_hwnd: isize, title: &str) -> Option<PathBuf> {
     run_file_dialog(&FileDialogRequest {
         clsid: &CLSID_FILE_OPEN_DIALOG,
@@ -281,7 +273,6 @@ pub fn pick_folder(owner_hwnd: isize, title: &str) -> Option<PathBuf> {
     })
 }
 
-/// 開啟原生「選擇檔案」對話框（IFileOpenDialog）。
 pub fn pick_open_file(owner_hwnd: isize, title: &str, filters: &[(&str, &str)]) -> Option<PathBuf> {
     run_file_dialog(&FileDialogRequest {
         clsid: &CLSID_FILE_OPEN_DIALOG,
@@ -295,7 +286,6 @@ pub fn pick_open_file(owner_hwnd: isize, title: &str, filters: &[(&str, &str)]) 
     })
 }
 
-/// 開啟原生「另存新檔」對話框（IFileSaveDialog）。
 pub fn pick_save_file(
     owner_hwnd: isize,
     title: &str,
@@ -317,11 +307,10 @@ pub fn pick_save_file(
     })
 }
 
-/// 顯示原生錯誤訊息視窗（用於啟動失敗或未預期 panic 診斷通知）。
 pub fn show_error_message_box(title: &str, message: &str) {
     let title_w = os_to_wide_null(title);
     let msg_w = os_to_wide_null(message);
-    // Safety: 傳入 null 結尾的 UTF-16 字串指標。
+    // SAFETY: Passes valid null-terminated UTF-16 string pointers.
     unsafe {
         let _ = MessageBoxW(
             null_mut(),

@@ -1,8 +1,5 @@
-//! 伺服器記憶體參數解析、檢查與改寫工具。
-
 use msm_domain::ServerDefaults;
 
-/// 將選填最小記憶體夾限為有效值（大於 0 且不超過最大記憶體，否則回傳 None）。
 pub const fn normalize_optional_min_memory_mb(
     configured_min_mb: Option<u32>,
     memory_max_mb: u32,
@@ -13,7 +10,6 @@ pub const fn normalize_optional_min_memory_mb(
     }
 }
 
-/// 取得實際生效的最小記憶體（MB）；未指定時取預設值與最大記憶體之較小者。
 pub fn resolve_effective_min_memory_mb(memory_min_mb: Option<u32>, memory_max_mb: u32) -> u32 {
     if let Some(min) = memory_min_mb
         && min > 0
@@ -23,7 +19,6 @@ pub fn resolve_effective_min_memory_mb(memory_min_mb: Option<u32>, memory_max_mb
     ServerDefaults::DEFAULT_MEMORY_MIN_MB.min(memory_max_mb.max(1))
 }
 
-/// 解析 -Xmx 或 -Xms（無單位視為位元組）；出現多次時以最後一個有效值為準。
 pub fn parse_memory_setting(text: &str, setting_type: &str) -> Option<u32> {
     let mut parsed = None;
     let target_lower = setting_type.to_ascii_lowercase();

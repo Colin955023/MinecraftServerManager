@@ -1,5 +1,3 @@
-//! 伺服器建立／匯入後初次啟動初始化驗證子系統。
-
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,18 +15,13 @@ use crate::server_pages::{
     resolve_java_exe_for_mc,
 };
 
-/// 建立伺服器後初次啟動初始化驗證結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitialBootVerification {
-    /// 是否偵測到伺服器成功就緒（Done (...)）並平順停止。
     pub verified_ready: bool,
-    /// 是否因未同意 EULA 而正常略過初次啟動驗證（非失敗）。
     pub skipped: bool,
-    /// 給使用者的摘要說明。
     pub summary: String,
 }
 
-/// 檢查本機是否已安裝符合指定主版本的有效 64 位元 Java 執行檔（精確比對主版本）。
 pub fn has_exact_java_runtime(user_data_dir: &Path, required_major: u32) -> bool {
     let cache_dir = user_data_dir.join("Cache").join("versions");
     let detected = JavaRuntimeDetector::with_system_defaults(cache_dir)
@@ -39,19 +32,14 @@ pub fn has_exact_java_runtime(user_data_dir: &Path, required_major: u32) -> bool
     })
 }
 
-/// 初始化啟動驗證期間推送給 UI 的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InitBootEvent {
-    /// 已進入初次啟動驗證階段（UI 可自動切換至監控頁並鎖定操作）。
     Started {
         server_name: String,
         server_dir: PathBuf,
     },
-    /// 階段提示訊息更新。
     Stage(String),
-    /// 新收到的主控台輸出行（stdout / stderr）。
     ConsoleLines(Vec<String>),
-    /// 驗證結束（已就緒並停止、逾時已終止或提前結束）。
     Finished {
         verified_ready: bool,
         summary: String,
@@ -62,7 +50,6 @@ const INIT_LOG_TAIL_RING_CAP: usize = 60;
 const INIT_LOG_TAIL_FORMAT_LINES: usize = 30;
 const INIT_LOG_TAIL_MAX_BYTES: usize = 4096;
 
-/// 將初始化失敗時的尾端主控台輸出整理為 UTF-8 安全的精簡診斷文字。
 pub fn format_init_failure_tail(
     lines: &VecDeque<String>,
     max_lines: usize,
@@ -151,7 +138,6 @@ where
     kill_res
 }
 
-/// 匯入伺服器同意 EULA 後補跑初始化並透過 `on_boot_event` 即時串流初次啟動主控台輸出。
 pub fn finalize_imported_server_init_with_events<F, E>(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -244,7 +230,6 @@ where
 
 static ACTIVE_INIT_VERIFICATIONS: AtomicUsize = AtomicUsize::new(0);
 
-/// 回報目前是否正在執行伺服器初次啟動初始化驗證（防止關窗強殺留下半套檔案）。
 pub fn has_active_init_verification() -> bool {
     ACTIVE_INIT_VERIFICATIONS.load(Ordering::Acquire) > 0
 }
@@ -264,7 +249,6 @@ impl Drop for InitVerificationGuard {
     }
 }
 
-/// 執行伺服器初次啟動初始化驗證，即時推送主控台輸出事件並於失敗／逾時記錄尾端診斷輸出。
 pub fn verify_server_initial_boot_with_events<F, E>(
     servers_root: &Path,
     user_data_dir: &Path,
@@ -455,7 +439,6 @@ where
     })
 }
 
-/// 完整線上建立伺服器並執行初次啟動初始化驗證，即時推送主控台輸出事件。
 pub fn create_server_online_and_verify_with_events<F, E>(
     servers_root: &Path,
     user_data_dir: &Path,

@@ -1,5 +1,3 @@
-//! 伺服器核心一鍵升級工作流（升級前強制備份、啟動就緒驗證與失敗自動回復）。
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -8,7 +6,6 @@ use msm_domain::{MinecraftVersion, ServerConfig, ServerUpgradePolicy};
 
 use crate::config::ServerRegistryStore;
 
-/// 判斷伺服器主控台輸出行是否表示已完全就緒（領域規則：必須含 "Done (" 或 "Done in "）。
 pub fn is_server_ready_line(line: &str) -> bool {
     line.contains("Done (") || line.contains("Done in ")
 }
@@ -54,7 +51,6 @@ fn terminate_and_confirm_exit(
     )))
 }
 
-/// 升級流程外部動作掛鉤（方便串接真實備份服務與行程驗證，也利於完整單元測試）。
 pub trait UpgradeHooks {
     fn create_pre_upgrade_backup(&self, config: &ServerConfig) -> CoreResult<PathBuf>;
     fn apply_new_core(
@@ -67,17 +63,14 @@ pub trait UpgradeHooks {
     fn restore_backup(&self, config: &ServerConfig, backup_zip: &Path) -> CoreResult<()>;
 }
 
-/// 升級結果。
 #[derive(Debug, Clone)]
 pub struct UpgradeOutcome {
     pub updated_config: ServerConfig,
 }
 
-/// 核心一鍵升級協調器。
 pub struct ServerUpgradeWorkflow;
 
 impl ServerUpgradeWorkflow {
-    /// 執行升級：規則驗證 → 建立回復備份 → 套用新核心 → 更新清單 → 啟動驗證 → 失敗自動回復。
     pub fn execute(
         servers_root: &Path,
         current: &ServerConfig,
@@ -122,7 +115,6 @@ impl ServerUpgradeWorkflow {
                 )))
             }
             Err(err) => {
-                // 若驗證伺服器尚未確認終止，禁止在存活行程上執行備份回復以免寫檔競爭損毀世界。
                 let err_text = err.to_string();
                 if err_text.contains(UNCONFIRMED_VERIFICATION_EXIT) {
                     crate::logging::AppLogger::error(
@@ -172,7 +164,6 @@ fn rollback_upgrade(
     }
 }
 
-/// 正式版核心升級掛鉤（串接真實備份服務、載入器安裝器與結構完整性檢查）。
 pub struct RealUpgradeHooks {
     pub servers_root: PathBuf,
     pub backup_root: PathBuf,
@@ -356,7 +347,6 @@ impl UpgradeHooks for RealUpgradeHooks {
                 }
             };
             if exit_status.is_some() {
-                // 尚未送出 stop 就提前退出（即使尾端輸出曾印出就緒訊息），仍視為啟動驗證失敗。
                 proc.join_output_readers_timeout(Duration::from_secs(3));
                 return Ok(false);
             }
@@ -401,7 +391,6 @@ impl UpgradeHooks for RealUpgradeHooks {
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
-            // 已就緒但停止逾時：不得當作驗證成功，須強制終止並回傳錯誤觸發檢查與回復。
             let termination = terminate_and_confirm_exit(&proc, Duration::from_secs(10));
             proc.join_output_readers_timeout(Duration::from_secs(3));
             termination?;

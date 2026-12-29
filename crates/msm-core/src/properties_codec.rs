@@ -1,13 +1,9 @@
-//! Java .properties 編解碼器（依 java.util.Properties 規格）與 server.properties 欄位驗證。
-
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-/// Java .properties 文件解析與序列化。
 pub struct PropertiesDocumentCodec;
 
 impl PropertiesDocumentCodec {
-    /// 解析 .properties 文字為鍵值對（鍵區分大小寫，重複鍵保留最後出現值）。
     pub fn parse(content: &str) -> BTreeMap<String, String> {
         let mut result = BTreeMap::new();
         let mut logical_line = String::new();
@@ -44,7 +40,6 @@ impl PropertiesDocumentCodec {
         result
     }
 
-    /// 序列化鍵值對為 .properties 文字，多行表頭每行自動補 #  字首。
     pub fn serialize(
         properties: &BTreeMap<String, String>,
         header_comment: Option<&str>,
@@ -192,11 +187,9 @@ fn append_escaped_char(out: &mut String, ch: char, escape_separators: bool) {
     }
 }
 
-/// server.properties 常用屬性驗證器。
 pub struct ServerPropertiesValidator;
 
 impl ServerPropertiesValidator {
-    /// 驗證單一屬性鍵值；合法回傳 Ok(())，非法回傳中文錯誤訊息。
     pub fn validate_property(
         key: &str,
         value: &str,

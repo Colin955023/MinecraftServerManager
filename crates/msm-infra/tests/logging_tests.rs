@@ -22,8 +22,6 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
     assert!(!first_content.contains("abc123"));
     assert!(!first_content.contains("pw9"));
 
-    // 未呼叫 finish_clean 即重新開啟，應偵測為上次未正常結束並寫入一筆 WARN。
-    //（同一秒與相同 PID 會附加到同一個日誌檔，因此以出現次數驗證。）
     let second = AppLogger::open(&log_dir).expect("open second");
     let second_content = fs::read_to_string(second.log_path()).expect("read second log");
     assert_eq!(
@@ -33,7 +31,6 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
     second.finish_clean();
     assert!(!log_dir.join("session.marker").exists());
 
-    // 正常結束後再開一次不應再新增警示（若跨秒產生新檔則預期次數為 0）。
     let third = AppLogger::open(&log_dir).expect("open third");
     let third_content = fs::read_to_string(third.log_path()).expect("read third log");
     let expected_third = usize::from(third.log_path() == second.log_path());

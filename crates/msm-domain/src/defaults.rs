@@ -1,6 +1,3 @@
-//! 伺服器通用預設值與標準檔案名稱常數。
-
-/// 伺服器預設參數與標準檔名集中定義。
 pub struct ServerDefaults;
 
 impl ServerDefaults {

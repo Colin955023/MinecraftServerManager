@@ -1,5 +1,3 @@
-//! 共用 JAR 中繼資料、MANIFEST（支援 RFC 續行）、bundler 清單與安全詞法路徑驗證。
-
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
@@ -9,7 +7,6 @@ use crate::fs::SafeFileSystem;
 const MAX_JAR_META_BYTES: u64 = 64 * 1024;
 const MAX_PROPS_BYTES: u64 = 64 * 1024;
 
-/// 單次開啟核心 JAR 萃取的中繼資訊（供完整性檢查與伺服器偵測共用）。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct JarMetadata {
     pub main_class: Option<String>,
@@ -46,7 +43,6 @@ impl JarMetadata {
     }
 }
 
-/// 單次開啟核心 JAR 並萃取 MANIFEST、bundler 清單、Paperclip 與 Fabric 啟動標記。
 pub(crate) fn read_jar_metadata(jar_path: &Path) -> Result<JarMetadata, String> {
     let stable = SafeFileSystem::resolve_stable_path(jar_path, false)
         .map_err(|_| "不允許透過符號連結或重新剖析點載入核心 JAR".to_owned())?;
@@ -110,7 +106,6 @@ fn read_small_zip_entry<R: Read + std::io::Seek>(
     Some(text)
 }
 
-/// 解析 JAR `META-INF/MANIFEST.MF` 標頭（鍵轉小寫，支援 RFC 續行）。
 pub(crate) fn parse_manifest_headers(raw: &str) -> HashMap<String, String> {
     let mut unfolded: Vec<String> = Vec::new();
     for line in raw.lines() {

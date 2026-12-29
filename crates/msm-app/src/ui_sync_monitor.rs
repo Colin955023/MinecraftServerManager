@@ -1,5 +1,3 @@
-//! 監控頁面主控台、資源狀態與網路探測 UI 同步函式。
-
 use crate::*;
 
 thread_local! {
@@ -31,7 +29,6 @@ pub(crate) fn sync_monitor_ui_delta(
         || delta.is_some_and(|d| d.players_changed);
     let console_changed = full_sync || state_changed || delta.is_some_and(|d| d.console_changed);
 
-    // 釋放 monitor borrow 前先擷取所需欄位，避免 Slint setter 重入觸發 RefCell panic。
     let snapshot = {
         let borrowed = monitor.borrow();
         let Some(session) = borrowed.as_ref() else {
@@ -147,17 +144,36 @@ pub(crate) fn sync_monitor_ui_delta(
         } else if let Some(d) = delta
             && let Some(existing) = MONITOR_CONSOLE_MODEL.with(|slot| slot.borrow().clone())
         {
-            for _ in 0..d.removed_head_count {
-                if existing.row_count() > 0 {
-                    existing.remove(0);
+            if d.removed_head_count >= 32 {
+                let keep_from = d.removed_head_count.min(existing.row_count());
+                let mut rows: Vec<UiConsoleRow> =
+                    Vec::with_capacity((existing.row_count() - keep_from) + d.appended_rows.len());
+                for idx in keep_from..existing.row_count() {
+                    if let Some(row) = existing.row_data(idx) {
+                        rows.push(row);
+                    }
                 }
-            }
-            for (tag, text, severity) in &d.appended_rows {
-                existing.push(UiConsoleRow {
-                    tag: tag.clone().into(),
-                    text: text.clone().into(),
-                    severity: *severity,
-                });
+                for (tag, text, severity) in &d.appended_rows {
+                    rows.push(UiConsoleRow {
+                        tag: tag.clone().into(),
+                        text: text.clone().into(),
+                        severity: *severity,
+                    });
+                }
+                existing.set_vec(rows);
+            } else {
+                for _ in 0..d.removed_head_count {
+                    if existing.row_count() > 0 {
+                        existing.remove(0);
+                    }
+                }
+                for (tag, text, severity) in &d.appended_rows {
+                    existing.push(UiConsoleRow {
+                        tag: tag.clone().into(),
+                        text: text.clone().into(),
+                        severity: *severity,
+                    });
+                }
             }
             bumped = !d.appended_rows.is_empty() || d.removed_head_count > 0;
         } else {
@@ -343,6 +359,17 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
                     })
                     .unwrap_or(0);
                 let active = status.candidates.get(selected_idx).cloned();
+                if let Some(c) = active.as_ref()
+                    && c.id != status.selected_candidate_id
+                {
+                    msm_infra::AppLogger::info(
+                        "network",
+                        format!(
+                            "網路探測保留使用者手動選擇：{} ({}:{})",
+                            c.label, c.masked_ip, status.port
+                        ),
+                    );
+                }
                 let candidate_labels: Vec<SharedString> = status
                     .candidates
                     .iter()

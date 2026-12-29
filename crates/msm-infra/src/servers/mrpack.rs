@@ -1,5 +1,3 @@
-//! Modrinth 模組包（.mrpack）解析與安全邊界檢查。
-
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -12,7 +10,6 @@ use zip::ZipArchive;
 use crate::fs::{SafeFileSystem, safe_zip::is_link_or_special_node};
 use crate::http::TrustedHostPolicy;
 
-/// .mrpack 允許的官方初始下載主機白名單。
 pub const MRPACK_ALLOWED_HOSTS: &[&str] = &[
     "cdn.modrinth.com",
     "github.com",
@@ -31,7 +28,6 @@ const PROTECTED_TOP_LEVEL: &[&str] = &[
     ServerDefaults::LIBRARIES_DIR,
 ];
 
-/// .mrpack 單一待下載檔案項目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MrpackFileEntry {
     pub path: String,
@@ -40,7 +36,6 @@ pub struct MrpackFileEntry {
     pub file_size: u64,
 }
 
-/// .mrpack 解析後的安全清單。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MrpackManifest {
     pub name: String,
@@ -50,7 +45,6 @@ pub struct MrpackManifest {
     pub files: Vec<MrpackFileEntry>,
 }
 
-/// .mrpack 解析器。
 pub struct MrpackPackageReader;
 
 impl MrpackPackageReader {
@@ -82,7 +76,6 @@ impl MrpackPackageReader {
         Self::parse_manifest_json(index_text)
     }
 
-    /// 檢查並解析 .mrpack 檔案，同時確認覆寫區未嘗試取代受保護啟動檔或核心（單次開啟緩衝讀取）。
     pub fn inspect(mrpack_path: &Path) -> CoreResult<MrpackManifest> {
         use std::io::BufReader;
 
@@ -114,7 +107,6 @@ impl MrpackPackageReader {
         Ok(manifest)
     }
 
-    /// 純解析 modrinth.index.json 文字並套用安全驗證。
     pub fn parse_manifest_json(json: &str) -> CoreResult<MrpackManifest> {
         let root: Value = serde_json::from_str(json)
             .map_err(|e| CoreError::validation(format!("解析 modrinth.index.json 失敗：{e}")))?;
@@ -229,7 +221,6 @@ impl MrpackPackageReader {
         })
     }
 
-    /// 安全提取 .mrpack 的 overrides/ 與 server-overrides/ 到伺服器目錄（單次開啟緩衝讀取、父目錄快取，統一經暫存檔＋`sync_all`＋原子改名寫入）。
     pub fn extract_overrides(mrpack_path: &Path, server_dir: &Path) -> CoreResult<usize> {
         use std::collections::HashSet;
         use std::io::BufReader;
@@ -253,7 +244,6 @@ impl MrpackPackageReader {
                 ".mrpack 成員數量超過上限（{MAX_MRPACK_MEMBERS}）"
             )));
         }
-        // 先於單次 archive 內掃描是否試圖覆寫受保護檔案，避免寫入部分檔案後才中止。
         let override_indices = collect_override_indices(&mut archive, manifest.loader_type)?;
 
         let mut verified_parents: HashSet<std::path::PathBuf> = HashSet::new();

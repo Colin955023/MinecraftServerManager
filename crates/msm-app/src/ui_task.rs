@@ -1,5 +1,3 @@
-//! 背景 UI 任務派發與 panic-safe 互斥旗標守衛。
-
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

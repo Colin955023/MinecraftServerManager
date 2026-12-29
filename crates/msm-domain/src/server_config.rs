@@ -1,15 +1,11 @@
-//! 不可變伺服器組態模型（經建構驗證）。
-
 use crate::defaults::ServerDefaults;
 use crate::error::DomainError;
 use crate::loader::LoaderKind;
 use crate::minecraft_version::MinecraftVersion;
 use crate::server_name::ServerName;
 
-/// 允許的排程備份間隔（小時，0 代表關閉）。
 pub const ALLOWED_BACKUP_INTERVALS: &[u32] = &[0, 1, 3, 6, 12, 24];
 
-/// 建立 ServerConfig 的完整欄位參數。
 #[derive(Debug, Clone)]
 pub struct ServerConfigParams {
     pub name: ServerName,
@@ -25,7 +21,6 @@ pub struct ServerConfigParams {
     pub backup_interval_hours: u32,
 }
 
-/// 不可變且已通過不變條件檢查的伺服器組態。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     name: ServerName,
@@ -42,7 +37,6 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    /// 驗證欄位並建立 ServerConfig。
     pub fn new(params: ServerConfigParams) -> Result<Self, DomainError> {
         if params.memory_max_mb == 0 {
             return Err(DomainError::new("最大記憶體必須大於 0 MB"));
@@ -121,7 +115,6 @@ impl ServerConfig {
         self.backup_interval_hours
     }
 
-    /// 實際生效之最小記憶體：未指定時取預設值與最大記憶體之較小者。
     pub fn effective_min_memory_mb(&self) -> u32 {
         self.memory_min_mb
             .unwrap_or_else(|| ServerDefaults::DEFAULT_MEMORY_MIN_MB.min(self.memory_max_mb))

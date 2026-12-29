@@ -1,5 +1,3 @@
-//! msm-infra：基礎設施層實作（檔案、ZIP、HTTP、設定檔、行程、Java）。
-
 pub mod config;
 pub mod fs;
 pub mod http;
@@ -43,7 +41,6 @@ pub use network::{
     mask_address, mask_ipv4,
 };
 
-/// 相容外部或舊版 JSON 欄位明確為 `null` 的反序列化輔助函式（將 `null` 轉為 `T::default()`）。
 pub(crate) fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,

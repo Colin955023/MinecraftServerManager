@@ -1,11 +1,7 @@
-//! 共用 Win32 本機時區時間轉換與格式化工具（支援歷史夏令時間，無外部套件相依）。
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Unix epoch（1970-01-01 UTC）與 Windows FILETIME epoch（1601-01-01 UTC）之差（秒）。
 pub const UNIX_TO_FILETIME_SECS: i128 = 11_644_473_600;
 
-/// 拆解後的日期與時間（本機時區，若 Win32 轉換失敗或非 Windows 則退回 UTC）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalDateTime {
     pub year: i64,
@@ -16,7 +12,6 @@ pub struct LocalDateTime {
     pub second: u16,
 }
 
-/// 將 Unix 秒數轉為本機時區日期時間（Windows 使用 `SystemTimeToTzSpecificLocalTime` 套用歷史夏令時間）。
 pub fn unix_secs_to_local_datetime(unix_secs: i64) -> LocalDateTime {
     if let Some(dt) = win32_local_datetime(unix_secs) {
         return dt;
@@ -37,7 +32,6 @@ pub fn unix_secs_to_local_datetime(unix_secs: i64) -> LocalDateTime {
     }
 }
 
-/// 將 `SystemTime` 格式化為本機時區 `YYYY/MM/DD hh:mm`。
 pub fn format_system_time_ymd_hm(time: SystemTime) -> String {
     let secs = match time.duration_since(UNIX_EPOCH) {
         Ok(d) => d.as_secs() as i64,
@@ -50,7 +44,6 @@ pub fn format_system_time_ymd_hm(time: SystemTime) -> String {
     )
 }
 
-/// 將 Unix 秒數格式化為本機時區 `YYYY-MM-DD hh:mm:ss`（`0` 回傳空字串）。
 pub fn format_unix_secs_local(secs: u64) -> String {
     if secs == 0 {
         return String::new();
@@ -62,7 +55,6 @@ pub fn format_unix_secs_local(secs: u64) -> String {
     )
 }
 
-/// Howard Hinnant civil-from-days 演算法（將 Unix 天數轉為 UTC 年／月／日）。
 pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -118,7 +110,7 @@ fn win32_local_datetime(unix_secs: i64) -> Option<LocalDateTime> {
         dwLowDateTime: ft_100ns as u32,
         dwHighDateTime: (ft_100ns >> 32) as u32,
     };
-    // Safety: 傳入合法 stack struct 指標；null 時區參數使用目前系統時區與對應年份 DST 規則。
+    // SAFETY: Passes valid stack struct pointers; null time zone uses the current system time zone and DST rules.
     unsafe {
         let mut utc_st: SystemTimeWin = std::mem::zeroed();
         if FileTimeToSystemTime(&raw const ft, &raw mut utc_st) == 0 {

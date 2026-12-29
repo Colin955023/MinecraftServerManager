@@ -46,9 +46,9 @@ export component ManagePage inherits VerticalLayout {
     in property <[string]> backup-sizes: [];
     in property <[string]> backup-created-times: [];
 
-    in-out property <int> detail-tab: 0; // 0=基本與JVM, 1=server.properties, 2=備份與還原, 3=核心升級
+    in-out property <int> detail-tab: 0;
     in-out property <int> backup-interval-index: 0;
-    in property <string> backup-schedule-status: "排程備份已關閉"; // 0=關閉, 1=1h, 2=3h, 3=6h, 4=12h, 5=24h
+    in property <string> backup-schedule-status: "排程備份已關閉";
     in property <[string]> upgrade-mc-versions: [];
     in property <[string]> upgrade-loader-versions: [];
     in-out property <string> upgrade-target-mc: "";
@@ -58,11 +58,9 @@ export component ManagePage inherits VerticalLayout {
     in property <int> system-total-memory-mb: 0;
     in-out property <string> edit-java-path: "";
     in-out property <string> edit-backup-path: "";
-    in-out property <bool> edit-use-recommended-jvm: true;
     in-out property <bool> edit-eula-accepted: false;
-    in property <string> edit-recommended-jvm-preview: "";
     in-out property <string> edit-jvm-args: "";
-    in-out property <bool> delete-files-flag: false;
+    in-out property <bool> delete-files-flag: true;
     in-out property <bool> properties-raw-mode: false;
     in property <[UiAdvancedPropertyItem]> advanced-properties: [];
     in-out property <int> advanced-prop-category-index: 0;
@@ -347,7 +345,6 @@ export component ManagePage inherits VerticalLayout {
             }
         }
 
-        // 子分頁 0：基本與 JVM
         if detail-tab == 0: VerticalLayout {
             spacing: 10px;
 
@@ -456,23 +453,8 @@ export component ManagePage inherits VerticalLayout {
             VerticalLayout {
                 spacing: 6px;
 
-                Switch {
-                    text: edit-use-recommended-jvm
-                        ? "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動判定 ZGC / G1GC）"
-                        : "已停用內建推薦 JVM 參數（僅使用下方自訂參數）";
-                    checked <=> edit-use-recommended-jvm;
-                }
-
-                if edit-use-recommended-jvm && edit-recommended-jvm-preview != "": Text {
-                    text: edit-recommended-jvm-preview;
-                    font-size: 11px;
-                    font-family: "Consolas";
-                    color: AppTheme.accent;
-                    wrap: word-wrap;
-                }
-
                 Text {
-                    text: "自訂額外 JVM 參數（選填）";
+                    text: "JVM 參數（選填）";
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -534,7 +516,6 @@ export component ManagePage inherits VerticalLayout {
             }
         }
 
-        // 子分頁 1：server.properties（預設視覺化表單，可切換進階設定模式）
         if detail-tab == 1: ManagePropertiesTab {
             properties-raw-mode <=> root.properties-raw-mode;
             advanced-properties: root.advanced-properties;
@@ -561,7 +542,6 @@ export component ManagePage inherits VerticalLayout {
             advanced-prop-filter-changed(cat, search) => { root.advanced-prop-filter-changed(cat, search); }
         }
 
-        // 子分頁 2：備份與還原
         if detail-tab == 2: VerticalLayout {
             spacing: 10px;
 
@@ -690,7 +670,6 @@ export component ManagePage inherits VerticalLayout {
             }
         }
 
-        // 子分頁 3：核心升級
         if detail-tab == 3: VerticalLayout {
             spacing: 12px;
 

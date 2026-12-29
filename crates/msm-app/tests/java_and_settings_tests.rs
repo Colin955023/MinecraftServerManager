@@ -104,3 +104,53 @@ fn evaluate_release_check_enforces_immutable_and_version_order() {
     let mutable_release = newer_immutable.replace("\"immutable\": true", "\"immutable\": false");
     assert!(evaluate_release_check("3.0.0", &mutable_release).is_err());
 }
+
+#[test]
+fn ui_language_mapping_and_channel_filter_work() {
+    use msm_app::i18n::UiLanguage;
+    use msm_infra::mods::ModrinthVersionInfo;
+
+    assert_eq!(UiLanguage::from_setting("zh-TW"), UiLanguage::ZhTw);
+    assert_eq!(UiLanguage::from_setting("zh-HK"), UiLanguage::ZhTw);
+    assert_eq!(UiLanguage::from_setting("zh-CN"), UiLanguage::ZhTw);
+    assert_eq!(UiLanguage::from_setting("en"), UiLanguage::En);
+    assert_eq!(UiLanguage::from_setting("en-US"), UiLanguage::En);
+    assert_eq!(UiLanguage::from_setting("en-GB"), UiLanguage::En);
+    assert_eq!(UiLanguage::setting_to_index("system"), 0);
+    assert_eq!(UiLanguage::setting_to_index("zh-TW"), 1);
+    assert_eq!(UiLanguage::setting_to_index("zh-HK"), 1);
+    assert_eq!(UiLanguage::setting_to_index("en"), 2);
+    assert_eq!(UiLanguage::setting_to_index("en-US"), 2);
+    assert_eq!(UiLanguage::from_index(1), "zh-TW");
+    assert_eq!(UiLanguage::from_index(2), "en");
+    assert_eq!(UiLanguage::from_index(0), "system");
+    assert_eq!(UiLanguage::ZhTw.tr("繁中", "EN"), "繁中");
+    assert_eq!(UiLanguage::En.tr("繁中", "EN"), "EN");
+    assert_eq!(
+        UiLanguage::ZhTw.plural(1, "個模組", "mod", "mods"),
+        "1 個模組"
+    );
+    assert_eq!(UiLanguage::En.plural(0, "個模組", "mod", "mods"), "0 mods");
+    assert_eq!(UiLanguage::En.plural(1, "個模組", "mod", "mods"), "1 mod");
+    assert_eq!(UiLanguage::En.plural(3, "個模組", "mod", "mods"), "3 mods");
+    assert_eq!(UiLanguage::ZhTw.list_sep(), "、");
+    assert_eq!(UiLanguage::En.list_sep(), ", ");
+
+    let mk = |vt: &str| ModrinthVersionInfo {
+        id: "id".to_owned(),
+        project_id: "proj".to_owned(),
+        version_number: "1.0.0".to_owned(),
+        name: "v1".to_owned(),
+        version_type: vt.to_owned(),
+        game_versions: vec![],
+        loaders: vec![],
+        files: vec![],
+        dependencies: vec![],
+    };
+    assert!(mk("release").matches_release_channel("release"));
+    assert!(!mk("beta").matches_release_channel("release"));
+    assert!(mk("beta").matches_release_channel("beta"));
+    assert!(!mk("alpha").matches_release_channel("beta"));
+    assert!(mk("alpha").matches_release_channel("alpha"));
+    assert!(mk("").matches_release_channel("release"));
+}

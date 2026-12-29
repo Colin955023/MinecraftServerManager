@@ -19,7 +19,7 @@ env:
 
 jobs:
   preflight:
-    name: 發布前置輕量預檢 (Preflight)
+    name: Preflight Check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -29,10 +29,10 @@ jobs:
       tag_name: ${{ steps.extract_notes.outputs.tag_name }}
       version: ${{ steps.extract_notes.outputs.version }}
     steps:
-      - name: 確認於 master 分支執行
+      - name: Verify running on master branch
         run: |
           if ($env:GITHUB_REF -ne 'refs/heads/master') {
-              throw "發布僅允許於 master 執行，目前為 $env:GITHUB_REF"
+              throw "Releases are only allowed from master; current ref is $env:GITHUB_REF"
           }
 
       - name: Checkout repository
@@ -51,37 +51,34 @@ jobs:
         run: |
           . ./scripts/lib/Common.ps1
           if (Test-ReleaseTagAtHead -Tag $env:RELEASE_TAG) {
-              Write-Host "Tag $env:RELEASE_TAG 已存在且指向目前 HEAD；將沿用該標籤建立 Release。"
+              Write-Host "Tag $env:RELEASE_TAG already exists at HEAD; reusing it for release."
           } else {
-              Write-Host "Tag $env:RELEASE_TAG 尚未建立，可安全建立新標籤發布。"
+              Write-Host "Tag $env:RELEASE_TAG does not exist yet; safe to create."
           }
 
-      - name: 確認 master HEAD 的 CI 工作流已全數完成
+      - name: Verify CI workflows completed on master HEAD
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 品質門禁、CodeQL、機密掃描已於 push 到 master 時執行，發布流程不重複建置驗證，僅確認同一 commit 的結果
-          # 必要工作流以 workflow 的 name 比對，更名時須同步修改此清單
           $required = @('CI', 'CodeQL Analysis')
           $runs = gh run list --repo $env:GITHUB_REPOSITORY --commit $env:GITHUB_SHA `
               --limit 100 --json workflowName,event,status,conclusion,createdAt | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw '無法查詢 workflow runs' }
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to query workflow runs' }
 
-          # 推送與手動重跑皆採計，各工作流取最新一次
           $latest = @($runs |
               Where-Object { $_.workflowName -in $required -and $_.event -in 'push', 'workflow_dispatch' } |
               Sort-Object createdAt -Descending | Group-Object workflowName | ForEach-Object { $_.Group[0] })
           $pending = @($latest | Where-Object { $_.status -ne 'completed' })
           if ($pending.Count -gt 0) {
-              throw "master HEAD 尚有未完成的必要工作流：$($pending.workflowName -join ', ')，請待其完成後再發布"
+              throw "Required workflows are still running on master HEAD: $($pending.workflowName -join ', ')"
           }
 
           foreach ($name in $required) {
               $run = $latest | Where-Object { $_.workflowName -eq $name }
               if ($null -eq $run -or $run.conclusion -ne 'success') {
-                  throw "工作流 [$name] 在 $env:GITHUB_SHA 上未成功或尚未執行，禁止發布"
+                  throw "Workflow [$name] has not succeeded on $env:GITHUB_SHA; release blocked"
               }
-              Write-Host "[$name] 已成功"
+              Write-Host "[$name] succeeded"
           }
 
   build:
@@ -118,7 +115,6 @@ jobs:
           SYFT_VERSION: v1.58.0
           SYFT_SHA256: ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f
         run: |
-          # 釘選 Anchore Syft 固定發行版本與 SHA-256 雜湊，確保建置可重現性與防竄改
           $versionTag = $env:SYFT_VERSION
           $versionNoV = $versionTag.TrimStart('v')
           $downloadUrl = "https://github.com/anchore/syft/releases/download/$versionTag/syft_$($versionNoV)_windows_amd64.zip"
@@ -126,33 +122,31 @@ jobs:
           $syftArchive = Join-Path $env:RUNNER_TEMP "syft.zip"
           $syftDir = Join-Path $env:RUNNER_TEMP "syft"
           . ./scripts/lib/Common.ps1
-          Write-Host "正在下載 Anchore Syft $versionTag..."
+          Write-Host "Downloading Anchore Syft $versionTag..."
           Save-VerifiedDownload -Uri $downloadUrl -OutFile $syftArchive -ExpectedSha256 $env:SYFT_SHA256 -Description "Syft"
           Expand-Archive -LiteralPath $syftArchive -DestinationPath $syftDir -Force
           $syftPath = Join-Path $syftDir "syft.exe"
 
           $version = $env:RELEASE_VERSION
           $destSbom = "output/MinecraftServerManager.spdx.json"
-          Write-Host "正在為版本 $version 產生 SPDX-2.3 SBOM..."
-          # 掃描 output\ 內產生的單一執行檔，明確指定 SPDX 2.3 JSON 格式
+          Write-Host "Generating SPDX-2.3 SBOM for version $version..."
           & $syftPath scan "file:output/$(Get-ReleaseExeName)" --source-name "MinecraftServerManager" --source-version $version -o "spdx-json@2.3=$destSbom"
           if ($LASTEXITCODE -ne 0) {
-              throw "SBOM 產生失敗"
+              throw "Failed to generate SBOM"
           }
 
           if (-not (Test-Path -LiteralPath $destSbom)) {
-              throw "SPDX 清單檔案未產生"
+              throw "SPDX manifest file was not generated"
           }
           $spdxVersion = (Get-Content -LiteralPath $destSbom -Raw -Encoding UTF8 | ConvertFrom-Json).spdxVersion
           if ($spdxVersion -ne "SPDX-2.3") {
-              throw "SBOM 格式版本不符：預期 SPDX-2.3，實際 $spdxVersion"
+              throw "Unexpected SBOM format version: expected SPDX-2.3, got $spdxVersion"
           }
 
-          # 雜湊檔於 SBOM 產生後才寫入
           foreach ($file in "output/$(Get-ReleaseExeName)", $destSbom) {
               $null = Write-Sha256File -LiteralPath $file
           }
-          Write-Host "SBOM 與 SHA-256 產生完成: $destSbom (Syft $versionTag)"
+          Write-Host "SBOM and SHA-256 generated: $destSbom (Syft $versionTag)"
 
       - name: Attest release artifacts provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -179,8 +173,7 @@ jobs:
 
               Push-Location -LiteralPath $tempDir
               try {
-                  # 不用 --limit 1：gh 會先依 per_page=1 抓最新一筆（SBOM）再篩選 --predicate-type，會漏掉 SLSA provenance
-                  Invoke-WithRetry -Description "下載 $($asset.Name) 的 SLSA provenance" -Action {
+                  Invoke-WithRetry -Description "Download SLSA provenance for $($asset.Name)" -Action {
                       gh attestation download $asset.FullName `
                         --repo $env:GITHUB_REPOSITORY `
                         --predicate-type 'https://slsa.dev/provenance/v1'
@@ -188,7 +181,7 @@ jobs:
 
                   $bundles = @(Get-ChildItem -LiteralPath $tempDir -Filter '*.jsonl' -File)
                   if ($bundles.Count -ne 1) {
-                      throw "資產 $($asset.Name) 應恰好對應一份 SLSA 證明檔，實際找到 $($bundles.Count) 份"
+                      throw "Asset $($asset.Name) should match exactly 1 SLSA provenance bundle, found $($bundles.Count)"
                   }
 
                   $destination = Join-Path $asset.DirectoryName ($asset.Name + '.intoto.jsonl')
@@ -204,7 +197,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release_payload
-          # 只上傳 Release 資產
           path: |
             output/*.exe
             output/*.exe.*
@@ -241,7 +233,6 @@ jobs:
       - name: Extract release notes
         run: ./scripts/extract_release_notes.ps1
 
-      # release-tags-protection 已啟用 Restrict creations，僅允許專屬 GitHub App（由 release Environment Secrets 換發）建立 v* 標籤
       - name: Mint release tag App token
         id: release_app_token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -256,9 +247,8 @@ jobs:
         run: |
           . ./scripts/lib/Common.ps1
           $tag = $env:RELEASE_TAG
-          # 重新驗證，避免 Preflight 之後有人建立指向其他 commit 的同名標籤
           if (Test-ReleaseTagAtHead -Tag $tag) {
-              Write-Host "Tag $tag 已存在且指向目前 HEAD，略過建立。"
+              Write-Host "Tag $tag already exists at HEAD; skipping creation."
               exit 0
           }
 
@@ -272,13 +262,13 @@ jobs:
           } | ConvertTo-Json -Compress
           $tagResponseJson = $tagRequest | gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/tags" --input -
           if ($LASTEXITCODE -ne 0) {
-              Write-Error "建立 annotated tag object 失敗：$tag"
+              Write-Error "Failed to create annotated tag object: $tag"
               exit $LASTEXITCODE
           }
 
           $tagResponse = $tagResponseJson | ConvertFrom-Json
           if (-not $tagResponse.sha) {
-              Write-Error "GitHub API 未回傳 tag object SHA：$tag"
+              Write-Error "GitHub API did not return tag object SHA: $tag"
               exit 1
           }
 
@@ -288,11 +278,11 @@ jobs:
           } | ConvertTo-Json -Compress
           $null = $refRequest | gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" --input -
           if ($LASTEXITCODE -ne 0) {
-              Write-Error "建立 tag ref 失敗：$tag"
+              Write-Error "Failed to create tag ref: $tag"
               exit $LASTEXITCODE
           }
 
-          Write-Host "已建立附註標籤：$tag -> $headCommit"
+          Write-Host "Created annotated tag: $tag -> $headCommit"
 
       - name: Create Draft Release and Upload Assets
         env:
@@ -303,20 +293,19 @@ jobs:
           $prereleaseArgs = @()
           if ($tag -match '^v?\d+\.\d+\.\d+-') { $prereleaseArgs += '--prerelease' }
 
-          # 重新執行時清除先前失敗留下的草稿；已公開的 Release 一律禁止覆蓋
           $viewOutput = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft 2>&1
           if ($LASTEXITCODE -ne 0) {
               if ("$viewOutput" -notmatch 'release not found') {
-                  throw "查詢 Release $tag 失敗：$viewOutput"
+                  throw "Failed to query Release $tag: $viewOutput"
               }
           } else {
               $existing = "$viewOutput" | ConvertFrom-Json
               if (-not $existing.isDraft) {
-                  throw "Release $tag 已公開發布，禁止覆蓋"
+                  throw "Release $tag is already published; overwriting is forbidden"
               }
-              Write-Host "刪除先前未完成的草稿 Release $tag（保留標籤）"
+              Write-Host "Deleting previous incomplete draft Release $tag (keeping tag)"
               gh release delete $tag --repo $env:GITHUB_REPOSITORY --yes
-              if ($LASTEXITCODE -ne 0) { throw "刪除草稿 Release $tag 失敗" }
+              if ($LASTEXITCODE -ne 0) { throw "Failed to delete draft Release $tag" }
           }
           $global:LASTEXITCODE = 0
 
@@ -332,7 +321,7 @@ jobs:
           Write-Host "Executing: gh $ghArgs"
           & gh @ghArgs
           if ($LASTEXITCODE -ne 0) {
-              Write-Error "GitHub CLI 執行失敗，結束代碼：$LASTEXITCODE"
+              Write-Error "GitHub CLI failed with exit code: $LASTEXITCODE"
               exit $LASTEXITCODE
           }
 
@@ -342,54 +331,52 @@ jobs:
         run: |
           . ./scripts/lib/Common.ps1
           $tag = $env:RELEASE_TAG
-          Write-Host "=== 驗證草稿 Release $tag 的資產 ==="
+          Write-Host "=== Verifying draft Release $tag assets ==="
           Assert-ReleaseAssets -Directory 'output'
           foreach ($shaFile in Get-ChildItem -LiteralPath 'output' -Filter '*.sha256' -File) {
               Assert-Sha256File -ShaPath $shaFile.FullName
           }
 
-          # 草稿無法以 tags 端點查詢，改由清單比對 tag_name；資產 digest 由 GitHub 於上傳後計算
           $releases = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw '無法查詢 Release 清單' }
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to list releases' }
           $release = @($releases | Where-Object { $_.tag_name -eq $tag -and $_.draft })
-          if ($release.Count -ne 1) { throw "找不到草稿 Release $tag" }
+          if ($release.Count -ne 1) { throw "Draft Release $tag not found" }
 
-          # 只能有清單內的資產；v2.2.1 以前的版本只會自動更新 .exe 資產，Release 不含 .exe 時才會改為引導手動下載
           $expected = @(Get-ReleaseAssetNames)
           $extra = @($release[0].assets | Where-Object { $_.name -notin $expected } | ForEach-Object { $_.name })
-          if ($extra.Count -gt 0) { throw "Release 含清單以外的資產：$($extra -join ', ')" }
+          if ($extra.Count -gt 0) { throw "Release contains unexpected assets: $($extra -join ', ')" }
 
           foreach ($name in $expected) {
               $asset = @($release[0].assets | Where-Object { $_.name -eq $name })
-              if ($asset.Count -ne 1) { throw "Release 缺少資產：$name" }
+              if ($asset.Count -ne 1) { throw "Release is missing asset: $name" }
               $digest = [string]$asset[0].digest
               if (-not $digest.StartsWith('sha256:', [StringComparison]::Ordinal)) {
-                  throw "資產 $name 沒有 SHA-256 digest：$digest"
+                  throw "Asset $name is missing SHA-256 digest: $digest"
               }
               $local = (Get-FileHash -LiteralPath (Join-Path 'output' $name) -Algorithm SHA256).Hash.ToLowerInvariant()
               if ($digest.Substring(7) -ne $local) {
-                  throw "資產 $name 雜湊不符：Release $digest，本機 sha256:$local"
+                  throw "Hash mismatch for $name: Release $digest, local sha256:$local"
               }
-              Write-Host " [雜湊一致] $name"
+              Write-Host " [Hash OK] $name"
           }
 
           foreach ($asset in Get-ChildItem -LiteralPath 'output' -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.spdx.json' }) {
-              Invoke-WithRetry -Description "驗證 $($asset.Name) 的 Attestation" -Action {
+              Invoke-WithRetry -Description "Verify attestation for $($asset.Name)" -Action {
                   gh attestation verify $asset.FullName --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml"
               }
-              Write-Host " [Attestation 驗證通過] $($asset.Name)"
+              Write-Host " [Attestation OK] $($asset.Name)"
           }
 
           $exe = Join-Path 'output' (Get-ReleaseExeName)
-          Invoke-WithRetry -Description "驗證發布執行檔的 SBOM Attestation" -Action {
+          Invoke-WithRetry -Description "Verify SBOM attestation for release executable" -Action {
               gh attestation verify $exe --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml" --predicate-type 'https://spdx.dev/Document/v2.3'
           }
           $exeBundle = "$exe.intoto.jsonl"
-          Invoke-WithRetry -Description "驗證發布執行檔的離線 SLSA Attestation Bundle" -Action {
+          Invoke-WithRetry -Description "Verify offline SLSA attestation bundle for release executable" -Action {
               gh attestation verify $exe --bundle $exeBundle --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/build-release.yml"
           }
-          Write-Host " [離線 Bundle 驗證通過] $(Split-Path -Leaf $exeBundle)"
-          Write-Host "=== 草稿 Release 資產驗證全數通過 ==="
+          Write-Host " [Offline bundle OK] $(Split-Path -Leaf $exeBundle)"
+          Write-Host "=== Draft Release assets verification passed ==="
 
       - name: Publish Verified Release
         env:
@@ -397,13 +384,12 @@ jobs:
         run: |
           gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --draft=false
           if ($LASTEXITCODE -ne 0) {
-              throw "公開 Release $env:RELEASE_TAG 失敗"
+              throw "Failed to publish Release $env:RELEASE_TAG"
           }
 
-          # 主程式只會自動更新到 immutable 的 Release；未啟用不可變更 Release 時應立即失敗，避免發出無法自動更新的版本
           $published = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw "無法查詢 Release $env:RELEASE_TAG" }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to query Release $env:RELEASE_TAG" }
           if ($published.immutable -ne $true) {
-              throw "Release $env:RELEASE_TAG 不是 immutable，主程式不會自動更新到此版本；請在儲存庫設定啟用 Immutable releases"
+              throw "Release $env:RELEASE_TAG is not immutable; the app will not auto-update to it. Enable Immutable releases in repository settings."
           }
-          Write-Host "Release $env:RELEASE_TAG 已驗證並公開發布（immutable）"
+          Write-Host "Release $env:RELEASE_TAG verified and published (immutable)"

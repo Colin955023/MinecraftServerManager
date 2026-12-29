@@ -37,7 +37,6 @@ fn imports_directory_and_nested_zip_and_relocates_root() {
     assert_eq!(imported.config.loader_type(), LoaderKind::Paper);
     assert_eq!(imported.config.memory_max_mb(), 3072);
 
-    // 單層巢狀 ZIP 匯入
     let zip_path = root.join("nested.zip");
     {
         let mut w = ZipWriter::new(File::create(&zip_path).unwrap());
@@ -67,12 +66,10 @@ fn imports_directory_and_nested_zip_and_relocates_root() {
             .is_file()
     );
 
-    // 禁止遷移至原目錄子目錄
     assert!(
         ServersRootRelocator::validate_target(&servers_root, &servers_root.join("sub")).is_err()
     );
 
-    // 若目標非 servers 結尾，應自動補上 servers 子資料夾
     let chosen_root = root.join("relocated_target");
     let expected_root = chosen_root.join("servers");
     let data_dir = root.join("userdata");
@@ -128,7 +125,6 @@ fn mrpack_reader_validates_manifest_and_blocks_protected_overrides() {
     }
     assert!(MrpackPackageReader::inspect(&bad_pack).is_err());
 
-    // 多位元組 UTF-8 成員名稱不可在 overrides 前綴切片時 panic
     let utf8_pack = root.join("utf8.mrpack");
     {
         let mut w = ZipWriter::new(File::create(&utf8_pack).unwrap());
@@ -251,7 +247,6 @@ fn relocate_reads_settings_before_moving_dirs() {
     let new_root = base.join("new/servers");
     std::fs::create_dir_all(&user_dir).unwrap();
     std::fs::create_dir_all(&old_root).unwrap();
-    // 建立同名目錄使 user_settings.json 無法讀取，驗證遷移不會提前搬走伺服器
     std::fs::create_dir_all(user_dir.join("user_settings.json")).unwrap();
     let srv_dir = old_root.join("MySrv");
     std::fs::create_dir_all(&srv_dir).unwrap();

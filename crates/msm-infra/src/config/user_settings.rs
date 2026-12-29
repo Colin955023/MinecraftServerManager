@@ -1,5 +1,3 @@
-//! 使用者偏好設定（user_settings.json）相容讀寫與原子儲存。
-
 use std::path::{Path, PathBuf};
 
 use msm_core::{CoreError, CoreResult};
@@ -8,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::fs::SafeFileSystem;
 
-/// 主視窗位置與尺寸設定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MainWindowSettings {
     #[serde(default = "default_window_width", alias = "Width")]
@@ -40,7 +37,6 @@ impl Default for MainWindowSettings {
     }
 }
 
-/// 視窗與外觀偏好。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowPreferences {
     #[serde(default, alias = "MainWindow", alias = "mainWindow")]
@@ -74,7 +70,6 @@ impl Default for WindowPreferences {
     }
 }
 
-/// 使用者設定檔結構（欄位名稱完全維持 snake_case 相容格式）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSettings {
     #[serde(default, alias = "ServersRoot", alias = "serversRoot")]
@@ -99,12 +94,20 @@ pub struct UserSettings {
         alias = "backupRetentionCount"
     )]
     pub backup_retention_count: u32,
+    #[serde(default, alias = "BackupRetentionDays", alias = "backupRetentionDays")]
+    pub backup_retention_days: u32,
+    #[serde(default = "default_language", alias = "Language", alias = "language")]
+    pub language: String,
     #[serde(
         default = "default_sound_effects",
         alias = "SoundEffectsEnabled",
         alias = "soundEffectsEnabled"
     )]
     pub sound_effects_enabled: Option<bool>,
+}
+
+fn default_language() -> String {
+    "system".to_owned()
 }
 
 impl Default for UserSettings {
@@ -115,6 +118,8 @@ impl Default for UserSettings {
             window_preferences: WindowPreferences::default(),
             auto_backup_before_start: false,
             backup_retention_count: ServerDefaults::DEFAULT_BACKUP_RETENTION_COUNT,
+            backup_retention_days: 0,
+            language: default_language(),
             sound_effects_enabled: Some(true),
         }
     }
@@ -122,7 +127,6 @@ impl Default for UserSettings {
 
 static LAST_SETTINGS_LOAD_WARNING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// 取出最近一次讀取 `user_settings.json` 損毀復原的警告訊息（供 UI 顯示通知）。
 pub fn take_settings_load_warning() -> Option<String> {
     LAST_SETTINGS_LOAD_WARNING
         .lock()
@@ -130,7 +134,6 @@ pub fn take_settings_load_warning() -> Option<String> {
         .and_then(|mut g| g.take())
 }
 
-/// user_settings.json 讀寫管理器（原子寫入，損毀時先另存 .bad）。
 pub struct SettingsManager {
     file_path: PathBuf,
 }
@@ -144,8 +147,6 @@ impl SettingsManager {
         }
     }
 
-    /// 讀取設定；檔案不存在回傳預設值，JSON 損毀時另存 .bad 備份後回傳預設值。
-    /// 若遇短暫共用違規（例如重新啟動瞬間 os error 32）則有界退避重試。
     pub fn load(&self) -> CoreResult<UserSettings> {
         if !self.file_path.exists() {
             return Ok(UserSettings::default());
@@ -218,7 +219,6 @@ impl SettingsManager {
         }
     }
 
-    /// 原子寫入設定檔（UTF-8 無 BOM，美化縮排）。
     pub fn save(&self, settings: &UserSettings) -> CoreResult<()> {
         let json = serde_json::to_vec_pretty(settings)
             .map_err(|e| CoreError::config(format!("序列化使用者設定失敗：{e}")))?;
@@ -226,7 +226,6 @@ impl SettingsManager {
     }
 }
 
-/// 正規化精確的伺服器根目錄路徑（去除前後空白、解析為絕對路徑並移除結尾分隔符）。
 pub fn normalize_exact_servers_root_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -246,14 +245,12 @@ pub fn normalize_exact_servers_root_path(raw: &str) -> PathBuf {
     if trimmed_end.is_empty() {
         abs
     } else if trimmed_end.len() == 2 && trimmed_end.as_bytes()[1] == b':' {
-        // 磁碟根目錄例如 "D:" 需保留結尾反斜線，避免成為相對路徑
         PathBuf::from(format!("{trimmed_end}\\"))
     } else {
         PathBuf::from(trimmed_end)
     }
 }
 
-/// 正規化伺服器存放主目錄（比照既有行為：若結尾資料夾名稱不是 servers，自動補上 servers 子資料夾）。
 pub fn normalize_servers_root_path(raw: &str) -> PathBuf {
     let exact = normalize_exact_servers_root_path(raw);
     if exact.as_os_str().is_empty() {

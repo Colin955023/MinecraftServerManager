@@ -17,7 +17,6 @@ fn rejects_internal_backup_directory_and_prunes_old_backups() {
     fs::create_dir_all(&server_dir).unwrap();
     fs::write(server_dir.join("server.properties"), b"motd=v1").unwrap();
 
-    // 拒絕備份目錄在伺服器目錄內部或相等
     assert!(ServerBackupService::validate_external_backup_dir(&server_dir, &server_dir).is_err());
     assert!(
         ServerBackupService::validate_external_backup_dir(&server_dir, &server_dir.join("backups"))
@@ -80,7 +79,6 @@ fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
         )
         .unwrap();
 
-    // 模擬後續變更與新增現場診斷檔
     fs::write(server_dir.join("world.txt"), b"v2-modified").unwrap();
     fs::write(server_dir.join("logs/latest.log"), b"live-latest-log").unwrap();
     fs::write(
@@ -89,7 +87,6 @@ fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
     )
     .unwrap();
 
-    // 損毀壓縮檔還原必須失敗且保留現況
     fs::write(backup_dir.join("Survival_backup_999.zip"), b"not-a-zip").unwrap();
     assert!(
         svc.restore_backup(
@@ -105,7 +102,6 @@ fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
         b"v2-modified"
     );
 
-    // 正常還原必須回復 world.txt=v1，並保留現場 logs 與 crash-reports
     svc.restore_backup("Survival", &backup.file_name, &backup_dir, &server_dir)
         .unwrap();
     assert_eq!(fs::read(server_dir.join("world.txt")).unwrap(), b"v1");
@@ -118,7 +114,6 @@ fn restore_preserves_live_logs_and_crash_reports_and_guards_corrupt_zip() {
         b"crash-detail"
     );
 
-    // 同秒連續還原含 logs/latest.log 的備份兩次，必須保留兩份不同 nonce 的 pre-restore 日誌
     let conflict_zip_name = "Survival_backup_20261226_120000_cccccc.zip";
     {
         use std::io::Write;

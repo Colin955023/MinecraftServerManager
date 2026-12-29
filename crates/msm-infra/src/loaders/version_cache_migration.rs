@@ -1,5 +1,3 @@
-//! 載入器建置快取格式遷移與舊版分散檔整併邏輯。
-
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +20,6 @@ use super::version_cache::{
 static MIGRATED_CACHE_DIRS: LazyLock<RwLock<HashSet<PathBuf>>> =
     LazyLock::new(|| RwLock::new(HashSet::new()));
 
-/// 舊版單一載入器合併建置快取檔結構（{loader}_builds_cache.json，schema v2，供向下相容升級）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct LegacySingleLoaderBuildsFile {
     #[serde(default)]
@@ -45,7 +42,6 @@ pub(super) fn merge_bucket_into_unified(
     }
     let slug = loader_slug(loader).to_owned();
     if is_universal_loader_builds(loader) {
-        // Fabric / Quilt 跨 MC 版本通用：清除每筆項目的 minecraft_version，全部整併進 universal
         for item in &mut versions {
             item.minecraft_version = None;
         }
@@ -73,15 +69,12 @@ pub(super) fn merge_bucket_into_unified(
     }
 }
 
-/// 載入統一建置快取 `loader_builds_cache.json`，並自動遷移舊版 `{loader}_builds_cache.json` 與 `loader_builds_{loader}_{mc}.json`。
 pub(super) fn load_and_migrate_unified_builds(cache_dir: &Path) -> UnifiedLoaderBuildsFile {
     let target_path = unified_loader_builds_cache_path(cache_dir);
     let mut unified = load_unified_or_default(&target_path);
 
-    // 若 unified 內曾錯誤存在 by_mc_version["fabric"|"quilt"]，順手攤平回 universal
     let mut dirty = flatten_universal_buckets(&mut unified);
 
-    // 行程級一次性遷移檢查：已掃描過的快取目錄直接跳過 read_dir（O(1)）
     let already_migrated = MIGRATED_CACHE_DIRS
         .read()
         .is_ok_and(|g| g.contains(cache_dir));

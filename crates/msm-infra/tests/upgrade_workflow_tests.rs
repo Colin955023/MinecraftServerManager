@@ -85,7 +85,6 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
     let cfg = sample_config(&server_dir);
     ServerRegistryStore::new(root).set(&cfg).unwrap();
 
-    // 拒絕降級
     let ok_hooks = MockUpgradeHooks {
         backup_zip: root.join("b1.zip"),
         boot_succeeds: true,
@@ -102,7 +101,6 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
         .is_err()
     );
 
-    // 啟動驗證失敗必須自動回復檔案與清單
     let fail_hooks = MockUpgradeHooks {
         backup_zip: root.join("b2.zip"),
         boot_succeeds: false,
@@ -132,7 +130,6 @@ fn upgrade_workflow_commits_on_success_and_rolls_back_on_boot_failure() {
         "0.16.0"
     );
 
-    // 啟動驗證成功必須更新版本且不觸發回復
     let outcome = ServerUpgradeWorkflow::execute(
         root,
         &cfg,

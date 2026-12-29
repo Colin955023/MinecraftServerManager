@@ -70,7 +70,6 @@ fn stress_test_50000_lines_with_filter_keeps_watermark() {
     buf.push_batch(&lines);
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
 
-    // 50,000 行中每 10 行 1 筆 ERROR（含 Exception），保留最後 2,200 行內恰有 220 筆
     assert_eq!(buf.displayed_entries().len(), 220);
     assert!(elapsed_ms < 5_000.0, "壓測耗時過長：{elapsed_ms:.1} ms");
     eprintln!("stress_50k_elapsed_ms={elapsed_ms:.2}");

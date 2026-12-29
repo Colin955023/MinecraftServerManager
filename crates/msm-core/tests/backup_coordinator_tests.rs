@@ -31,12 +31,10 @@ fn live_backup_state_machine_recovers_on_error() {
     assert_eq!(coord.begin_flush_save(), Ok("save-all flush"));
     assert_eq!(coord.fallback_flush_command(), Some("save-all"));
 
-    // 模擬中途異常：begin_resume_save 必須仍要求送出 save-on
     assert_eq!(coord.begin_resume_save(), Some("save-on"));
     coord.abort_keeping_recovery_flag();
     assert_eq!(coord.begin_resume_save(), Some("save-on"));
 
-    // 正常完整流程
     let mut ok = LiveBackupCoordinator::new(Duration::from_secs(30));
     assert_eq!(ok.begin_pause_save(), Ok("save-off"));
     assert_eq!(ok.begin_flush_save(), Ok("save-all flush"));
@@ -77,7 +75,6 @@ fn classifies_minecraft_save_output_lines() {
         LiveBackupCoordinator::classify_output_line("Player joined the game"),
         SaveOutputSignal::None
     );
-    // 過濾玩家聊天行，防止偽造存檔完成或未知指令訊號
     assert_eq!(
         LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: <Steve> Saved the game"),
         SaveOutputSignal::None
@@ -104,7 +101,6 @@ fn classifies_minecraft_save_output_lines() {
         LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: Steve: Saved the game"),
         SaveOutputSignal::None
     );
-    // 非玩家聊天格式的外掛／系統輸出不應被誤濾
     assert_eq!(
         LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: [Plugin] > Saved the game"),
         SaveOutputSignal::WorldSaved

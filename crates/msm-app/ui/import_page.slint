@@ -5,12 +5,12 @@ import { AccentButton, SectionCard, TabButton } from "components.slint";
 export component ImportPage inherits VerticalLayout {
     in property <string> servers-root-label: "";
 
-    in-out property <int> source-kind: 0; // 0=資料夾, 1=ZIP, 2=.mrpack
+    in-out property <int> source-kind: 0;
     in-out property <string> source-path: "";
     in-out property <string> server-name: "";
     in-out property <string> mc-version: "";
-    in-out property <int> loader-override-index: 0; // 0=自動偵測, 1..5=Paper/Fabric/Quilt/Forge/NeoForge
-    in-out property <int> transfer-mode: 0; // 0=複製（保留原檔）, 1=遷移（完成後刪除原檔）
+    in-out property <int> loader-override-index: 0;
+    in-out property <int> transfer-mode: 0;
 
     callback submit-import();
     callback browse-source-requested();

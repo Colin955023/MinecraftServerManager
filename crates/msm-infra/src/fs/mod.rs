@@ -1,5 +1,3 @@
-//! 檔案系統與路徑安全模組。
-
 pub mod paths;
 pub mod safe_fs;
 pub mod safe_zip;

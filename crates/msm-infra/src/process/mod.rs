@@ -1,5 +1,3 @@
-//! 行程啟動、輸出串流與資源監控模組。
-
 pub mod inspector;
 pub mod runner;
 

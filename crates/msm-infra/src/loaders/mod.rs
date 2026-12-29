@@ -1,5 +1,3 @@
-//! 5 載入器建服、官方 Java 需求與結構完整性檢查模組。
-
 pub mod catalog;
 pub mod catalog_client;
 pub mod creation;

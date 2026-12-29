@@ -1,5 +1,3 @@
-//! 安全檔案系統操作（防路徑逃逸、Reparse Point / Junction、TOCTOU 與原子寫入）。
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -14,14 +12,12 @@ use msm_win32::fs_handle::{
     strip_extended_length_prefix,
 };
 
-/// Windows 暫存檔名序號。
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_SHARING_VIOLATION: i32 = 32;
 const ERROR_LOCK_VIOLATION: i32 = 33;
 
-/// 目錄樹列舉項目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSystemEntry {
     pub full_path: PathBuf,
@@ -31,12 +27,10 @@ pub struct FileSystemEntry {
     pub is_reparse_point: bool,
 }
 
-/// 統一封裝所有檔案系統邊界檢查與原子寫入。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SafeFileSystem;
 
 impl SafeFileSystem {
-    /// 驗證目錄路徑沿途不含 Reparse Point；必要時先逐層檢查再建立。
     pub fn resolve_stable_directory(path: &Path, create: bool) -> CoreResult<PathBuf> {
         let full = normalize_absolute(path)?;
         if create {
@@ -50,7 +44,6 @@ impl SafeFileSystem {
         Ok(full)
     }
 
-    /// 驗證一般檔案路徑（上層目錄沿途與目標本身皆不可為 Reparse Point）。
     pub fn resolve_stable_path(path: &Path, create_parent: bool) -> CoreResult<PathBuf> {
         let full = normalize_absolute(path)?;
         if let Some(parent) = full.parent()
@@ -64,7 +57,6 @@ impl SafeFileSystem {
         Ok(full)
     }
 
-    /// 清理並驗證來自外部（如 ZIP 或清單）的相對路徑；拒絕磁碟代號、根路徑、..、保留裝置名與非法字元。
     pub fn sanitize_relative_path(
         raw_path: &str,
         allow_trailing_separator: bool,
@@ -105,7 +97,6 @@ impl SafeFileSystem {
         Ok(out)
     }
 
-    /// 解析 root 之下的相對路徑，確認結果嚴格位於 root 邊界內且沿途無 Reparse Point。
     pub fn resolve_under_root(root: &Path, relative: &str) -> CoreResult<PathBuf> {
         let stable_root = Self::resolve_stable_directory(root, false)?;
         let sanitized = Self::sanitize_relative_path(relative, false)?;
@@ -127,7 +118,6 @@ impl SafeFileSystem {
         Ok(candidate)
     }
 
-    /// 於 root 下安全開檔讀取：以 Handle 驗證非 Reparse Point，且最終真實路徑位於 canonical root 內。
     pub fn open_read_under(root: &Path, relative: &str) -> CoreResult<File> {
         let stable_root = Self::resolve_stable_directory(root, false)?;
         let canonical_root = canonical_dir_path(&stable_root)?;
@@ -145,7 +135,6 @@ impl SafeFileSystem {
         Ok(file)
     }
 
-    /// 以安全 Handle 與大小上限讀取檔案位元組（防超大檔 OOM）。
     pub fn read_bytes_bounded(path: &Path, max_bytes: u64) -> CoreResult<Vec<u8>> {
         let stable = Self::resolve_stable_path(path, false)?;
         let file = open_file_no_reparse(&stable, false, false)
@@ -173,7 +162,6 @@ impl SafeFileSystem {
         Ok(buf)
     }
 
-    /// 建立與目標同目錄的唯一暫存檔路徑。
     pub fn create_temp_sibling_path(target: &Path) -> PathBuf {
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
@@ -188,7 +176,6 @@ impl SafeFileSystem {
             .map_or_else(|| PathBuf::from(&temp_name), |p| p.join(&temp_name))
     }
 
-    /// 原子寫入檔案：先寫同目錄暫存檔並 sync_all，再以 replace_file_atomic 取代目標。
     pub fn write_atomic(path: &Path, data: &[u8]) -> CoreResult<()> {
         let stable = Self::resolve_stable_path(path, true)?;
         let temp_path = Self::create_temp_sibling_path(&stable);
@@ -210,7 +197,6 @@ impl SafeFileSystem {
                     }
                     Err(err) => {
                         let code = err.raw_os_error();
-                        // Windows 暫時性檔案鎖定／移除衝突（ERROR_SHARING_VIOLATION=32, ERROR_UNABLE_TO_REMOVE_REPLACED=1175）
                         if attempt < 4 && matches!(code, Some(32) | Some(1175)) {
                             std::thread::sleep(std::time::Duration::from_millis(
                                 25 * (attempt + 1),
@@ -238,7 +224,6 @@ impl SafeFileSystem {
         Ok(())
     }
 
-    /// 將損毀或無法解析的檔案另存新檔為 .bad（若已存在則加上序號避免覆蓋既有證據）。
     pub fn preserve_corrupt_file(path: &Path) -> CoreResult<PathBuf> {
         let stable = Self::resolve_stable_path(path, false)?;
         let mut candidate = PathBuf::from(format!("{}.bad", stable.display()));
@@ -252,7 +237,6 @@ impl SafeFileSystem {
         Ok(candidate)
     }
 
-    /// 有界遞迴列舉目錄樹：跳過 Reparse Point 目錄並限制總項目數與深度。
     pub fn enumerate_tree_bounded(
         root: &Path,
         max_entries: usize,
@@ -315,7 +299,6 @@ impl SafeFileSystem {
         Ok(entries)
     }
 
-    /// 判斷 I/O 錯誤是否屬於 Windows 短暫檔案鎖定或存取衝突。
     pub fn is_transient_io_error(err: &io::Error) -> bool {
         matches!(
             err.raw_os_error(),
@@ -326,7 +309,6 @@ impl SafeFileSystem {
         )
     }
 
-    /// 對 Windows 短暫檔案鎖定／sharing violation 執行有限次數重試。
     pub fn retry_on_transient_io<T, F>(
         max_retries: usize,
         base_delay: Duration,
@@ -349,20 +331,16 @@ impl SafeFileSystem {
         }
     }
 
-    /// UTF-8 BOM 位元組序列。
     pub const UTF8_BOM: &'static [u8] = &[0xEF, 0xBB, 0xBF];
 
-    /// 去除選填的 UTF-8 BOM 前綴。
     pub fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
         bytes.strip_prefix(Self::UTF8_BOM).unwrap_or(bytes)
     }
 
-    /// 盡力刪除檔案；失敗時忽略（僅供清理暫存檔）。
     pub fn try_delete_file(path: &Path) {
         let _ = fs::remove_file(path);
     }
 
-    /// 驗證目標及其祖先目錄皆非符號連結／Junction 後安全刪除單一檔案。
     pub fn remove_file_checked(path: &Path) -> CoreResult<()> {
         let stable = Self::resolve_stable_path(path, false)?;
         if msm_win32::is_reparse_point(&stable).unwrap_or(true) {
@@ -374,7 +352,6 @@ impl SafeFileSystem {
         fs::remove_file(&stable).map_err(|e| CoreError::io(format!("刪除檔案失敗：{e}")))
     }
 
-    /// 驗證目標與根目錄皆為無符號連結／Junction 之穩定路徑，且目標嚴格位於 `root` 之下後安全遞迴刪除目錄。
     pub fn remove_dir_under_root(root: &Path, target: &Path) -> CoreResult<()> {
         let stable_root = Self::resolve_stable_directory(root, false)?;
         let stable_target = Self::resolve_stable_directory(target, false)?;
@@ -393,7 +370,6 @@ impl SafeFileSystem {
         fs::remove_dir_all(&stable_target).map_err(|e| CoreError::io(format!("刪除目錄失敗：{e}")))
     }
 
-    /// 驗證來源與目標路徑（含祖先目錄與失效符號連結）皆穩定且不含符號連結後安全複製單一檔案（不覆寫既有目標）。
     pub fn copy_file_checked(src: &Path, dst: &Path) -> CoreResult<u64> {
         let stable_src = Self::resolve_stable_path(src, false)?;
         let stable_dst = Self::resolve_stable_path(dst, true)?;
@@ -406,7 +382,6 @@ impl SafeFileSystem {
         fs::copy(&stable_src, &stable_dst).map_err(|e| CoreError::io(format!("複製檔案失敗：{e}")))
     }
 
-    /// 驗證來源與目標路徑（含祖先目錄與失效符號連結）皆穩定且不含符號連結後安全改名／移動單一檔案。
     pub fn rename_file_checked(src: &Path, dst: &Path) -> CoreResult<()> {
         let stable_src = Self::resolve_stable_path(src, false)?;
         let stable_dst = Self::resolve_stable_path(dst, true)?;
@@ -434,12 +409,10 @@ impl FileSystemPort for SafeFileSystem {
 }
 
 impl SafeFileSystem {
-    /// 判斷 candidate 是否與 base 相同或為其子路徑（不分大小寫並剝除長路徑字首）。
     pub fn is_same_or_descendant(candidate: &Path, base: &Path) -> bool {
         is_same_or_descendant(base, candidate)
     }
 
-    /// 判斷 candidate 是否為 base 的嚴格子路徑（排除完全相等）。
     pub fn is_strict_descendant(candidate: &Path, base: &Path) -> bool {
         let base_s = normalize_cmp_str(base);
         let cand_s = normalize_cmp_str(candidate);
@@ -451,7 +424,6 @@ impl SafeFileSystem {
                 .is_some_and(|&b| b == b'\\' || b == b'/')
     }
 
-    /// 驗證單層檔案名稱（禁止路徑分隔、穿越、..、保留字元與 Windows 保留裝置名）。
     pub fn sanitize_single_file_name(file_name: &str) -> CoreResult<String> {
         let rel = Self::sanitize_relative_path(file_name, false)?;
         let rel_str = rel.to_string_lossy().into_owned();
@@ -463,7 +435,6 @@ impl SafeFileSystem {
         Ok(rel_str)
     }
 
-    /// 以有界方式遞迴複製目錄樹（略過 Reparse Point），回傳複製的檔案數量。
     pub fn copy_tree_bounded(
         src: &Path,
         dst: &Path,
@@ -473,7 +444,6 @@ impl SafeFileSystem {
         Self::copy_tree_bounded_with_progress(src, dst, max_entries, max_depth, |_, _| {})
     }
 
-    /// 以有界方式遞迴複製目錄樹，並透過 `on_progress(done, total)` 回報檔案複製進度。
     pub fn copy_tree_bounded_with_progress<F>(
         src: &Path,
         dst: &Path,

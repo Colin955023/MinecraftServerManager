@@ -1,4 +1,3 @@
-/** 以非同步剪貼簿 API 寫入純文字，回傳是否成功（不支援或權限遭拒時為 false） */
 async function copyPlainText(text) {
   if (!navigator.clipboard?.writeText) return false;
   try {
@@ -9,6 +8,7 @@ async function copyPlainText(text) {
   }
 }
 
+const IS_EN = (document.documentElement.lang || "").toLowerCase().startsWith("en");
 const THEME_STORAGE_KEY = "theme";
 
 const stageGroups = new Map();
@@ -50,7 +50,13 @@ function initSiteThemeSwitcher() {
     toggleBtn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
     const labelEl = toggleBtn.querySelector("span");
     if (labelEl) {
-      labelEl.textContent = effective === "dark" ? "深色主題" : "淺色主題";
+      labelEl.textContent = IS_EN
+        ? effective === "dark"
+          ? "Dark theme"
+          : "Light theme"
+        : effective === "dark"
+          ? "深色主題"
+          : "淺色主題";
     }
   }
 
@@ -66,7 +72,6 @@ function initSiteThemeSwitcher() {
         localStorage.setItem(THEME_STORAGE_KEY, next);
       }
     } catch {
-      // 忽略無痕模式或儲存空間受限錯誤
     }
     syncThemeUI();
   });
@@ -343,7 +348,7 @@ function initCopyButtons() {
     if (!content) return;
 
     const ok = await copyPlainText(content);
-    reportCopy(btn, ok, ok ? "已複製" : "複製失敗");
+    reportCopy(btn, ok, IS_EN ? (ok ? "Copied" : "Copy failed") : ok ? "已複製" : "複製失敗");
   }
 
   const targets = new Set();
@@ -397,7 +402,7 @@ function initLightbox() {
     if (activeItems.length === 0) return;
     activeIndex = (idx + activeItems.length) % activeItems.length;
     const item = activeItems[activeIndex];
-    if (titleEl) titleEl.textContent = item.title || "畫面預覽";
+    if (titleEl) titleEl.textContent = item.title || (IS_EN ? "Preview" : "畫面預覽");
     if (descEl) descEl.textContent = item.desc || "";
     if (imgEl && item.src) {
       imgEl.src = item.src;
@@ -429,7 +434,7 @@ function initLightbox() {
     activeItems = [
       {
         src: btn.dataset.shotSrc || "",
-        title: btn.dataset.shotTitle || "畫面預覽",
+        title: btn.dataset.shotTitle || (IS_EN ? "Preview" : "畫面預覽"),
         desc: btn.dataset.shotDesc || "",
         alt: innerImg ? innerImg.alt : btn.dataset.shotTitle || "",
         width: Number(innerImg?.getAttribute("width")) || 1688,

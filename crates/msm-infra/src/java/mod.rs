@@ -1,5 +1,3 @@
-//! Java 執行環境偵測、快取與 winget 安裝更新模組。
-
 pub mod detector;
 pub mod pe_inspector;
 pub mod version_parser;

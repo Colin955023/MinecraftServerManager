@@ -17,7 +17,6 @@ export component NavItem inherits Rectangle {
         ? AppTheme.bg-card
         : (touch.has-hover ? AppTheme.bg-hover : transparent);
 
-    // 左側 Fluent 選取強調條
     Rectangle {
         visible: selected;
         x: 3px;
@@ -347,7 +346,6 @@ export component FluentTitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        // 左上角上一頁 / 下一頁導覽箭頭
         HorizontalLayout {
             padding-left: 8px;
             padding-right: 4px;
@@ -411,7 +409,6 @@ export component FluentTitleBar inherits Rectangle {
             }
         }
 
-        // 拖曳區（圖示 + 標題 + 空白區域）
         Rectangle {
             horizontal-stretch: 1;
 
@@ -468,7 +465,6 @@ export component FluentTitleBar inherits Rectangle {
             }
         }
 
-        // 最小化
         Rectangle {
             width: 46px;
             background: min-touch.has-hover ? AppTheme.bg-hover : transparent;
@@ -489,7 +485,6 @@ export component FluentTitleBar inherits Rectangle {
             }
         }
 
-        // 最大化 / 還原
         Rectangle {
             width: 46px;
             background: max-touch.has-hover ? AppTheme.bg-hover : transparent;
@@ -512,7 +507,6 @@ export component FluentTitleBar inherits Rectangle {
             }
         }
 
-        // 關閉
         Rectangle {
             width: 46px;
             background: close-win-touch.has-hover ? #C42B1C : transparent;
@@ -538,7 +532,7 @@ export component FluentTitleBar inherits Rectangle {
 export component ToastBanner inherits Rectangle {
     in property <string> title: "";
     in property <string> message: "";
-    in property <int> severity: 0; // 0=資訊, 1=成功, 2=警告, 3=錯誤
+    in property <int> severity: 0;
     callback dismissed();
 
     width: 360px;
@@ -630,7 +624,6 @@ export component ConfirmDialog inherits Rectangle {
 
     background: #00000070;
 
-    // 攔截背景點選避免穿透
     TouchArea {
         clicked => {
             root.cancelled();

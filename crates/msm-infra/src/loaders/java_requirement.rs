@@ -1,5 +1,3 @@
-//! 依 Mojang 官方版本 JSON 查詢並快取 Java 主版本需求（未標記 javaVersion 一律為 Java 8）。
-
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,11 +9,8 @@ use serde_json::Value;
 
 use crate::fs::SafeFileSystem;
 
-/// Mojang 官方版本清單快取檔名。
 pub const JAVA_REQUIREMENTS_CACHE_FILE: &str = "minecraft_java_requirements.json";
 
-/// 從已解析的 Mojang 版本 JSON 物件取得 javaVersion.majorVersion。
-/// 依據官方規則：缺少 javaVersion 或 majorVersion 欄位時，回傳 Java 8（絕不以版本號碼硬猜）。
 pub fn parse_java_major_from_value(value: &Value) -> CoreResult<u32> {
     if !value.is_object() {
         return Err(CoreError::java("Mojang 版本 JSON 根元素必須為物件"));
@@ -31,15 +26,12 @@ pub fn parse_java_major_from_value(value: &Value) -> CoreResult<u32> {
     })
 }
 
-/// 解析 Mojang 官方版本套件 JSON 的 javaVersion.majorVersion。
-/// 依據官方規則：缺少 javaVersion 或 majorVersion 欄位時，回傳 Java 8（絕不以版本號碼硬猜）。
 pub fn parse_java_major_from_version_json(json: &str) -> CoreResult<u32> {
     let value: Value = serde_json::from_str(json)
         .map_err(|e| CoreError::java(format!("解析 Mojang 版本 JSON 失敗：{e}")))?;
     parse_java_major_from_value(&value)
 }
 
-/// 從 version_manifest_v2.json 解析正式版（release）對應的套件 URL。
 pub fn parse_manifest_release_urls(manifest_json: &str) -> CoreResult<BTreeMap<String, String>> {
     #[derive(serde::Deserialize)]
     struct ManifestV2Json {
@@ -104,7 +96,6 @@ fn shared_java_req_cache(cache_path: &Path) -> Arc<Mutex<JavaReqCache>> {
         .clone()
 }
 
-/// 離線快取與查詢 Minecraft 對應的官方 Java 主版本需求。
 pub struct MinecraftJavaRequirementService {
     cache_path: PathBuf,
     memory: Arc<Mutex<JavaReqCache>>,
@@ -117,7 +108,6 @@ impl MinecraftJavaRequirementService {
         Self { cache_path, memory }
     }
 
-    /// 載入本機快取（檔案未變更時直接命中行程級記憶體快取；不存在時回傳空表）。
     pub fn load_cache(&self) -> CoreResult<BTreeMap<String, u32>> {
         let meta = match fs::metadata(&self.cache_path) {
             Ok(m) => Some(m),
@@ -153,7 +143,6 @@ impl MinecraftJavaRequirementService {
             if let Ok(flat) = serde_json::from_slice::<BTreeMap<String, u32>>(content) {
                 flat
             } else {
-                // 向下相容舊版可能以 { "requirements": { ... } } 或字串數值儲存的格式
                 let raw_val: Value = serde_json::from_slice(content)
                     .map_err(|e| CoreError::java(format!("讀取 Java 需求快取失敗：{e}")))?;
                 let obj = raw_val
@@ -185,14 +174,12 @@ impl MinecraftJavaRequirementService {
         Ok(parsed)
     }
 
-    /// 取得快取中的 Java 主版本需求。
     pub fn get_cached(&self, minecraft_version: &str) -> Option<u32> {
         let key = minecraft_version.trim();
         let guard = self.memory.lock().ok()?;
         guard.map.get(key).copied().filter(|&v| v >= 8)
     }
 
-    /// 僅查詢本機快取（每次透過 mtime/size 輕量檢查檔案是否已更新，絕不觸發網路請求）。
     pub fn get_cached_only(&self, minecraft_version: &str) -> Option<u32> {
         let key = minecraft_version.trim();
         if key.is_empty() {
@@ -208,7 +195,6 @@ impl MinecraftJavaRequirementService {
         self.get_cached(key)
     }
 
-    /// 寫入單筆官方查詢結果並原子保存快取。
     pub fn record_from_version_json(
         &self,
         minecraft_version: &str,
@@ -236,7 +222,6 @@ impl MinecraftJavaRequirementService {
         Ok(())
     }
 
-    /// 依 Mojang 官方 JSON 解析指定 Minecraft 版本所需之 Java 主版本（優先查快取，未命中時連線查詢並保存）。
     pub fn resolve_required_major(&self, minecraft_version: &str) -> CoreResult<u32> {
         let key = minecraft_version.trim();
         if key.is_empty() {
@@ -274,8 +259,6 @@ impl MinecraftJavaRequirementService {
         self.record_from_version_json(key, &version_json)
     }
 
-    /// 背景批次預載所有尚未快取的 Mojang 正式版 Java 需求。
-    /// 回傳本次新增寫入的筆數；已存在的快取項目會自動跳過。
     pub fn preload_all_stable_requirements(&self) -> CoreResult<usize> {
         use msm_core::HttpPort;
         if let Err(err) = self.load_cache() {
@@ -311,7 +294,6 @@ impl MinecraftJavaRequirementService {
         }
 
         let mut added = 0usize;
-        // 適度並行抓取（每批最多 6 條執行緒），每完成一批即增量寫回快取，避免冷啟動期間長時間空白
         for chunk in missing.chunks(6) {
             let results: Vec<(String, Option<u32>)> = std::thread::scope(|s| {
                 let handles: Vec<_> = chunk
@@ -352,7 +334,6 @@ impl MinecraftJavaRequirementService {
                                         #[serde(default)]
                                         major: Option<u64>,
                                     }
-                                    // 僅收錄具備官方 server 下載項的版本（強型別單次解析 JSON）
                                     let val =
                                         serde_json::from_str::<VersionDetailJson>(&json).ok()?;
                                     let has_server_download = val

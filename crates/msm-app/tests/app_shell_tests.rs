@@ -105,7 +105,6 @@ fn trial_cleanup_removes_dirs_while_confirmed_close_breaks_reprompt_loop() {
     assert!(servers_root.exists());
     assert_eq!(official_dir.as_deref(), Some(orig_dir.as_path()));
 
-    // 未確認關閉前，試用模式仍須跳出結束確認對話框。
     assert_eq!(
         decide_close_request(false, false, false, shell.is_trial_mode(), false),
         CloseRequestDecision::PromptTrialClose
@@ -115,7 +114,6 @@ fn trial_cleanup_removes_dirs_while_confirmed_close_breaks_reprompt_loop() {
     assert!(!trial_path.exists());
     assert!(!orig_dir.exists());
 
-    // cleanup_trial_dirs 不清除 shell.trial_dir；確認關閉後必須以 close_confirmed 放行 WM_CLOSE。
     assert!(shell.is_trial_mode());
     assert_eq!(
         decide_close_request(false, false, false, shell.is_trial_mode(), false),
@@ -126,7 +124,6 @@ fn trial_cleanup_removes_dirs_while_confirmed_close_breaks_reprompt_loop() {
         CloseRequestDecision::AllowClose
     );
 
-    // 避免任何殘留目錄
     let _ = fs::remove_dir_all(&trial_path);
     let _ = fs::remove_dir_all(&orig_dir);
 }
