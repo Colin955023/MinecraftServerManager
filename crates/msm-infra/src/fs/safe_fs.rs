@@ -292,8 +292,21 @@ impl SafeFileSystem {
                     is_reparse_point: is_reparse,
                 });
 
-                if is_dir && depth < max_depth {
-                    stack.push((path, depth + 1));
+                if is_dir {
+                    if depth < max_depth {
+                        stack.push((path, depth + 1));
+                    } else if fs::read_dir(&path)
+                        .map_err(|e| {
+                            CoreError::io(format!("檢查目錄深度失敗 {}：{e}", path.display()))
+                        })?
+                        .next()
+                        .is_some()
+                    {
+                        return Err(CoreError::validation(format!(
+                            "目錄深度超過上限 {max_depth}：{}",
+                            path.display()
+                        )));
+                    }
                 }
             }
         }

@@ -203,6 +203,9 @@ impl SafeZipArchive {
             validate_entry_metadata(&entry, &raw_name, limits)?;
 
             let is_dir = entry.is_dir() || raw_name.ends_with(['/', '\\']);
+            if is_dir && matches!(raw_name.as_str(), "." | "./" | ".\\") {
+                continue;
+            }
             let sanitized = SafeFileSystem::sanitize_relative_path(&raw_name, true)
                 .map_err(|_| CoreError::archive(format!("壓縮檔包含不安全成員名稱：{raw_name}")))?;
             collisions.add(&sanitized, is_dir, &raw_name)?;
@@ -508,6 +511,24 @@ impl BoundedZipWriter {
                 .write_all(&buf[..read_n])
                 .map_err(|e| CoreError::archive(format!("寫入壓縮成員失敗：{e}")))?;
             written += read_n as u64;
+        }
+
+        if written != initial_len {
+            return Err(CoreError::archive(format!(
+                "壓縮期間來源檔大小變動（預期 {initial_len} 位元組，實際讀取 {written}）：{}",
+                source_path.display()
+            )));
+        }
+        let mut extra = [0u8; 1];
+        if input
+            .read(&mut extra)
+            .map_err(|e| CoreError::archive(format!("驗證來源檔結尾失敗：{e}")))?
+            > 0
+        {
+            return Err(CoreError::archive(format!(
+                "壓縮期間來源檔增加內容（預期 {initial_len} 位元組）：{}",
+                source_path.display()
+            )));
         }
 
         self.entry_count += 1;

@@ -171,6 +171,12 @@ impl ServerImportWorkflow {
         ));
         let res = (|| -> CoreResult<ImportServerResult> {
             on_progress(10, "正在解壓縮伺服器封存檔...");
+            if !zip_path.is_file() {
+                return Err(CoreError::io(format!(
+                    "壓縮檔不存在：{}",
+                    zip_path.display()
+                )));
+            }
             SafeZipArchive::extract_to_directory_with_progress(
                 zip_path,
                 &staging,

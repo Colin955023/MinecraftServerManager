@@ -18,7 +18,29 @@ impl ServerPropertiesStore {
         if !path.exists() {
             return Ok(BTreeMap::new());
         }
-        let bytes = SafeFileSystem::read_bytes_bounded(&path, 2 * 1024 * 1024)?;
+        let mut last_err = None;
+        let mut bytes_opt = None;
+        for attempt in 0..4 {
+            match SafeFileSystem::read_bytes_bounded(&path, 2 * 1024 * 1024) {
+                Ok(b) => {
+                    bytes_opt = Some(b);
+                    break;
+                }
+                Err(err) if attempt < 3 && err.to_string().contains("os error 32") => {
+                    last_err = Some(err);
+                    std::thread::sleep(std::time::Duration::from_millis(80 * (attempt + 1)));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        let bytes = match bytes_opt {
+            Some(b) => b,
+            None => {
+                return Err(
+                    last_err.unwrap_or_else(|| CoreError::io("讀取 server.properties 失敗"))
+                );
+            }
+        };
         let content: std::borrow::Cow<'_, str> = match std::str::from_utf8(&bytes) {
             Ok(s) => std::borrow::Cow::Borrowed(s),
             Err(_) => {

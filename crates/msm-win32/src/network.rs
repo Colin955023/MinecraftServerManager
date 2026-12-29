@@ -1,6 +1,6 @@
-//! Windows 原生網路介面偵測（支援列舉 VPN 與區網 IPv4 介面，並優先辨識 Radmin VPN）。
+//! Windows 原生網路介面偵測（支援列舉 VPN、Wi-Fi、有線區網與虛擬 IPv4 介面，並優先辨識 Radmin VPN）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 
 /// 網路介面分類。
@@ -13,15 +13,14 @@ pub enum NetworkInterfaceKind {
 /// 偵測到的本機 IPv4 介面候選資訊。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkAdapterCandidate {
-    /// 介面顯示名稱（例如 Radmin VPN、Tailscale、Ethernet）。
     pub adapter_name: String,
-    /// 指派給該介面的 IPv4 位址。
+    pub friendly_name: String,
+    pub description: String,
+    pub medium_label: &'static str,
+    pub network_name: Option<String>,
     pub ip: Ipv4Addr,
-    /// 介面分類（VPN 或區網）。
     pub kind: NetworkInterfaceKind,
-    /// 優先順序（數值越小越優先）。
     pub priority: u8,
-    /// 是否為 Radmin VPN。
     pub is_radmin: bool,
 }
 
@@ -31,12 +30,16 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-        GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+        GetAdaptersAddresses, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, IP_ADAPTER_ADDRESSES_LH,
     };
     use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 
     const IF_OPER_STATUS_UP: i32 = 1;
+    const IF_TYPE_PPP: u32 = 23;
+    const IF_TYPE_PROP_VIRTUAL: u32 = 53;
+    const IF_TYPE_TUNNEL: u32 = 131;
 
+    let wifi_ssids = query_connected_wifi_ssids();
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut buf_len: u32 = 16 * 1024;
     let mut buffer: Vec<u64> = vec![0u64; (buf_len as usize).div_ceil(std::mem::size_of::<u64>())];
@@ -69,9 +72,16 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
         while !cur.is_null() {
             let adapter = unsafe { &*cur };
             if adapter.OperStatus == IF_OPER_STATUS_UP {
-                let friendly = wide_ptr_to_string(adapter.FriendlyName);
-                let desc = wide_ptr_to_string(adapter.Description);
+                let adapter_guid = ansi_ptr_to_string(adapter.AdapterName).to_ascii_lowercase();
+                let friendly = wide_ptr_to_string(adapter.FriendlyName).trim().to_owned();
+                let desc = wide_ptr_to_string(adapter.Description).trim().to_owned();
                 let combined_lower = format!("{friendly} {desc}").to_ascii_lowercase();
+                let if_type = adapter.IfType;
+                let network_name = if if_type == IF_TYPE_IEEE80211 {
+                    wifi_ssids.get(&adapter_guid).cloned()
+                } else {
+                    None
+                };
 
                 let mut ua = adapter.FirstUnicastAddress;
                 while !ua.is_null() {
@@ -95,20 +105,41 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
                                 {
                                     results.push(NetworkAdapterCandidate {
                                         adapter_name: label,
+                                        friendly_name: friendly.clone(),
+                                        description: desc.clone(),
+                                        medium_label: "VPN",
+                                        network_name: None,
                                         ip,
                                         kind: NetworkInterfaceKind::Vpn,
                                         priority: prio,
                                         is_radmin,
                                     });
                                 } else {
-                                    let is_virtual = is_virtual_host_adapter(&combined_lower);
-                                    let label = if friendly.trim().is_empty() {
+                                    let is_virtual = is_virtual_host_adapter(&combined_lower)
+                                        || if_type == IF_TYPE_PROP_VIRTUAL
+                                        || if_type == IF_TYPE_TUNNEL;
+                                    let medium_label = if is_virtual {
+                                        "虛擬介面"
+                                    } else if if_type == IF_TYPE_IEEE80211 {
+                                        "Wi-Fi"
+                                    } else if if_type == IF_TYPE_ETHERNET_CSMACD {
+                                        "有線網路"
+                                    } else if if_type == IF_TYPE_PPP {
+                                        "PPP"
+                                    } else {
+                                        "網路介面"
+                                    };
+                                    let label = if friendly.is_empty() {
                                         "區網 IP".to_owned()
                                     } else {
-                                        format!("區網 ({})", friendly.trim())
+                                        format!("區網 ({friendly})")
                                     };
                                     results.push(NetworkAdapterCandidate {
                                         adapter_name: label,
+                                        friendly_name: friendly.clone(),
+                                        description: desc.clone(),
+                                        medium_label,
+                                        network_name: network_name.clone(),
                                         ip,
                                         kind: NetworkInterfaceKind::Lan,
                                         priority: if is_virtual { 20 } else { 10 },
@@ -134,13 +165,141 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
     Vec::new()
 }
 
+fn ansi_ptr_to_string(ptr: *const u8) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    let mut len = 0usize;
+    unsafe {
+        while len < 256 && *ptr.add(len) != 0 {
+            len += 1;
+        }
+        String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned()
+    }
+}
+
+/// 透過 Windows Native Wifi API 查詢各已連線 Wi-Fi 介面的目前 SSID（key 為小寫 `{guid}`）。
+fn query_connected_wifi_ssids() -> HashMap<String, String> {
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
+    use windows_sys::Win32::NetworkManagement::WiFi::{
+        WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST, WlanCloseHandle, WlanEnumInterfaces,
+        WlanFreeMemory, WlanOpenHandle, WlanQueryInterface, wlan_intf_opcode_current_connection,
+    };
+
+    const WLAN_INTERFACE_STATE_CONNECTED: i32 = 1;
+
+    struct WlanHandleGuard(HANDLE);
+    impl Drop for WlanHandleGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = WlanCloseHandle(self.0, std::ptr::null());
+                }
+            }
+        }
+    }
+
+    struct WlanMemGuard(*const core::ffi::c_void);
+    impl Drop for WlanMemGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    WlanFreeMemory(self.0);
+                }
+            }
+        }
+    }
+
+    let mut map = HashMap::new();
+    let mut negotiated_version: u32 = 0;
+    let mut client_handle: HANDLE = std::ptr::null_mut();
+    let open_rc = unsafe {
+        WlanOpenHandle(
+            2,
+            std::ptr::null(),
+            &mut negotiated_version,
+            &mut client_handle,
+        )
+    };
+    if open_rc != ERROR_SUCCESS || client_handle.is_null() {
+        return map;
+    }
+    let handle_guard = WlanHandleGuard(client_handle);
+
+    let mut list_ptr: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+    let enum_rc = unsafe { WlanEnumInterfaces(handle_guard.0, std::ptr::null(), &mut list_ptr) };
+    if enum_rc != ERROR_SUCCESS || list_ptr.is_null() {
+        return map;
+    }
+    let _list_guard = WlanMemGuard(list_ptr.cast());
+
+    let count = unsafe { (*list_ptr).dwNumberOfItems } as usize;
+    let items_ptr = unsafe { (*list_ptr).InterfaceInfo.as_ptr() };
+    for i in 0..count {
+        let info = unsafe { &*items_ptr.add(i) };
+        if info.isState != WLAN_INTERFACE_STATE_CONNECTED {
+            continue;
+        }
+        let mut data_size: u32 = 0;
+        let mut data_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let query_rc = unsafe {
+            WlanQueryInterface(
+                handle_guard.0,
+                &info.InterfaceGuid,
+                wlan_intf_opcode_current_connection,
+                std::ptr::null(),
+                &mut data_size,
+                &mut data_ptr,
+                std::ptr::null_mut(),
+            )
+        };
+        if query_rc != ERROR_SUCCESS || data_ptr.is_null() {
+            continue;
+        }
+        let _data_guard = WlanMemGuard(data_ptr.cast_const());
+        if (data_size as usize) < std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+            continue;
+        }
+        let attrs = unsafe { &*(data_ptr.cast::<WLAN_CONNECTION_ATTRIBUTES>()) };
+        let ssid_raw = &attrs.wlanAssociationAttributes.dot11Ssid;
+        let ssid_len = (ssid_raw.uSSIDLength as usize).min(ssid_raw.ucSSID.len());
+        if ssid_len == 0 {
+            continue;
+        }
+        let ssid = String::from_utf8_lossy(&ssid_raw.ucSSID[..ssid_len])
+            .trim()
+            .to_owned();
+        if !ssid.is_empty() {
+            map.insert(format_guid_lower(&info.InterfaceGuid), ssid);
+        }
+    }
+    map
+}
+
+fn format_guid_lower(g: &windows_sys::core::GUID) -> String {
+    format!(
+        "{{{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}}}",
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7],
+    )
+}
+
 fn wide_ptr_to_string(ptr: *const u16) -> String {
     if ptr.is_null() {
         return String::new();
     }
     let mut len = 0usize;
     unsafe {
-        while *ptr.add(len) != 0 && len < 512 {
+        while len < 512 && *ptr.add(len) != 0 {
             len += 1;
         }
         String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))

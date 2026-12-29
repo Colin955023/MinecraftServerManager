@@ -81,6 +81,10 @@ fn bounded_tree_enumeration_and_retry_work() {
     let all = SafeFileSystem::enumerate_tree_bounded(root, 10, 5).unwrap();
     assert!(all.len() >= 4);
     assert!(SafeFileSystem::enumerate_tree_bounded(root, 2, 5).is_err());
+    // 超過深度上限且目錄非空時應明確失敗，避免 Move／搬移靜默遺失深層檔案
+    assert!(SafeFileSystem::enumerate_tree_bounded(root, 10, 1).is_err());
+    // 剛好達到深度上限且僅有檔案（不含更深子項）時應允許通過
+    assert!(SafeFileSystem::enumerate_tree_bounded(root, 10, 2).is_ok());
 
     let mut attempts = 0;
     let value = SafeFileSystem::retry_on_transient_io(3, Duration::from_millis(1), || {

@@ -65,6 +65,15 @@ fn register_network_callbacks(ctx: &super::AppContext<'_>) {
         });
     }
     {
+        let weak_nc = window.as_weak();
+        window.on_monitor_network_candidate_selected(move |idx| {
+            let Some(w) = weak_nc.upgrade() else {
+                return;
+            };
+            apply_network_candidate_selection(&w, idx);
+        });
+    }
+    {
         let weak_cn = window.as_weak();
         window.on_monitor_copy_network_address_requested(move || {
             let Some(w) = weak_cn.upgrade() else {

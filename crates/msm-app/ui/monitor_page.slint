@@ -126,6 +126,8 @@ export component MonitorPage inherits VerticalLayout {
 
     // 網路連線位址與通訊埠探測狀態（優先 Radmin VPN／VPN，否則顯示公網 IP，預設遮罩）
     in property <string> network-source-label: "偵測中...";
+    in property <string> network-adapter-detail: "";
+    in property <string> network-wifi-name: "";
     in property <string> network-ip-raw: "";
     in property <string> network-ip-masked: "•••.•••.•••.•••";
     in property <int> network-port: 25565;
@@ -136,6 +138,8 @@ export component MonitorPage inherits VerticalLayout {
     in-out property <bool> network-ip-revealed: false;
     in-out property <int> network-filter-index: 0; // 0=自動, 1=僅 VPN, 2=僅公網 IP, 3=僅區網
     in property <bool> network-is-bound-ip: false;
+    in property <[string]> network-candidate-labels: [];
+    in-out property <int> network-candidate-index: 0;
 
     in property <[UiMonitorPlayerRow]> player-roster: [];
     in property <[string]> op-names: [];
@@ -161,6 +165,7 @@ export component MonitorPage inherits VerticalLayout {
     callback refresh-requested();
     callback refresh-network-requested();
     callback network-filter-changed(int);
+    callback network-candidate-selected(int);
     callback copy-network-address-requested();
     callback copy-player-name-requested(string);
     callback filter-changed(int, string);
@@ -194,7 +199,7 @@ export component MonitorPage inherits VerticalLayout {
 
             Text {
                 text: (is-running && is-ready) ? "狀態：● 伺服器已就緒"
-                    : (is-running ? "狀態：● 啟動執行中" : "狀態：○ 已停止（檢視最近日誌與崩潰報告）");
+                    : (is-running ? "狀態：● 啟動執行中" : "狀態：○ 已停止");
                 font-size: 13px;
                 color: (is-running && is-ready) ? AppTheme.success
                     : (is-running ? AppTheme.warning : AppTheme.text-muted);
@@ -336,6 +341,16 @@ export component MonitorPage inherits VerticalLayout {
                 }
             }
 
+            if network-adapter-detail != "" || network-wifi-name != "": Text {
+                text: network-adapter-detail
+                    + (network-wifi-name != ""
+                    ? ((network-adapter-detail != "" ? " · " : "") + "網路「" + (network-ip-revealed ? network-wifi-name : "••••") + "」")
+                    : "");
+                font-size: 11px;
+                color: AppTheme.text-muted;
+                overflow: elide;
+            }
+
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
@@ -348,6 +363,16 @@ export component MonitorPage inherits VerticalLayout {
                     selected(_) => {
                         network-filter-index = self.current-index;
                         root.network-filter-changed(self.current-index);
+                    }
+                }
+
+                if !network-is-bound-ip && network-candidate-labels.length > 1: ComboBox {
+                    width: 280px;
+                    model: network-candidate-labels;
+                    current-index: network-candidate-index;
+                    selected(_) => {
+                        network-candidate-index = self.current-index;
+                        root.network-candidate-selected(self.current-index);
                     }
                 }
 
@@ -671,7 +696,7 @@ export component MonitorPage inherits VerticalLayout {
                                     Button {
                                         height: 30px;
                                         text: "封鎖 IP";
-                                        enabled: is-running;
+                                        enabled: is-running && player.is-online;
                                         clicked => { root.send-command-requested("ban-ip " + player.name); }
                                     }
                                 }
@@ -682,50 +707,58 @@ export component MonitorPage inherits VerticalLayout {
             }
         }
 
-        HorizontalLayout {
+        VerticalLayout {
             spacing: 12px;
 
-            PlayerListCard {
-                horizontal-stretch: 1;
-                heading: "管理員 (\{op-names.length})";
-                items: op-names;
-                input-text <=> root.op-input;
-                add-item(val) => { root.add-player-requested(0, val); }
-                remove-item(val) => { root.remove-player-requested(0, val); }
+            HorizontalLayout {
+                spacing: 12px;
+
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "管理員 (\{op-names.length})";
+                    items: op-names;
+                    input-text <=> root.op-input;
+                    add-item(val) => { root.add-player-requested(0, val); }
+                    remove-item(val) => { root.remove-player-requested(0, val); }
+                }
+
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "白名單 (\{whitelist-names.length})";
+                    items: whitelist-names;
+                    input-text <=> root.whitelist-input;
+                    add-item(val) => { root.add-player-requested(1, val); }
+                    remove-item(val) => { root.remove-player-requested(1, val); }
+                }
             }
 
-            PlayerListCard {
-                horizontal-stretch: 1;
-                heading: "白名單 (\{whitelist-names.length})";
-                items: whitelist-names;
-                input-text <=> root.whitelist-input;
-                add-item(val) => { root.add-player-requested(1, val); }
-                remove-item(val) => { root.remove-player-requested(1, val); }
-            }
+            HorizontalLayout {
+                spacing: 12px;
 
-            PlayerListCard {
-                horizontal-stretch: 1;
-                heading: "封鎖玩家 (\{banned-names.length})";
-                items: banned-names;
-                remove-button-text: "解除封鎖";
-                item-color: AppTheme.danger;
-                input-text <=> root.banned-input;
-                add-item(val) => { root.add-player-requested(2, val); }
-                remove-item(val) => { root.remove-player-requested(2, val); }
-            }
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "封鎖玩家 (\{banned-names.length})";
+                    items: banned-names;
+                    remove-button-text: "解除封鎖";
+                    item-color: AppTheme.danger;
+                    input-text <=> root.banned-input;
+                    add-item(val) => { root.add-player-requested(2, val); }
+                    remove-item(val) => { root.remove-player-requested(2, val); }
+                }
 
-            PlayerListCard {
-                horizontal-stretch: 1;
-                heading: "封鎖 IP (\{banned-ips.length})";
-                items: banned-ips;
-                placeholder-text: "輸入 IP 或玩家名稱";
-                add-button-text: "封鎖";
-                remove-button-text: "解除封鎖";
-                item-color: AppTheme.danger;
-                monospace: true;
-                input-text <=> root.banned-ip-input;
-                add-item(val) => { root.add-player-requested(3, val); }
-                remove-item(val) => { root.remove-player-requested(3, val); }
+                PlayerListCard {
+                    horizontal-stretch: 1;
+                    heading: "封鎖 IP (\{banned-ips.length})";
+                    items: banned-ips;
+                    placeholder-text: "輸入 IP 或玩家名稱";
+                    add-button-text: "封鎖";
+                    remove-button-text: "解除封鎖";
+                    item-color: AppTheme.danger;
+                    monospace: true;
+                    input-text <=> root.banned-ip-input;
+                    add-item(val) => { root.add-player-requested(3, val); }
+                    remove-item(val) => { root.remove-player-requested(3, val); }
+                }
             }
         }
     }

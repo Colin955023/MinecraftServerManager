@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /*
  *  Minecraft Server Manager - FlexVersion
- *  Copyright (C) 2025-2027 Colin955023
+ *  Copyright (C) 2025-2026 Colin955023
  *
  *  This file is a Rust translation and modification of launcher/Version.h and
  *  launcher/Version.cpp from Prism Launcher (https://github.com/PrismLauncher/PrismLauncher).

@@ -39,7 +39,8 @@ pub use http::{
 };
 pub use logging::{AppLogger, mask_sensitive_data};
 pub use network::{
-    NetworkFilterMode, NetworkProbeService, ServerNetworkStatus, mask_address, mask_ipv4,
+    NetworkCandidateInfo, NetworkFilterMode, NetworkProbeService, ServerNetworkStatus,
+    mask_address, mask_ipv4,
 };
 
 /// 相容外部或舊版 JSON 欄位明確為 `null` 的反序列化輔助函式（將 `null` 轉為 `T::default()`）。

@@ -601,7 +601,7 @@ fn handle_confirm_reset_create_form(w: &MainWindow, user_dir: &Path) {
     w.set_create_jvm_args("".into());
     w.set_create_java_path("".into());
     w.set_create_java_hint("留空將自動偵測並使用本機相容 Java".into());
-    w.set_create_accept_eula(false);
+    w.set_create_accept_eula(true);
     refresh_create_jvm_preview(w, user_dir);
     AppLogger::info("create", "已重設建立伺服器表單為預設值");
 }

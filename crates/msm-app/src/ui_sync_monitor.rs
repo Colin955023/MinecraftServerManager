@@ -248,22 +248,75 @@ pub(crate) fn sync_monitor_ui_delta(
     }
 }
 
-pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Path) {
-    let Some(probe_reset) = BG_TASKS.network_probe.try_start_or_pend() else {
+thread_local! {
+    static MONITOR_NETWORK_CANDIDATES: RefCell<Vec<msm_infra::NetworkCandidateInfo>> = const { RefCell::new(Vec::new()) };
+    static MONITOR_NETWORK_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MONITOR_NETWORK_TARGET_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static MONITOR_NETWORK_PREFERRED_ID: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn apply_network_candidate_selection(window: &MainWindow, index: i32) {
+    let candidate = MONITOR_NETWORK_CANDIDATES.with(|slot| {
+        let list = slot.borrow();
+        let idx = usize::try_from(index).ok()?;
+        list.get(idx).cloned()
+    });
+    let Some(c) = candidate else {
         return;
     };
+    MONITOR_NETWORK_PREFERRED_ID.with(|slot| {
+        *slot.borrow_mut() = Some(c.id.clone());
+    });
+    window.set_monitor_network_candidate_index(index);
+    window.set_monitor_network_source_label(c.label.into());
+    window.set_monitor_network_adapter_detail(c.adapter_detail.into());
+    window.set_monitor_network_wifi_name(c.network_name.into());
+    window.set_monitor_network_ip_raw(c.ip_address.into());
+    window.set_monitor_network_ip_masked(c.masked_ip.into());
+    window.set_monitor_network_is_vpn(c.is_vpn);
+    window.set_monitor_network_port_open(c.port_open);
+    window.set_monitor_network_port_status(c.port_status_label.into());
+}
+
+pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Path) {
     let (configured_ip, port) = read_server_bind_endpoint(server_dir);
     let filter = NetworkFilterMode::from_index(window.get_monitor_network_filter_index());
+    let probe_gen = MONITOR_NETWORK_GEN.with(|cell| {
+        let next = cell.get().wrapping_add(1);
+        cell.set(next);
+        next
+    });
+    let server_changed = MONITOR_NETWORK_TARGET_DIR.with(|slot| {
+        let prev = slot.borrow().clone();
+        let changed = prev.as_deref() != Some(server_dir);
+        *slot.borrow_mut() = Some(server_dir.to_path_buf());
+        changed
+    });
+    if server_changed {
+        MONITOR_NETWORK_PREFERRED_ID.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+    }
+    MONITOR_NETWORK_CANDIDATES.with(|slot| slot.borrow_mut().clear());
     window.set_monitor_network_source_label(if configured_ip.is_some() {
         "指定 server-ip".into()
     } else {
         "探測中...".into()
     });
+    window.set_monitor_network_adapter_detail("".into());
+    window.set_monitor_network_wifi_name("".into());
+    window.set_monitor_network_ip_raw("".into());
+    window.set_monitor_network_ip_masked("•••.•••.•••.•••".into());
+    window.set_monitor_network_candidate_labels(ModelRc::new(VecModel::default()));
+    window.set_monitor_network_candidate_index(0);
     window.set_monitor_network_is_bound_ip(configured_ip.is_some());
     window.set_monitor_network_port(i32::from(port));
     window.set_monitor_network_port_status("正在檢查通訊埠與連線位址...".into());
+
+    let Some(probe_reset) = BG_TASKS.network_probe.try_start_or_pend() else {
+        return;
+    };
     let weak = window.as_weak();
-    let dir_retry = server_dir.to_path_buf();
     std::thread::spawn(move || {
         let _reset = probe_reset;
         let status = NetworkProbeService::probe_with_options_blocking(
@@ -276,17 +329,67 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
             let Some(w) = weak.upgrade() else {
                 return;
             };
-            w.set_monitor_network_source_label(status.source_label.into());
-            w.set_monitor_network_ip_raw(status.ip_address.into());
-            w.set_monitor_network_ip_masked(status.masked_ip.into());
-            w.set_monitor_network_port(i32::from(status.port));
-            w.set_monitor_network_is_vpn(status.is_vpn);
-            w.set_monitor_network_is_bound_ip(status.is_bound_ip);
-            w.set_monitor_network_port_open(status.external_port_open);
-            w.set_monitor_network_local_open(status.local_port_open);
-            w.set_monitor_network_port_status(status.port_status_label.into());
-            if should_retry {
-                trigger_monitor_network_probe(&w, &dir_retry);
+            let is_latest = MONITOR_NETWORK_GEN.with(|cell| cell.get() == probe_gen);
+            if is_latest {
+                let preferred_id = MONITOR_NETWORK_PREFERRED_ID.with(|slot| slot.borrow().clone());
+                let selected_idx = preferred_id
+                    .as_deref()
+                    .and_then(|pid| status.candidates.iter().position(|c| c.id == pid))
+                    .or_else(|| {
+                        status
+                            .candidates
+                            .iter()
+                            .position(|c| c.id == status.selected_candidate_id)
+                    })
+                    .unwrap_or(0);
+                let active = status.candidates.get(selected_idx).cloned();
+                let candidate_labels: Vec<SharedString> = status
+                    .candidates
+                    .iter()
+                    .map(|c| {
+                        let state = if c.port_open {
+                            "已開埠"
+                        } else {
+                            "未開埠"
+                        };
+                        SharedString::from(format!("{}（{state}）", c.label))
+                    })
+                    .collect();
+                MONITOR_NETWORK_CANDIDATES.with(|slot| {
+                    *slot.borrow_mut() = status.candidates;
+                });
+                w.set_monitor_network_candidate_labels(ModelRc::new(VecModel::from(
+                    candidate_labels,
+                )));
+                w.set_monitor_network_candidate_index(i32::try_from(selected_idx).unwrap_or(0));
+                if let Some(c) = active {
+                    w.set_monitor_network_source_label(c.label.into());
+                    w.set_monitor_network_adapter_detail(c.adapter_detail.into());
+                    w.set_monitor_network_wifi_name(c.network_name.into());
+                    w.set_monitor_network_ip_raw(c.ip_address.into());
+                    w.set_monitor_network_ip_masked(c.masked_ip.into());
+                    w.set_monitor_network_is_vpn(c.is_vpn);
+                    w.set_monitor_network_port_open(c.port_open);
+                    w.set_monitor_network_port_status(c.port_status_label.into());
+                } else {
+                    w.set_monitor_network_source_label(status.source_label.into());
+                    w.set_monitor_network_adapter_detail(status.adapter_detail.into());
+                    w.set_monitor_network_wifi_name(status.network_name.into());
+                    w.set_monitor_network_ip_raw(status.ip_address.into());
+                    w.set_monitor_network_ip_masked(status.masked_ip.into());
+                    w.set_monitor_network_is_vpn(status.is_vpn);
+                    w.set_monitor_network_port_open(status.external_port_open);
+                    w.set_monitor_network_port_status(status.port_status_label.into());
+                }
+                w.set_monitor_network_port(i32::from(status.port));
+                w.set_monitor_network_is_bound_ip(status.is_bound_ip);
+                w.set_monitor_network_local_open(status.local_port_open);
+            }
+            if should_retry
+                && let Some(latest_dir) =
+                    MONITOR_NETWORK_TARGET_DIR.with(|slot| slot.borrow().clone())
+            {
+                trigger_monitor_network_probe(&w, &latest_dir);
             }
         });
     });

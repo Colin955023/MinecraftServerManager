@@ -482,14 +482,14 @@ export component ManagePage inherits VerticalLayout {
                     text <=> edit-jvm-args;
                 }
 
-                Switch {
+                Text {
                     text: edit-eula-accepted
-                        ? "已同意 Minecraft EULA（eula.txt = true）"
-                        : "尚未同意 Minecraft EULA（eula.txt = false）";
-                    checked <=> edit-eula-accepted;
-                    toggled => {
-                        root.toggle-eula-requested(self.checked);
-                    }
+                        ? "已同意 Minecraft EULA（eula.txt = true）；請自行閱讀並遵守官方條款，本程式不負相關法律責任。"
+                        : "尚未同意 Minecraft EULA（eula.txt = false）；啟動前請先確認官方條款，本程式不負相關法律責任。";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: AppTheme.warning;
+                    wrap: word-wrap;
                 }
             }
 

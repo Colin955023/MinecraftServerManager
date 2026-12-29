@@ -880,7 +880,7 @@ where
             memory_min_mb,
             jvm_args,
             backup_path: input.backup_path.trim().to_owned(),
-            java_path: java_exe.to_string_lossy().into_owned(),
+            java_path: input.java_path.trim().to_owned(),
             java_major: Some(java_major),
             launch_target: launch_target.clone(),
             accept_eula: input.accept_eula,

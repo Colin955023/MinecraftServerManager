@@ -16,8 +16,35 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 const MAX_CAPTURED_LINES: usize = 4096;
+const MAX_CAPTURED_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SINGLE_LINE_BYTES: usize = 64 * 1024;
 const DEFAULT_COLLECT_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct OutputBuffer {
+    lines: VecDeque<ProcessOutputLine>,
+    total_bytes: usize,
+}
+
+impl OutputBuffer {
+    fn push(&mut self, line: ProcessOutputLine) {
+        let added = line.text.len();
+        self.total_bytes = self.total_bytes.saturating_add(added);
+        self.lines.push_back(line);
+        while self.lines.len() > MAX_CAPTURED_LINES
+            || (self.total_bytes > MAX_CAPTURED_BYTES && self.lines.len() > 1)
+        {
+            if let Some(removed) = self.lines.pop_front() {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.text.len());
+            }
+        }
+    }
+
+    fn drain_all(&mut self) -> Vec<ProcessOutputLine> {
+        self.total_bytes = 0;
+        self.lines.drain(..).collect()
+    }
+}
 
 /// 輸出資料流來源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +66,7 @@ pub struct ManagedProcess {
     child: Mutex<Child>,
     stdin: Mutex<Option<ChildStdin>>,
     _job: Option<JobObject>,
-    lines: Arc<Mutex<VecDeque<ProcessOutputLine>>>,
+    lines: Arc<Mutex<OutputBuffer>>,
     readers: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -49,7 +76,7 @@ impl ManagedProcess {
         let Ok(mut guard) = self.lines.lock() else {
             return Vec::new();
         };
-        guard.drain(..).collect()
+        guard.drain_all()
     }
 
     /// 有限時間等待背景輸出讀取執行緒結束；逾時時回傳 false，避免管線未關閉造成永久卡死。
@@ -319,7 +346,7 @@ impl ProcessRunner {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let lines = Arc::new(Mutex::new(VecDeque::new()));
+        let lines = Arc::new(Mutex::new(OutputBuffer::default()));
         let mut readers = Vec::new();
 
         if let Some(out) = stdout {
@@ -353,7 +380,7 @@ impl ProcessRunner {
 fn spawn_stream_reader<R: std::io::Read + Send + 'static>(
     stream: R,
     kind: OutputStreamKind,
-    target: Arc<Mutex<VecDeque<ProcessOutputLine>>>,
+    target: Arc<Mutex<OutputBuffer>>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut reader = BufReader::new(stream);
@@ -374,10 +401,7 @@ fn spawn_stream_reader<R: std::io::Read + Send + 'static>(
             }
             let text = String::from_utf8_lossy(&raw).into_owned();
             if let Ok(mut guard) = target.lock() {
-                if guard.len() >= MAX_CAPTURED_LINES {
-                    guard.pop_front();
-                }
-                guard.push_back(ProcessOutputLine { stream: kind, text });
+                guard.push(ProcessOutputLine { stream: kind, text });
             }
         }
     })

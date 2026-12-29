@@ -1,6 +1,6 @@
 Minecraft Server Manager
-Copyright (C) 2025-2027 Minecraft Server Manager Team
-Copyright (C) 2025-2027 Colin955023
+Copyright (C) 2025-2026 Minecraft Server Manager Team
+Copyright (C) 2025-2026 Colin955023
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by

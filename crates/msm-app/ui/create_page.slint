@@ -25,7 +25,7 @@ export component CreatePage inherits VerticalLayout {
     in-out property <string> jvm-args-text: "";
     in property <string> java-hint-text: "留空將自動偵測並使用本機相容 Java";
     in-out property <string> java-path-text: "";
-    in-out property <bool> accept-eula: false;
+    in-out property <bool> accept-eula: true;
 
     callback submit-create();
     callback loader-changed(int);
@@ -306,9 +306,12 @@ export component CreatePage inherits VerticalLayout {
                 spacing: 10px;
                 alignment: start;
 
-                Switch {
-                    text: accept-eula ? "已同意 Minecraft EULA（寫入 eula=true）" : "尚未同意 Minecraft EULA（需同意才可建立）";
-                    checked <=> accept-eula;
+                Text {
+                    text: "建立伺服器時將預設同意 Minecraft EULA（寫入 eula=true）；請先行閱讀官方條款，本程式不負相關法律責任。";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: AppTheme.warning;
+                    vertical-alignment: center;
                 }
 
                 Rectangle {
