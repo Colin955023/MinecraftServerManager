@@ -273,18 +273,26 @@ impl NetworkProbeService {
     }
 
     async fn probe_bound_server_ip(bound_raw: &str, port: u16) -> ServerNetworkStatus {
-        let target_host = bound_raw.to_owned();
-        let port_open = tokio::task::spawn_blocking(move || {
-            is_host_port_reachable(&target_host, port, Duration::from_millis(800))
-        })
-        .await
-        .unwrap_or(false);
-
-        let matched_adapter = bound_raw
-            .trim()
+        let trimmed = bound_raw.trim();
+        let matched_adapter = trimmed
             .parse::<Ipv4Addr>()
             .ok()
             .and_then(|ip| enumerate_ipv4_adapters().into_iter().find(|a| a.ip == ip));
+        let is_loopback = trimmed.eq_ignore_ascii_case("localhost")
+            || trimmed.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        let allow_auto_probe = is_loopback || matched_adapter.is_some();
+
+        let port_open = if allow_auto_probe {
+            let target_host = trimmed.to_owned();
+            tokio::task::spawn_blocking(move || {
+                is_host_port_reachable(&target_host, port, Duration::from_millis(800))
+            })
+            .await
+            .unwrap_or(false)
+        } else {
+            false
+        };
+
         let (adapter_detail, network_name, is_vpn) = match &matched_adapter {
             Some(a) => (
                 format!(
@@ -302,7 +310,9 @@ impl NetworkProbeService {
             ),
         };
 
-        let port_status_label = if port_open {
+        let port_status_label = if !allow_auto_probe {
+            format!("已略過非本機位址自動探測（通訊埠 {port}）")
+        } else if port_open {
             format!("通訊埠 {port} 已開啟（指定位址可連線）")
         } else {
             format!("指定位址通訊埠 {port} 未開啟")

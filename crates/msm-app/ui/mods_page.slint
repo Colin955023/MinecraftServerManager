@@ -77,7 +77,7 @@ export component ModsPage inherits VerticalLayout {
     in property <string> picker-project-id: "";
     in property <string> picker-project-title: "";
     in property <[UiModrinthVersion]> picker-versions: [];
-    in-out property <int> picker-channel-index: 0;
+    in-out property <int> picker-channel-index: 1;
     in-out property <int> modrinth-sort-index: 0;
     in property <int> modrinth-page: 0;
     in property <string> queue-compat-summary: "";
@@ -185,6 +185,17 @@ export component ModsPage inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
+
+                ComboBox {
+                    width: 112px;
+                    height: 30px;
+                    accessible-label: "發行通道篩選";
+                    model: ["全部通道", "Release", "Beta", "Alpha"];
+                    current-index <=> root.picker-channel-index;
+                    selected => {
+                        root.modrinth-picker-channel-changed(root.picker-channel-index);
+                    }
+                }
 
                 AccentButton {
                     text: selected-mod-count > 0
@@ -735,6 +746,7 @@ export component ModsPage inherits VerticalLayout {
                             height: 30px;
                             model: ["全部通道", "Release", "Beta", "Alpha"];
                             current-index <=> root.picker-channel-index;
+                            accessible-label: "發行通道篩選";
                             selected => {
                                 root.modrinth-picker-channel-changed(root.picker-channel-index);
                             }

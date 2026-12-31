@@ -32,7 +32,7 @@
         "/^\\.github/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "cargo install --locked (?<depName>[a-zA-Z0-9_-]+) --version (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        "cargo (?:\\+[a-z0-9-]+ )?install --locked (?<depName>[a-zA-Z0-9_-]+) --version (?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
       "datasourceTemplate": "crate",
       "versioningTemplate": "semver"

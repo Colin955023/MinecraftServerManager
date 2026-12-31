@@ -393,12 +393,17 @@ pub fn search_modrinth_paged(
     })
 }
 
-pub fn install_modrinth_version(
+pub fn install_modrinth_version_with_progress<F>(
     servers_root: &Path,
     server_name: &str,
     project_id: &str,
     version_id: &str,
-) -> CoreResult<(PathBuf, usize, Vec<String>)> {
+    release_channel: &str,
+    on_progress: F,
+) -> CoreResult<(PathBuf, usize, Vec<String>)>
+where
+    F: Fn(usize, usize, &str) + Send + Sync,
+{
     let target = resolve_mod_target(servers_root, server_name)?;
     let client = ModrinthClient::new()?;
     let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
@@ -410,6 +415,8 @@ pub fn install_modrinth_version(
         &mut installed_ids,
         project_id,
         version_id,
+        release_channel,
+        &on_progress,
     )
 }
 
@@ -419,12 +426,22 @@ fn install_modrinth_version_with_context(
     installed_ids: &mut std::collections::HashSet<String>,
     project_id: &str,
     version_id: &str,
+    release_channel: &str,
+    on_progress: &(dyn Fn(usize, usize, &str) + Send + Sync),
 ) -> CoreResult<(PathBuf, usize, Vec<String>)> {
     let loader_slug = target.loader_display.to_ascii_lowercase();
     let versions =
         client.get_project_versions_shared(project_id, &loader_slug, &target.mc_version)?;
+    let ch = release_channel.trim();
     let chosen = if version_id.trim().is_empty() {
-        versions.first()
+        if ch.is_empty() || ch.eq_ignore_ascii_case("all") {
+            versions
+                .iter()
+                .find(|v| v.matches_release_channel("release"))
+                .or_else(|| versions.first())
+        } else {
+            versions.iter().find(|v| v.matches_release_channel(ch))
+        }
     } else {
         versions
             .iter()
@@ -433,8 +450,10 @@ fn install_modrinth_version_with_context(
     }
     .ok_or_else(|| {
         CoreError::http(format!(
-            "找不到符合 {} {} 的相容版本",
-            target.loader_display, target.mc_version
+            "找不到符合 {} {}（通道：{}）的相容版本",
+            target.loader_display,
+            target.mc_version,
+            if ch.is_empty() { "all" } else { ch }
         ))
     })?;
     let file = chosen
@@ -443,6 +462,7 @@ fn install_modrinth_version_with_context(
         .find(|f| f.primary)
         .or_else(|| chosen.files.first())
         .ok_or_else(|| CoreError::http("此版本沒有可下載的檔案"))?;
+    on_progress(0, 1, &format!("正在下載主檔：{}", file.filename));
     let installed_path = client.download_version_file(file, &target.content_dir)?;
     installed_ids.insert(project_id.trim().to_ascii_lowercase());
     if !chosen.project_id.trim().is_empty() {
@@ -475,7 +495,10 @@ fn install_modrinth_version_with_context(
                 .map(|f| (dep_id, f))
         })
         .collect();
+    let total_files = 1 + pending_dep_files.len();
+    on_progress(1, total_files, &format!("已下載 1 / {total_files}"));
     let dep_installed = std::sync::atomic::AtomicUsize::new(0);
+    let dep_done_gate: std::sync::Mutex<usize> = std::sync::Mutex::new(1);
     let installed_dep_ids: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let failed_deps: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     if !pending_dep_files.is_empty() {
@@ -508,6 +531,15 @@ fn install_modrinth_version_with_context(
                                 }
                             }
                         }
+                        if let Ok(mut done_guard) = dep_done_gate.lock() {
+                            *done_guard += 1;
+                            let done = *done_guard;
+                            on_progress(
+                                done,
+                                total_files,
+                                &format!("已下載 {done} / {total_files}"),
+                            );
+                        }
                     }
                 });
             }
@@ -535,6 +567,7 @@ pub fn check_modrinth_updates_for_selection(
     servers_root: &Path,
     server_name: &str,
     selected_file_names: &[String],
+    release_channel: &str,
 ) -> CoreResult<ModUpdateCheckOutcome> {
     let target = resolve_mod_target(servers_root, server_name)?;
     let all_items = LocalModScanner::scan_directory(&target.content_dir)?;
@@ -574,11 +607,43 @@ pub fn check_modrinth_updates_for_selection(
         &mut all_installed_tokens,
     );
 
-    let updates_map: std::collections::HashMap<String, ModrinthVersionInfo> = all_resolved
+    let raw_updates_map: std::collections::HashMap<String, ModrinthVersionInfo> = all_resolved
         .into_iter()
         .filter(|(h, _)| selected_hash_set.contains(h))
         .collect();
-    let matched_modrinth_count = updates_map.len();
+    let matched_modrinth_count = raw_updates_map.len();
+    let ch = release_channel.trim();
+    let enforce_channel =
+        !ch.is_empty() && !ch.eq_ignore_ascii_case("all") && !ch.eq_ignore_ascii_case("alpha");
+    let updates_map: std::collections::HashMap<String, ModrinthVersionInfo> = if enforce_channel {
+        let mut filtered = std::collections::HashMap::with_capacity(raw_updates_map.len());
+        for (old_hash, latest_ver) in raw_updates_map {
+            if latest_ver.matches_release_channel(ch) {
+                filtered.insert(old_hash, latest_ver);
+            } else if !latest_ver.project_id.trim().is_empty()
+                && let Ok(vers) = client.get_project_versions_shared(
+                    &latest_ver.project_id,
+                    &loader_slug,
+                    &target.mc_version,
+                )
+                && let Some(current_pos) = vers.iter().position(|v| {
+                    v.files.iter().any(|f| {
+                        f.sha512
+                            .as_deref()
+                            .is_some_and(|h| h.eq_ignore_ascii_case(&old_hash))
+                    })
+                })
+                && let Some(best) = vers[..current_pos]
+                    .iter()
+                    .find(|v| v.matches_release_channel(ch))
+            {
+                filtered.insert(old_hash, best.clone());
+            }
+        }
+        filtered
+    } else {
+        raw_updates_map
+    };
 
     let RawUpdateCandidatesResult {
         raw_dep_entries,
@@ -1919,6 +1984,8 @@ where
                 &mut installed_ids,
                 &item.project_id,
                 &item.version_id,
+                "release",
+                &|_, _, _| {},
             ) {
                 Ok((_, dep_count, failed_deps)) => {
                     succeeded += 1;

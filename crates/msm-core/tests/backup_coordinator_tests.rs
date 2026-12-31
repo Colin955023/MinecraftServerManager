@@ -103,7 +103,13 @@ fn classifies_minecraft_save_output_lines() {
     );
     assert_eq!(
         LiveBackupCoordinator::classify_output_line("[12:00:01 INFO]: [Plugin] > Saved the game"),
-        SaveOutputSignal::WorldSaved
+        SaveOutputSignal::None
+    );
+    assert_eq!(
+        LiveBackupCoordinator::classify_output_line(
+            "[12:00:01 INFO]: Steve was slain by Zombie using [Saved the game]"
+        ),
+        SaveOutputSignal::None
     );
 }
 

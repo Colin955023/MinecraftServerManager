@@ -20,6 +20,7 @@ pub const MRPACK_ALLOWED_HOSTS: &[&str] = &[
 const MRPACK_INDEX_FILE: &str = "modrinth.index.json";
 const MAX_INDEX_BYTES: u64 = 16 * 1024 * 1024;
 const PROTECTED_TOP_LEVEL: &[&str] = &[
+    ServerDefaults::EULA_FILE,
     ServerDefaults::START_SERVER_BAT_FILE,
     ServerDefaults::RUN_BAT_FILE,
     ServerDefaults::RUN_SH_FILE,
@@ -168,6 +169,11 @@ impl MrpackPackageReader {
                     .and_then(Value::as_str)
                     .ok_or_else(|| CoreError::validation("模組包檔案項目缺少 path"))?;
                 SafeFileSystem::sanitize_relative_path(path, false)?;
+                if is_protected_override_path(path, loader_type) {
+                    return Err(CoreError::validation(format!(
+                        "模組包檔案項目不可寫入受保護啟動檔案或核心：{path}"
+                    )));
+                }
 
                 let sha512 = item
                     .get("hashes")
@@ -464,7 +470,7 @@ fn strip_override_prefix(raw: &str) -> Option<&str> {
     }
 }
 
-fn is_protected_override_path(relative: &str, loader: LoaderKind) -> bool {
+pub(crate) fn is_protected_override_path(relative: &str, loader: LoaderKind) -> bool {
     let normalized = match SafeFileSystem::sanitize_relative_path(relative, false) {
         Ok(p) => p.to_string_lossy().replace('\\', "/"),
         Err(_) => return true,

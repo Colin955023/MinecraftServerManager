@@ -105,12 +105,63 @@ impl ServerBackupService {
         mode: BackupMode,
         retention_count: Option<u32>,
     ) -> CoreResult<BackupResult> {
+        self.create_backup_with_retention_days(
+            server_name,
+            server_dir,
+            backup_dir,
+            mode,
+            retention_count,
+            0,
+        )
+    }
+
+    pub fn create_backup_with_retention_days(
+        &self,
+        server_name: &str,
+        server_dir: &Path,
+        backup_dir: &Path,
+        mode: BackupMode,
+        retention_count: Option<u32>,
+        retention_days: u32,
+    ) -> CoreResult<BackupResult> {
+        self.create_backup_with_options(
+            server_name,
+            server_dir,
+            backup_dir,
+            mode,
+            retention_count,
+            retention_days,
+            None,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_backup_with_options(
+        &self,
+        server_name: &str,
+        server_dir: &Path,
+        backup_dir: &Path,
+        mode: BackupMode,
+        retention_count: Option<u32>,
+        retention_days: u32,
+        note: Option<&str>,
+        config_only: bool,
+    ) -> CoreResult<BackupResult> {
         let _sleep_guard = SleepInhibitor::acquire();
         let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
         let stable_backup = self.validate_outside_servers_root(&stable_server, backup_dir)?;
 
-        let (backup_entries, estimated_bytes) =
-            SafeZipArchive::enumerate_backup_entries(&stable_server)?;
+        let (backup_entries, estimated_bytes) = if config_only {
+            SafeZipArchive::enumerate_config_backup_entries(&stable_server)?
+        } else {
+            SafeZipArchive::enumerate_backup_entries(&stable_server)?
+        };
+        if config_only && backup_entries.is_empty() {
+            return Err(CoreError::backup(
+                "找不到可備份的伺服器設定檔（如 server.properties、ops.json、config/）",
+            ));
+        }
         match get_disk_free_space_bytes(&stable_backup) {
             Ok(free_bytes) if free_bytes < estimated_bytes => {
                 let need_mb = estimated_bytes.div_ceil(1024 * 1024);
@@ -132,7 +183,7 @@ impl ServerBackupService {
             }
         }
 
-        let file_name = build_backup_file_name(server_name);
+        let file_name = build_backup_file_name_with_note(server_name, note, config_only);
         let archive_path = stable_backup.join(&file_name);
         let skip_locked = matches!(mode, BackupMode::Live);
 
@@ -158,7 +209,9 @@ impl ServerBackupService {
             );
         }
 
-        if !critical_skipped.is_empty() {
+        if config_only {
+            // 設定備份不納入完整備份輪替，避免覆蓋或擠掉完整世界備份
+        } else if !critical_skipped.is_empty() {
             crate::AppLogger::warn(
                 "backup",
                 format!(
@@ -167,7 +220,7 @@ impl ServerBackupService {
             );
         } else if let Some(limit) = retention_count {
             let keep = limit.max(ServerDefaults::MIN_BACKUP_RETENTION_COUNT) as usize;
-            self.prune_old_backups(server_name, &stable_backup, keep)?;
+            self.prune_old_backups_with_days(server_name, &stable_backup, keep, retention_days)?;
         }
 
         Ok(BackupResult {
@@ -235,9 +288,15 @@ impl ServerBackupService {
         if !is_backup_file_for_server(server_name, &safe_name) {
             return Err(CoreError::backup("備份檔名不屬於此伺服器或副檔名錯誤"));
         }
-        let target = backup_dir.join(&safe_name);
+        let stable_backup = SafeFileSystem::resolve_stable_directory(backup_dir, false)?;
+        let target = SafeFileSystem::resolve_under_root(&stable_backup, &safe_name)?;
         if !target.is_file() {
             return Err(CoreError::backup(format!("找不到備份檔案：{safe_name}")));
+        }
+        if msm_win32::is_reparse_point(&target).unwrap_or(true) {
+            return Err(CoreError::backup(format!(
+                "拒絕刪除符號連結或無效備份檔案：{safe_name}"
+            )));
         }
         clear_readonly_attribute(&target);
         fs::remove_file(&target).map_err(|e| CoreError::backup(format!("刪除備份失敗：{e}")))?;
@@ -290,6 +349,14 @@ impl ServerBackupService {
             "{}restore-rollback-{nonce}",
             ServerDefaults::INTERNAL_PREFIX
         ));
+        if is_config_only_backup_file(server_name, &backup_file_name) {
+            return restore_config_only_backup(
+                &backup_path,
+                &stable_server,
+                &staging_dir,
+                &rollback_dir,
+            );
+        }
         let preserved_dir = work_parent.join(format!(
             "{}restore-logs-{nonce}",
             ServerDefaults::INTERNAL_PREFIX
@@ -358,7 +425,15 @@ impl ServerBackupService {
         keep_count: usize,
         keep_days: u32,
     ) -> CoreResult<()> {
-        let backups = self.list_backups(server_name, backup_dir)?;
+        let backups: Vec<PathBuf> = self
+            .list_backups(server_name, backup_dir)?
+            .into_iter()
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .is_none_or(|name| !is_config_only_backup_file(server_name, name))
+            })
+            .collect();
         let now = std::time::SystemTime::now();
         let max_age = if keep_days > 0 {
             Some(std::time::Duration::from_secs(
@@ -389,15 +464,6 @@ impl ServerBackupService {
         }
         Ok(())
     }
-
-    fn prune_old_backups(
-        &self,
-        server_name: &str,
-        backup_dir: &Path,
-        keep: usize,
-    ) -> CoreResult<()> {
-        self.prune_old_backups_with_days(server_name, backup_dir, keep, 0)
-    }
 }
 
 fn is_backup_file_for_server(server_name: &str, file_name: &str) -> bool {
@@ -422,7 +488,7 @@ fn parse_backup_timestamp_key(server_name: &str, file_name: &str) -> Option<u64>
     let lower = file_name.to_ascii_lowercase();
     let stem = lower.strip_prefix(&prefix)?.strip_suffix(".zip")?;
     let parts: Vec<&str> = stem.split('_').collect();
-    if parts.len() == 3
+    if parts.len() >= 3
         && parts[0].len() == 8
         && parts[0].bytes().all(|b| b.is_ascii_digit())
         && parts[1].len() == 6
@@ -438,16 +504,70 @@ fn parse_backup_timestamp_key(server_name: &str, file_name: &str) -> Option<u64>
     }
 }
 
-fn build_backup_file_name(server_name: &str) -> String {
+fn is_config_only_backup_file(server_name: &str, file_name: &str) -> bool {
+    let prefix = format!("{server_name}_backup_").to_ascii_lowercase();
+    let lower = file_name.to_ascii_lowercase();
+    let Some(stem) = lower
+        .strip_prefix(&prefix)
+        .and_then(|s| s.strip_suffix(".zip"))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = stem.split('_').collect();
+    parts.len() >= 4 && parts[3] == "cfg"
+}
+
+fn sanitize_backup_note(note: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in note.trim().chars() {
+        let allowed = ch.is_alphanumeric() || ch == '-';
+        if allowed {
+            if ch == '-' {
+                if !prev_dash && !out.is_empty() {
+                    out.push('-');
+                    prev_dash = true;
+                }
+            } else {
+                out.push(ch);
+                prev_dash = false;
+            }
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.chars().count() >= 24 {
+            break;
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+fn build_backup_file_name_with_note(
+    server_name: &str,
+    note: Option<&str>,
+    config_only: bool,
+) -> String {
     let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     let secs = dur.as_secs();
     let (year, month, day, hour, minute, second) = unix_secs_to_utc_ymdhms(secs);
     let hex6 = (dur.subsec_nanos() ^ (secs as u32).wrapping_mul(2654435761)) & 0x00FF_FFFF;
-    format!(
-        "{server_name}_backup_{year:04}{month:02}{day:02}_{hour:02}{minute:02}{second:02}_{hex6:06x}.zip"
-    )
+    let mut stem = format!(
+        "{server_name}_backup_{year:04}{month:02}{day:02}_{hour:02}{minute:02}{second:02}_{hex6:06x}"
+    );
+    if config_only {
+        stem.push_str("_cfg");
+    }
+    if let Some(raw_note) = note {
+        let safe_note = sanitize_backup_note(raw_note);
+        if !safe_note.is_empty() {
+            stem.push('_');
+            stem.push_str(&safe_note);
+        }
+    }
+    format!("{stem}.zip")
 }
 
 fn unix_secs_to_utc_ymdhms(secs: u64) -> (i64, i64, i64, u32, u32, u32) {
@@ -497,6 +617,113 @@ struct RestoreWorkContext<'a> {
     snapshot_started: bool,
     staging_move_started: bool,
     diag_preserve_failed: bool,
+}
+
+fn restore_config_only_backup(
+    backup_path: &Path,
+    stable_server: &Path,
+    staging_dir: &Path,
+    rollback_dir: &Path,
+) -> CoreResult<()> {
+    let mut overwritten_rel: Vec<PathBuf> = Vec::new();
+    let mut created_rel: Vec<PathBuf> = Vec::new();
+
+    let result = (|| -> CoreResult<()> {
+        SafeZipArchive::extract_to_directory(backup_path, staging_dir)?;
+        let entries = SafeFileSystem::enumerate_tree_bounded(staging_dir, 100_000, 64)?;
+        clear_readonly_recursive(stable_server);
+        for entry in entries {
+            if entry.is_reparse_point || entry.is_dir {
+                continue;
+            }
+            let rel = &entry.relative_path;
+            let rel_str = rel
+                .to_str()
+                .ok_or_else(|| CoreError::backup("設定備份檔路徑包含無效 UTF-8 字元"))?;
+            let dst = SafeFileSystem::resolve_under_root(stable_server, rel_str)?;
+            if let Some(parent) = dst.parent() {
+                SafeFileSystem::resolve_stable_directory(parent, true)?;
+            }
+            if dst.is_file() {
+                if msm_win32::is_reparse_point(&dst).unwrap_or(true) {
+                    return Err(CoreError::backup(format!(
+                        "拒絕覆寫符號連結或重新剖析點：{}",
+                        rel.display()
+                    )));
+                }
+                let bak = rollback_dir.join(rel);
+                if let Some(bak_parent) = bak.parent() {
+                    SafeFileSystem::resolve_stable_directory(bak_parent, true)?;
+                }
+                fs::copy(&dst, &bak).map_err(|err| {
+                    CoreError::backup(format!("備份原設定檔失敗 ({}): {err}", rel.display()))
+                })?;
+                overwritten_rel.push(rel.clone());
+            } else if dst.exists() {
+                return Err(CoreError::backup(format!(
+                    "目標路徑並非一般檔案，拒絕覆寫：{}",
+                    rel.display()
+                )));
+            } else {
+                created_rel.push(rel.clone());
+            }
+            clear_readonly_attribute(&dst);
+            fs::copy(&entry.full_path, &dst).map_err(|err| {
+                CoreError::backup(format!("還原設定檔失敗 ({}): {err}", rel.display()))
+            })?;
+        }
+        Ok(())
+    })();
+
+    let mut rollback_ok = true;
+    if result.is_err() {
+        for rel in &created_rel {
+            let dst = stable_server.join(rel);
+            if dst.is_file() && fs::remove_file(&dst).is_err() {
+                rollback_ok = false;
+            }
+        }
+        for rel in &overwritten_rel {
+            let bak = rollback_dir.join(rel);
+            let dst = stable_server.join(rel);
+            if bak.is_file() {
+                clear_readonly_attribute(&dst);
+                if fs::copy(&bak, &dst).is_err() {
+                    rollback_ok = false;
+                }
+            }
+        }
+        if !rollback_ok {
+            crate::AppLogger::error(
+                "backup",
+                format!(
+                    "設定檔還原失敗後復原不完整，保留快照目錄供人工復原：{}",
+                    rollback_dir.display()
+                ),
+            );
+        }
+    }
+
+    if staging_dir.exists()
+        && let Err(err) = fs::remove_dir_all(staging_dir)
+    {
+        crate::AppLogger::warn_with_detail(
+            "backup",
+            format!("清理設定檔還原暫存目錄失敗 ({})", staging_dir.display()),
+            &err,
+        );
+    }
+    if rollback_ok
+        && rollback_dir.exists()
+        && let Err(err) = fs::remove_dir_all(rollback_dir)
+    {
+        crate::AppLogger::warn_with_detail(
+            "backup",
+            format!("清理設定檔還原快照目錄失敗 ({})", rollback_dir.display()),
+            &err,
+        );
+    }
+    result
 }
 
 fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkContext<'_>) {

@@ -3,6 +3,7 @@ name = "msm-infra"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "MinecraftServerManager infrastructure layer (fs, zip, http, process, java, config)"
 
 [dependencies]

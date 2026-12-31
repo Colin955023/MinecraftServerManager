@@ -820,6 +820,12 @@ fn unescape_toml_string(value: &str) -> String {
 }
 
 pub fn compute_file_sha512(path: &Path) -> CoreResult<String> {
+    if msm_win32::is_reparse_point(path).unwrap_or(true) {
+        return Err(CoreError::validation(format!(
+            "拒絕計算符號連結或無效檔案的雜湊：{}",
+            path.display()
+        )));
+    }
     crate::http::compute_file_hash_hex(path, msm_core::HashAlgorithm::Sha512)
 }
 
@@ -1023,6 +1029,12 @@ pub fn compute_file_sha512_cached(
     file_name: &str,
     cache: Option<&mut ModIndexPersistence>,
 ) -> CoreResult<(String, bool)> {
+    if msm_win32::is_reparse_point(path).unwrap_or(true) {
+        return Err(CoreError::validation(format!(
+            "拒絕讀取符號連結或無效模組檔案：{}",
+            path.display()
+        )));
+    }
     let meta =
         fs::metadata(path).map_err(|e| CoreError::io(format!("讀取模組檔中繼資料失敗：{e}")))?;
     let size = meta.len();

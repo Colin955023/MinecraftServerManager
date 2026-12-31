@@ -118,6 +118,7 @@ export component MainWindow inherits Window {
     in-out property <string> new-root-input: "";
     in-out property <int> manage-backup-interval-index: 0;
     in property <string> manage-backup-schedule-status: "排程備份已關閉";
+    in-out property <string> manage-backup-note: "";
     in property <[string]> upgrade-mc-versions: [];
     in property <[string]> upgrade-loader-versions: [];
     in-out property <string> upgrade-target-mc: "";
@@ -200,7 +201,7 @@ export component MainWindow inherits Window {
     in property <string> mods-picker-project-id: "";
     in property <string> mods-picker-project-title: "";
     in property <[UiModrinthVersion]> mods-picker-versions: [];
-    in-out property <int> mods-picker-channel-index: 0;
+    in-out property <int> mods-picker-channel-index: 1;
     in-out property <int> mods-modrinth-sort-index: 0;
     in property <int> mods-modrinth-page: 0;
     in-out property <string> mods-local-jar-input: "";
@@ -287,6 +288,7 @@ export component MainWindow inherits Window {
     callback save-visual-properties-requested();
     callback manage-auto-detect-java-requested();
     callback create-backup-requested();
+    callback create-config-backup-requested();
     callback restore-backup-requested(string);
     callback delete-backup-requested(string);
     callback backup-interval-changed(int);
@@ -450,6 +452,11 @@ export component MainWindow inherits Window {
                     if ev.text == "6" {
                         root.active-page = 3;
                         root.navigate-requested(3);
+                        return accept;
+                    }
+                    if ev.text == "7" && root.monitor-server-name != "" {
+                        root.active-page = 5;
+                        root.navigate-requested(5);
                         return accept;
                     }
                     if root.active-page == 5 && (ev.text == "+" || ev.text == "=") {
@@ -744,10 +751,12 @@ export component MainWindow inherits Window {
                                     reload-properties-requested => { root.reload-properties-requested(); }
                                     save-visual-properties-requested => { root.save-visual-properties-requested(); }
                                     create-backup-requested => { root.create-backup-requested(); }
+                                    create-config-backup-requested => { root.create-config-backup-requested(); }
                                     restore-backup-requested(file) => { root.restore-backup-requested(file); }
                                     delete-backup-requested(file) => { root.delete-backup-requested(file); }
                                     backup-interval-index <=> manage-backup-interval-index;
                                     backup-schedule-status: manage-backup-schedule-status;
+                                    backup-note <=> manage-backup-note;
                                     backup-interval-changed(idx) => { root.backup-interval-changed(idx); }
                                     upgrade-mc-versions: upgrade-mc-versions;
                                     upgrade-loader-versions: upgrade-loader-versions;

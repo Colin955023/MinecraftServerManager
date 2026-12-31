@@ -22,7 +22,8 @@ use msm_infra::servers::{
 use msm_infra::{SafeFileSystem, SafeScriptValidator, ServerRegistryStore, StartScriptWriter};
 
 pub use crate::server_pages_backup::{
-    BackupListEntry, create_backup_with_mode, delete_server_backup, delete_server_backups_for,
+    BackupListEntry, create_backup_with_mode, create_backup_with_note,
+    create_config_backup_with_note, delete_server_backup, delete_server_backups_for,
     get_server_backup_files_if_any, list_server_backup_entries, require_configured_backup_dir,
     restore_server_backup, save_server_backup_path,
 };
@@ -94,6 +95,7 @@ pub struct ImportServerOutcome {
     pub pending_mrpack_files: usize,
     pub transfer_note: Option<String>,
     pub init_verified_ready: Option<bool>,
+    pub is_mrpack: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +162,7 @@ where
                 pending_mrpack_files: manifest.files.len(),
                 transfer_note: imported.transfer_note,
                 init_verified_ready: None,
+                is_mrpack: true,
             })
         }
         ImportSourceKind::Directory | ImportSourceKind::Zip => {
@@ -208,6 +211,7 @@ where
                 pending_mrpack_files: 0,
                 transfer_note: imported.transfer_note,
                 init_verified_ready: None,
+                is_mrpack: false,
             })
         }
     }
@@ -920,46 +924,13 @@ where
     };
 
     let mut extra_notes: Vec<String> = Vec::new();
-    let mut init_verified_ready: Option<bool> = None;
+    let init_verified_ready: Option<bool> = None;
+    let _ = &mut on_boot_event;
     if manifest.loader_type.descriptor().supports_creation {
-        on_progress(96, "正在執行 .mrpack 初始化啟動驗證...");
-        let eula_accepted = msm_infra::loaders::is_eula_accepted(&imported.server_dir);
-        if eula_accepted {
-            match verify_server_initial_boot_with_events(
-                servers_root,
-                user_data_dir,
-                imported.config.name().as_str(),
-                &imported.server_dir,
-                |msg| on_progress(98, msg),
-                &mut on_boot_event,
-            ) {
-                Ok(report) => {
-                    init_verified_ready = Some(report.verified_ready);
-                    if !report.verified_ready {
-                        AppLogger::warn(
-                            "import",
-                            format!(
-                                "MRPack 初始化驗證未就緒（已保留檔案供檢查）：{} — {}",
-                                imported.config.name().as_str(),
-                                report.summary
-                            ),
-                        );
-                    }
-                    extra_notes.push(report.summary);
-                }
-                Err(err) => {
-                    init_verified_ready = Some(false);
-                    let msg = format!("初始化啟動驗證失敗（已保留檔案供檢查）：{err}");
-                    AppLogger::warn_with_detail("import", &msg, &err);
-                    extra_notes.push(msg);
-                }
-            }
-        } else {
-            extra_notes.push(
-                "尚未同意 EULA（eula.txt），已略過自動初始化啟動驗證；請先同意 EULA 後於監控頁啟動檢查"
-                    .to_owned(),
-            );
-        }
+        extra_notes.push(
+            "已完成 .mrpack 匯入；為確保安全，不會自動啟動模組包內容，請先確認 EULA 與設定後於監控頁手動啟動"
+                .to_owned(),
+        );
     }
 
     let (_, transfer_note) = if input.transfer_mode == ImportTransferMode::Move {
@@ -986,6 +957,7 @@ where
         pending_mrpack_files: manifest.files.len().saturating_sub(downloaded_count),
         transfer_note: final_note,
         init_verified_ready,
+        is_mrpack: true,
     })
 }
 

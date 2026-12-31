@@ -147,8 +147,12 @@ pub fn query_process_memory(pid: u32) -> io::Result<ProcessMemoryStats> {
     }
 }
 
-pub fn query_process_times(pid: u32) -> io::Result<ProcessCpuTimes> {
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+pub struct ProcessHandleGuard {
+    _handle: crate::fs_handle::OwnedHandle,
+}
+
+pub fn open_process_with_times(pid: u32) -> io::Result<(ProcessHandleGuard, ProcessCpuTimes)> {
+    use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -157,35 +161,42 @@ pub fn query_process_times(pid: u32) -> io::Result<ProcessCpuTimes> {
         ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
     }
 
-    // SAFETY: Passes valid stack FILETIME structs and closes the process handle immediately afterward.
+    // SAFETY: Opens a limited-query handle and populates stack FILETIME structs; handle is owned by OwnedHandle.
     unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
+        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if raw.is_null() {
             return Err(io::Error::last_os_error());
         }
+        let handle = crate::fs_handle::OwnedHandle::new(raw);
 
         let mut creation: FILETIME = std::mem::zeroed();
         let mut exit: FILETIME = std::mem::zeroed();
         let mut kernel: FILETIME = std::mem::zeroed();
         let mut user: FILETIME = std::mem::zeroed();
 
-        let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
-        let err = if ok == 0 {
-            Some(io::Error::last_os_error())
-        } else {
-            None
-        };
-        CloseHandle(handle);
-
-        match err {
-            Some(e) => Err(e),
-            None => Ok(ProcessCpuTimes {
+        let ok = GetProcessTimes(
+            handle.as_raw(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        );
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            ProcessHandleGuard { _handle: handle },
+            ProcessCpuTimes {
                 kernel_100ns: filetime_to_u64(kernel),
                 user_100ns: filetime_to_u64(user),
                 creation_100ns: filetime_to_u64(creation),
-            }),
-        }
+            },
+        ))
     }
+}
+
+pub fn query_process_times(pid: u32) -> io::Result<ProcessCpuTimes> {
+    open_process_with_times(pid).map(|(_, times)| times)
 }
 
 pub struct SleepInhibitor {
@@ -250,15 +261,22 @@ pub fn set_current_process_eco_qos(enabled: bool) -> bool {
 }
 
 pub fn apply_process_mitigations() -> MitigationReport {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
     use windows_sys::Win32::System::Threading::{
         ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, SetProcessMitigationPolicy,
     };
 
-    let image_load_flags: u32 = 0x1;
+    // 0x1 (NoRemoteImages) | 0x4 (PreferSystem32Images)
+    let image_load_flags: u32 = 0x5;
     let ext_point_flags: u32 = 0x1;
 
-    // SAFETY: Both mitigation policies expect a single 4-byte DWORD bitmask on Win32 ABI.
+    // SAFETY: Configures Win32 default DLL search directory to System32 only and applies
+    // process mitigation bitmasks (4-byte DWORD each on Win32 ABI).
     unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+
         let no_remote_images = SetProcessMitigationPolicy(
             ProcessImageLoadPolicy,
             (&raw const image_load_flags).cast(),

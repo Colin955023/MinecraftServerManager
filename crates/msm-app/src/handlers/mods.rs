@@ -842,13 +842,41 @@ fn register_modrinth_search_callbacks(ctx: &super::AppContext<'_>) {
             let root = state_minst.borrow().servers_root_path();
             let pid = project_id.to_string();
             let label = title.to_string();
+            let channel = match w.get_mods_picker_channel_index() {
+                1 => "release",
+                2 => "beta",
+                3 => "alpha",
+                _ => "all",
+            };
             let state_done = state_minst.clone();
             let q_done = q_minst.clone();
             let kw_done = kw_minst.clone();
+            let weak_prog = w.as_weak();
+            w.set_busy_progress(0);
             spawn_ui_task(
                 &w,
                 &format!("正在下載並安裝 {label}..."),
-                move || install_modrinth_version(&root, &srv, &pid, ""),
+                move || {
+                    install_modrinth_version_with_progress(
+                        &root,
+                        &srv,
+                        &pid,
+                        "",
+                        channel,
+                        |done, total, msg| {
+                            let pct =
+                                (done.min(total) * 100).checked_div(total).unwrap_or(100) as i32;
+                            let text = msg.to_owned();
+                            let w_cb = weak_prog.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(win) = w_cb.upgrade() {
+                                    win.set_busy_progress(pct);
+                                    win.set_busy_message(text.into());
+                                }
+                            });
+                        },
+                    )
+                },
                 move |w, res| match res {
                     Ok((path, dep_count, failed_deps)) => {
                         refresh_mods_ui(&w, &state_done, &q_done, &kw_done, None);
@@ -994,10 +1022,32 @@ fn register_modrinth_search_callbacks(ctx: &super::AppContext<'_>) {
             let state_done = state_miv.clone();
             let q_done = q_miv.clone();
             let kw_done = kw_miv.clone();
+            let weak_prog = w.as_weak();
+            w.set_busy_progress(0);
             spawn_ui_task(
                 &w,
                 &format!("正在安裝 {lbl} 與必要前置相依性..."),
-                move || install_modrinth_version(&root, &srv, &pid, &vid),
+                move || {
+                    install_modrinth_version_with_progress(
+                        &root,
+                        &srv,
+                        &pid,
+                        &vid,
+                        "all",
+                        |done, total, msg| {
+                            let pct =
+                                (done.min(total) * 100).checked_div(total).unwrap_or(100) as i32;
+                            let text = msg.to_owned();
+                            let w_cb = weak_prog.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(win) = w_cb.upgrade() {
+                                    win.set_busy_progress(pct);
+                                    win.set_busy_message(text.into());
+                                }
+                            });
+                        },
+                    )
+                },
                 move |w, res| match res {
                     Ok((_main_path, dep_count, failed_deps)) => {
                         w.set_mods_picker_project_id("".into());
@@ -1131,15 +1181,21 @@ fn register_modrinth_update_callbacks(ctx: &super::AppContext<'_>) {
                 );
                 return;
             }
+            let channel = match w.get_mods_picker_channel_index() {
+                1 => "release",
+                2 => "beta",
+                3 => "alpha",
+                _ => "all",
+            };
             AppLogger::info(
                 "mods",
-                format!("開始檢查{term}更新：server={srv}, selected={}", selected_files.len()),
+                format!("開始檢查{term}更新：server={srv}, selected={}, channel={channel}", selected_files.len()),
             );
             let srv_req = srv.clone();
             spawn_ui_task(
                 &w,
                 &format!("正在透過 Modrinth 檢查已勾選的 {} 個{term}更新...", selected_files.len()),
-                move || check_modrinth_updates_for_selection(&root, &srv, &selected_files),
+                move || check_modrinth_updates_for_selection(&root, &srv, &selected_files, channel),
                 move |w, res| match res {
                     Ok(outcome) => {
                         let count = outcome.updates.len();

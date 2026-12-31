@@ -3,6 +3,7 @@ name = "msm-win32"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "MinecraftServerManager Windows 10/11 native API wrappers"
 
 [dependencies]

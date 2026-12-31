@@ -41,7 +41,7 @@ use msm_app::java_and_settings::{
 };
 use msm_app::mods_page::{
     ModInstallQueue, batch_set_mods_enabled, check_modrinth_updates_for_selection,
-    delete_server_mod, export_server_mods_to_file, install_modrinth_version,
+    delete_server_mod, export_server_mods_to_file, install_modrinth_version_with_progress,
     list_modrinth_project_versions_with_deps, scan_server_mods, search_modrinth_paged,
     toggle_server_mod,
 };
@@ -54,13 +54,14 @@ use msm_app::server_pages::{
     AdvancedPropertyEntry, CreateServerFormInput, ImportServerFormInput, ImportSourceKind,
     InitBootEvent, ServerPropertiesForm, apply_advanced_property_entries_to_raw,
     auto_detect_java_for_mc, build_advanced_property_entries,
-    combine_recommended_and_custom_jvm_args, create_backup_with_mode,
-    create_server_online_and_verify_with_events, default_server_name_for, delete_server,
-    delete_server_backup, delete_server_backups_for, fetch_loader_versions_for_mc_cached,
-    fetch_mc_versions_for_loader_cached, finalize_imported_server_init_with_events,
-    get_server_backup_files_if_any, import_server_online_with_events, list_servers_with_size_cache,
-    load_properties_text, loader_from_index, preview_java_and_recommended_jvm,
-    prewarm_version_caches, relocate_servers_root, restore_server_backup, save_properties_text,
+    combine_recommended_and_custom_jvm_args, create_backup_with_mode, create_backup_with_note,
+    create_config_backup_with_note, create_server_online_and_verify_with_events,
+    default_server_name_for, delete_server, delete_server_backup, delete_server_backups_for,
+    fetch_loader_versions_for_mc_cached, fetch_mc_versions_for_loader_cached,
+    finalize_imported_server_init_with_events, get_server_backup_files_if_any,
+    import_server_online_with_events, list_servers_with_size_cache, load_properties_text,
+    loader_from_index, preview_java_and_recommended_jvm, prewarm_version_caches,
+    relocate_servers_root, restore_server_backup, save_properties_text,
     try_read_cached_loader_versions, try_read_cached_mc_versions, update_server_settings,
     upgrade_server_core,
 };
@@ -575,10 +576,11 @@ fn spawn_startup_update_check(
     let pending_upd = pending_update.clone();
     let confirm_upd = pending_confirm.clone();
     let current_ver = env!("CARGO_PKG_VERSION");
+    let user_data_dir = state.borrow().user_data_dir().clone();
     let (upd_tx, upd_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _update_reset = update_guard;
-        let res = fetch_latest_release_status(current_ver);
+        let res = fetch_latest_release_status(current_ver, &user_data_dir);
         let _ = upd_tx.send(res);
     });
     let upd_timer_slot: Rc<RefCell<Option<Timer>>> = Rc::new(RefCell::new(None));

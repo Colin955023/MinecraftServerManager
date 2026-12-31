@@ -165,7 +165,7 @@ fn rewrite_properties_lines<'a>(
             let key = k.trim();
             if let Some(new_val) = remaining.remove(key) {
                 handled_keys.insert(key);
-                out_lines.push(format!("{key}={new_val}"));
+                out_lines.push(PropertiesDocumentCodec::format_entry(key, new_val));
                 continue;
             }
             if handled_keys.contains(key) {
@@ -182,7 +182,7 @@ fn rewrite_properties_lines<'a>(
                     continue;
                 }
             }
-            out_lines.push(format!("{k}={v}"));
+            out_lines.push(PropertiesDocumentCodec::format_entry(k, v));
         }
     }
     let mut joined = out_lines.join("\n");

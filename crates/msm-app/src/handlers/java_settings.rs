@@ -224,6 +224,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         });
     }
     {
+        let state_cu = state.clone();
         let pending_cu = pending_update.clone();
         let confirm_cu = pending_confirm.clone();
         let weak_cu = window.as_weak();
@@ -235,6 +236,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 return;
             };
             let current_ver = env!("CARGO_PKG_VERSION");
+            let user_data_dir = state_cu.borrow().user_data_dir().clone();
             let pending_cb = pending_cu.clone();
             let confirm_cb = confirm_cu.clone();
             w.set_update_check_status("正在檢查更新...".into());
@@ -244,7 +246,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 "正在檢查最新版本...",
                 move || {
                     let _update_reset = update_reset;
-                    fetch_latest_release_status(current_ver)
+                    fetch_latest_release_status(current_ver, &user_data_dir)
                 },
                 move |w, res| match res {
                     Ok(UpdateCheckStatus::UpToDate) => {

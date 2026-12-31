@@ -107,6 +107,11 @@ impl SafeScriptValidator {
         for token in tokens {
             if expect_path_value {
                 expect_path_value = false;
+                if token.trim().is_empty() || token.starts_with('-') {
+                    return Err(CoreError::validation(format!(
+                        "argfile 路徑選項後不可接空值或旗標：{token}"
+                    )));
+                }
                 validate_argfile_path_list(&stable_root, &token)?;
                 continue;
             }
@@ -117,15 +122,19 @@ impl SafeScriptValidator {
             }
             if matches!(
                 token.as_str(),
-                "-jar" | "-cp" | "-classpath" | "-p" | "--module-path"
+                "-jar" | "-cp" | "-classpath" | "--class-path" | "-p" | "--module-path"
             ) {
                 expect_path_value = true;
             } else if let Some(val) = token
-                .strip_prefix("--module-path=")
+                .strip_prefix("--class-path=")
+                .or_else(|| token.strip_prefix("--module-path="))
                 .or_else(|| token.strip_prefix("-Djava.library.path="))
             {
                 validate_argfile_path_list(&stable_root, val)?;
             }
+        }
+        if expect_path_value {
+            return Err(CoreError::validation("argfile 路徑選項缺少對應路徑值"));
         }
         Ok(())
     }
@@ -258,7 +267,10 @@ impl StartScriptWriter {
 }
 
 fn format_batch_arg(arg: &str) -> String {
-    if arg.contains([' ', '\t']) {
+    if arg
+        .chars()
+        .any(|c| matches!(c, '\x0B' | '\x0C') || c.is_whitespace())
+    {
         format!("\"{arg}\"")
     } else {
         arg.to_owned()
@@ -269,6 +281,7 @@ fn tokenize_java_argfile(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
+    let mut has_token = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if let Some(q) = quote {
@@ -289,7 +302,7 @@ fn tokenize_java_argfile(text: &str) -> Vec<String> {
             }
             continue;
         }
-        if c == '#' && current.is_empty() {
+        if c == '#' && !has_token {
             for comment_ch in chars.by_ref() {
                 if comment_ch == '\n' {
                     break;
@@ -299,17 +312,20 @@ fn tokenize_java_argfile(text: &str) -> Vec<String> {
         }
         if c == '\'' || c == '"' {
             quote = Some(c);
+            has_token = true;
             continue;
         }
         if c == '\x0B' || c.is_whitespace() {
-            if !current.is_empty() {
+            if has_token {
                 tokens.push(std::mem::take(&mut current));
+                has_token = false;
             }
             continue;
         }
+        has_token = true;
         current.push(c);
     }
-    if !current.is_empty() {
+    if has_token {
         tokens.push(current);
     }
     tokens

@@ -13,6 +13,7 @@ pub(crate) struct PendingLiveBackup {
     pub(crate) root: PathBuf,
     pub(crate) user_dir: PathBuf,
     pub(crate) retention: u32,
+    pub(crate) note: Option<String>,
     pub(crate) deadline: Instant,
     pub(crate) fell_back_save_all: bool,
     pub(crate) scheduled_key: Option<String>,
@@ -40,12 +41,18 @@ impl PendingLiveBackup {
             root,
             user_dir,
             retention,
+            note: None,
             deadline: Instant::now() + coordinator.save_timeout(),
             fell_back_save_all: false,
             scheduled_key,
             coordinator,
         };
         (job, cmds)
+    }
+
+    pub(crate) fn with_note(mut self, note: Option<String>) -> Self {
+        self.note = note;
+        self
     }
 }
 

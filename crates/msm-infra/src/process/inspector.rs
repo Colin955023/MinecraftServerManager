@@ -65,19 +65,25 @@ impl ProcessInspectorPort for Win32ProcessInspector {
         expected_start_ticks: i64,
         tolerance_ticks: i64,
     ) -> CoreResult<bool> {
-        match self.query_start_time(pid) {
-            ProcessStartTimeStatus::NotFound => return Ok(true),
-            ProcessStartTimeStatus::AccessDenied => {
-                return Err(CoreError::process(format!(
-                    "無權限查詢行程 {pid}，已取消終止"
-                )));
-            }
-            ProcessStartTimeStatus::Found(actual) => {
+        let _pinned_handle = match msm_win32::open_process_with_times(pid) {
+            Ok((handle, times)) => {
+                let actual = filetime_to_utc_ticks(times.creation_100ns);
                 if actual.saturating_sub(expected_start_ticks).abs() > tolerance_ticks {
                     return Ok(true);
                 }
+                handle
             }
-        }
+            Err(err) => {
+                if err.raw_os_error() == Some(ERROR_ACCESS_DENIED)
+                    || err.kind() == io::ErrorKind::PermissionDenied
+                {
+                    return Err(CoreError::process(format!(
+                        "無權限查詢行程 {pid}，已取消終止"
+                    )));
+                }
+                return Ok(true);
+            }
+        };
 
         let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
         let taskkill = std::path::PathBuf::from(sys_root)

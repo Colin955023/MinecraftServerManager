@@ -117,12 +117,13 @@ impl ServerUpgradeWorkflow {
             Err(err) => {
                 let err_text = err.to_string();
                 if err_text.contains(UNCONFIRMED_VERIFICATION_EXIT) {
-                    crate::logging::AppLogger::error(
+                    crate::logging::AppLogger::error_with_detail(
                         "upgrade",
                         format!(
-                            "驗證伺服器無法確認終止，已中止自動回復以免與存活行程衝突：{err_text}（備份檔：{}）",
+                            "驗證伺服器無法確認終止，已中止自動回復以免與存活行程衝突（備份檔：{}）",
                             backup_path.display()
                         ),
+                        &err,
                     );
                     return Err(CoreError::process(format!(
                         "新核心啟動驗證失敗且無法確認終止驗證行程（已中止自動回復以免損毀資料；請手動結束 Java 行程後以備份 {} 復原）：{err_text}",
@@ -146,11 +147,11 @@ fn rollback_upgrade(
 ) -> String {
     let mut errors = Vec::new();
     if let Err(rerr) = hooks.restore_backup(original, backup_path) {
-        crate::logging::AppLogger::error("upgrade", format!("回復備份失敗：{rerr}"));
+        crate::logging::AppLogger::error_with_detail("upgrade", "回復備份失敗", &rerr);
         errors.push(format!("回復備份失敗：{rerr}"));
     }
     if let Err(rerr) = registry.set(original) {
-        crate::logging::AppLogger::error("upgrade", format!("回復清單失敗：{rerr}"));
+        crate::logging::AppLogger::error_with_detail("upgrade", "回復清單失敗", &rerr);
         errors.push(format!("回復清單失敗：{rerr}"));
     }
     if errors.is_empty() {

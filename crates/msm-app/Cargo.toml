@@ -3,6 +3,7 @@ name = "msm-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "MinecraftServerManager Slint desktop application"
 
 [dependencies]

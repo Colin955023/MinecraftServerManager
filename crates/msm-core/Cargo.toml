@@ -3,6 +3,7 @@ name = "msm-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "MinecraftServerManager workflows and interfaces (depends only on msm-domain)"
 
 [dependencies]

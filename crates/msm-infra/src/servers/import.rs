@@ -528,6 +528,7 @@ impl ServerImportWorkflow {
                         match download_single_mrpack_entry(
                             &http,
                             entry,
+                            manifest.loader_type,
                             &stable_dest,
                             ALLOWED_HOSTS,
                             &total_bytes,
@@ -566,9 +567,11 @@ impl ServerImportWorkflow {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_single_mrpack_entry(
     http: &crate::http::HttpDownloadClient,
     entry: &crate::servers::mrpack::MrpackFileEntry,
+    loader_type: msm_domain::LoaderKind,
     stable_dest: &Path,
     allowed_hosts: &[&str],
     total_bytes: &std::sync::atomic::AtomicU64,
@@ -580,6 +583,9 @@ fn download_single_mrpack_entry(
 
     let rel = SafeFileSystem::sanitize_relative_path(&entry.path, false)
         .map_err(|_| format!("拒絕不安全的模組包路徑：{}", entry.path))?;
+    if crate::servers::mrpack::is_protected_override_path(&entry.path, loader_type) {
+        return Err(format!("拒絕寫入受保護的模組包路徑：{}", entry.path));
+    }
     let target = stable_dest.join(rel);
     if let Some(parent) = target.parent() {
         SafeFileSystem::resolve_stable_directory(parent, true).map_err(|e| e.to_string())?;
@@ -590,18 +596,24 @@ fn download_single_mrpack_entry(
             entry.path, entry.file_size
         ));
     }
-    let reserved = total_bytes.fetch_add(entry.file_size, Ordering::Relaxed);
-    if reserved.saturating_add(entry.file_size) > max_total_bytes {
-        total_bytes.fetch_sub(entry.file_size, Ordering::Relaxed);
+    let initial_charge = entry.file_size;
+    let reserved = total_bytes.fetch_add(initial_charge, Ordering::Relaxed);
+    if reserved.saturating_add(initial_charge) > max_total_bytes
+        || (initial_charge == 0 && reserved >= max_total_bytes)
+    {
+        if initial_charge > 0 {
+            total_bytes.fetch_sub(initial_charge, Ordering::Relaxed);
+        }
         return Ok(false);
     }
-    let max_bytes = if entry.file_size == 0 {
-        max_single_file_bytes
+    let remaining = max_total_bytes.saturating_sub(reserved);
+    let max_bytes = if initial_charge == 0 {
+        max_single_file_bytes.min(remaining)
     } else {
-        entry
-            .file_size
+        initial_charge
             .saturating_add(1024)
             .min(max_single_file_bytes)
+            .min(remaining)
     };
     let mut last_err = String::new();
     for url in &entry.downloads {
@@ -618,11 +630,30 @@ fn download_single_mrpack_entry(
                 max_bytes,
             },
         ) {
-            Ok(()) => return Ok(true),
+            Ok(()) => {
+                let actual_size = fs::metadata(&target)
+                    .map(|m| m.len())
+                    .unwrap_or(initial_charge);
+                if actual_size > initial_charge {
+                    let delta = actual_size - initial_charge;
+                    let prev = total_bytes.fetch_add(delta, Ordering::Relaxed);
+                    if prev.saturating_add(delta) > max_total_bytes {
+                        SafeFileSystem::try_delete_file(&target);
+                        total_bytes.fetch_sub(actual_size, Ordering::Relaxed);
+                        return Ok(false);
+                    }
+                } else if initial_charge > actual_size {
+                    total_bytes.fetch_sub(initial_charge - actual_size, Ordering::Relaxed);
+                }
+                return Ok(true);
+            }
             Err(err) => {
                 last_err = err.to_string();
             }
         }
+    }
+    if initial_charge > 0 {
+        total_bytes.fetch_sub(initial_charge, Ordering::Relaxed);
     }
     crate::logging::AppLogger::warn("mrpack", format!("下載 {} 失敗：{last_err}", entry.path));
     Err(format!("下載 {} 失敗：{last_err}", entry.path))

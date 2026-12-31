@@ -25,10 +25,17 @@ pub(crate) fn format_backup_schedule_status(hours: u32) -> String {
     }
 }
 
+fn system_explorer_path() -> std::path::PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+        .join("explorer.exe")
+}
+
 pub(crate) fn open_directory_in_explorer(path: &Path) -> Result<(), String> {
     let resolved = SafeFileSystem::resolve_stable_directory(path, true)
         .map_err(|err| format!("無法建立或驗證目錄：{err}"))?;
-    Command::new("explorer.exe")
+    Command::new(system_explorer_path())
         .arg(&resolved)
         .spawn()
         .map_err(|err| format!("無法啟動檔案總管：{err}"))?;
@@ -36,7 +43,7 @@ pub(crate) fn open_directory_in_explorer(path: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn open_file_in_explorer(path: &Path) -> Result<(), String> {
-    Command::new("explorer.exe")
+    Command::new(system_explorer_path())
         .arg(path)
         .spawn()
         .map_err(|err| format!("無法自動開啟檔案（{}）：{err}", path.display()))?;
@@ -45,7 +52,7 @@ pub(crate) fn open_file_in_explorer(path: &Path) -> Result<(), String> {
 
 pub(crate) fn reveal_file_in_explorer(path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    Command::new("explorer.exe")
+    Command::new(system_explorer_path())
         .raw_arg(format!("/select,\"{}\"", path.display()))
         .spawn()
         .map_err(|err| format!("在檔案總管中顯示檔案失敗：{err}"))?;

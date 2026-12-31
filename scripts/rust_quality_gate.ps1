@@ -1,6 +1,5 @@
 ﻿#Requires -Version 7.1
 param(
-    [switch]$CheckOnly,
     [switch]$Coverage
 )
 
@@ -10,59 +9,75 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib\Common.ps1")
 Initialize-ScriptEnvironment
 
+function Invoke-Checked([string]$Label, [scriptblock]$Command)
+{
+    $global:LASTEXITCODE = 0
+    & $Command
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw "$Label failed with exit code $LASTEXITCODE."
+    }
+}
+
 $repoRoot = Get-RepoRoot
 Push-Location $repoRoot
 try
 {
-    $isCi = ($env:GITHUB_ACTIONS -eq 'true') -or ($env:CI -eq 'true')
-    $checkOnlyMode = $CheckOnly -or $isCi
-    if (-not $checkOnlyMode)
+    Write-Host "[Preflight] Checking required tools..." -ForegroundColor Cyan
+    $requiredTools = [ordered]@{
+        "cargo"         = "cargo"
+        "cargo-machete" = "cargo-machete (e.g., cargo install cargo-machete)"
+        "cargo-deny"    = "cargo-deny (e.g., cargo install --locked cargo-deny)"
+    }
+    if ($Coverage) { $requiredTools["cargo-llvm-cov"] = "cargo-llvm-cov (install cargo-llvm-cov and llvm-tools-preview)" }
+    else { $requiredTools["cargo-nextest"] = "cargo-nextest (e.g., cargo install --locked cargo-nextest)" }
+    if ($env:GITHUB_ACTIONS -ne 'true')
     {
-        Write-Host "[1/6] Formatting code (cargo fmt --all)..." -ForegroundColor Cyan
-        cargo fmt --all
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $requiredTools["node"] = "node (required for website JS syntax check)"
+        $requiredTools["betterleaks"] = "betterleaks (e.g., winget install Betterleaks.Betterleaks)"
+    }
+    $missingRequired = @(
+        foreach ($entry in $requiredTools.GetEnumerator())
+        {
+            if (-not (Get-Command $entry.Key -ErrorAction SilentlyContinue)) { $entry.Value }
+        }
+    )
+    if ($missingRequired.Count -gt 0)
+    {
+        throw ("Missing required tool(s): " + ($missingRequired -join "; "))
+    }
 
-        Write-Host "[2/6] Applying safe Clippy fixes and running strict lints..." -ForegroundColor Cyan
-        cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets --locked
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cargo fmt --all
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cargo clippy --quiet --workspace --all-targets --locked -- -D warnings
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true')
+    {
+        Write-Host "[1/6] Checking formatting (cargo fmt)..." -ForegroundColor Cyan
+        Invoke-Checked "cargo fmt --check" { cargo fmt --all -- --check }
+
+        Write-Host "[2/6] Checking code quality (cargo clippy --locked)..." -ForegroundColor Cyan
+        Invoke-Checked "cargo clippy" { cargo clippy --quiet --workspace --all-targets --locked -- -D warnings }
     }
     else
     {
-        Write-Host "[1/6] Checking formatting (cargo fmt)..." -ForegroundColor Cyan
-        cargo fmt --all -- --check
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Write-Host "[1/6] Formatting code (cargo fmt --all)..." -ForegroundColor Cyan
+        Invoke-Checked "cargo fmt" { cargo fmt --all }
 
-        Write-Host "[2/6] Checking code quality (cargo clippy --locked)..." -ForegroundColor Cyan
-        cargo clippy --quiet --workspace --all-targets --locked -- -D warnings
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Write-Host "[2/6] Applying safe Clippy fixes and running strict lints..." -ForegroundColor Cyan
+        Invoke-Checked "cargo clippy --fix" { cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets --locked }
+        Invoke-Checked "cargo fmt" { cargo fmt --all }
+        Invoke-Checked "cargo clippy" { cargo clippy --quiet --workspace --all-targets --locked -- -D warnings }
     }
 
-    Write-Host "[3/6] Checking unused dependencies (cargo machete)..." -ForegroundColor Cyan
-    if (-not (Get-Command cargo-machete -ErrorAction SilentlyContinue))
-    {
-        throw "cargo-machete is not installed. Install it before running the quality gate (e.g., from bnjbvr/cargo-machete Releases)."
-    }
-    cargo machete
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "[3/6] Checking unused dependencies (cargo machete) and licenses/bans/sources (cargo deny)..." -ForegroundColor Cyan
+    Invoke-Checked "cargo machete" { cargo machete }
+    Invoke-Checked "cargo deny" { cargo deny check --hide-inclusion-graph licenses bans sources }
 
     if ($Coverage)
     {
         Write-Host "[4/6] Running tests and coverage (cargo llvm-cov --locked)..." -ForegroundColor Cyan
-        if (-not (Get-Command cargo-llvm-cov -ErrorAction SilentlyContinue))
-        {
-            throw "cargo-llvm-cov is not installed. Install cargo-llvm-cov and llvm-tools-preview first."
-        }
         $covJson = Join-Path $repoRoot "target\llvm-cov-summary.json"
         try
         {
-            cargo llvm-cov --quiet --workspace --locked --no-report
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo llvm-cov report --json --summary-only --output-path $covJson
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Invoke-Checked "cargo llvm-cov" { cargo llvm-cov --quiet --workspace --locked --no-report }
+            Invoke-Checked "cargo llvm-cov report" { cargo llvm-cov report --json --summary-only --output-path $covJson }
             $covData = (Get-Content -LiteralPath $covJson -Raw -Encoding UTF8 | ConvertFrom-Json).data[0]
             $groups = [ordered]@{}
             foreach ($f in $covData.files)
@@ -102,9 +117,8 @@ try
     }
     else
     {
-        Write-Host "[4/6] Running tests (cargo test --locked)..." -ForegroundColor Cyan
-        cargo test --quiet --workspace --locked
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Write-Host "[4/6] Running tests (cargo nextest run --locked)..." -ForegroundColor Cyan
+        Invoke-Checked "cargo nextest" { cargo nextest run --workspace --locked --status-level fail --final-status-level fail }
     }
 
     Write-Host "[5/6] Checking version consistency and website JS syntax..." -ForegroundColor Cyan
@@ -141,19 +155,14 @@ try
     {
         Write-Host "Version consistency passed (v$version); CI website JS check is handled by the betterleaks job." -ForegroundColor DarkGray
     }
-    elseif (Get-Command node -ErrorAction SilentlyContinue)
+    else
     {
         $jsFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "website\assets\js") -Filter "*.js" -Recurse -File | Sort-Object FullName)
         foreach ($file in $jsFiles)
         {
-            node --check $file.FullName
-            if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $($file.FullName)" }
+            Invoke-Checked "JavaScript syntax check ($($file.Name))" { node --check $file.FullName }
         }
         Write-Host "Version consistency passed (v$version) and $($jsFiles.Count) website JS file(s) validated." -ForegroundColor DarkGray
-    }
-    else
-    {
-        Write-Host "Version consistency passed (v$version); node not found locally, skipping website JS syntax check." -ForegroundColor Yellow
     }
 
     Write-Host "[6/6] Scanning for secrets (betterleaks)..." -ForegroundColor Cyan
@@ -163,12 +172,7 @@ try
     }
     else
     {
-        if (-not (Get-Command betterleaks -ErrorAction SilentlyContinue))
-        {
-            throw "betterleaks is not installed. Install it before running the quality gate (e.g., winget install Betterleaks.Betterleaks)."
-        }
-        betterleaks fs . --config .betterleaks.toml --redact --no-banner
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Invoke-Checked "betterleaks" { betterleaks fs . --config .betterleaks.toml --redact --no-banner }
     }
 
     Write-Host "[PASS] Rust quality gate completed." -ForegroundColor Green

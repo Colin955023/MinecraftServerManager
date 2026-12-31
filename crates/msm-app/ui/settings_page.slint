@@ -147,6 +147,8 @@ export component SettingsPage inherits VerticalLayout {
 
                         data-dir-touch := TouchArea {
                             mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: "開啟主程式資料資料夾";
                             clicked => { root.open-data-dir-requested(); }
                         }
 
@@ -180,6 +182,7 @@ export component SettingsPage inherits VerticalLayout {
 
                 ComboBox {
                     width: 180px;
+                    accessible-label: "外觀主題模式";
                     model: ["跟隨系統", "深色模式", "淺色模式"];
                     current-index: theme-mode-index;
                     selected(_) => {
@@ -198,6 +201,7 @@ export component SettingsPage inherits VerticalLayout {
                 ComboBox {
                     width: 210px;
                     enabled: !is-trial-mode;
+                    accessible-label: "介面縮放倍率";
                     model: [
                         "跟隨系統 (\{system-scale-percent}%)",
                         "90%",
@@ -432,6 +436,7 @@ export component SettingsPage inherits VerticalLayout {
                             width: 180px;
                             model: ["跟隨系統", "繁體中文", "English"];
                             current-index <=> language-index;
+                            accessible-label: "介面語言";
                             selected => { root.language-selected(self.current-index); }
                         }
                     }

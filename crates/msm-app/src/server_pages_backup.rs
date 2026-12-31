@@ -136,6 +136,55 @@ pub fn create_backup_with_mode(
     retention_count: u32,
     mode: BackupMode,
 ) -> CoreResult<BackupResult> {
+    create_backup_with_note(
+        servers_root,
+        user_data_dir,
+        server_name,
+        retention_count,
+        mode,
+        None,
+    )
+}
+
+pub fn create_backup_with_note(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    server_name: &str,
+    retention_count: u32,
+    mode: BackupMode,
+    note: Option<&str>,
+) -> CoreResult<BackupResult> {
+    let store = ServerRegistryStore::new(servers_root);
+    let cfg = require_server_config(&store, server_name)?;
+    let backup_dir = require_configured_backup_dir(
+        servers_root,
+        user_data_dir,
+        Path::new(cfg.path()),
+        cfg.backup_path(),
+    )?;
+    let retention_days = msm_infra::SettingsManager::new(user_data_dir)
+        .load()
+        .map(|s| s.backup_retention_days)
+        .unwrap_or(0);
+    let service = ServerBackupService::new(servers_root);
+    service.create_backup_with_options(
+        cfg.name().as_str(),
+        Path::new(cfg.path()),
+        &backup_dir,
+        mode,
+        Some(retention_count),
+        retention_days,
+        note,
+        false,
+    )
+}
+
+pub fn create_config_backup_with_note(
+    servers_root: &Path,
+    user_data_dir: &Path,
+    server_name: &str,
+    note: Option<&str>,
+) -> CoreResult<BackupResult> {
     let store = ServerRegistryStore::new(servers_root);
     let cfg = require_server_config(&store, server_name)?;
     let backup_dir = require_configured_backup_dir(
@@ -145,12 +194,15 @@ pub fn create_backup_with_mode(
         cfg.backup_path(),
     )?;
     let service = ServerBackupService::new(servers_root);
-    service.create_backup(
+    service.create_backup_with_options(
         cfg.name().as_str(),
         Path::new(cfg.path()),
         &backup_dir,
-        mode,
-        Some(retention_count),
+        BackupMode::Live,
+        None,
+        0,
+        note,
+        true,
     )
 }
 

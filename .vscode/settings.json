@@ -55,7 +55,8 @@
     "editor.formatOnSave": true,
     "editor.tabSize": 2,
     "editor.insertSpaces": true,
-    "editor.detectIndentation": false
+    "editor.detectIndentation": false,
+    "editor.linkedEditing": true
   },
   "[css]": {
     "editor.defaultFormatter": "vscode.css-language-features",

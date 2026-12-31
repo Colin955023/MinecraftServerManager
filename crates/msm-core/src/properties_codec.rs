@@ -63,6 +63,14 @@ impl PropertiesDocumentCodec {
         }
         out
     }
+
+    pub fn format_entry(key: &str, value: &str) -> String {
+        let mut out = String::with_capacity(key.len() + value.len() + 4);
+        append_escaped_key(&mut out, key);
+        out.push('=');
+        append_escaped_value(&mut out, value);
+        out
+    }
 }
 
 fn trim_leading_props_whitespace(s: &str) -> &str {

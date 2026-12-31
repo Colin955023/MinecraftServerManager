@@ -310,6 +310,15 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     }
                 }
             }
+            let backup_note = {
+                let raw = w.get_manage_backup_note().to_string();
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            };
             let is_live = is_server_running_in_monitors(&monitor_bak, &bg_mon_bak, &selected);
             if is_live {
                 let is_ready = monitor_bak.borrow().as_ref().is_some_and(|s| {
@@ -348,6 +357,7 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                 }
                 let (job, init_cmds) =
                     PendingLiveBackup::new(selected.clone(), root, user_dir, retention, None);
+                let job = job.with_note(backup_note);
                 if !crate::handlers::monitor::send_live_backup_init_cmds(
                     &monitor_bak,
                     &bg_mon_bak,
@@ -366,6 +376,7 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     );
                     return;
                 }
+                w.set_manage_backup_note("".into());
                 w.set_busy_message(
                     format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...").into(),
                 );
@@ -383,17 +394,19 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                 &w,
                 &busy,
                 move || {
-                    create_backup_with_mode(
+                    create_backup_with_note(
                         &root,
                         &user_dir,
                         &selected,
                         retention,
                         msm_core::BackupMode::Offline,
+                        backup_note.as_deref(),
                     )
                     .map(|r| (selected, r))
                 },
                 move |w, res| match res {
                     Ok((srv, result)) => {
+                        w.set_manage_backup_note("".into());
                         let (cur_root, cur_user) = {
                             let b = state_done.borrow();
                             (b.servers_root_path(), b.user_data_dir().clone())
@@ -419,6 +432,107 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     Err(err) => {
                         AppLogger::warn("backup", format!("建立備份失敗：{err}"));
                         show_toast(&w, "建立備份失敗", &err.to_string(), ToastSeverity::Error);
+                    }
+                },
+            );
+        });
+    }
+
+    {
+        let state_cfg = state.clone();
+        let weak_cfg = window.as_weak();
+        window.on_create_config_backup_requested(move || {
+            let Some(w) = weak_cfg.upgrade() else {
+                return;
+            };
+            let selected = w.get_selected_server_name().to_string();
+            let (root, user_dir) = {
+                let borrowed = state_cfg.borrow();
+                (
+                    borrowed.servers_root_path(),
+                    borrowed.user_data_dir().clone(),
+                )
+            };
+            let existing_backup_path = ServerRegistryStore::new(&root)
+                .find_by_str(&selected)
+                .ok()
+                .flatten()
+                .map(|c| c.backup_path().trim().to_owned())
+                .unwrap_or_default();
+            if existing_backup_path.is_empty() {
+                let hwnd = window_hwnd(&w).unwrap_or(0);
+                let Some(picked) =
+                    pick_folder(hwnd, "選擇外部備份目錄（不可位於伺服器或程式資料目錄內）")
+                else {
+                    return;
+                };
+                let picked_str = picked.to_string_lossy().into_owned();
+                match save_server_backup_path(&root, &user_dir, &selected, &picked_str) {
+                    Ok(valid_dir) => {
+                        w.set_edit_backup_path(valid_dir.to_string_lossy().into_owned().into());
+                    }
+                    Err(err) => {
+                        show_toast(&w, "備份路徑無效", &err.to_string(), ToastSeverity::Error);
+                        return;
+                    }
+                }
+            }
+            let backup_note = {
+                let raw = w.get_manage_backup_note().to_string();
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            };
+            let busy = format!("正在建立 {selected} 設定備份...");
+            let state_done = state_cfg.clone();
+            spawn_ui_task(
+                &w,
+                &busy,
+                move || {
+                    create_config_backup_with_note(
+                        &root,
+                        &user_dir,
+                        &selected,
+                        backup_note.as_deref(),
+                    )
+                    .map(|r| (selected, r))
+                },
+                move |w, res| match res {
+                    Ok((srv, result)) => {
+                        w.set_manage_backup_note("".into());
+                        let (cur_root, cur_user) = {
+                            let b = state_done.borrow();
+                            (b.servers_root_path(), b.user_data_dir().clone())
+                        };
+                        refresh_backups_for(&w, &cur_root, &cur_user, &srv);
+                        AppLogger::info(
+                            "backup",
+                            format!(
+                                "建立伺服器設定備份完成：{}（{} 檔）",
+                                result.file_name, result.summary.entry_count
+                            ),
+                        );
+                        show_toast(
+                            &w,
+                            "設定備份完成",
+                            &format!(
+                                "{}（共 {} 個設定檔）",
+                                result.file_name, result.summary.entry_count
+                            ),
+                            ToastSeverity::Success,
+                        );
+                    }
+                    Err(err) => {
+                        AppLogger::warn("backup", format!("建立設定備份失敗：{err}"));
+                        show_toast(
+                            &w,
+                            "建立設定備份失敗",
+                            &err.to_string(),
+                            ToastSeverity::Error,
+                        );
                     }
                 },
             );

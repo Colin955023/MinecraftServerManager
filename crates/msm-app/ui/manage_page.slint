@@ -49,6 +49,7 @@ export component ManagePage inherits VerticalLayout {
     in-out property <int> detail-tab: 0;
     in-out property <int> backup-interval-index: 0;
     in property <string> backup-schedule-status: "排程備份已關閉";
+    in-out property <string> backup-note: "";
     in property <[string]> upgrade-mc-versions: [];
     in property <[string]> upgrade-loader-versions: [];
     in-out property <string> upgrade-target-mc: "";
@@ -102,6 +103,7 @@ export component ManagePage inherits VerticalLayout {
     callback reload-properties-requested();
     callback save-visual-properties-requested();
     callback create-backup-requested();
+    callback create-config-backup-requested();
     callback restore-backup-requested(string);
     callback delete-backup-requested(string);
     callback backup-interval-changed(int);
@@ -556,6 +558,13 @@ export component ManagePage inherits VerticalLayout {
                     }
                 }
 
+                Button {
+                    text: "僅備份設定";
+                    clicked => {
+                        root.create-config-backup-requested();
+                    }
+                }
+
                 DangerButton {
                     text: "還原選定備份";
                     enabled: selected-backup-file != "";
@@ -585,6 +594,7 @@ export component ManagePage inherits VerticalLayout {
 
                 ComboBox {
                     width: 128px;
+                    accessible-label: "排程備份頻率";
                     model: [
                         "關閉",
                         "每 1 小時",
@@ -598,6 +608,24 @@ export component ManagePage inherits VerticalLayout {
                         backup-interval-index = self.current-index;
                         root.backup-interval-changed(self.current-index);
                     }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "手動備註：";
+                    font-size: 12px;
+                    color: AppTheme.text-muted;
+                    vertical-alignment: center;
+                }
+
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.backup-note;
+                    placeholder-text: "選填：手動備份備註（如 更新前，最多 24 字）";
+                    accessible-label: "手動備份備註";
                 }
             }
 

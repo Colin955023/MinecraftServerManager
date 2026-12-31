@@ -184,7 +184,7 @@ impl AppLogger {
 
     pub fn write_line(&self, level: &str, target: &str, message: &str) {
         let ts = format_local_now(false);
-        let masked = mask_sensitive_data(message);
+        let masked = sanitize_log_line(&mask_sensitive_data(message));
         let line = format!("[{ts}] [{level}] [{target}] {masked}\n");
         if let Ok(mut guard) = self.inner.lock()
             && let Some(file) = guard.file.as_mut()
@@ -204,16 +204,31 @@ impl AppLogger {
     }
 }
 
+fn sanitize_log_line(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\r' | '\n' => out.push(' '),
+            '\t' => out.push('\t'),
+            c if c.is_control() => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 pub fn mask_sensitive_data(input: &str) -> String {
     let mut result = mask_authorization_header(input);
     result = mask_key_value_ci(&result, "bearer ", ' ');
     result = mask_key_value_ci(&result, "rcon.password=", '&');
+    result = mask_key_value_ci(&result, "management-server-secret=", '&');
     result = mask_key_value_ci(&result, "token=", '&');
     result = mask_key_value_ci(&result, "password=", '&');
     result = mask_key_value_ci(&result, "secret=", '&');
     result = mask_key_value_ci(&result, "api_key=", '&');
     for json_key in [
         "rcon.password",
+        "management-server-secret",
         "token",
         "password",
         "secret",
@@ -237,7 +252,7 @@ fn mask_json_string_field_ci(input: &str, key_lower: &str) -> String {
             break;
         };
         let mut idx = cursor + rel + needle.len();
-        while idx < input.len() && matches!(input.as_bytes()[idx], b' ' | b'\t') {
+        while idx < input.len() && matches!(input.as_bytes()[idx], b' ' | b'\t' | b'\r' | b'\n') {
             idx += 1;
         }
         if input.as_bytes().get(idx) != Some(&b':') {
@@ -246,7 +261,7 @@ fn mask_json_string_field_ci(input: &str, key_lower: &str) -> String {
             continue;
         }
         idx += 1;
-        while idx < input.len() && matches!(input.as_bytes()[idx], b' ' | b'\t') {
+        while idx < input.len() && matches!(input.as_bytes()[idx], b' ' | b'\t' | b'\r' | b'\n') {
             idx += 1;
         }
         if input.as_bytes().get(idx) != Some(&b'"') {
@@ -290,8 +305,13 @@ fn mask_authorization_header(input: &str) -> String {
         while val_start < input.len() && matches!(input.as_bytes()[val_start], b' ' | b'\t') {
             val_start += 1;
         }
-        if lower[val_start..].starts_with("bearer ") {
-            val_start += "bearer ".len();
+        if lower[val_start..].starts_with("bearer")
+            && lower
+                .as_bytes()
+                .get(val_start + "bearer".len())
+                .is_some_and(|b| matches!(*b, b' ' | b'\t'))
+        {
+            val_start += "bearer".len();
             while val_start < input.len() && matches!(input.as_bytes()[val_start], b' ' | b'\t') {
                 val_start += 1;
             }
@@ -324,19 +344,45 @@ fn mask_key_value_ci(input: &str, needle_lower: &str, stop_sep: char) -> String 
             break;
         };
         let match_start = cursor + rel;
-        let val_start = match_start + needle_len;
-        out.push_str(&input[cursor..val_start]);
-        out.push_str("***");
-
-        let mut val_end = val_start;
-        for (off, ch) in input[val_start..].char_indices() {
-            if ch == stop_sep || ch.is_whitespace() || ch == '"' || ch == '\'' || ch == ';' {
-                val_end = val_start + off;
-                break;
-            }
-            val_end = val_start + off + ch.len_utf8();
+        let mut val_start = match_start + needle_len;
+        while val_start < input.len() && matches!(input.as_bytes()[val_start], b' ' | b'\t') {
+            val_start += 1;
         }
-        cursor = val_end;
+        let quote = input
+            .as_bytes()
+            .get(val_start)
+            .copied()
+            .filter(|&b| b == b'"' || b == b'\'');
+        if let Some(q) = quote {
+            val_start += 1;
+            out.push_str(&input[cursor..val_start]);
+            out.push_str("***");
+            let bytes = input.as_bytes();
+            let mut val_end = val_start;
+            while val_end < bytes.len() {
+                if bytes[val_end] == b'\\' && val_end + 1 < bytes.len() {
+                    val_end += 2;
+                    continue;
+                }
+                if bytes[val_end] == q {
+                    break;
+                }
+                val_end += 1;
+            }
+            cursor = val_end;
+        } else {
+            out.push_str(&input[cursor..val_start]);
+            out.push_str("***");
+            let mut val_end = val_start;
+            for (off, ch) in input[val_start..].char_indices() {
+                if ch == stop_sep || ch.is_whitespace() || ch == '"' || ch == '\'' || ch == ';' {
+                    val_end = val_start + off;
+                    break;
+                }
+                val_end = val_start + off + ch.len_utf8();
+            }
+            cursor = val_end;
+        }
     }
     out
 }

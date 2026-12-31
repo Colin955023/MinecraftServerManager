@@ -307,9 +307,10 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                 },
                 move |w, backup_res| {
                     if let Err(err) = backup_res {
-                        AppLogger::warn(
+                        AppLogger::warn_with_detail(
                             "backup",
-                            format!("啟動前自動備份失敗（{srv_name}）：{err}"),
+                            format!("啟動前自動備份失敗（{srv_name}）"),
+                            &err,
                         );
                         if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
                             let prompt = format!(
@@ -1133,16 +1134,18 @@ fn spawn_monitor_poll_timer(
                     format!("正在建立 {selected} 即時熱備份（已暫停自動存檔）...")
                 };
                 let user_dir_resume = user_bg.clone();
+                let backup_note = job.note;
                 spawn_ui_task(
                     &w,
                     &busy_label,
                     move || {
-                        create_backup_with_mode(
+                        create_backup_with_note(
                             &root_bg,
                             &user_bg,
                             &selected,
                             retention,
                             msm_core::BackupMode::Live,
+                            backup_note.as_deref(),
                         )
                         .map(|r| (selected, r))
                     },
@@ -1237,6 +1240,7 @@ fn spawn_monitor_poll_timer(
                                 }
                             }
                             Err(err) => {
+                                AppLogger::error_with_detail("backup", "建立即時熱備份失敗", &err);
                                 let msg = if save_on_failed {
                                     format!("{err}\n（另無法自動送出 `save-on`，請至主控台手動輸入 `save-on` 恢復自動存檔）")
                                 } else {

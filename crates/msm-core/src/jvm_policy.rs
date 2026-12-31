@@ -28,6 +28,12 @@ const COMMAND_EXECUTION_OPTION_PREFIXES: &[&str] = &[
     "-XX:DumpLoadedClassList=",
     "-XX:FlightRecorderOptions=",
     "-XX:SharedClassListFile=",
+    "-Djava.ext.dirs=",
+    "-Djava.endorsed.dirs=",
+    "-Dcom.sun.management.jmxremote",
+    "-Dlog4j.configurationFile=",
+    "-Dlog4j2.configurationFile=",
+    "-Djava.util.logging.config.class=",
 ];
 
 const CUSTOM_CLASSPATH_OPTION_NAMES: &[&str] = &[
@@ -136,7 +142,7 @@ impl JvmOptionPolicy {
         argument.chars().any(|c| {
             matches!(
                 c,
-                '\r' | '\n' | '\0' | '&' | '|' | '<' | '>' | '^' | '%' | '"'
+                '\r' | '\n' | '\0' | '\x0B' | '\x0C' | '&' | '|' | '<' | '>' | '^' | '%' | '"'
             )
         }) || (argument.contains([' ', '\t']) && argument.ends_with('\\'))
     }

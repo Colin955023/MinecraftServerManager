@@ -27,11 +27,11 @@ pub fn parse_memory_setting(text: &str, setting_type: &str) -> Option<u32> {
         let Some(rest) = token.strip_prefix('-') else {
             continue;
         };
-        if rest.len() <= target_lower.len() {
+        let Some(prefix) = rest.get(..target_lower.len()) else {
             continue;
-        }
-        let (prefix, tail) = rest.split_at(target_lower.len());
-        if !prefix.eq_ignore_ascii_case(&target_lower) {
+        };
+        let tail = &rest[target_lower.len()..];
+        if tail.is_empty() || !prefix.eq_ignore_ascii_case(&target_lower) {
             continue;
         }
         if let Some(mb) = parse_size_to_mb(tail) {

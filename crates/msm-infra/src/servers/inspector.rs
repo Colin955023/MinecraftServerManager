@@ -253,9 +253,11 @@ pub fn detect_minecraft_version(server_dir: &Path) -> Option<String> {
     let latest_log = server_dir
         .join(ServerDefaults::LOGS_DIR)
         .join(ServerDefaults::LATEST_LOG_FILE);
-    if let Ok(file) = fs::File::open(&latest_log) {
-        use std::io::{BufRead, BufReader};
-        let reader = BufReader::new(file);
+    if !msm_win32::is_reparse_point(&latest_log).unwrap_or(true)
+        && let Ok(file) = fs::File::open(&latest_log)
+    {
+        use std::io::{BufRead, BufReader, Read};
+        let reader = BufReader::new(file.take(256 * 1024));
         for line in reader.lines().take(200).map_while(Result::ok) {
             if let Some(idx) = line.find("Starting minecraft server version ") {
                 let rest = &line[idx + "Starting minecraft server version ".len()..];

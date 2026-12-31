@@ -333,6 +333,23 @@ impl SafeZipArchive {
         Ok((filtered, total))
     }
 
+    pub fn enumerate_config_backup_entries(
+        source_dir: &Path,
+    ) -> CoreResult<(Vec<(String, PathBuf)>, u64)> {
+        let (all_entries, _) = Self::enumerate_backup_entries(source_dir)?;
+        let mut filtered = Vec::new();
+        let mut total = 0u64;
+        for (member, full_path) in all_entries {
+            if !is_config_backup_relative_path(&member) {
+                continue;
+            }
+            let len = std::fs::symlink_metadata(&full_path).map_or(0, |m| m.len());
+            total = total.saturating_add(len);
+            filtered.push((member, full_path));
+        }
+        Ok((filtered, total))
+    }
+
     pub fn create_backup_archive_from_entries(
         entries: &[(String, PathBuf)],
         archive_path: &Path,
@@ -708,4 +725,36 @@ fn is_backup_excluded_relative_path(member: &str) -> bool {
     }
     let first_seg = lower.split('/').next().unwrap_or("");
     matches!(first_seg, "logs" | "crash-reports" | "backups")
+}
+
+fn is_config_backup_relative_path(member: &str) -> bool {
+    let trimmed = member.trim_start_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("config/") || lower.starts_with("defaultconfigs/") {
+        return true;
+    }
+    if lower.contains('/') {
+        return false;
+    }
+    matches!(
+        lower.as_str(),
+        "server.properties"
+            | "eula.txt"
+            | "ops.json"
+            | "whitelist.json"
+            | "banned-players.json"
+            | "banned-ips.json"
+            | "user_jvm_args.txt"
+            | "start_server.bat"
+            | "bukkit.yml"
+            | "spigot.yml"
+            | "commands.yml"
+            | "permissions.yml"
+            | "help.yml"
+            | "paper-global.yml"
+            | "paper-world-defaults.yml"
+            | "purpur.yml"
+            | "pufferfish.yml"
+            | "wepif.yml"
+    )
 }

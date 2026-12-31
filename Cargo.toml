@@ -43,3 +43,6 @@ opt-level = 3
 
 [profile.release.package.zip]
 opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3

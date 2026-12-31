@@ -475,7 +475,7 @@ fn handle_confirm_restore_backup(
                 );
             }
             Err(err) => {
-                AppLogger::warn("backup", format!("還原備份失敗：{err}"));
+                AppLogger::warn_with_detail("backup", "還原備份失敗", &err);
                 show_toast(&w, "還原備份失敗", &err.to_string(), ToastSeverity::Error);
             }
         },
@@ -562,7 +562,7 @@ fn handle_confirm_force_kill_monitor(
                     }
                 }
                 Err(err) => {
-                    AppLogger::warn("monitor", format!("強制終止失敗：{err}"));
+                    AppLogger::warn_with_detail("monitor", "強制終止失敗", &err);
                     show_toast(&w, "強制終止失敗", &err.to_string(), ToastSeverity::Error);
                 }
             }
@@ -687,7 +687,7 @@ fn handle_confirm_apply_ui_scale(
                         *cell.borrow_mut() = Some(guard);
                     });
                 }
-                AppLogger::warn("ui", format!("自動重新啟動失敗：{err}"));
+                AppLogger::warn_with_detail("ui", "自動重新啟動失敗", &err);
                 show_toast(
                     &win,
                     "無法自動重新啟動",
@@ -717,7 +717,7 @@ fn handle_confirm_reset_accent_color(
             AppLogger::info("theme", "已還原預設強調色：#0078D4");
         }
         Err(err) => {
-            AppLogger::warn("theme", format!("還原預設強調色失敗：{err}"));
+            AppLogger::warn_with_detail("theme", "還原預設強調色失敗", &err);
             show_toast(w, "套用強調色失敗", &err.to_string(), ToastSeverity::Error);
         }
     }
@@ -782,7 +782,7 @@ fn handle_confirm_enter_trial_mode(w: &MainWindow, state: &Rc<RefCell<AppShellSt
             AppLogger::info("trial", format!("已進入試用模式：{root_str}"));
         }
         Err(err) => {
-            AppLogger::warn("trial", format!("進入試用模式失敗：{err}"));
+            AppLogger::warn_with_detail("trial", "進入試用模式失敗", &err);
             show_toast(
                 w,
                 "無法進入試用模式",
@@ -856,12 +856,10 @@ fn handle_confirm_force_kill_shutdown(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
                 if session.is_running()
                     && let Err(err) = session.force_kill(&user_dir)
                 {
-                    AppLogger::error(
+                    AppLogger::error_with_detail(
                         "monitor",
-                        format!(
-                            "關閉程式前強制終止伺服器失敗 ({}): {err}",
-                            session.server_name()
-                        ),
+                        format!("關閉程式前強制終止伺服器失敗 ({})", session.server_name()),
+                        &err,
                     );
                     failed.push(session);
                 }

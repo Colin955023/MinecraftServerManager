@@ -528,7 +528,13 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
         }
         match msm_infra::http::TrustedHostPolicy::parse_external_https(url) {
             Ok(parsed) => {
-                if let Err(err) = Command::new("rundll32")
+                let rundll32_path = std::env::var_os("SystemRoot")
+                    .filter(|v| !v.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+                    .join("System32")
+                    .join("rundll32.exe");
+                if let Err(err) = Command::new(&rundll32_path)
                     .args(["url.dll,FileProtocolHandler", parsed.as_str()])
                     .spawn()
                 {
@@ -1361,7 +1367,14 @@ fn prompt_import_eula_or_java(
     let mon_follow = ctx.monitor;
     let bg_follow = ctx.bg_monitors;
     let confirm_follow = &ctx.pending_confirm;
-    if !defer_eula_init && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
+    if outcome.is_mrpack && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
+        show_toast(
+            w,
+            "尚未同意 EULA",
+            "已匯入 .mrpack 模組包；為確保安全不會自動啟動，請先於管理頁面同意 Minecraft EULA 並確認設定後，再於監控頁手動啟動。",
+            ToastSeverity::Info,
+        );
+    } else if !defer_eula_init && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
         if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
             let eula_prompt = format!(
                 "匯入的伺服器「{}」尚未建立或同意 Minecraft EULA（eula.txt）。\n\n是否同意 Minecraft EULA 並寫入 eula=true，並立即執行初始化與結構檢查？",

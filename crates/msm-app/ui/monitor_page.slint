@@ -356,6 +356,7 @@ export component MonitorPage inherits VerticalLayout {
                 ComboBox {
                     width: 192px;
                     enabled: !network-is-bound-ip;
+                    accessible-label: "網路位址篩選模式";
                     model: ["自動（優先開啟埠）", "僅 VPN", "僅公網 IP", "僅區網"];
                     current-index: network-filter-index;
                     selected(_) => {
@@ -366,6 +367,7 @@ export component MonitorPage inherits VerticalLayout {
 
                 if !network-is-bound-ip && network-candidate-labels.length > 1: ComboBox {
                     width: 280px;
+                    accessible-label: "候選網路位址";
                     model: network-candidate-labels;
                     current-index: network-candidate-index;
                     selected(_) => {
@@ -431,6 +433,7 @@ export component MonitorPage inherits VerticalLayout {
 
             ComboBox {
                 width: 108px;
+                accessible-label: "日誌層級篩選";
                 model: ["全部", "資訊", "警告", "錯誤"];
                 current-index: level-filter;
                 selected(_) => {
@@ -441,6 +444,7 @@ export component MonitorPage inherits VerticalLayout {
 
             LineEdit {
                 horizontal-stretch: 1;
+                accessible-label: "主控台關鍵字篩選";
                 placeholder-text: "關鍵字篩選（不分大小寫）...";
                 text <=> keyword-filter;
                 edited(val) => {

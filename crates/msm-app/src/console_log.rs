@@ -189,20 +189,58 @@ fn contains_ignore_case_unicode(hay: &str, needle_lower: &str) -> bool {
 }
 
 pub fn strip_ansi_codes(input: &str) -> String {
-    if !input.as_bytes().contains(&0x1B) {
+    if !input
+        .chars()
+        .any(|c| c == '\x1B' || c == '\u{009B}' || (c.is_control() && c != '\t'))
+    {
         return input.to_string();
     }
 
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '\x1B' && chars.peek() == Some(&'[') {
-            let _ = chars.next();
+        if ch == '\x1B' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    let _ = chars.next();
+                    for seq_ch in chars.by_ref() {
+                        if ('@'..='~').contains(&seq_ch) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    let _ = chars.next();
+                    while let Some(osc_ch) = chars.next() {
+                        if osc_ch == '\x07' {
+                            break;
+                        }
+                        if osc_ch == '\x1B' && chars.peek() == Some(&'\\') {
+                            let _ = chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(c) if (' '..='/').contains(&c) => {
+                    for seq_ch in chars.by_ref() {
+                        if ('0'..='~').contains(&seq_ch) {
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    let _ = chars.next();
+                }
+                None => {}
+            }
+        } else if ch == '\u{009B}' {
             for seq_ch in chars.by_ref() {
                 if ('@'..='~').contains(&seq_ch) {
                     break;
                 }
             }
+        } else if ch.is_control() && ch != '\t' {
+            continue;
         } else {
             out.push(ch);
         }

@@ -109,8 +109,18 @@ pub fn evaluate_release_check(
     current_version: &str,
     release_json: &str,
 ) -> CoreResult<UpdateCheckStatus> {
-    let is_english = msm_infra::RuntimePaths::user_data_dir()
-        .ok()
+    evaluate_release_check_in_dir(current_version, release_json, None)
+}
+
+pub fn evaluate_release_check_in_dir(
+    current_version: &str,
+    release_json: &str,
+    user_data_dir: Option<&Path>,
+) -> CoreResult<UpdateCheckStatus> {
+    let settings_dir = user_data_dir
+        .map(Path::to_path_buf)
+        .or_else(|| msm_infra::RuntimePaths::user_data_dir().ok());
+    let is_english = settings_dir
         .and_then(|dir| msm_infra::SettingsManager::new(&dir).load().ok())
         .map(|s| crate::i18n::UiLanguage::from_setting(&s.language) == crate::i18n::UiLanguage::En)
         .unwrap_or_else(|| msm_win32::detect_system_ui_language() == "en");
@@ -124,11 +134,14 @@ pub fn evaluate_release_check(
     }
 }
 
-pub fn fetch_latest_release_status(current_version: &str) -> CoreResult<UpdateCheckStatus> {
+pub fn fetch_latest_release_status(
+    current_version: &str,
+    user_data_dir: &Path,
+) -> CoreResult<UpdateCheckStatus> {
     let ua = format!("MinecraftServerManager/{current_version}");
     let client = HttpDownloadClient::new(&ua, Duration::from_secs(15))?;
     let json = client.get_text(LATEST_RELEASE_API_URL, &["api.github.com"], 512 * 1024)?;
-    evaluate_release_check(current_version, &json)
+    evaluate_release_check_in_dir(current_version, &json, Some(user_data_dir))
 }
 
 pub fn download_and_apply_update(

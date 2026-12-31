@@ -690,7 +690,7 @@ impl ServerMonitorSession {
         let running = RunningServerRegistry::with_win32(user_data_dir);
         if let Err(err) = running.record(&self.server_name, pid) {
             let msg = format!("寫入執行中登記表失敗：{err}");
-            msm_infra::AppLogger::warn("monitor", &msg);
+            msm_infra::AppLogger::warn_with_detail("monitor", "寫入執行中登記表失敗", &err);
             self.pending_warnings.push(msg);
         }
 
@@ -736,9 +736,10 @@ impl ServerMonitorSession {
         };
         let pid = proc.pid();
         if let Err(err) = proc.kill() {
-            AppLogger::error(
+            AppLogger::error_with_detail(
                 "monitor",
-                format!("強制終止子行程失敗 ({})：{err}", self.server_name),
+                format!("強制終止子行程失敗 ({})", self.server_name),
+                &err,
             );
             return Err(err);
         }
@@ -755,9 +756,10 @@ impl ServerMonitorSession {
                     )));
                 }
                 Err(err) => {
-                    AppLogger::error(
+                    AppLogger::error_with_detail(
                         "monitor",
-                        format!("無法確認伺服器行程 PID {pid} 已退出：{err}"),
+                        format!("無法確認伺服器行程 PID {pid} 已退出"),
+                        &err,
                     );
                     return Err(err);
                 }
@@ -777,7 +779,11 @@ impl ServerMonitorSession {
         if let Err(err) = RunningServerRegistry::with_win32(user_data_dir).remove(&self.server_name)
         {
             let msg = format!("清理執行中伺服器登記表失敗 ({})：{err}", self.server_name);
-            AppLogger::warn("monitor", &msg);
+            AppLogger::warn_with_detail(
+                "monitor",
+                format!("清理執行中伺服器登記表失敗 ({})", self.server_name),
+                &err,
+            );
             self.pending_warnings.push(msg);
         }
         self.ingest_lines(&[format!("[System] 已強制終止伺服器行程（PID={pid}）")]);
@@ -981,7 +987,11 @@ impl ServerMonitorSession {
         let running = RunningServerRegistry::with_win32(user_data_dir);
         if let Err(err) = running.remove(&self.server_name) {
             let msg = format!("移除執行中登記表失敗 ({})：{err}", self.server_name);
-            msm_infra::AppLogger::warn("monitor", &msg);
+            msm_infra::AppLogger::warn_with_detail(
+                "monitor",
+                format!("移除執行中登記表失敗 ({})", self.server_name),
+                &err,
+            );
             self.pending_warnings.push(msg);
         }
         self.ingest_lines(&[format!("[System] 伺服器已停止（結束代碼 {exit_code}）")]);
@@ -1024,9 +1034,10 @@ pub fn stop_all_sessions(
         for mut s in std::mem::take(sessions) {
             if s.is_running() {
                 if let Err(err) = s.force_kill(user_data_dir) {
-                    AppLogger::error(
+                    AppLogger::error_with_detail(
                         "monitor",
-                        format!("強制終止伺服器失敗 ({})：{err}", s.server_name()),
+                        format!("強制終止伺服器失敗 ({})", s.server_name()),
+                        &err,
                     );
                     failed.push(s);
                 } else if s.is_running() {

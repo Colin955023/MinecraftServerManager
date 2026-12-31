@@ -108,56 +108,30 @@ impl LiveBackupCoordinator {
     }
 
     pub fn classify_output_line(line: &str) -> SaveOutputSignal {
-        if is_chat_line(line) {
+        let payload = match line.find("]: ") {
+            Some(idx) => &line[idx + 3..],
+            None => line,
+        }
+        .trim();
+        if payload.is_empty() {
             return SaveOutputSignal::None;
         }
-        let lower = line.to_ascii_lowercase();
-        if lower.contains("automatic saving is now disabled") {
+        let lower = payload.to_ascii_lowercase();
+        let trimmed = lower.trim_end_matches(['.', '!']);
+        if trimmed == "automatic saving is now disabled" {
             SaveOutputSignal::AutoSaveDisabled
-        } else if lower.contains("saved the game") || lower.contains("saved the world") {
+        } else if trimmed == "saved the game" || trimmed == "saved the world" {
             SaveOutputSignal::WorldSaved
-        } else if lower.contains("automatic saving is now enabled") {
+        } else if trimmed == "automatic saving is now enabled" {
             SaveOutputSignal::AutoSaveEnabled
-        } else if lower.contains("unknown or incomplete command")
-            || lower.contains("unknown command")
+        } else if lower.starts_with("unknown or incomplete command")
+            || lower.starts_with("unknown command")
         {
             SaveOutputSignal::UnknownCommand
         } else {
             SaveOutputSignal::None
         }
     }
-}
-
-fn is_chat_line(line: &str) -> bool {
-    let raw_msg = match line.find("]: ") {
-        Some(idx) => &line[idx + 3..],
-        None => line,
-    }
-    .trim_start();
-    let message = raw_msg.strip_prefix("[Not Secure] ").unwrap_or(raw_msg);
-    if message.is_empty() {
-        return false;
-    }
-    if message.starts_with("* ") {
-        return true;
-    }
-    if message.starts_with('<') && message.find('>').is_some_and(|i| i > 1) {
-        return true;
-    }
-    for sep in ["> ", ": "] {
-        if let Some(idx) = message.find(sep) {
-            let sender = &message[..idx];
-            if !sender.is_empty()
-                && sender.len() <= 32
-                && sender
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 pub struct ScheduledBackupPolicy;

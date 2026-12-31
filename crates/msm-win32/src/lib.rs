@@ -21,9 +21,9 @@ pub use fs_handle::{
 };
 pub use network::{NetworkAdapterCandidate, NetworkInterfaceKind, enumerate_ipv4_adapters};
 pub use process_safety::{
-    JobObject, MitigationReport, ProcessCpuTimes, ProcessMemoryStats, SleepInhibitor,
-    apply_process_mitigations, query_process_memory, query_process_times,
-    set_current_process_eco_qos,
+    JobObject, MitigationReport, ProcessCpuTimes, ProcessHandleGuard, ProcessMemoryStats,
+    SleepInhibitor, apply_process_mitigations, open_process_with_times, query_process_memory,
+    query_process_times, set_current_process_eco_qos,
 };
 pub use single_instance::{
     SingleInstanceGuard, notify_existing_instance, restore_and_focus_window, spawn_wakeup_listener,

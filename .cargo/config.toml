@@ -7,4 +7,6 @@ rustflags = [
   "control-flow-guard",
   "-C",
   "link-arg=/CETCOMPAT",
+  "-C",
+  "link-arg=/DEPENDENTLOADFLAG:0x800",
 ]

@@ -26,7 +26,7 @@ env:
 
 jobs:
   betterleaks:
-    name: Secret Scan (Betterleaks)
+    name: Secret Scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -65,7 +65,7 @@ jobs:
           Write-Host "Passed syntax check for $($jsFiles.Count) JavaScript file(s)"
 
   quality:
-    name: Rust Quality & Tests
+    name: Quality & Tests
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -100,11 +100,22 @@ jobs:
           New-Item -ItemType Directory -Path $cargoBin -Force | Out-Null
           Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $cargoBin "cargo-machete.exe") -Force
 
-      - name: Rust Quality Gate (Format, Clippy, Machete, Tests, Version, Website JS)
+      - name: Install pinned cargo-deny and cargo-nextest
+        run: |
+          if (-not (Get-Command cargo-deny -ErrorAction SilentlyContinue)) {
+              cargo install --locked cargo-deny --version 0.22.3
+              if ($LASTEXITCODE -ne 0) { throw "Failed to install cargo-deny" }
+          }
+          if (-not (Get-Command cargo-nextest -ErrorAction SilentlyContinue)) {
+              cargo install --locked cargo-nextest --version 0.9.154
+              if ($LASTEXITCODE -ne 0) { throw "Failed to install cargo-nextest" }
+          }
+
+      - name: Rust Quality Gate (Format, Clippy, Machete, Deny, Nextest, Version, Website JS)
         run: ./scripts/rust_quality_gate.ps1
 
   publish-check:
-    name: Rust Single Executable Build Check
+    name: Release Build Check
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -123,7 +134,7 @@ jobs:
         run: ./scripts/rust_build.ps1
 
   dependency-audit:
-    name: Rust Dependency Audit (cargo-audit)
+    name: Dependency Audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

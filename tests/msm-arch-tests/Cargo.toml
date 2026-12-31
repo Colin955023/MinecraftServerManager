@@ -3,6 +3,7 @@ name = "msm-arch-tests"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "MinecraftServerManager cross-layer architecture and security static tests"
 
 [lints]

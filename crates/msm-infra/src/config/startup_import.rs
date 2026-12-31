@@ -538,7 +538,11 @@ fn preprocess_script(text: &str, kind: ScriptKind) -> Vec<String> {
         ScriptKind::Shell => '\\',
     };
 
+    const MAX_EXPANDED_BYTES: usize = 64 * 1024;
+    const MAX_TOTAL_VAR_BYTES: usize = 256 * 1024;
+
     let mut vars: HashMap<String, String> = HashMap::new();
+    let mut total_var_bytes: usize = 0;
     let mut result = Vec::new();
     let mut pending = String::new();
 
@@ -555,25 +559,44 @@ fn preprocess_script(text: &str, kind: ScriptKind) -> Vec<String> {
 
         let piece = trimmed.strip_suffix(cont_char);
         if let Some(without_cont) = piece {
-            pending.push_str(without_cont.trim_end());
-            pending.push(' ');
+            let segment = without_cont.trim_end();
+            if pending
+                .len()
+                .saturating_add(segment.len())
+                .saturating_add(1)
+                <= MAX_EXPANDED_BYTES
+            {
+                pending.push_str(segment);
+                pending.push(' ');
+            }
             continue;
         }
         let logical = if pending.is_empty() {
             trimmed.to_owned()
         } else {
-            pending.push_str(trimmed);
+            if pending.len().saturating_add(trimmed.len()) <= MAX_EXPANDED_BYTES {
+                pending.push_str(trimmed);
+            }
             std::mem::take(&mut pending)
         };
 
         if let Some((k, v)) = parse_simple_var_assignment(&logical, kind) {
-            vars.insert(k.to_ascii_lowercase(), expand_vars(&v, &vars, kind));
+            let key = k.to_ascii_lowercase();
+            let expanded = expand_vars(&v, &vars, kind, MAX_EXPANDED_BYTES);
+            let old_len = vars.get(&key).map_or(0, String::len);
+            let next_total = total_var_bytes
+                .saturating_sub(old_len)
+                .saturating_add(expanded.len());
+            if next_total <= MAX_TOTAL_VAR_BYTES {
+                total_var_bytes = next_total;
+                vars.insert(key, expanded);
+            }
             continue;
         }
-        result.push(expand_vars(&logical, &vars, kind));
+        result.push(expand_vars(&logical, &vars, kind, MAX_EXPANDED_BYTES));
     }
     if !pending.trim().is_empty() {
-        result.push(expand_vars(pending.trim(), &vars, kind));
+        result.push(expand_vars(pending.trim(), &vars, kind, MAX_EXPANDED_BYTES));
     }
     result
 }
@@ -703,14 +726,27 @@ fn is_wrapper_calling_any(
     false
 }
 
-fn expand_vars(line: &str, vars: &HashMap<String, String>, kind: ScriptKind) -> String {
+fn expand_vars(
+    line: &str,
+    vars: &HashMap<String, String>,
+    kind: ScriptKind,
+    max_bytes: usize,
+) -> String {
     if vars.is_empty() {
-        return line.to_owned();
+        return if line.len() <= max_bytes {
+            line.to_owned()
+        } else {
+            let mut end = max_bytes;
+            while end > 0 && !line.is_char_boundary(end) {
+                end -= 1;
+            }
+            line[..end].to_owned()
+        };
     }
-    let mut out = String::with_capacity(line.len());
+    let mut out = String::with_capacity(line.len().min(max_bytes));
     let bytes = line.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
+    while i < bytes.len() && out.len() < max_bytes {
         match kind {
             ScriptKind::Batch => {
                 let delim = bytes[i];
@@ -719,6 +755,9 @@ fn expand_vars(line: &str, vars: &HashMap<String, String>, kind: ScriptKind) -> 
                 {
                     let name = &line[i + 1..i + 1 + end_rel];
                     if let Some(val) = vars.get(&name.to_ascii_lowercase()) {
+                        if out.len().saturating_add(val.len()) > max_bytes {
+                            break;
+                        }
                         out.push_str(val);
                         i += end_rel + 2;
                         continue;
@@ -732,6 +771,9 @@ fn expand_vars(line: &str, vars: &HashMap<String, String>, kind: ScriptKind) -> 
                     {
                         let name = &line[i + 2..i + 2 + end_rel];
                         if let Some(val) = vars.get(&name.to_ascii_lowercase()) {
+                            if out.len().saturating_add(val.len()) > max_bytes {
+                                break;
+                            }
                             out.push_str(val);
                             i += end_rel + 3;
                             continue;
@@ -746,6 +788,9 @@ fn expand_vars(line: &str, vars: &HashMap<String, String>, kind: ScriptKind) -> 
                         if end > i + 1 {
                             let name = &line[i + 1..end];
                             if let Some(val) = vars.get(&name.to_ascii_lowercase()) {
+                                if out.len().saturating_add(val.len()) > max_bytes {
+                                    break;
+                                }
                                 out.push_str(val);
                                 i = end;
                                 continue;
@@ -756,6 +801,9 @@ fn expand_vars(line: &str, vars: &HashMap<String, String>, kind: ScriptKind) -> 
             }
         }
         let ch = line[i..].chars().next().unwrap_or('\0');
+        if out.len().saturating_add(ch.len_utf8()) > max_bytes {
+            break;
+        }
         out.push(ch);
         i += ch.len_utf8();
     }

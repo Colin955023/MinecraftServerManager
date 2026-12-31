@@ -707,8 +707,21 @@ impl ModrinthClient {
         content_dir: &Path,
     ) -> CoreResult<PathBuf> {
         let safe_name = SafeFileSystem::sanitize_single_file_name(&file.filename)?;
+        if !Path::new(&safe_name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"))
+        {
+            return Err(CoreError::validation(format!(
+                "拒絕下載非 .jar 副檔名的模組檔案：{safe_name}"
+            )));
+        }
         let stable_dir = SafeFileSystem::resolve_stable_directory(content_dir, true)?;
         let dest = stable_dir.join(&safe_name);
+        if dest.exists() && msm_win32::is_reparse_point(&dest).unwrap_or(true) {
+            return Err(CoreError::validation(format!(
+                "拒絕覆寫符號連結或無效目標檔案：{safe_name}"
+            )));
+        }
         let Some(sha512) = file
             .sha512
             .as_deref()
