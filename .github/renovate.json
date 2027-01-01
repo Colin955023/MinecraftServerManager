@@ -15,7 +15,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "GitHub Actions workflows 中以 # renovate: 標註的 GitHub Release 工具版本與 SHA-256（同步更新雜湊）",
+      "description": "GitHub Release tool versions and SHA-256 digests annotated with # renovate: in GitHub Actions workflows",
       "managerFilePatterns": [
         "/^\\.github/workflows/.+\\.ya?ml$/"
       ],
@@ -27,19 +27,19 @@
     },
     {
       "customType": "regex",
-      "description": "GitHub Actions workflows 中以 cargo install --locked --version 釘選的 Rust CLI 工具",
+      "description": "Rust CLI tools pinned with cargo install --locked --version in GitHub Actions workflows",
       "managerFilePatterns": [
         "/^\\.github/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "cargo install --locked (?<depName>[a-zA-Z0-9_-]+) --version (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        "cargo (?:\\+[a-z0-9-]+ )?install --locked (?<depName>[a-zA-Z0-9_-]+) --version (?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
       "datasourceTemplate": "crate",
       "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
-      "description": "validate-renovate.yml 執行的 Renovate 官方容器映像（含 digest）",
+      "description": "Official Renovate container image (with digest) used in validate-renovate.yml",
       "managerFilePatterns": [
         "/^\\.github/workflows/validate-renovate\\.yml$/"
       ],
@@ -94,7 +94,7 @@
       "updateNotScheduled": false
     },
     {
-      "description": "Renovate 發版極頻繁且僅用於離線驗證設定，改為每月 1 日 00:00–05:59（台北時間）單獨更新，並排除 minimumReleaseAge 以避免因發版間隔短於冷卻期而永久卡在 pending",
+      "description": "Renovate releases frequently and is only used for offline config validation. Update monthly on the 1st from 00:00 to 05:59 (Asia/Taipei) and disable minimumReleaseAge so PRs do not stay pending indefinitely.",
       "groupName": "Renovate CLI",
       "matchPackageNames": [
         "ghcr.io/renovatebot/renovate"
@@ -111,7 +111,7 @@
         "betterleaks/betterleaks"
       ],
       "prBodyNotes": [
-        "ℹ️ 此工具使用 `github-release-attachments` 透過上游 checksums 檔案自動同步更新 `*_SHA256`；合併前請確認 diff 內版本號與雜湊皆已一併更新且 CI 驗證通過。"
+        "This tool uses `github-release-attachments` to automatically sync `*_SHA256` from upstream checksums. Verify both the version and hash are updated together and CI passes before merging."
       ]
     },
     {
@@ -119,11 +119,11 @@
         "bnjbvr/cargo-machete"
       ],
       "prBodyNotes": [
-        "ℹ️ 上游 `.sha256` 檔為大寫且不含檔名，Renovate 會下載歸檔自行計算小寫 SHA-256；請確認 `MACHETE_SHA256` 維持小寫十六進位且與版本號同步更新。"
+        "The upstream `.sha256` file is uppercase without a filename, so Renovate downloads the archive and computes lowercase SHA-256. Confirm `MACHETE_SHA256` remains lowercase hex and matches the updated version."
       ]
     },
     {
-      "description": "鎖定檔維護沒有單一套件發布時間戳記，排除 minimumReleaseAge 以避免 PR 長期卡在 pending",
+      "description": "Lockfile maintenance has no single package release timestamp; disable minimumReleaseAge so PRs do not remain pending.",
       "matchUpdateTypes": [
         "lockFileMaintenance"
       ],
@@ -141,6 +141,7 @@
     "prConcurrentLimit": 3,
     "minimumReleaseAge": null
   },
-  "prCreation": "not-pending",
+  "internalChecksFilter": "strict",
+  "prCreation": "immediate",
   "timezone": "Asia/Taipei"
 }
