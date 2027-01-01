@@ -41,6 +41,8 @@ impl Drop for PendingTaskGuard {
     }
 }
 
+// Single AtomicU8 state machine with an RAII guard (avoid dual AtomicBool races);
+// when exclusion must span `on_done`, return `(result, guard)` from `work()`.
 pub(crate) struct PendingTaskSlot {
     state: AtomicU8,
 }

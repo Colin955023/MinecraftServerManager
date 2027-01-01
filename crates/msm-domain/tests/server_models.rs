@@ -62,7 +62,11 @@ fn loader_parsing_descriptors_and_layout() {
     assert_eq!(LoaderKind::parse("  Paper "), Some(LoaderKind::Paper));
     assert_eq!(LoaderKind::parse("nope"), None);
 
-    assert_eq!(LoaderKind::Paper.content_term(), "外掛");
+    assert_eq!(
+        LoaderKind::Paper.content_kind(),
+        msm_domain::ContentKind::Plugin
+    );
+    assert_eq!(LoaderKind::Paper.content_term(), "plugin");
     assert_eq!(LoaderKind::Paper.descriptor().content_dir_name, "plugins");
     assert_eq!(LoaderKind::Fabric.descriptor().content_dir_name, "mods");
 

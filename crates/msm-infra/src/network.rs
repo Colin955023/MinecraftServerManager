@@ -76,16 +76,50 @@ struct CandidateEndpoint {
     priority: u8,
 }
 
-fn format_adapter_detail(adapter: &NetworkAdapterCandidate) -> String {
-    let mut parts: Vec<&str> = Vec::with_capacity(3);
-    parts.push(adapter.medium_label);
+fn localized_medium_label(adapter: &NetworkAdapterCandidate, is_english: bool) -> &'static str {
+    if is_english {
+        adapter.medium.as_english_label()
+    } else {
+        match adapter.medium {
+            msm_win32::AdapterMedium::Vpn => "VPN",
+            msm_win32::AdapterMedium::Virtual => "虛擬介面",
+            msm_win32::AdapterMedium::Wifi => "Wi-Fi",
+            msm_win32::AdapterMedium::Ethernet => "有線網路",
+            msm_win32::AdapterMedium::Ppp => "PPP",
+            msm_win32::AdapterMedium::Other => "網路介面",
+        }
+    }
+}
+
+fn localized_adapter_label(adapter: &NetworkAdapterCandidate, is_english: bool) -> String {
+    if adapter.kind == NetworkInterfaceKind::Vpn {
+        return adapter.adapter_name.clone();
+    }
     let friendly = adapter.friendly_name.trim();
-    if !friendly.is_empty() && friendly != adapter.adapter_name && friendly != adapter.medium_label
-    {
+    if is_english {
+        if friendly.is_empty() {
+            "LAN IP".to_owned()
+        } else {
+            format!("LAN ({friendly})")
+        }
+    } else if friendly.is_empty() {
+        "區網 IP".to_owned()
+    } else {
+        format!("區網 ({friendly})")
+    }
+}
+
+fn format_adapter_detail(adapter: &NetworkAdapterCandidate, is_english: bool) -> String {
+    let medium = localized_medium_label(adapter, is_english);
+    let label = localized_adapter_label(adapter, is_english);
+    let mut parts: Vec<&str> = Vec::with_capacity(3);
+    parts.push(medium);
+    let friendly = adapter.friendly_name.trim();
+    if !friendly.is_empty() && friendly != label && friendly != medium {
         parts.push(friendly);
     }
     let desc = adapter.description.trim();
-    if !desc.is_empty() && desc != friendly && desc != adapter.adapter_name {
+    if !desc.is_empty() && desc != friendly && desc != label {
         parts.push(desc);
     }
     parts.join(" · ")
@@ -100,15 +134,26 @@ impl NetworkProbeService {
         port: u16,
         filter: NetworkFilterMode,
     ) -> ServerNetworkStatus {
+        Self::probe_with_options_blocking_for_language(configured_server_ip, port, filter, false)
+    }
+
+    #[must_use]
+    pub fn probe_with_options_blocking_for_language(
+        configured_server_ip: Option<&str>,
+        port: u16,
+        filter: NetworkFilterMode,
+        is_english: bool,
+    ) -> ServerNetworkStatus {
         let configured = configured_server_ip
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
         if let Ok(rt) = crate::http::client::shared_runtime() {
-            return rt.block_on(Self::probe_with_options(
+            return rt.block_on(Self::probe_with_options_for_language(
                 configured.as_deref(),
                 port,
                 filter,
+                is_english,
             ));
         }
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -116,28 +161,43 @@ impl NetworkProbeService {
             .build()
         else {
             return ServerNetworkStatus {
-                source_label: "網路探測".to_owned(),
+                source_label: if is_english {
+                    "Network Probe"
+                } else {
+                    "網路探測"
+                }
+                .to_owned(),
                 adapter_detail: String::new(),
                 network_name: String::new(),
                 ip_address: configured.clone().unwrap_or_default(),
-                masked_ip: configured
-                    .as_deref()
-                    .map(mask_address)
-                    .unwrap_or_else(|| "無法取得".to_owned()),
+                masked_ip: configured.as_deref().map(mask_address).unwrap_or_else(|| {
+                    if is_english {
+                        "Unavailable"
+                    } else {
+                        "無法取得"
+                    }
+                    .to_owned()
+                }),
                 port,
                 is_vpn: false,
                 local_port_open: false,
                 external_port_open: false,
-                port_status_label: "探測初始化失敗".to_owned(),
+                port_status_label: if is_english {
+                    "Probe initialization failed"
+                } else {
+                    "探測初始化失敗"
+                }
+                .to_owned(),
                 is_bound_ip: configured.is_some(),
                 candidates: Vec::new(),
                 selected_candidate_id: String::new(),
             };
         };
-        rt.block_on(Self::probe_with_options(
+        rt.block_on(Self::probe_with_options_for_language(
             configured.as_deref(),
             port,
             filter,
+            is_english,
         ))
     }
 
@@ -146,11 +206,20 @@ impl NetworkProbeService {
         port: u16,
         filter: NetworkFilterMode,
     ) -> ServerNetworkStatus {
+        Self::probe_with_options_for_language(configured_server_ip, port, filter, false).await
+    }
+
+    pub async fn probe_with_options_for_language(
+        configured_server_ip: Option<&str>,
+        port: u16,
+        filter: NetworkFilterMode,
+        is_english: bool,
+    ) -> ServerNetworkStatus {
         if let Some(bound_raw) = configured_server_ip
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return Self::probe_bound_server_ip(bound_raw, port).await;
+            return Self::probe_bound_server_ip(bound_raw, port, is_english).await;
         }
 
         let local_port_open = tokio::task::spawn_blocking(move || {
@@ -163,16 +232,31 @@ impl NetworkProbeService {
         .await
         .unwrap_or(false);
 
-        let candidates = Self::collect_candidate_endpoints(filter).await;
+        let candidates = Self::collect_candidate_endpoints(filter, is_english).await;
         if candidates.is_empty() {
-            let empty_label = match filter {
-                NetworkFilterMode::VpnOnly => "未偵測到 VPN",
-                NetworkFilterMode::PublicOnly => "公網 IP",
-                NetworkFilterMode::LanOnly => "區網 IP",
-                NetworkFilterMode::Auto => "網路位址",
+            let empty_label = if is_english {
+                match filter {
+                    NetworkFilterMode::VpnOnly => "No VPN Detected",
+                    NetworkFilterMode::PublicOnly => "Public IP",
+                    NetworkFilterMode::LanOnly => "LAN IP",
+                    NetworkFilterMode::Auto => "Network Address",
+                }
+            } else {
+                match filter {
+                    NetworkFilterMode::VpnOnly => "未偵測到 VPN",
+                    NetworkFilterMode::PublicOnly => "公網 IP",
+                    NetworkFilterMode::LanOnly => "區網 IP",
+                    NetworkFilterMode::Auto => "網路位址",
+                }
             };
             let port_status_label = if local_port_open {
-                format!("本機 {port} 已監聽（目前篩選無可用位址）")
+                if is_english {
+                    format!("Local port {port} listening (no address matches filter)")
+                } else {
+                    format!("本機 {port} 已監聽（目前篩選無可用位址）")
+                }
+            } else if is_english {
+                format!("Port {port} closed")
             } else {
                 format!("通訊埠 {port} 未開啟")
             };
@@ -181,7 +265,12 @@ impl NetworkProbeService {
                 adapter_detail: String::new(),
                 network_name: String::new(),
                 ip_address: String::new(),
-                masked_ip: "無法取得".to_owned(),
+                masked_ip: if is_english {
+                    "Unavailable"
+                } else {
+                    "無法取得"
+                }
+                .to_owned(),
                 port,
                 is_vpn: false,
                 local_port_open,
@@ -201,7 +290,12 @@ impl NetworkProbeService {
             .or_else(|| probed.first().cloned())
         else {
             return ServerNetworkStatus {
-                source_label: "無法取得".to_owned(),
+                source_label: if is_english {
+                    "Unavailable"
+                } else {
+                    "無法取得"
+                }
+                .to_owned(),
                 adapter_detail: String::new(),
                 network_name: String::new(),
                 ip_address: String::new(),
@@ -210,7 +304,11 @@ impl NetworkProbeService {
                 is_vpn: false,
                 local_port_open,
                 external_port_open: false,
-                port_status_label: format!("通訊埠 {port} 無法探測"),
+                port_status_label: if is_english {
+                    format!("Port {port} probe failed")
+                } else {
+                    format!("通訊埠 {port} 無法探測")
+                },
                 is_bound_ip: false,
                 candidates: Vec::new(),
                 selected_candidate_id: String::new(),
@@ -236,19 +334,25 @@ impl NetworkProbeService {
                         port,
                         *open,
                         local_port_open,
+                        is_english,
                     ),
                 }
             })
             .collect();
 
         let ip_str = selected.ip.to_string();
-        let port_status_label =
-            Self::format_port_status_label(&selected, port, selected_open, local_port_open);
+        let port_status_label = Self::format_port_status_label(
+            &selected,
+            port,
+            selected_open,
+            local_port_open,
+            is_english,
+        );
 
         AppLogger::info(
             "network",
             format!(
-                "網路探測完成：filter={filter:?}, selected={} ({}:{port}), open={selected_open}, candidates={}",
+                "Network probe finished: filter={filter:?}, selected={} ({}:{port}), open={selected_open}, candidates={}",
                 selected.label,
                 mask_ipv4(&ip_str),
                 probed.len()
@@ -272,7 +376,11 @@ impl NetworkProbeService {
         }
     }
 
-    async fn probe_bound_server_ip(bound_raw: &str, port: u16) -> ServerNetworkStatus {
+    async fn probe_bound_server_ip(
+        bound_raw: &str,
+        port: u16,
+        is_english: bool,
+    ) -> ServerNetworkStatus {
         let trimmed = bound_raw.trim();
         let matched_adapter = trimmed
             .parse::<Ipv4Addr>()
@@ -295,25 +403,48 @@ impl NetworkProbeService {
 
         let (adapter_detail, network_name, is_vpn) = match &matched_adapter {
             Some(a) => (
-                format!(
-                    "對應介面：{} · {}",
-                    a.adapter_name,
-                    format_adapter_detail(a)
-                ),
+                if is_english {
+                    format!(
+                        "Adapter: {} · {}",
+                        localized_adapter_label(a, true),
+                        format_adapter_detail(a, true)
+                    )
+                } else {
+                    format!(
+                        "對應介面：{} · {}",
+                        localized_adapter_label(a, false),
+                        format_adapter_detail(a, false)
+                    )
+                },
                 a.network_name.clone().unwrap_or_default(),
                 a.kind == NetworkInterfaceKind::Vpn,
             ),
             None => (
-                "手動指定連線位址（未比對到本機介面卡）".to_owned(),
+                if is_english {
+                    "Manually bound address (no local adapter match)"
+                } else {
+                    "手動指定連線位址（未比對到本機介面卡）"
+                }
+                .to_owned(),
                 String::new(),
                 true,
             ),
         };
 
         let port_status_label = if !allow_auto_probe {
-            format!("已略過非本機位址自動探測（通訊埠 {port}）")
+            if is_english {
+                format!("Skipped auto-probe for non-local address (port {port})")
+            } else {
+                format!("已略過非本機位址自動探測（通訊埠 {port}）")
+            }
         } else if port_open {
-            format!("通訊埠 {port} 已開啟（指定位址可連線）")
+            if is_english {
+                format!("Port {port} open (bound address reachable)")
+            } else {
+                format!("通訊埠 {port} 已開啟（指定位址可連線）")
+            }
+        } else if is_english {
+            format!("Port {port} closed on bound address")
         } else {
             format!("指定位址通訊埠 {port} 未開啟")
         };
@@ -321,13 +452,18 @@ impl NetworkProbeService {
         AppLogger::info(
             "network",
             format!(
-                "已依 server-ip={}:{port} 單獨探測通訊埠（open={port_open}），未額外偵測其他 IP",
+                "Probed bound server-ip={}:{port} (open={port_open}) without scanning other interfaces",
                 mask_address(bound_raw)
             ),
         );
 
         ServerNetworkStatus {
-            source_label: "指定 server-ip".to_owned(),
+            source_label: if is_english {
+                "Bound server-ip"
+            } else {
+                "指定 server-ip"
+            }
+            .to_owned(),
             adapter_detail,
             network_name,
             masked_ip: mask_address(bound_raw),
@@ -343,7 +479,10 @@ impl NetworkProbeService {
         }
     }
 
-    async fn collect_candidate_endpoints(filter: NetworkFilterMode) -> Vec<CandidateEndpoint> {
+    async fn collect_candidate_endpoints(
+        filter: NetworkFilterMode,
+        is_english: bool,
+    ) -> Vec<CandidateEndpoint> {
         let adapters = enumerate_ipv4_adapters();
         let mut candidates: Vec<CandidateEndpoint> = Vec::new();
         let push_vpn = |out: &mut Vec<CandidateEndpoint>| {
@@ -351,8 +490,8 @@ impl NetworkProbeService {
                 if a.kind == NetworkInterfaceKind::Vpn {
                     out.push(CandidateEndpoint {
                         id: format!("ip:{}", a.ip),
-                        label: a.adapter_name.clone(),
-                        adapter_detail: format_adapter_detail(a),
+                        label: localized_adapter_label(a, is_english),
+                        adapter_detail: format_adapter_detail(a, is_english),
                         network_name: a.network_name.clone().unwrap_or_default(),
                         ip: a.ip,
                         is_vpn: true,
@@ -367,8 +506,8 @@ impl NetworkProbeService {
                 if a.kind == NetworkInterfaceKind::Lan {
                     out.push(CandidateEndpoint {
                         id: format!("ip:{}", a.ip),
-                        label: a.adapter_name.clone(),
-                        adapter_detail: format_adapter_detail(a),
+                        label: localized_adapter_label(a, is_english),
+                        adapter_detail: format_adapter_detail(a, is_english),
                         network_name: a.network_name.clone().unwrap_or_default(),
                         ip: a.ip,
                         is_vpn: false,
@@ -378,6 +517,12 @@ impl NetworkProbeService {
                 }
             }
         };
+        let public_label = if is_english { "Public IP" } else { "公網 IP" };
+        let public_detail = if is_english {
+            "External public address (HTTPS probe)"
+        } else {
+            "外部公網位址（HTTPS 探測）"
+        };
 
         match filter {
             NetworkFilterMode::Auto => {
@@ -385,8 +530,8 @@ impl NetworkProbeService {
                 if let Some(pub_ip) = fetch_public_ipv4().await {
                     candidates.push(CandidateEndpoint {
                         id: "public".to_owned(),
-                        label: "公網 IP".to_owned(),
-                        adapter_detail: "外部公網位址（HTTPS 探測）".to_owned(),
+                        label: public_label.to_owned(),
+                        adapter_detail: public_detail.to_owned(),
                         network_name: String::new(),
                         ip: pub_ip,
                         is_vpn: false,
@@ -401,8 +546,8 @@ impl NetworkProbeService {
                 if let Some(pub_ip) = fetch_public_ipv4().await {
                     candidates.push(CandidateEndpoint {
                         id: "public".to_owned(),
-                        label: "公網 IP".to_owned(),
-                        adapter_detail: "外部公網位址（HTTPS 探測）".to_owned(),
+                        label: public_label.to_owned(),
+                        adapter_detail: public_detail.to_owned(),
                         network_name: String::new(),
                         ip: pub_ip,
                         is_vpn: false,
@@ -462,22 +607,40 @@ impl NetworkProbeService {
         port: u16,
         selected_open: bool,
         local_port_open: bool,
+        is_english: bool,
     ) -> String {
         if selected_open {
             if selected.is_public {
-                format!("通訊埠 {port} 已開啟（公網可連線）")
+                if is_english {
+                    format!("Port {port} open (publicly reachable)")
+                } else {
+                    format!("通訊埠 {port} 已開啟（公網可連線）")
+                }
+            } else if is_english {
+                format!("Port {port} open ({} reachable)", selected.label)
             } else {
                 format!("通訊埠 {port} 已開啟（{} 可連線）", selected.label)
             }
         } else if local_port_open {
             if selected.is_public {
-                format!("本機 {port} 已監聽（公網通訊埠未開放或路由器無回環）")
+                if is_english {
+                    format!("Local port {port} listening (public port closed or no NAT loopback)")
+                } else {
+                    format!("本機 {port} 已監聽（公網通訊埠未開放或路由器無回環）")
+                }
+            } else if is_english {
+                format!(
+                    "Local port {port} listening ({} unreachable; check firewall)",
+                    selected.label
+                )
             } else {
                 format!(
                     "本機 {port} 已監聽（{} 介面未通，請檢查防火牆）",
                     selected.label
                 )
             }
+        } else if is_english {
+            format!("Port {port} closed")
         } else {
             format!("通訊埠 {port} 未開啟")
         }

@@ -24,6 +24,7 @@ pub use ports::{
 };
 pub use properties_codec::{PropertiesDocumentCodec, ServerPropertiesValidator};
 pub use properties_metadata::{
-    COMMON_PROPERTY_KEYS, CUSTOM_PROPERTY_CATEGORY, KNOWN_PROPERTIES, PROPERTY_CATEGORIES,
-    PropertyControlKind, PropertyMeta, ServerPropertiesMetadata,
+    COMMON_PROPERTY_KEYS, CUSTOM_PROPERTY_CATEGORY, CUSTOM_PROPERTY_CATEGORY_EN, KNOWN_PROPERTIES,
+    PROPERTY_CATEGORIES, PROPERTY_CATEGORIES_EN, PropertyControlKind, PropertyMeta,
+    ServerPropertiesMetadata, property_category_en,
 };

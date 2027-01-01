@@ -30,7 +30,10 @@ impl HostCircuitBreaker {
 
     fn lock_states(&self) -> std::sync::MutexGuard<'_, HashMap<String, HostState>> {
         self.states.lock().unwrap_or_else(|e| {
-            crate::logging::AppLogger::warn("http", "主機熔斷器鎖狀態異常，已嘗試復原");
+            crate::logging::AppLogger::warn(
+                "http",
+                "Host circuit breaker mutex poisoned; recovering state",
+            );
             e.into_inner()
         })
     }

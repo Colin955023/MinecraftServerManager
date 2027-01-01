@@ -82,15 +82,24 @@ pub fn select_release_notes_for_language(notes: &str, is_english: bool) -> Strin
 }
 
 pub fn clean_release_notes(notes: &str) -> String {
+    clean_release_notes_for_language(notes, false)
+}
+
+pub fn clean_release_notes_for_language(notes: &str, is_english: bool) -> String {
+    let empty_msg = if is_english {
+        "(No release notes)"
+    } else {
+        "（無更新紀錄）"
+    };
     if notes.trim().is_empty() {
-        return "（無更新紀錄）".to_owned();
+        return empty_msg.to_owned();
     }
     let kept: Vec<&str> = notes
         .lines()
         .filter(|line| !line.trim().contains("==="))
         .collect();
     let Some(start) = kept.iter().position(|line| !line.trim().is_empty()) else {
-        return "（無更新紀錄）".to_owned();
+        return empty_msg.to_owned();
     };
     let end = kept
         .iter()
@@ -99,7 +108,11 @@ pub fn clean_release_notes(notes: &str) -> String {
     let slice = &kept[start..=end];
     if slice.len() > 15 {
         let mut out: Vec<&str> = slice[..15].to_vec();
-        out.push("...（完整內容請檢視發行頁面）");
+        out.push(if is_english {
+            "... (See the release page for full details)"
+        } else {
+            "...（完整內容請檢視發行頁面）"
+        });
         out.join("\n")
     } else {
         slice.join("\n")
@@ -170,7 +183,7 @@ impl AppUpdateService {
                 DEFAULT_RELEASE_PAGE_URL.to_owned()
             };
         let localized_notes = select_release_notes_for_language(&payload.body, is_english);
-        let release_notes = clean_release_notes(&localized_notes);
+        let release_notes = clean_release_notes_for_language(&localized_notes, is_english);
 
         Ok(Some(AvailableUpdateInfo {
             tag_name: payload.tag_name,
@@ -224,7 +237,10 @@ impl AppUpdateService {
                 if let Err(err) = fs::remove_file(&stable_staged) {
                     crate::AppLogger::warn(
                         "updater",
-                        format!("清理跨磁碟暫存檔失敗 ({})：{err}", stable_staged.display()),
+                        format!(
+                            "Failed to clean up cross-volume staged file ({}): {err}",
+                            stable_staged.display()
+                        ),
                     );
                 }
                 let Some(copied_machine) = PortableExecutableInspector::try_read_machine(&sibling)
@@ -263,7 +279,7 @@ impl AppUpdateService {
                     crate::AppLogger::error(
                         "updater",
                         format!(
-                            "替換執行檔失敗且無法回復舊版 ({} -> {})：{rerr}",
+                            "Failed to replace executable and could not restore previous version ({} -> {}): {rerr}",
                             backup_path.display(),
                             stable_target.display()
                         ),
@@ -298,7 +314,7 @@ impl AppUpdateService {
                 crate::AppLogger::error(
                     "updater",
                     format!(
-                        "偵測到正式執行檔遺失且無法自動回復 {}：{err}",
+                        "Detected missing executable and could not auto-restore {}: {err}",
                         backup.display()
                     ),
                 );

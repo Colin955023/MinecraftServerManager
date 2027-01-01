@@ -44,7 +44,7 @@ impl ServerPropertiesStore {
                 crate::AppLogger::warn(
                     "properties",
                     format!(
-                        "server.properties 非有效 UTF-8，已改以 ISO-8859-1 解碼 ({})",
+                        "server.properties is not valid UTF-8; falling back to ISO-8859-1 decoding ({})",
                         path.display()
                     ),
                 );

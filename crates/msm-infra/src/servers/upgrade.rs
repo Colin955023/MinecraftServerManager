@@ -120,7 +120,7 @@ impl ServerUpgradeWorkflow {
                     crate::logging::AppLogger::error_with_detail(
                         "upgrade",
                         format!(
-                            "驗證伺服器無法確認終止，已中止自動回復以免與存活行程衝突（備份檔：{}）",
+                            "Verification server could not be confirmed stopped; aborting auto-rollback to avoid conflicting with live process (backup: {})",
                             backup_path.display()
                         ),
                         &err,
@@ -147,11 +147,15 @@ fn rollback_upgrade(
 ) -> String {
     let mut errors = Vec::new();
     if let Err(rerr) = hooks.restore_backup(original, backup_path) {
-        crate::logging::AppLogger::error_with_detail("upgrade", "回復備份失敗", &rerr);
+        crate::logging::AppLogger::error_with_detail("upgrade", "Failed to restore backup", &rerr);
         errors.push(format!("回復備份失敗：{rerr}"));
     }
     if let Err(rerr) = registry.set(original) {
-        crate::logging::AppLogger::error_with_detail("upgrade", "回復清單失敗", &rerr);
+        crate::logging::AppLogger::error_with_detail(
+            "upgrade",
+            "Failed to restore server registry",
+            &rerr,
+        );
         errors.push(format!("回復清單失敗：{rerr}"));
     }
     if errors.is_empty() {
@@ -219,7 +223,7 @@ impl UpgradeHooks for RealUpgradeHooks {
         {
             crate::logging::AppLogger::warn_with_detail(
                 "upgrade",
-                "升級後同步寫入 user_jvm_args.txt 失敗",
+                "Failed to write user_jvm_args.txt after upgrade",
                 &err,
             );
         }
@@ -250,7 +254,7 @@ impl UpgradeHooks for RealUpgradeHooks {
         {
             crate::logging::AppLogger::warn_with_detail(
                 "upgrade",
-                "升級後驗證統一啟動腳本失敗，已保留舊啟動腳本",
+                "Unified startup script verification failed after upgrade; keeping legacy scripts",
                 &err,
             );
         }
@@ -374,7 +378,7 @@ impl UpgradeHooks for RealUpgradeHooks {
                         crate::logging::AppLogger::warn(
                             "upgrade",
                             format!(
-                                "升級驗證伺服器於停止期間以非零代碼結束（code={code}），視為驗證失敗"
+                                "Upgrade verification server exited with non-zero code during shutdown (code={code}); marking verification failed"
                             ),
                         );
                         return Ok(false);

@@ -1,6 +1,7 @@
 import { Button, ComboBox, LineEdit } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import { AccentButton, SectionCard, TabButton } from "components.slint";
+import { Strings } from "strings.slint";
 
 export component ImportPage inherits VerticalLayout {
     in property <string> servers-root-label: "";
@@ -21,14 +22,14 @@ export component ImportPage inherits VerticalLayout {
         spacing: 4px;
 
         Text {
-            text: "匯入伺服器";
+            text: Strings.import-title;
             font-size: 24px;
             font-weight: 700;
             color: AppTheme.text-primary;
         }
 
         Text {
-            text: "支援從既有資料夾、ZIP 壓縮檔（自動剝離單層外框）或 .mrpack 模組包匯入至伺服器根目錄。";
+            text: Strings.import-subtitle;
             font-size: 13px;
             color: AppTheme.text-muted;
             wrap: word-wrap;
@@ -36,8 +37,8 @@ export component ImportPage inherits VerticalLayout {
     }
 
     SectionCard {
-        heading: "來源類型與路徑";
-        subtitle: "匯入目標根目錄：\{servers-root-label}";
+        heading: Strings.import-card-heading;
+        subtitle: "\{Strings.import-card-root-prefix}\{servers-root-label}";
 
         VerticalLayout {
             spacing: 12px;
@@ -47,19 +48,19 @@ export component ImportPage inherits VerticalLayout {
                 alignment: start;
 
                 TabButton {
-                    text: "既有資料夾";
+                    text: Strings.import-kind-folder;
                     active: source-kind == 0;
                     clicked => { source-kind = 0; }
                 }
 
                 TabButton {
-                    text: "ZIP 壓縮檔";
+                    text: Strings.import-kind-zip;
                     active: source-kind == 1;
                     clicked => { source-kind = 1; }
                 }
 
                 TabButton {
-                    text: ".mrpack 模組包";
+                    text: Strings.import-kind-mrpack;
                     active: source-kind == 2;
                     clicked => { source-kind = 2; }
                 }
@@ -69,9 +70,9 @@ export component ImportPage inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: source-kind == 0 ? "來源資料夾完整路徑"
-                        : source-kind == 1 ? "ZIP 壓縮檔完整路徑"
-                        : ".mrpack 模組包完整路徑";
+                    text: source-kind == 0 ? Strings.import-path-folder-label
+                        : source-kind == 1 ? Strings.import-path-zip-label
+                        : Strings.import-path-mrpack-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -82,14 +83,14 @@ export component ImportPage inherits VerticalLayout {
                     LineEdit {
                         horizontal-stretch: 1;
                         placeholder-text: source-kind == 0
-                            ? "例如：D:\\OldServers\\Survival"
-                            : (source-kind == 1 ? "例如：D:\\Downloads\\server.zip" : "例如：D:\\Downloads\\pack.mrpack");
+                            ? Strings.import-path-folder-placeholder
+                            : (source-kind == 1 ? Strings.import-path-zip-placeholder : Strings.import-path-mrpack-placeholder);
                         text <=> source-path;
                     }
 
                     Button {
                         height: 30px;
-                        text: "瀏覽...";
+                        text: Strings.common-browse;
                         clicked => { root.browse-source-requested(); }
                     }
                 }
@@ -103,13 +104,13 @@ export component ImportPage inherits VerticalLayout {
                     spacing: 4px;
 
                     Text {
-                        text: "匯入後伺服器名稱（預設帶入來源名稱）";
+                        text: Strings.import-name-label;
                         font-size: 12px;
                         color: AppTheme.text-muted;
                     }
 
                     LineEdit {
-                        placeholder-text: "留空將自動使用資料夾／壓縮檔／模組包名稱";
+                        placeholder-text: Strings.import-name-placeholder;
                         text <=> server-name;
                     }
                 }
@@ -119,13 +120,13 @@ export component ImportPage inherits VerticalLayout {
                     spacing: 4px;
 
                     Text {
-                        text: "Minecraft 版本（選填，留空自動偵測）";
+                        text: Strings.import-mc-ver-label;
                         font-size: 12px;
                         color: AppTheme.text-muted;
                     }
 
                     LineEdit {
-                        placeholder-text: "留空自動偵測，填入則直接使用";
+                        placeholder-text: Strings.import-mc-ver-placeholder;
                         text <=> mc-version;
                     }
                 }
@@ -135,13 +136,13 @@ export component ImportPage inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "載入器（選填，預設自動偵測）";
+                    text: Strings.import-loader-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
 
                 ComboBox {
-                    model: ["自動偵測", "Paper", "Fabric", "Quilt", "Forge", "NeoForge"];
+                    model: Strings.import-loader-options;
                     current-index: loader-override-index;
                     selected(_) => {
                         loader-override-index = self.current-index;
@@ -150,7 +151,7 @@ export component ImportPage inherits VerticalLayout {
             }
 
             if source-kind == 2: Text {
-                text: "提示：.mrpack 會自動讀取 manifest 內的 Minecraft 版本與載入器，並安全解壓縮 overrides/。";
+                text: Strings.import-mrpack-hint;
                 font-size: 12px;
                 color: AppTheme.text-muted;
                 wrap: word-wrap;
@@ -160,7 +161,7 @@ export component ImportPage inherits VerticalLayout {
                 spacing: 6px;
 
                 Text {
-                    text: "匯入檔案處理方式";
+                    text: Strings.import-transfer-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -170,20 +171,20 @@ export component ImportPage inherits VerticalLayout {
                     alignment: start;
 
                     TabButton {
-                        text: "複製（保留原檔案）";
+                        text: Strings.import-transfer-copy;
                         active: transfer-mode == 0;
                         clicked => { transfer-mode = 0; }
                     }
 
                     TabButton {
-                        text: "遷移（匯入完成後刪除原檔案）";
+                        text: Strings.import-transfer-move;
                         active: transfer-mode == 1;
                         clicked => { transfer-mode = 1; }
                     }
                 }
 
                 if transfer-mode == 1: Text {
-                    text: "注意：遷移模式會在伺服器完整匯入並驗證成功後刪除原始資料夾或壓縮檔。";
+                    text: Strings.import-transfer-move-warn;
                     font-size: 12px;
                     color: AppTheme.warning;
                     wrap: word-wrap;
@@ -197,7 +198,7 @@ export component ImportPage inherits VerticalLayout {
         alignment: start;
 
         AccentButton {
-            text: "開始匯入";
+            text: Strings.import-submit-btn;
             clicked => {
                 root.submit-import();
             }

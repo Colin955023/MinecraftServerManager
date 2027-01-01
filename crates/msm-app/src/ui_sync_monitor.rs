@@ -238,8 +238,11 @@ pub(crate) fn sync_monitor_ui_delta(
                             Some(Some((file_name, Err(err)))) => {
                                 show_toast(
                                     &w,
-                                    "讀取崩潰報告失敗",
-                                    &format!("{file_name}：{err}"),
+                                    msm_app::i18n::tr_active(
+                                        "讀取崩潰報告失敗",
+                                        "Failed to Read Crash Report",
+                                    ),
+                                    &format!("{file_name}: {err}"),
                                     ToastSeverity::Warning,
                                 );
                                 w.set_monitor_selected_crash_file(file_name.into());
@@ -314,10 +317,11 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
         });
     }
     MONITOR_NETWORK_CANDIDATES.with(|slot| slot.borrow_mut().clear());
+    let lang = msm_app::i18n::active_language();
     window.set_monitor_network_source_label(if configured_ip.is_some() {
-        "指定 server-ip".into()
+        lang.tr("指定 server-ip", "Configured server-ip").into()
     } else {
-        "探測中...".into()
+        lang.tr("探測中...", "Probing...").into()
     });
     window.set_monitor_network_adapter_detail("".into());
     window.set_monitor_network_wifi_name("".into());
@@ -327,18 +331,26 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
     window.set_monitor_network_candidate_index(0);
     window.set_monitor_network_is_bound_ip(configured_ip.is_some());
     window.set_monitor_network_port(i32::from(port));
-    window.set_monitor_network_port_status("正在檢查通訊埠與連線位址...".into());
+    window.set_monitor_network_port_status(
+        lang.tr(
+            "正在檢查通訊埠與連線位址...",
+            "Checking port and network addresses...",
+        )
+        .into(),
+    );
 
     let Some(probe_reset) = BG_TASKS.network_probe.try_start_or_pend() else {
         return;
     };
     let weak = window.as_weak();
+    let is_english = lang.is_english();
     std::thread::spawn(move || {
         let _reset = probe_reset;
-        let status = NetworkProbeService::probe_with_options_blocking(
+        let status = NetworkProbeService::probe_with_options_blocking_for_language(
             configured_ip.as_deref(),
             port,
             filter,
+            is_english,
         );
         let should_retry = _reset.finish_and_take_pending();
         let _ = slint::invoke_from_event_loop(move || {
@@ -365,7 +377,7 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
                     msm_infra::AppLogger::info(
                         "network",
                         format!(
-                            "網路探測保留使用者手動選擇：{} ({}:{})",
+                            "Network probe preserved manual selection: {} ({}:{})",
                             c.label, c.masked_ip, status.port
                         ),
                     );
@@ -374,12 +386,17 @@ pub(crate) fn trigger_monitor_network_probe(window: &MainWindow, server_dir: &Pa
                     .candidates
                     .iter()
                     .map(|c| {
-                        let state = if c.port_open {
-                            "已開埠"
+                        if is_english {
+                            let state = if c.port_open { "Open" } else { "Closed" };
+                            SharedString::from(format!("{} ({state})", c.label))
                         } else {
-                            "未開埠"
-                        };
-                        SharedString::from(format!("{}（{state}）", c.label))
+                            let state = if c.port_open {
+                                "已開埠"
+                            } else {
+                                "未開埠"
+                            };
+                            SharedString::from(format!("{}（{state}）", c.label))
+                        }
                     })
                     .collect();
                 MONITOR_NETWORK_CANDIDATES.with(|slot| {

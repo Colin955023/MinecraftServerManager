@@ -62,6 +62,7 @@ fn spawn_graceful_shutdown(
     confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
     user_dir: PathBuf,
 ) {
+    let lang = msm_app::i18n::active_language();
     let mut to_stop = collect_running_sessions(monitor, bg);
     let mon_restore = monitor.clone();
     let bg_restore = bg.clone();
@@ -69,7 +70,10 @@ fn spawn_graceful_shutdown(
     let shutdown_guard = ShutdownFlightGuard::acquire();
     spawn_ui_task(
         w,
-        "正在安全停止執行中的伺服器（最多等待 30 秒）...",
+        lang.tr(
+            "正在安全停止執行中的伺服器（最多等待 30 秒）...",
+            "Stopping running servers gracefully (up to 30 seconds)...",
+        ),
         move || {
             msm_app::monitor_view::stop_all_sessions(
                 &mut to_stop,
@@ -84,16 +88,30 @@ fn spawn_graceful_shutdown(
                 request_confirmed_close(&win, false);
                 return;
             }
+            let lang = msm_app::i18n::active_language();
             let names = restore_running_sessions(&mon_restore, &bg_restore, still_running);
             *confirm_restore.borrow_mut() = Some(PendingConfirmAction::ConfirmForceKillShutdown);
-            win.set_confirm_title("伺服器尚未完成停止".into());
-            win.set_confirm_message(format!(
-                "以下伺服器在 30 秒後仍未完成存檔與退出：\n• {}\n\n是否繼續等待 30 秒，或立即強制結束？",
-                names.join("\n• ")
-            ).into());
-            win.set_confirm_ok_text("強制結束並關閉".into());
-            win.set_confirm_secondary_text("繼續等待".into());
-            win.set_confirm_cancel_text("取消".into());
+            win.set_confirm_title(
+                lang.tr("伺服器尚未完成停止", "Servers Still Stopping")
+                    .into(),
+            );
+            win.set_confirm_message(
+                if lang.is_english() {
+                    format!(
+                        "The following servers have not finished saving and exiting after 30 seconds:\n• {}\n\nWait another 30 seconds, or force stop now?",
+                        names.join("\n• ")
+                    )
+                } else {
+                    format!(
+                        "以下伺服器在 30 秒後仍未完成存檔與退出：\n• {}\n\n是否繼續等待 30 秒，或立即強制結束？",
+                        names.join("\n• ")
+                    )
+                }
+                .into(),
+            );
+            win.set_confirm_ok_text(lang.tr("強制結束並關閉", "Force Stop & Close").into());
+            win.set_confirm_secondary_text(lang.tr("繼續等待", "Keep Waiting").into());
+            win.set_confirm_cancel_text(lang.tr("取消", "Cancel").into());
             win.set_confirm_danger(true);
             win.set_confirm_visible(true);
         },
@@ -142,6 +160,7 @@ fn register_confirm_accepted(ctx: &super::AppContext<'_>) {
 }
 
 fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: PendingConfirmAction) {
+    let lang = msm_app::i18n::active_language();
     let root = ctx.state.borrow().servers_root_path();
     match action {
         PendingConfirmAction::DeleteServer { name, delete_files } => {
@@ -154,13 +173,25 @@ fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: Pen
             Ok(removed) => {
                 show_toast(
                     w,
-                    "已刪除備份檔案",
-                    &format!("已清除「{server_name}」的 {removed} 個備份檔案。"),
+                    lang.tr("已刪除備份檔案", "Backups Deleted"),
+                    &if lang.is_english() {
+                        format!(
+                            "Removed {} for \"{server_name}\".",
+                            lang.plural(removed, "個備份檔案", "backup file", "backup files")
+                        )
+                    } else {
+                        format!("已清除「{server_name}」的 {removed} 個備份檔案。")
+                    },
                     ToastSeverity::Success,
                 );
             }
             Err(err) => {
-                show_toast(w, "刪除備份失敗", &err.to_string(), ToastSeverity::Error);
+                show_toast(
+                    w,
+                    lang.tr("刪除備份失敗", "Failed to Delete Backups"),
+                    &err.to_string(),
+                    ToastSeverity::Error,
+                );
             }
         },
         PendingConfirmAction::DeleteMods { dir, file_names } => {
@@ -188,7 +219,7 @@ fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: Pen
                 Err(err) => {
                     show_toast(
                         w,
-                        "刪除崩潰報告失敗",
+                        lang.tr("刪除崩潰報告失敗", "Failed to Delete Crash Report"),
                         &err.to_string(),
                         ToastSeverity::Error,
                     );
@@ -220,8 +251,16 @@ fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: Pen
                 w.set_java_selected_install_index(install_idx);
             }
             w.set_java_status_text(
-                format!("正在掃描本機 Java，已自動為您選取 Java {required_major}，請點選「安裝選定版本」。")
-                    .into(),
+                if lang.is_english() {
+                    format!(
+                        "Scanning local Java runtimes. Java {required_major} has been pre-selected—click \"Install Selected\" to install it."
+                    )
+                } else {
+                    format!(
+                        "正在掃描本機 Java，已自動為您選取 Java {required_major}，請點選「安裝選定版本」。"
+                    )
+                }
+                .into(),
             );
         }
         PendingConfirmAction::UninstallJavaPackage { package_id } => {
@@ -229,7 +268,12 @@ fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: Pen
         }
         PendingConfirmAction::OpenExportedFile { path } => {
             if let Err(err) = crate::ui_helpers::open_file_in_explorer(&path) {
-                show_toast(w, "開啟檔案總管失敗", &err, ToastSeverity::Warning);
+                show_toast(
+                    w,
+                    lang.tr("開啟檔案總管失敗", "Failed to Open File Explorer"),
+                    &err,
+                    ToastSeverity::Warning,
+                );
             }
         }
         PendingConfirmAction::OpenModsCheckUpdatesAfterUpgrade { server_name } => {
@@ -263,52 +307,85 @@ fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: Pen
         PendingConfirmAction::TerminateOrphanServers { orphans } => {
             let user_dir = ctx.state.borrow().user_data_dir().clone();
             let state_done = ctx.state.clone();
+            let is_english = lang.is_english();
             spawn_ui_task(
                 w,
-                "正在強制終止遺留的伺服器行程...",
+                lang.tr(
+                    "正在強制終止遺留的伺服器行程...",
+                    "Force stopping detached server processes...",
+                ),
                 move || {
                     let registry = msm_infra::RunningServerRegistry::with_win32(&user_dir);
                     let mut failed = Vec::new();
                     for orphan in orphans {
                         match registry.terminate(&orphan) {
                             Ok(true) => {}
-                            Ok(false) => failed
-                                .push(format!("• {}（PID {}）", orphan.server_name, orphan.pid)),
+                            Ok(false) => {
+                                if is_english {
+                                    failed.push(format!(
+                                        "• {} (PID {})",
+                                        orphan.server_name, orphan.pid
+                                    ));
+                                } else {
+                                    failed.push(format!(
+                                        "• {}（PID {}）",
+                                        orphan.server_name, orphan.pid
+                                    ));
+                                }
+                            }
                             Err(err) => {
                                 AppLogger::warn_with_detail(
                                     "startup",
                                     format!(
-                                        "終止遺留伺服器行程失敗：{} (PID {})",
+                                        "Failed to terminate detached server process: {} (PID {})",
                                         orphan.server_name, orphan.pid
                                     ),
                                     &err,
                                 );
-                                failed.push(format!(
-                                    "• {}（PID {}）：{err}",
-                                    orphan.server_name, orphan.pid
-                                ));
+                                if is_english {
+                                    failed.push(format!(
+                                        "• {} (PID {}): {err}",
+                                        orphan.server_name, orphan.pid
+                                    ));
+                                } else {
+                                    failed.push(format!(
+                                        "• {}（PID {}）：{err}",
+                                        orphan.server_name, orphan.pid
+                                    ));
+                                }
                             }
                         }
                     }
                     failed
                 },
                 move |win, failed| {
+                    let lang = msm_app::i18n::active_language();
                     refresh_server_list(&win, &state_done, None);
                     if failed.is_empty() {
                         show_toast(
                             &win,
-                            "已終止遺留的伺服器行程",
-                            "所有偵測到的殘留行程皆已結束。",
+                            lang.tr("已終止遺留的伺服器行程", "Detached Processes Stopped"),
+                            lang.tr(
+                                "所有偵測到的殘留行程皆已結束。",
+                                "All detected detached server processes have been stopped.",
+                            ),
                             ToastSeverity::Success,
                         );
                     } else {
                         show_toast(
                             &win,
-                            "終止遺留行程失敗",
-                            &format!(
-                                "下列伺服器行程無法終止，請至工作管理員手動結束：\n{}",
-                                failed.join("\n")
-                            ),
+                            lang.tr("終止遺留行程失敗", "Failed to Stop Detached Processes"),
+                            &if lang.is_english() {
+                                format!(
+                                    "The following server processes could not be stopped. Please end them manually in Task Manager:\n{}",
+                                    failed.join("\n")
+                                )
+                            } else {
+                                format!(
+                                    "下列伺服器行程無法終止，請至工作管理員手動結束：\n{}",
+                                    failed.join("\n")
+                                )
+                            },
                             ToastSeverity::Error,
                         );
                     }
@@ -328,58 +405,102 @@ fn handle_confirm_delete_server(
     name: String,
     delete_files: bool,
 ) {
+    let lang = msm_app::i18n::active_language();
     let state_done = ctx.state.clone();
     let confirm_done = ctx.pending_confirm.clone();
     let name_bg = name.clone();
+    let busy = if lang.is_english() {
+        format!("Deleting server \"{name}\"...")
+    } else {
+        format!("正在刪除伺服器「{name}」...")
+    };
     spawn_ui_task(
         w,
-        &format!("正在刪除伺服器「{name}」..."),
+        &busy,
         move || {
             let backup_info = get_server_backup_files_if_any(&root, &name_bg);
             let res = delete_server(&root, &name_bg, delete_files);
             (res, backup_info)
         },
-        move |w, (res, backup_info)| match res {
-            Ok(()) => {
-                AppLogger::info(
-                    "server",
-                    format!("已刪除伺服器：{name}（同時刪除資料夾={delete_files}）"),
-                );
-                w.set_selected_server_name("".into());
-                refresh_server_list(&w, &state_done, None);
-                if let Some((backup_dir, count)) = backup_info {
-                    if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
-                        *confirm_done.borrow_mut() =
-                            Some(PendingConfirmAction::DeleteServerBackups {
-                                server_name: name.clone(),
-                                backup_dir: backup_dir.clone(),
-                            });
-                        show_confirm(
-                            &w,
-                            "是否一併刪除備份檔案？",
-                            &format!(
-                                "偵測到「{name}」仍有 {count} 個備份檔案位於：\n{}\n\n是否要一併刪除這些備份？",
-                                backup_dir.display()
-                            ),
-                            "一併刪除備份",
-                            true,
-                        );
-                    } else {
-                        show_toast(
-                            &w,
-                            "已刪除伺服器",
-                            &format!(
-                                "「{name}」仍有 {count} 個備份檔案保留於：{}",
-                                backup_dir.display()
-                            ),
-                            ToastSeverity::Warning,
-                        );
+        move |w, (res, backup_info)| {
+            let lang = msm_app::i18n::active_language();
+            match res {
+                Ok(()) => {
+                    AppLogger::info(
+                        "server",
+                        format!("Deleted server: {name} (delete_files={delete_files})"),
+                    );
+                    w.set_selected_server_name("".into());
+                    refresh_server_list(&w, &state_done, None);
+                    if let Some((backup_dir, count)) = backup_info {
+                        if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
+                            *confirm_done.borrow_mut() =
+                                Some(PendingConfirmAction::DeleteServerBackups {
+                                    server_name: name.clone(),
+                                    backup_dir: backup_dir.clone(),
+                                });
+                            show_confirm(
+                                &w,
+                                lang.tr("是否一併刪除備份檔案？", "Delete Backup Files Too?"),
+                                &if lang.is_english() {
+                                    format!(
+                                        "\"{name}\" still has {} stored at:\n{}\n\nDelete these backup files as well?",
+                                        lang.plural(
+                                            count,
+                                            "個備份檔案",
+                                            "backup file",
+                                            "backup files"
+                                        ),
+                                        backup_dir.display()
+                                    )
+                                } else {
+                                    format!(
+                                        "偵測到「{name}」仍有 {count} 個備份檔案位於：\n{}\n\n是否要一併刪除這些備份？",
+                                        backup_dir.display()
+                                    )
+                                },
+                                lang.tr("一併刪除備份", "Delete Backups"),
+                                true,
+                            );
+                        } else {
+                            show_toast(
+                                &w,
+                                lang.tr("已刪除伺服器", "Server Deleted"),
+                                &if lang.is_english() {
+                                    format!(
+                                        "\"{name}\" still has {} kept at: {}",
+                                        lang.plural(
+                                            count,
+                                            "個備份檔案",
+                                            "backup file",
+                                            "backup files"
+                                        ),
+                                        backup_dir.display()
+                                    )
+                                } else {
+                                    format!(
+                                        "「{name}」仍有 {count} 個備份檔案保留於：{}",
+                                        backup_dir.display()
+                                    )
+                                },
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                 }
-            }
-            Err(err) => {
-                AppLogger::warn_with_detail("server", format!("刪除伺服器失敗：{name}"), &err);
-                show_toast(&w, "刪除伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                Err(err) => {
+                    AppLogger::warn_with_detail(
+                        "server",
+                        format!("Failed to delete server: {name}"),
+                        &err,
+                    );
+                    show_toast(
+                        &w,
+                        lang.tr("刪除伺服器失敗", "Failed to Delete Server"),
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
             }
         },
     );
@@ -391,20 +512,31 @@ fn handle_confirm_delete_mods(
     dir: &Path,
     file_names: &[String],
 ) {
-    let term = dir
+    let lang = msm_app::i18n::active_language();
+    let is_plugins = dir
         .file_name()
         .and_then(|s| s.to_str())
-        .filter(|s| s.eq_ignore_ascii_case("plugins"))
-        .map(|_| "外掛")
-        .unwrap_or("模組");
+        .is_some_and(|s| s.eq_ignore_ascii_case("plugins"));
+    let term_zh = if is_plugins { "外掛" } else { "模組" };
+    let term_en_sing = if is_plugins { "plugin" } else { "mod" };
+    let term_en_plur = if is_plugins { "plugins" } else { "mods" };
+    let term_en_title = if is_plugins { "Plugin" } else { "Mod" };
     let mut deleted: Vec<String> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
     for file_name in file_names {
         match delete_server_mod(dir, file_name) {
             Ok(()) => deleted.push(file_name.clone()),
             Err(err) => {
-                AppLogger::warn_with_detail("mods", format!("刪除{term}失敗 ({file_name})"), &err);
-                failures.push(format!("{file_name}：{err}"));
+                AppLogger::warn_with_detail(
+                    "mods",
+                    format!("Failed to delete {term_en_sing} ({file_name})"),
+                    &err,
+                );
+                if lang.is_english() {
+                    failures.push(format!("{file_name}: {err}"));
+                } else {
+                    failures.push(format!("{file_name}：{err}"));
+                }
             }
         }
     }
@@ -417,32 +549,57 @@ fn handle_confirm_delete_mods(
         });
         refresh_mods_ui(w, &ctx.state, &ctx.mods_queue, &ctx.mods_keyword, None);
     }
+    let sep = if lang.is_english() { "; " } else { "；" };
     if failures.is_empty() {
-        let msg = if deleted.len() == 1 {
-            format!("已刪除{term}「{}」", deleted[0])
+        let (title, msg) = if lang.is_english() {
+            let m = if deleted.len() == 1 {
+                format!("Deleted {term_en_sing} \"{}\".", deleted[0])
+            } else {
+                format!(
+                    "Deleted {}.",
+                    lang.plural(deleted.len(), term_zh, term_en_sing, term_en_plur)
+                )
+            };
+            (format!("{term_en_title} Deleted"), m)
         } else {
-            format!("已刪除 {} 個{term}", deleted.len())
+            let m = if deleted.len() == 1 {
+                format!("已刪除{term_zh}「{}」", deleted[0])
+            } else {
+                format!("已刪除 {} 個{term_zh}", deleted.len())
+            };
+            (format!("刪除{term_zh}完成"), m)
         };
-        show_toast(w, &format!("刪除{term}完成"), &msg, ToastSeverity::Success);
+        show_toast(w, &title, &msg, ToastSeverity::Success);
     } else if deleted.is_empty() {
-        show_toast(
-            w,
-            &format!("刪除{term}失敗"),
-            &failures.join("；"),
-            ToastSeverity::Error,
-        );
+        let title = if lang.is_english() {
+            format!("Failed to Delete {term_en_title}")
+        } else {
+            format!("刪除{term_zh}失敗")
+        };
+        show_toast(w, &title, &failures.join(sep), ToastSeverity::Error);
     } else {
-        show_toast(
-            w,
-            &format!("部分{term}刪除失敗"),
-            &format!(
-                "已刪除 {} 個{term}，{} 個失敗：{}",
-                deleted.len(),
-                failures.len(),
-                failures.join("；")
-            ),
-            ToastSeverity::Warning,
-        );
+        let (title, msg) = if lang.is_english() {
+            (
+                format!("Partial {term_en_title} Deletion Failure"),
+                format!(
+                    "Deleted {}, {} failed: {}",
+                    lang.plural(deleted.len(), term_zh, term_en_sing, term_en_plur),
+                    failures.len(),
+                    failures.join(sep)
+                ),
+            )
+        } else {
+            (
+                format!("部分{term_zh}刪除失敗"),
+                format!(
+                    "已刪除 {} 個{term_zh}，{} 個失敗：{}",
+                    deleted.len(),
+                    failures.len(),
+                    failures.join(sep)
+                ),
+            )
+        };
+        show_toast(w, &title, &msg, ToastSeverity::Warning);
     }
 }
 
@@ -453,9 +610,14 @@ fn handle_confirm_restore_backup(
     server_name: String,
     file_name: String,
 ) {
+    let lang = msm_app::i18n::active_language();
     let user_dir = state.borrow().user_data_dir().clone();
     let state_done = state.clone();
-    let busy = format!("正在還原 {server_name} 備份...");
+    let busy = if lang.is_english() {
+        format!("Restoring backup for {server_name}...")
+    } else {
+        format!("正在還原 {server_name} 備份...")
+    };
     spawn_ui_task(
         w,
         &busy,
@@ -463,20 +625,32 @@ fn handle_confirm_restore_backup(
             restore_server_backup(&root, &user_dir, &server_name, &file_name)
                 .map(|()| (server_name, file_name))
         },
-        move |w, res| match res {
-            Ok((srv, restored)) => {
-                refresh_server_list(&w, &state_done, Some(&srv));
-                AppLogger::info("backup", format!("已還原 {srv}：{restored}"));
-                show_toast(
-                    &w,
-                    "還原完成",
-                    &format!("已還原 {restored}（並保留現場診斷日誌）"),
-                    ToastSeverity::Success,
-                );
-            }
-            Err(err) => {
-                AppLogger::warn_with_detail("backup", "還原備份失敗", &err);
-                show_toast(&w, "還原備份失敗", &err.to_string(), ToastSeverity::Error);
+        move |w, res| {
+            let lang = msm_app::i18n::active_language();
+            match res {
+                Ok((srv, restored)) => {
+                    refresh_server_list(&w, &state_done, Some(&srv));
+                    AppLogger::info("backup", format!("Restored {srv}: {restored}"));
+                    show_toast(
+                        &w,
+                        lang.tr("還原完成", "Restore Complete"),
+                        &if lang.is_english() {
+                            format!("Restored {restored} (existing diagnostic logs preserved).")
+                        } else {
+                            format!("已還原 {restored}（並保留現場診斷日誌）")
+                        },
+                        ToastSeverity::Success,
+                    );
+                }
+                Err(err) => {
+                    AppLogger::warn_with_detail("backup", "Failed to restore backup", &err);
+                    show_toast(
+                        &w,
+                        lang.tr("還原備份失敗", "Backup Restore Failed"),
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
             }
         },
     );
@@ -489,6 +663,7 @@ fn handle_confirm_delete_backup(
     server_name: &str,
     file_name: &str,
 ) {
+    let lang = msm_app::i18n::active_language();
     let Some(backup_dir) = ServerRegistryStore::new(root)
         .find_by_str(server_name)
         .ok()
@@ -500,8 +675,11 @@ fn handle_confirm_delete_backup(
     else {
         show_toast(
             w,
-            "刪除備份失敗",
-            "尚未設定外部備份目錄。",
+            lang.tr("刪除備份失敗", "Failed to Delete Backup"),
+            lang.tr(
+                "尚未設定外部備份目錄。",
+                "No external backup folder is configured.",
+            ),
             ToastSeverity::Warning,
         );
         return;
@@ -511,7 +689,12 @@ fn handle_confirm_delete_backup(
             refresh_server_list(w, state, Some(server_name));
         }
         Err(err) => {
-            show_toast(w, "刪除備份失敗", &err.to_string(), ToastSeverity::Error);
+            show_toast(
+                w,
+                lang.tr("刪除備份失敗", "Failed to Delete Backup"),
+                &err.to_string(),
+                ToastSeverity::Error,
+            );
         }
     }
 }
@@ -521,13 +704,17 @@ fn handle_confirm_force_kill_monitor(
     state: &Rc<RefCell<AppShellState>>,
     monitor: &Rc<RefCell<Option<ServerMonitorSession>>>,
 ) {
+    let lang = msm_app::i18n::active_language();
     let user_dir = state.borrow().user_data_dir().clone();
     let session_opt = monitor.borrow_mut().take();
     let Some(mut session) = session_opt else {
         show_toast(
             w,
-            "強制終止失敗",
-            "尚未選擇監控的伺服器",
+            lang.tr("強制終止失敗", "Force Stop Failed"),
+            lang.tr(
+                "尚未選擇監控的伺服器",
+                "No server is currently selected in Monitor.",
+            ),
             ToastSeverity::Error,
         );
         return;
@@ -536,13 +723,17 @@ fn handle_confirm_force_kill_monitor(
     let state_done = state.clone();
     spawn_ui_task(
         w,
-        "正在強制終止伺服器行程...",
+        lang.tr(
+            "正在強制終止伺服器行程...",
+            "Force stopping server process...",
+        ),
         move || {
             let res = session.force_kill(&user_dir);
             let warnings = session.take_warnings();
             (session, res, warnings)
         },
         move |w, (session, res, warnings)| {
+            let lang = msm_app::i18n::active_language();
             if monitor_done.borrow().is_none() {
                 *monitor_done.borrow_mut() = Some(session);
             }
@@ -550,20 +741,33 @@ fn handle_confirm_force_kill_monitor(
             refresh_server_list(&w, &state_done, None);
             match res {
                 Ok(()) => {
-                    AppLogger::warn("monitor", "使用者已強制終止執行中的伺服器行程");
+                    AppLogger::warn("monitor", "User force-stopped running server process");
                     show_toast(
                         &w,
-                        "已強制終止",
-                        "伺服器行程已結束。",
+                        lang.tr("已強制終止", "Server Force Stopped"),
+                        lang.tr(
+                            "伺服器行程已結束。",
+                            "The server process has been terminated.",
+                        ),
                         ToastSeverity::Warning,
                     );
                     for warn_msg in warnings {
-                        show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                        show_toast(
+                            &w,
+                            lang.tr("登記表警告", "Registry Warning"),
+                            &warn_msg,
+                            ToastSeverity::Warning,
+                        );
                     }
                 }
                 Err(err) => {
-                    AppLogger::warn_with_detail("monitor", "強制終止失敗", &err);
-                    show_toast(&w, "強制終止失敗", &err.to_string(), ToastSeverity::Error);
+                    AppLogger::warn_with_detail("monitor", "Force stop failed", &err);
+                    show_toast(
+                        &w,
+                        lang.tr("強制終止失敗", "Force Stop Failed"),
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
                 }
             }
         },
@@ -597,10 +801,16 @@ fn handle_confirm_reset_create_form(w: &MainWindow, user_dir: &Path) {
     w.set_create_use_recommended_jvm(true);
     w.set_create_jvm_args("".into());
     w.set_create_java_path("".into());
-    w.set_create_java_hint("留空將自動偵測並使用本機相容 Java".into());
+    w.set_create_java_hint(
+        msm_app::i18n::tr_active(
+            "留空將自動偵測並使用本機相容 Java",
+            "Leave empty to auto-detect a compatible local Java runtime",
+        )
+        .into(),
+    );
     w.set_create_accept_eula(true);
     refresh_create_jvm_preview(w, user_dir);
-    AppLogger::info("create", "已重設建立伺服器表單為預設值");
+    AppLogger::info("create", "Reset create-server form to defaults");
 }
 
 fn handle_confirm_apply_ui_scale(
@@ -609,6 +819,7 @@ fn handle_confirm_apply_ui_scale(
     percent: Option<u32>,
     previous_index: i32,
 ) {
+    let lang = msm_app::i18n::active_language();
     let any_running = ctx
         .monitor
         .borrow()
@@ -623,8 +834,11 @@ fn handle_confirm_apply_ui_scale(
         w.set_ui_scale_index(previous_index);
         show_toast(
             w,
-            "無法立即重新啟動",
-            "尚有伺服器正在執行中，請先安全停服後再調整介面縮放倍率。",
+            lang.tr("無法立即重新啟動", "Cannot Restart Now"),
+            lang.tr(
+                "尚有伺服器正在執行中，請先安全停服後再調整介面縮放倍率。",
+                "One or more servers are still running. Please stop them safely before changing UI scale.",
+            ),
             ToastSeverity::Warning,
         );
         return;
@@ -633,8 +847,11 @@ fn handle_confirm_apply_ui_scale(
         w.set_ui_scale_index(previous_index);
         show_toast(
             w,
-            "無法立即重新啟動",
-            "伺服器正在進行初次啟動驗證，請等待完成後再調整介面縮放倍率。",
+            lang.tr("無法立即重新啟動", "Cannot Restart Now"),
+            lang.tr(
+                "伺服器正在進行初次啟動驗證，請等待完成後再調整介面縮放倍率。",
+                "First-boot verification is in progress. Please wait for it to finish before changing UI scale.",
+            ),
             ToastSeverity::Warning,
         );
         return;
@@ -643,7 +860,7 @@ fn handle_confirm_apply_ui_scale(
         w.set_ui_scale_index(previous_index);
         show_toast(
             w,
-            "儲存縮放倍率失敗",
+            lang.tr("儲存縮放倍率失敗", "Failed to Save UI Scale"),
             &err.to_string(),
             ToastSeverity::Error,
         );
@@ -652,8 +869,11 @@ fn handle_confirm_apply_ui_scale(
     let Ok(exe) = std::env::current_exe() else {
         show_toast(
             w,
-            "無法自動重新啟動",
-            "設定已儲存，但無法取得目前執行檔路徑，請手動重新開啟程式。",
+            lang.tr("無法自動重新啟動", "Unable to Restart Automatically"),
+            lang.tr(
+                "設定已儲存，但無法取得目前執行檔路徑，請手動重新開啟程式。",
+                "Setting saved, but the executable path could not be resolved. Please restart the app manually.",
+            ),
             ToastSeverity::Warning,
         );
         return;
@@ -670,6 +890,7 @@ fn handle_confirm_apply_ui_scale(
         let Some(win) = weak_restart.upgrade() else {
             return;
         };
+        let lang = msm_app::i18n::active_language();
         match Command::new(exe).env_remove("SLINT_SCALE_FACTOR").spawn() {
             Ok(_) => {
                 request_confirmed_close(&win, false);
@@ -678,7 +899,13 @@ fn handle_confirm_apply_ui_scale(
                 let user_dir = state_restart.borrow().user_data_dir().clone();
                 let log_reopen_err = AppLogger::init_global(&user_dir.join("Logs"))
                     .err()
-                    .map(|e| format!("（日誌重開失敗：{e}）"))
+                    .map(|e| {
+                        if lang.is_english() {
+                            format!(" (failed to reopen log: {e})")
+                        } else {
+                            format!("（日誌重開失敗：{e}）")
+                        }
+                    })
                     .unwrap_or_default();
                 if let Ok(Some(guard)) =
                     SingleInstanceGuard::try_acquire(SINGLE_INSTANCE_MUTEX_NAME)
@@ -687,11 +914,17 @@ fn handle_confirm_apply_ui_scale(
                         *cell.borrow_mut() = Some(guard);
                     });
                 }
-                AppLogger::warn_with_detail("ui", "自動重新啟動失敗", &err);
+                AppLogger::warn_with_detail("ui", "Automatic restart failed", &err);
                 show_toast(
                     &win,
-                    "無法自動重新啟動",
-                    &format!("設定已儲存，請手動重新啟動程式：{err}{log_reopen_err}"),
+                    lang.tr("無法自動重新啟動", "Unable to Restart Automatically"),
+                    &if lang.is_english() {
+                        format!(
+                            "Setting saved. Please restart the app manually: {err}{log_reopen_err}"
+                        )
+                    } else {
+                        format!("設定已儲存，請手動重新啟動程式：{err}{log_reopen_err}")
+                    },
                     ToastSeverity::Warning,
                 );
             }
@@ -714,11 +947,16 @@ fn handle_confirm_reset_accent_color(
         Ok(_) => {
             w.set_accent_input("#0078D4".into());
             apply_theme_to_ui(w, &resolved, caps);
-            AppLogger::info("theme", "已還原預設強調色：#0078D4");
+            AppLogger::info("theme", "Reset accent color to default: #0078D4");
         }
         Err(err) => {
-            AppLogger::warn_with_detail("theme", "還原預設強調色失敗", &err);
-            show_toast(w, "套用強調色失敗", &err.to_string(), ToastSeverity::Error);
+            AppLogger::warn_with_detail("theme", "Failed to reset accent color", &err);
+            show_toast(
+                w,
+                msm_app::i18n::tr_active("套用強調色失敗", "Failed to Apply Accent Color"),
+                &err.to_string(),
+                ToastSeverity::Error,
+            );
         }
     }
 }
@@ -728,7 +966,12 @@ fn handle_confirm_uninstall_java(
     state: &Rc<RefCell<AppShellState>>,
     package_id: String,
 ) {
-    let busy = format!("正在透過 winget 解除安裝 {package_id}...");
+    let lang = msm_app::i18n::active_language();
+    let busy = if lang.is_english() {
+        format!("Uninstalling {package_id} via winget...")
+    } else {
+        format!("正在透過 winget 解除安裝 {package_id}...")
+    };
     let state_done = state.clone();
     spawn_ui_task(
         w,
@@ -738,32 +981,40 @@ fn handle_confirm_uninstall_java(
                 .uninstall_package(&package_id)
                 .map(|()| package_id)
         },
-        move |w, res| match res {
-            Ok(pkg) => {
-                spawn_java_scan(&w, &state_done, true);
-                refresh_server_list(&w, &state_done, None);
-                AppLogger::info("java", format!("已解除安裝 {pkg}"));
-                show_toast(
-                    &w,
-                    "Java 已解除安裝",
-                    &format!("已解除安裝 {pkg}"),
-                    ToastSeverity::Success,
-                );
-            }
-            Err(err) => {
-                AppLogger::warn_with_detail("java", "Java 解除安裝失敗", &err);
-                show_toast(
-                    &w,
-                    "Java 解除安裝失敗",
-                    &err.to_string(),
-                    ToastSeverity::Error,
-                );
+        move |w, res| {
+            let lang = msm_app::i18n::active_language();
+            match res {
+                Ok(pkg) => {
+                    spawn_java_scan(&w, &state_done, true);
+                    refresh_server_list(&w, &state_done, None);
+                    AppLogger::info("java", format!("Uninstalled Java package: {pkg}"));
+                    show_toast(
+                        &w,
+                        lang.tr("Java 已解除安裝", "Java Uninstalled"),
+                        &if lang.is_english() {
+                            format!("Uninstalled {pkg}.")
+                        } else {
+                            format!("已解除安裝 {pkg}")
+                        },
+                        ToastSeverity::Success,
+                    );
+                }
+                Err(err) => {
+                    AppLogger::warn_with_detail("java", "Java uninstallation failed", &err);
+                    show_toast(
+                        &w,
+                        lang.tr("Java 解除安裝失敗", "Java Uninstall Failed"),
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
+                }
             }
         },
     );
 }
 
 fn handle_confirm_enter_trial_mode(w: &MainWindow, state: &Rc<RefCell<AppShellState>>) {
+    let lang = msm_app::i18n::active_language();
     let res = state.borrow_mut().enter_trial_mode();
     match res {
         Ok(trial_servers_root) => {
@@ -775,17 +1026,20 @@ fn handle_confirm_enter_trial_mode(w: &MainWindow, state: &Rc<RefCell<AppShellSt
             refresh_server_list(w, state, None);
             show_toast(
                 w,
-                "已進入試用模式",
-                "關閉後可選擇清除或保留；欲轉正式使用請重新啟動並選擇正式伺服器存放目錄。",
+                lang.tr("已進入試用模式", "Entered Trial Mode"),
+                lang.tr(
+                    "關閉後可選擇清除或保留；欲轉正式使用請重新啟動並選擇正式伺服器存放目錄。",
+                    "You can clear or keep trial data on exit. Restart and select a permanent folder to switch to regular mode.",
+                ),
                 ToastSeverity::Info,
             );
-            AppLogger::info("trial", format!("已進入試用模式：{root_str}"));
+            AppLogger::info("trial", format!("Entered trial mode: {root_str}"));
         }
         Err(err) => {
-            AppLogger::warn_with_detail("trial", "進入試用模式失敗", &err);
+            AppLogger::warn_with_detail("trial", "Failed to enter trial mode", &err);
             show_toast(
                 w,
-                "無法進入試用模式",
+                lang.tr("無法進入試用模式", "Failed to Enter Trial Mode"),
                 &err.to_string(),
                 ToastSeverity::Error,
             );
@@ -794,6 +1048,7 @@ fn handle_confirm_enter_trial_mode(w: &MainWindow, state: &Rc<RefCell<AppShellSt
 }
 
 fn handle_confirm_close_trial_mode(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
+    let lang = msm_app::i18n::active_language();
     let mut to_stop = collect_running_sessions(&ctx.monitor, &ctx.bg_monitors);
     let (user_dir, (trial_dir, official_dir)) = {
         let borrowed = ctx.state.borrow();
@@ -807,7 +1062,10 @@ fn handle_confirm_close_trial_mode(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
     let shutdown_guard = ShutdownFlightGuard::acquire();
     spawn_ui_task(
         w,
-        "正在停止試用伺服器並清除資料...",
+        lang.tr(
+            "正在停止試用伺服器並清除資料...",
+            "Stopping trial servers and cleaning up data...",
+        ),
         move || {
             let still_running = msm_app::monitor_view::stop_all_sessions(
                 &mut to_stop,
@@ -826,13 +1084,17 @@ fn handle_confirm_close_trial_mode(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
         move |win, still_running| {
             drop(shutdown_guard);
             if !still_running.is_empty() {
+                let lang = msm_app::i18n::active_language();
                 restore_and_toast_stop_failure(
                     &win,
                     &mon_restore,
                     &bg_restore,
                     still_running,
-                    "無法清除試用資料",
-                    "以下伺服器無法停止，為保護資料已取消刪除：",
+                    lang.tr("無法清除試用資料", "Cannot Clean Up Trial Data"),
+                    lang.tr(
+                        "以下伺服器無法停止，為保護資料已取消刪除：",
+                        "The following servers could not be stopped; cleanup was cancelled to protect data: ",
+                    ),
                 );
                 return;
             }
@@ -842,6 +1104,7 @@ fn handle_confirm_close_trial_mode(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
 }
 
 fn handle_confirm_force_kill_shutdown(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
+    let lang = msm_app::i18n::active_language();
     let user_dir = ctx.state.borrow().user_data_dir().clone();
     let mut to_stop = collect_running_sessions(&ctx.monitor, &ctx.bg_monitors);
     let monitor_restore = ctx.monitor.clone();
@@ -849,7 +1112,10 @@ fn handle_confirm_force_kill_shutdown(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
     let shutdown_guard = ShutdownFlightGuard::acquire();
     spawn_ui_task(
         w,
-        "正在強制結束尚未退出的伺服器...",
+        lang.tr(
+            "正在強制結束尚未退出的伺服器...",
+            "Force stopping remaining servers...",
+        ),
         move || {
             let mut failed = Vec::new();
             for mut session in to_stop.drain(..) {
@@ -858,7 +1124,10 @@ fn handle_confirm_force_kill_shutdown(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
                 {
                     AppLogger::error_with_detail(
                         "monitor",
-                        format!("關閉程式前強制終止伺服器失敗 ({})", session.server_name()),
+                        format!(
+                            "Failed to force-stop server before closing app ({})",
+                            session.server_name()
+                        ),
                         &err,
                     );
                     failed.push(session);
@@ -869,13 +1138,17 @@ fn handle_confirm_force_kill_shutdown(w: &MainWindow, ctx: &ConfirmAcceptCtx) {
         move |win, failed| {
             drop(shutdown_guard);
             if !failed.is_empty() {
+                let lang = msm_app::i18n::active_language();
                 restore_and_toast_stop_failure(
                     &win,
                     &monitor_restore,
                     &bg_restore,
                     failed,
-                    "無法安全關閉程式",
-                    "以下伺服器仍無法停止，程式保持開啟以保留行程追蹤：",
+                    lang.tr("無法安全關閉程式", "Cannot Close App Safely"),
+                    lang.tr(
+                        "以下伺服器仍無法停止，程式保持開啟以保留行程追蹤：",
+                        "The following servers could not be stopped; keeping the app open to preserve process tracking: ",
+                    ),
                 );
                 return;
             }
@@ -897,6 +1170,7 @@ fn register_confirm_secondary(ctx: &super::AppContext<'_>) {
         };
         match action {
             Some(PendingConfirmAction::CloseTrialMode) => {
+                let lang = msm_app::i18n::active_language();
                 let mut to_stop = collect_running_sessions(&monitor_sec, &bg_sec);
                 let user_dir = state_sec.borrow().user_data_dir().clone();
                 let monitor_restore = monitor_sec.clone();
@@ -904,7 +1178,10 @@ fn register_confirm_secondary(ctx: &super::AppContext<'_>) {
                 let shutdown_guard = ShutdownFlightGuard::acquire();
                 spawn_ui_task(
                     &w,
-                    "正在安全停止試用伺服器並保留資料...",
+                    lang.tr(
+                        "正在安全停止試用伺服器並保留資料...",
+                        "Stopping trial servers safely and keeping data...",
+                    ),
                     move || {
                         msm_app::monitor_view::stop_all_sessions(
                             &mut to_stop,
@@ -916,13 +1193,17 @@ fn register_confirm_secondary(ctx: &super::AppContext<'_>) {
                     move |win, still_running| {
                         drop(shutdown_guard);
                         if !still_running.is_empty() {
+                            let lang = msm_app::i18n::active_language();
                             restore_and_toast_stop_failure(
                                 &win,
                                 &monitor_restore,
                                 &bg_restore,
                                 still_running,
-                                "無法安全關閉程式",
-                                "以下伺服器仍無法停止，程式保持開啟以保留行程追蹤：",
+                                lang.tr("無法安全關閉程式", "Cannot Close App Safely"),
+                                lang.tr(
+                                    "以下伺服器仍無法停止，程式保持開啟以保留行程追蹤：",
+                                    "The following servers could not be stopped; keeping the app open to preserve process tracking: ",
+                                ),
                             );
                             return;
                         }

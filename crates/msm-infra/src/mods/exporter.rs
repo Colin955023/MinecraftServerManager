@@ -42,11 +42,27 @@ impl ModListExportFormat {
     }
 
     pub const fn dialog_filter(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Txt => ("文字清單", "*.txt"),
-            Self::Json => ("JSON 檔案", "*.json"),
-            Self::Html => ("HTML 網頁", "*.html"),
-            Self::Xlsx => ("Excel 活頁簿", "*.xlsx"),
+        self.dialog_filter_for_language(false)
+    }
+
+    pub const fn dialog_filter_for_language(
+        self,
+        is_english: bool,
+    ) -> (&'static str, &'static str) {
+        if is_english {
+            match self {
+                Self::Txt => ("Text List", "*.txt"),
+                Self::Json => ("JSON File", "*.json"),
+                Self::Html => ("HTML Page", "*.html"),
+                Self::Xlsx => ("Excel Workbook", "*.xlsx"),
+            }
+        } else {
+            match self {
+                Self::Txt => ("文字清單", "*.txt"),
+                Self::Json => ("JSON 檔案", "*.json"),
+                Self::Html => ("HTML 網頁", "*.html"),
+                Self::Xlsx => ("Excel 活頁簿", "*.xlsx"),
+            }
         }
     }
 }
@@ -76,15 +92,21 @@ impl ModListExporter {
         output_path: &Path,
         loader: LoaderKind,
     ) -> CoreResult<()> {
-        let term = if matches!(loader, LoaderKind::Paper) {
-            "外掛"
-        } else {
-            "模組"
-        };
+        Self::export_with_loader_for_language(items, format, output_path, loader, false)
+    }
+
+    pub fn export_with_loader_for_language(
+        items: &[InstalledModInfo],
+        format: ModListExportFormat,
+        output_path: &Path,
+        loader: LoaderKind,
+        is_english: bool,
+    ) -> CoreResult<()> {
+        let is_plugin = matches!(loader, LoaderKind::Paper);
         let rows: Vec<CleanExportRow> = items.iter().map(sanitize_row).collect();
         match format {
             ModListExportFormat::Txt => {
-                let text = render_txt(&rows, term);
+                let text = render_txt(&rows, is_plugin, is_english);
                 let mut bytes = Vec::with_capacity(SafeFileSystem::UTF8_BOM.len() + text.len());
                 bytes.extend_from_slice(SafeFileSystem::UTF8_BOM);
                 bytes.extend_from_slice(text.as_bytes());
@@ -92,17 +114,17 @@ impl ModListExporter {
             }
             ModListExportFormat::Json => {
                 let json = serde_json::to_vec_pretty(&rows)
-                    .map_err(|e| CoreError::io(format!("序列化 JSON 匯出失敗：{e}")))?;
+                    .map_err(|e| CoreError::io(format!("Failed to serialize JSON export: {e}")))?;
                 SafeFileSystem::write_atomic(output_path, &json)
             }
             ModListExportFormat::Html => {
-                let html = render_html(&rows, term);
+                let html = render_html(&rows, is_plugin, is_english);
                 let mut bytes = Vec::with_capacity(SafeFileSystem::UTF8_BOM.len() + html.len());
                 bytes.extend_from_slice(SafeFileSystem::UTF8_BOM);
                 bytes.extend_from_slice(html.as_bytes());
                 SafeFileSystem::write_atomic(output_path, &bytes)
             }
-            ModListExportFormat::Xlsx => write_xlsx(&rows, term, output_path),
+            ModListExportFormat::Xlsx => write_xlsx(&rows, is_plugin, is_english, output_path),
         }
     }
 }
@@ -192,26 +214,59 @@ pub fn strip_mc_formatting_codes(raw: &str) -> String {
     out
 }
 
-fn build_headers(term: &str) -> [String; 11] {
-    [
-        "啟用狀態".to_owned(),
-        format!("{term}名稱"),
-        "版本".to_owned(),
-        "Minecraft版本".to_owned(),
-        "載入器".to_owned(),
-        "作者".to_owned(),
-        "檔案名稱".to_owned(),
-        format!("{term}ID"),
-        "檔案大小".to_owned(),
-        "修改時間".to_owned(),
-        "描述".to_owned(),
-    ]
+fn list_title(is_plugin: bool, is_english: bool) -> &'static str {
+    match (is_plugin, is_english) {
+        (true, true) => "Plugin List",
+        (false, true) => "Mod List",
+        (true, false) => "外掛清單",
+        (false, false) => "模組清單",
+    }
 }
 
-fn render_txt(rows: &[CleanExportRow], term: &str) -> String {
-    let mut out = format!("# {term}清單\r\n\r\n");
+fn build_headers(is_plugin: bool, is_english: bool) -> [String; 11] {
+    if is_english {
+        let item = if is_plugin { "Plugin" } else { "Mod" };
+        [
+            "Status".to_owned(),
+            format!("{item} Name"),
+            "Version".to_owned(),
+            "Minecraft Version".to_owned(),
+            "Loader".to_owned(),
+            "Author".to_owned(),
+            "File Name".to_owned(),
+            format!("{item} ID"),
+            "File Size".to_owned(),
+            "Modified".to_owned(),
+            "Description".to_owned(),
+        ]
+    } else {
+        let term = if is_plugin { "外掛" } else { "模組" };
+        [
+            "啟用狀態".to_owned(),
+            format!("{term}名稱"),
+            "版本".to_owned(),
+            "Minecraft版本".to_owned(),
+            "載入器".to_owned(),
+            "作者".to_owned(),
+            "檔案名稱".to_owned(),
+            format!("{term}ID"),
+            "檔案大小".to_owned(),
+            "修改時間".to_owned(),
+            "描述".to_owned(),
+        ]
+    }
+}
+
+fn render_txt(rows: &[CleanExportRow], is_plugin: bool, is_english: bool) -> String {
+    let title = list_title(is_plugin, is_english);
+    let mut out = format!("# {title}\r\n\r\n");
     for row in rows {
-        let state = if row.enabled { "[啟用]" } else { "[停用]" };
+        let state = match (row.enabled, is_english) {
+            (true, true) => "[Enabled]",
+            (false, true) => "[Disabled]",
+            (true, false) => "[啟用]",
+            (false, false) => "[停用]",
+        };
         let author_part = if row.author.is_empty() {
             String::new()
         } else {
@@ -225,16 +280,20 @@ fn render_txt(rows: &[CleanExportRow], term: &str) -> String {
     out
 }
 
-fn render_html(rows: &[CleanExportRow], term: &str) -> String {
-    let headers = build_headers(term);
+fn render_html(rows: &[CleanExportRow], is_plugin: bool, is_english: bool) -> String {
+    let headers = build_headers(is_plugin, is_english);
+    let title = list_title(is_plugin, is_english);
+    let html_lang = if is_english { "en" } else { "zh-TW" };
     let mut out = String::with_capacity(1024 + rows.len() * 512);
-    out.push_str("<!DOCTYPE html>\r\n<html lang=\"zh-TW\">\r\n");
     out.push_str(&format!(
-        "<head><meta charset=\"UTF-8\"><title>{term}清單</title>\r\n"
+        "<!DOCTYPE html>\r\n<html lang=\"{html_lang}\">\r\n"
+    ));
+    out.push_str(&format!(
+        "<head><meta charset=\"UTF-8\"><title>{title}</title>\r\n"
     ));
     out.push_str("<style>table{border-collapse:collapse;width:100%;}th,td{border:1px solid silver;padding:6px;text-align:left;}th{background:whitesmoke;}.status-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.85em;font-weight:600;border:1px solid transparent;}.status-enabled{background:#e6f4ea;color:#137333;border-color:#a8dab5;}.status-disabled{background:#fce8e6;color:#c5221f;border-color:#f6aea9;}</style>\r\n");
     out.push_str(&format!(
-        "</head><body>\r\n<h2>{term}清單</h2>\r\n<table>\r\n<tr>"
+        "</head><body>\r\n<h2>{title}</h2>\r\n<table>\r\n<tr>"
     ));
     for h in &headers {
         out.push_str("<th>");
@@ -244,10 +303,11 @@ fn render_html(rows: &[CleanExportRow], term: &str) -> String {
     out.push_str("</tr>\r\n");
 
     for row in rows {
-        let status_html = if row.enabled {
-            "<span class=\"status-badge status-enabled\">啟用</span>"
-        } else {
-            "<span class=\"status-badge status-disabled\">停用</span>"
+        let status_html = match (row.enabled, is_english) {
+            (true, true) => "<span class=\"status-badge status-enabled\">Enabled</span>",
+            (false, true) => "<span class=\"status-badge status-disabled\">Disabled</span>",
+            (true, false) => "<span class=\"status-badge status-enabled\">啟用</span>",
+            (false, false) => "<span class=\"status-badge status-disabled\">停用</span>",
         };
         out.push_str(&format!(
             "<tr><td>{status_html}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\r\n",
@@ -268,7 +328,12 @@ fn render_html(rows: &[CleanExportRow], term: &str) -> String {
     out
 }
 
-fn write_xlsx(rows: &[CleanExportRow], term: &str, output_path: &Path) -> CoreResult<()> {
+fn write_xlsx(
+    rows: &[CleanExportRow],
+    is_plugin: bool,
+    is_english: bool,
+    output_path: &Path,
+) -> CoreResult<()> {
     let stable = SafeFileSystem::resolve_stable_path(output_path, true)?;
     let temp = SafeFileSystem::create_temp_sibling_path(&stable);
 
@@ -294,10 +359,11 @@ fn write_xlsx(rows: &[CleanExportRow], term: &str, output_path: &Path) -> CoreRe
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"#;
 
+        let sheet_title = list_title(is_plugin, is_english);
         let workbook = format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets><sheet name="{term}清單" sheetId="1" r:id="rId1"/></sheets>
+  <sheets><sheet name="{sheet_title}" sheetId="1" r:id="rId1"/></sheets>
 </workbook>"#
         );
 
@@ -306,14 +372,19 @@ fn write_xlsx(rows: &[CleanExportRow], term: &str, output_path: &Path) -> CoreRe
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
 </Relationships>"#;
 
-        let headers = build_headers(term);
+        let headers = build_headers(is_plugin, is_english);
         let header_refs: Vec<&str> = headers.iter().map(String::as_str).collect();
         let mut sheet = String::from(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
         );
         append_xlsx_row(&mut sheet, 1, &header_refs);
         for (idx, row) in rows.iter().enumerate() {
-            let state = if row.enabled { "是" } else { "否" };
+            let state = match (row.enabled, is_english) {
+                (true, true) => "Yes",
+                (false, true) => "No",
+                (true, false) => "是",
+                (false, false) => "否",
+            };
             append_xlsx_row(
                 &mut sheet,
                 idx + 2,

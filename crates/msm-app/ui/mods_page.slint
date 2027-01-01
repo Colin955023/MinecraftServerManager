@@ -13,6 +13,7 @@ import {
     SectionCard,
     TabButton,
 } from "components.slint";
+import { Strings } from "strings.slint";
 
 export struct UiModItem {
     file-name: string,
@@ -131,14 +132,14 @@ export component ModsPage inherits VerticalLayout {
         spacing: 4px;
 
         Text {
-            text: "模組與外掛管理";
+            text: Strings.mods-title;
             font-size: 24px;
             font-weight: 700;
             color: AppTheme.text-primary;
         }
 
         Text {
-            text: "管理伺服器 mods/ 與 plugins/ 目錄、快速啟用／停用、4 格式匯出與本機 JAR 安裝佇列。";
+            text: Strings.mods-subtitle;
             font-size: 13px;
             color: AppTheme.text-muted;
             wrap: word-wrap;
@@ -146,8 +147,8 @@ export component ModsPage inherits VerticalLayout {
     }
 
     SectionCard {
-        heading: target-server == "" ? "尚未選取目標伺服器" : "目前目標：\{target-server}";
-        subtitle: target-content-dir == "" ? "請先建立或匯入伺服器。" : "內容目錄：\{target-content-dir}";
+        heading: target-server == "" ? Strings.mods-no-target : "\{Strings.mods-target-prefix}\{target-server}";
+        subtitle: target-content-dir == "" ? Strings.mods-no-target-hint : "\{Strings.mods-content-dir-prefix}\{target-content-dir}";
 
         VerticalLayout {
             spacing: 8px;
@@ -158,10 +159,10 @@ export component ModsPage inherits VerticalLayout {
 
                 ComboBox {
                     width: 240px;
-                    model: available-servers.length > 0 ? available-servers : ["（無可用伺服器）"];
-                    current-value: target-server == "" ? "（無可用伺服器）" : target-server;
+                    model: available-servers.length > 0 ? available-servers : [Strings.mods-no-server];
+                    current-value: target-server == "" ? Strings.mods-no-server : target-server;
                     selected(val) => {
-                        if val != "（無可用伺服器）" {
+                        if val != Strings.mods-no-server {
                             root.select-server-requested(val);
                         }
                     }
@@ -169,14 +170,14 @@ export component ModsPage inherits VerticalLayout {
 
                 Button {
                     height: 30px;
-                    text: "重新掃描";
+                    text: Strings.mods-rescan-btn;
                     enabled: target-server != "";
                     clicked => { root.refresh-requested(); }
                 }
 
                 Button {
                     height: 30px;
-                    text: "開啟內容目錄";
+                    text: Strings.mods-open-dir-btn;
                     enabled: target-content-dir != "";
                     clicked => { root.open-dir-requested(); }
                 }
@@ -187,10 +188,10 @@ export component ModsPage inherits VerticalLayout {
                 alignment: start;
 
                 ComboBox {
-                    width: 112px;
+                    width: Strings.is-english ? 140px : 112px;
                     height: 30px;
-                    accessible-label: "發行通道篩選";
-                    model: ["全部通道", "Release", "Beta", "Alpha"];
+                    accessible-label: Strings.mods-channel-a11y;
+                    model: Strings.mods-channel-options;
                     current-index <=> root.picker-channel-index;
                     selected => {
                         root.modrinth-picker-channel-changed(root.picker-channel-index);
@@ -199,16 +200,16 @@ export component ModsPage inherits VerticalLayout {
 
                 AccentButton {
                     text: selected-mod-count > 0
-                        ? "檢查更新 (已勾選 \{selected-mod-count})"
-                        : "檢查更新 (Modrinth)";
+                        ? "\{Strings.mods-check-updates-selected-prefix}\{selected-mod-count})"
+                        : Strings.mods-check-updates-default;
                     enabled: target-server != "" && selected-mod-count > 0;
                     clicked => { root.check-updates-requested(); }
                 }
 
                 DangerButton {
                     text: selected-mod-count > 0
-                        ? "刪除 (已勾選 \{selected-mod-count})"
-                        : "刪除已選";
+                        ? "\{Strings.mods-delete-selected-prefix}\{selected-mod-count})"
+                        : Strings.mods-delete-default;
                     enabled: target-server != "" && selected-mod-count > 0;
                     clicked => { root.delete-selected-mods-requested(); }
                 }
@@ -221,33 +222,33 @@ export component ModsPage inherits VerticalLayout {
         alignment: start;
 
         TabButton {
-            text: "已安裝清單 (\{mod-items.length})";
+            text: "\{Strings.mods-tab-installed-prefix}\{mod-items.length})";
             active: active-tab == 0;
             clicked => { active-tab = 0; }
         }
 
         TabButton {
-            text: "安裝佇列 (\{queue-items.length})";
+            text: "\{Strings.mods-tab-queue-prefix}\{queue-items.length})";
             active: active-tab == 1;
             clicked => { active-tab = 1; }
         }
 
         TabButton {
-            text: "網路瀏覽 (Modrinth)";
+            text: Strings.mods-tab-modrinth;
             active: active-tab == 2;
             clicked => { active-tab = 2; }
         }
     }
 
     if active-tab == 0: SectionCard {
-        heading: "已安裝項目";
+        heading: Strings.mods-installed-heading;
 
         HorizontalLayout {
             spacing: 8px;
 
             LineEdit {
                 horizontal-stretch: 1;
-                placeholder-text: "搜尋名稱、ID 或檔名...";
+                placeholder-text: Strings.mods-search-placeholder;
                 text <=> keyword-filter;
                 edited(val) => {
                     root.filter-changed(val);
@@ -255,8 +256,8 @@ export component ModsPage inherits VerticalLayout {
             }
 
             ComboBox {
-                width: 112px;
-                model: ["全部", "已啟用", "已停用"];
+                width: 120px;
+                model: Strings.mods-status-options;
                 current-index: status-filter-index;
                 selected(_) => {
                     status-filter-index = self.current-index;
@@ -266,61 +267,68 @@ export component ModsPage inherits VerticalLayout {
         }
 
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 6px;
             alignment: start;
 
             Button {
                 height: 30px;
-                text: "全選";
+                text: Strings.common-select-all;
                 enabled: target-server != "" && mod-items.length > 0;
                 clicked => { root.select-all-mods-requested(true); }
             }
 
             Button {
                 height: 30px;
-                text: "全不選";
+                text: Strings.common-select-none;
                 enabled: target-server != "" && selected-mod-count > 0;
                 clicked => { root.select-all-mods-requested(false); }
             }
 
             Button {
                 height: 30px;
-                text: "全部啟用";
+                text: Strings.mods-enable-all-btn;
                 enabled: target-server != "" && mod-items.length > 0;
                 clicked => { root.batch-toggle-mods-requested(true); }
             }
 
             Button {
                 height: 30px;
-                text: "全部停用";
+                text: Strings.mods-disable-all-btn;
                 enabled: target-server != "" && mod-items.length > 0;
                 clicked => { root.batch-toggle-mods-requested(false); }
             }
 
+            if Strings.is-english: Text {
+                text: Strings.mods-export-label;
+                font-size: 12px;
+                color: AppTheme.text-muted;
+                vertical-alignment: center;
+            }
+
             Button {
                 height: 30px;
-                text: "匯出 TXT";
+                text: Strings.mods-export-txt-btn;
                 enabled: target-server != "";
                 clicked => { root.export-requested(0); }
             }
 
             Button {
                 height: 30px;
-                text: "匯出 JSON";
+                text: Strings.mods-export-json-btn;
                 enabled: target-server != "";
                 clicked => { root.export-requested(1); }
             }
 
             Button {
                 height: 30px;
-                text: "匯出 HTML";
+                text: Strings.mods-export-html-btn;
                 enabled: target-server != "";
                 clicked => { root.export-requested(2); }
             }
 
             Button {
                 height: 30px;
-                text: "匯出 XLSX";
+                text: Strings.mods-export-xlsx-btn;
                 enabled: target-server != "";
                 clicked => { root.export-requested(3); }
             }
@@ -331,7 +339,7 @@ export component ModsPage inherits VerticalLayout {
             alignment: start;
 
             Text {
-                text: "偵測到 \{update-items.length} 個可用更新";
+                text: "\{Strings.mods-updates-found-prefix}\{update-items.length}\{Strings.mods-updates-found-suffix}";
                 font-size: 12px;
                 font-weight: 600;
                 color: AppTheme.accent;
@@ -339,7 +347,7 @@ export component ModsPage inherits VerticalLayout {
             }
 
             AccentButton {
-                text: "開啟更新勾選視窗";
+                text: Strings.mods-open-updates-btn;
                 clicked => { root.apply-selected-updates-requested(); }
             }
         }
@@ -355,7 +363,7 @@ export component ModsPage inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "相容性與相依性檢查提醒（已比對全部本地模組）：";
+                    text: Strings.mods-compat-heading;
                     font-size: 12px;
                     font-weight: 700;
                     color: AppTheme.warning;
@@ -371,7 +379,7 @@ export component ModsPage inherits VerticalLayout {
         }
 
         if mod-items.length == 0: Text {
-            text: "目錄內尚無符合條件的 .jar 或 .jar.disabled 檔案。";
+            text: Strings.mods-installed-empty;
             font-size: 12px;
             color: AppTheme.text-muted;
         }
@@ -424,7 +432,7 @@ export component ModsPage inherits VerticalLayout {
                                 }
 
                                 Text {
-                                    text: item.enabled ? "已啟用" : "已停用";
+                                    text: item.enabled ? Strings.mods-state-enabled : Strings.mods-state-disabled;
                                     font-size: 11px;
                                     font-weight: 600;
                                     color: item.enabled ? AppTheme.success : AppTheme.danger;
@@ -433,9 +441,10 @@ export component ModsPage inherits VerticalLayout {
                             }
 
                             Text {
-                                text: item.authors != "" ? "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}  ｜  by \{item.authors}" : "\{item.mod-id}  ｜  v\{item.version}  ｜  \{item.loader-hint}  ｜  \{item.size-label}";
+                                text: item.authors != "" ? "\{item.mod-id}  |  v\{item.version}  |  \{item.loader-hint}  |  \{item.size-label}  |  by \{item.authors}" : "\{item.mod-id}  |  v\{item.version}  |  \{item.loader-hint}  |  \{item.size-label}";
                                 font-size: 12px;
                                 color: AppTheme.text-muted;
+                                overflow: elide;
                             }
 
                             if item.description != "": Text {
@@ -464,25 +473,25 @@ export component ModsPage inherits VerticalLayout {
 
                                 Button {
                                     height: 30px;
-                                    text: "顯示";
+                                    text: Strings.mods-btn-reveal;
                                     clicked => { root.reveal-mod-requested(item.file-name); }
                                 }
 
                                 Button {
                                     height: 30px;
-                                    text: "複製";
+                                    text: Strings.mods-btn-copy;
                                     clicked => { root.copy-mod-info-requested(item.file-name); }
                                 }
 
                                 Button {
                                     height: 30px;
-                                    text: "網頁";
+                                    text: Strings.mods-btn-web;
                                     clicked => { root.open-mod-page-requested(item.file-name); }
                                 }
 
                                 Button {
                                     height: 30px;
-                                    text: item.enabled ? "停用" : "啟用";
+                                    text: item.enabled ? Strings.mods-btn-disable : Strings.mods-btn-enable;
                                     clicked => {
                                         root.toggle-mod-requested(item.file-name);
                                     }
@@ -496,27 +505,27 @@ export component ModsPage inherits VerticalLayout {
     }
 
     if active-tab == 1: SectionCard {
-        heading: "安裝佇列";
-        subtitle: "將本機 .jar 加入佇列後批次安裝至目前伺服器的 mods/ 或 plugins/ 目錄。";
+        heading: Strings.mods-queue-heading;
+        subtitle: Strings.mods-queue-subtitle;
 
         HorizontalLayout {
             spacing: 8px;
 
             LineEdit {
                 horizontal-stretch: 1;
-                placeholder-text: "輸入或選擇本機 .jar 檔案完整路徑...";
+                placeholder-text: Strings.mods-queue-placeholder;
                 text <=> local-jar-input;
             }
 
             Button {
                 height: 30px;
-                text: "瀏覽...";
+                text: Strings.common-browse;
                 clicked => { root.browse-jar-requested(); }
             }
 
             Button {
                 height: 30px;
-                text: "加入佇列";
+                text: Strings.mods-enqueue-btn;
                 clicked => {
                     root.enqueue-jar-requested(local-jar-input);
                 }
@@ -528,21 +537,21 @@ export component ModsPage inherits VerticalLayout {
             alignment: start;
 
             AccentButton {
-                text: "執行安裝";
+                text: Strings.mods-run-queue-btn;
                 enabled: target-server != "" && queue-items.length > 0;
                 clicked => { root.run-queue-requested(); }
             }
 
             Button {
                 height: 30px;
-                text: "從清單匯入";
+                text: Strings.mods-import-list-btn;
                 enabled: target-server != "";
                 clicked => { root.import-mod-list-requested(); }
             }
 
             Button {
                 height: 30px;
-                text: "清除已完成";
+                text: Strings.mods-clear-queue-btn;
                 enabled: queue-items.length > 0;
                 clicked => { root.clear-queue-requested(); }
             }
@@ -570,7 +579,7 @@ export component ModsPage inherits VerticalLayout {
         }
 
         if queue-items.length == 0: Text {
-            text: "目前佇列為空。";
+            text: Strings.mods-queue-empty;
             font-size: 12px;
             color: AppTheme.text-muted;
         }
@@ -641,7 +650,7 @@ export component ModsPage inherits VerticalLayout {
 
                             Button {
                                 height: 30px;
-                                text: "移除";
+                                text: Strings.common-remove;
                                 clicked => {
                                     root.remove-queue-item-requested(q.id);
                                 }
@@ -654,15 +663,15 @@ export component ModsPage inherits VerticalLayout {
     }
 
     if active-tab == 2: SectionCard {
-        heading: "網路瀏覽與安裝（Modrinth）";
-        subtitle: "依目前目標伺服器的載入器與 Minecraft 版本搜尋並安全下載驗證 SHA-512。";
+        heading: Strings.mods-modrinth-heading;
+        subtitle: Strings.mods-modrinth-subtitle;
 
         HorizontalLayout {
             spacing: 8px;
 
             LineEdit {
                 horizontal-stretch: 1;
-                placeholder-text: "輸入關鍵字搜尋模組／外掛（例如：Sodium、Lithium、EssentialsX）...";
+                placeholder-text: Strings.mods-modrinth-placeholder;
                 text <=> modrinth-query;
                 accepted(val) => {
                     if target-server != "" {
@@ -672,8 +681,8 @@ export component ModsPage inherits VerticalLayout {
             }
 
             ComboBox {
-                width: 112px;
-                model: ["相關度", "下載數", "更新時間", "最新發布"];
+                width: Strings.is-english ? 132px : 112px;
+                model: Strings.mods-sort-options;
                 current-index: modrinth-sort-index;
                 selected(_) => {
                     modrinth-sort-index = self.current-index;
@@ -684,7 +693,7 @@ export component ModsPage inherits VerticalLayout {
             }
 
             AccentButton {
-                text: "搜尋";
+                text: Strings.mods-search-btn;
                 enabled: target-server != "";
                 clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, 0); }
             }
@@ -696,13 +705,13 @@ export component ModsPage inherits VerticalLayout {
 
             Button {
                 height: 30px;
-                text: "← 上一頁";
+                text: Strings.mods-prev-page;
                 enabled: modrinth-page > 0;
                 clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, modrinth-page - 1); }
             }
 
             Text {
-                text: "第 \{modrinth-page + 1} 頁";
+                text: "\{Strings.mods-page-prefix}\{modrinth-page + 1}\{Strings.mods-page-suffix}";
                 font-size: 12px;
                 color: AppTheme.text-muted;
                 vertical-alignment: center;
@@ -710,7 +719,7 @@ export component ModsPage inherits VerticalLayout {
 
             Button {
                 height: 30px;
-                text: "下一頁 →";
+                text: Strings.mods-next-page;
                 enabled: modrinth-hits.length >= 20;
                 clicked => { root.modrinth-search-paged-requested(modrinth-query, modrinth-sort-index, modrinth-page + 1); }
             }
@@ -730,7 +739,7 @@ export component ModsPage inherits VerticalLayout {
                     alignment: space-between;
 
                     Text {
-                        text: "選擇版本：\{picker-project-title}（共 \{picker-versions.length} 個相容版本）";
+                        text: "\{Strings.mods-picker-prefix}\{picker-project-title}\{Strings.mods-picker-count-prefix}\{picker-versions.length}\{Strings.mods-picker-count-suffix}";
                         font-size: 13px;
                         font-weight: 600;
                         color: AppTheme.text-primary;
@@ -742,11 +751,11 @@ export component ModsPage inherits VerticalLayout {
                         alignment: end;
 
                         ComboBox {
-                            width: 112px;
+                            width: Strings.is-english ? 140px : 112px;
                             height: 30px;
-                            model: ["全部通道", "Release", "Beta", "Alpha"];
+                            model: Strings.mods-channel-options;
                             current-index <=> root.picker-channel-index;
-                            accessible-label: "發行通道篩選";
+                            accessible-label: Strings.mods-channel-a11y;
                             selected => {
                                 root.modrinth-picker-channel-changed(root.picker-channel-index);
                             }
@@ -754,7 +763,7 @@ export component ModsPage inherits VerticalLayout {
 
                         Button {
                             height: 30px;
-                            text: "關閉";
+                            text: Strings.common-close;
                             clicked => { root.modrinth-close-picker-requested(); }
                         }
                     }
@@ -792,7 +801,7 @@ export component ModsPage inherits VerticalLayout {
                                     }
 
                                     Text {
-                                        text: "載入器：\{ver.loaders-label}  ｜  \{ver.dep-summary}";
+                                        text: "\{Strings.mods-picker-loader-prefix}\{ver.loaders-label}  |  \{ver.dep-summary}";
                                         font-size: 11px;
                                         color: ver.has-conflict ? AppTheme.danger : AppTheme.text-muted;
                                         wrap: word-wrap;
@@ -808,12 +817,12 @@ export component ModsPage inherits VerticalLayout {
 
                                         Button {
                                             height: 30px;
-                                            text: "加入佇列";
+                                            text: Strings.mods-enqueue-btn;
                                             clicked => { root.enqueue-modrinth-requested(picker-project-id, ver.version-id, picker-project-title); }
                                         }
 
                                         AccentButton {
-                                            text: "安裝此版本";
+                                            text: Strings.mods-picker-install-btn;
                                             clicked => { root.modrinth-install-version-requested(picker-project-id, ver.version-id, picker-project-title); }
                                         }
                                     }
@@ -826,7 +835,7 @@ export component ModsPage inherits VerticalLayout {
         }
 
         if modrinth-hits.length == 0: Text {
-            text: target-server == "" ? "請先選取目標伺服器。" : "輸入關鍵字並點選「搜尋」以瀏覽 Modrinth 專案。";
+            text: target-server == "" ? Strings.mods-modrinth-empty-no-server : Strings.mods-modrinth-empty-hint;
             font-size: 12px;
             color: AppTheme.text-muted;
         }
@@ -873,7 +882,7 @@ export component ModsPage inherits VerticalLayout {
                                 }
 
                                 Text {
-                                    text: "下載：\{hit.downloads-label}";
+                                    text: "\{Strings.mods-downloads-prefix}\{hit.downloads-label}";
                                     font-size: 11px;
                                     color: AppTheme.accent;
                                     vertical-alignment: center;
@@ -897,7 +906,7 @@ export component ModsPage inherits VerticalLayout {
 
                                 Button {
                                     height: 30px;
-                                    text: "版本與相依";
+                                    text: Strings.mods-versions-btn;
                                     enabled: target-server != "";
                                     clicked => {
                                         root.modrinth-pick-versions-requested(hit.project-id, hit.title);
@@ -906,7 +915,7 @@ export component ModsPage inherits VerticalLayout {
 
                                 Button {
                                     height: 30px;
-                                    text: "加入佇列";
+                                    text: Strings.mods-enqueue-btn;
                                     enabled: target-server != "";
                                     clicked => {
                                         root.enqueue-modrinth-requested(hit.project-id, "", hit.title);
@@ -914,7 +923,7 @@ export component ModsPage inherits VerticalLayout {
                                 }
 
                                 AccentButton {
-                                    text: "安裝最新版";
+                                    text: Strings.mods-install-latest-btn;
                                     enabled: target-server != "";
                                     clicked => {
                                         root.modrinth-install-requested(hit.project-id, hit.title);
@@ -933,7 +942,7 @@ export component ModsPage inherits VerticalLayout {
 
             Button {
                 height: 30px;
-                text: "↑ 回到頂部";
+                text: Strings.mods-scroll-top-btn;
                 clicked => { root.scroll-top-requested(); }
             }
         }
@@ -967,7 +976,7 @@ export component ModsUpdateModal inherits Rectangle {
             spacing: 12px;
 
             Text {
-                text: "模組更新檢查結果（共 \{update-items.length} 個可更新）";
+                text: "\{Strings.mods-update-modal-prefix}\{update-items.length}\{Strings.mods-update-modal-suffix}";
                 font-size: 16px;
                 font-weight: 700;
                 color: AppTheme.text-primary;
@@ -980,21 +989,23 @@ export component ModsUpdateModal inherits Rectangle {
 
                 Button {
                     height: 30px;
-                    text: "全選";
+                    text: Strings.common-select-all;
                     clicked => { root.select-all-requested(true); }
                 }
 
                 Button {
                     height: 30px;
-                    text: "全不選";
+                    text: Strings.common-select-none;
                     clicked => { root.select-all-requested(false); }
                 }
 
                 Text {
-                    text: "更新時將一併自動補齊勾選項目所缺少的必裝依賴";
+                    horizontal-stretch: 1;
+                    text: Strings.mods-update-modal-hint;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                     vertical-alignment: center;
+                    wrap: word-wrap;
                 }
             }
 
@@ -1057,12 +1068,12 @@ export component ModsUpdateModal inherits Rectangle {
 
                 Button {
                     height: 30px;
-                    text: "取消";
+                    text: Strings.common-cancel;
                     clicked => { root.close-requested(); }
                 }
 
                 AccentButton {
-                    text: "一鍵更新所選";
+                    text: Strings.mods-update-apply-btn;
                     enabled: update-items.length > 0;
                     clicked => { root.apply-selected-requested(); }
                 }

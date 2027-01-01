@@ -222,95 +222,203 @@ impl JvmOptionPolicy {
         memory_max_mb: u32,
         loader_type: LoaderKind,
     ) -> Vec<(&'static str, &'static str)> {
+        Self::recommended_jvm_args_details_for_language(
+            java_major,
+            memory_max_mb,
+            loader_type,
+            false,
+        )
+    }
+
+    pub fn recommended_jvm_args_details_for_language(
+        java_major: Option<u32>,
+        memory_max_mb: u32,
+        loader_type: LoaderKind,
+        is_english: bool,
+    ) -> Vec<(&'static str, &'static str)> {
+        let pick = |zh: &'static str, en: &'static str| if is_english { en } else { zh };
         let mut args = Vec::new();
         if let Some(major) = java_major
             && major >= 21
         {
-            args.push(("-XX:+UseZGC", "啟用 ZGC 低延遲垃圾回收器"));
+            args.push((
+                "-XX:+UseZGC",
+                pick(
+                    "啟用 ZGC 低延遲垃圾回收器",
+                    "Enable the low-latency ZGC garbage collector",
+                ),
+            ));
             if major < 23 {
                 args.push((
                     "-XX:+ZGenerational",
-                    "啟用分代 ZGC 大幅降低 CPU 使用率並減少記憶體停頓",
+                    pick(
+                        "啟用分代 ZGC 大幅降低 CPU 使用率並減少記憶體停頓",
+                        "Enable Generational ZGC to lower CPU overhead and memory pauses",
+                    ),
                 ));
             }
             args.push((
                 "-XX:+AlwaysPreTouch",
-                "啟動時預先配置實體記憶體分頁以避免執行時延遲",
+                pick(
+                    "啟動時預先配置實體記憶體分頁以避免執行時延遲",
+                    "Pre-touch physical memory pages at startup to avoid runtime latency",
+                ),
             ));
             args.push((
                 "-XX:+DisableExplicitGC",
-                "禁止模組手動觸發 GC 避免非預期停頓",
+                pick(
+                    "禁止模組手動觸發 GC 避免非預期停頓",
+                    "Prevent mods from triggering explicit GC pauses",
+                ),
             ));
         } else {
-            args.push(("-XX:+UseG1GC", "啟用 G1GC 垃圾回收器平衡吞吐量與延遲"));
+            args.push((
+                "-XX:+UseG1GC",
+                pick(
+                    "啟用 G1GC 垃圾回收器平衡吞吐量與延遲",
+                    "Enable G1GC to balance throughput and pause times",
+                ),
+            ));
             args.push((
                 "-XX:+ParallelRefProcEnabled",
-                "啟用多執行緒處理弱參考減少暫停時間",
+                pick(
+                    "啟用多執行緒處理弱參考減少暫停時間",
+                    "Process weak references in parallel to shorten GC pauses",
+                ),
             ));
             args.push((
                 "-XX:MaxGCPauseMillis=200",
-                "設定最大 GC 暫停時間目標為 200 毫秒",
+                pick(
+                    "設定最大 GC 暫停時間目標為 200 毫秒",
+                    "Target a maximum GC pause time of 200 ms",
+                ),
             ));
             args.push((
                 "-XX:+UnlockExperimentalVMOptions",
-                "解鎖實驗性 JVM 參數以允許進階效能調校",
+                pick(
+                    "解鎖實驗性 JVM 參數以允許進階效能調校",
+                    "Unlock experimental JVM flags for advanced tuning",
+                ),
             ));
-            args.push(("-XX:+DisableExplicitGC", "禁止手動觸發 System.gc"));
-            args.push(("-XX:+AlwaysPreTouch", "啟動時預先配置實體記憶體分頁"));
+            args.push((
+                "-XX:+DisableExplicitGC",
+                pick(
+                    "禁止手動觸發 System.gc",
+                    "Disable explicit System.gc() calls",
+                ),
+            ));
+            args.push((
+                "-XX:+AlwaysPreTouch",
+                pick(
+                    "啟動時預先配置實體記憶體分頁",
+                    "Pre-touch physical memory pages at startup",
+                ),
+            ));
             args.push((
                 "-XX:G1NewSizePercent=30",
-                "設定年輕代初始大小佔總堆積的 30%",
+                pick(
+                    "設定年輕代初始大小佔總堆積的 30%",
+                    "Set initial young generation size to 30% of heap",
+                ),
             ));
-            args.push(("-XX:G1MaxNewSizePercent=40", "設定年輕代最大佔總堆積的 40%"));
+            args.push((
+                "-XX:G1MaxNewSizePercent=40",
+                pick(
+                    "設定年輕代最大佔總堆積的 40%",
+                    "Set maximum young generation size to 40% of heap",
+                ),
+            ));
             if memory_max_mb >= 12_288 {
                 args.push((
                     "-XX:G1HeapRegionSize=16M",
-                    "設定 G1GC 區域大小為 16M（大記憶體最佳化）",
+                    pick(
+                        "設定 G1GC 區域大小為 16M（大記憶體最佳化）",
+                        "Set G1GC heap region size to 16M (large-heap tuning)",
+                    ),
                 ));
             } else {
-                args.push(("-XX:G1HeapRegionSize=8M", "設定 G1GC 區域大小為 8M"));
+                args.push((
+                    "-XX:G1HeapRegionSize=8M",
+                    pick("設定 G1GC 區域大小為 8M", "Set G1GC heap region size to 8M"),
+                ));
             }
             args.push((
                 "-XX:G1ReservePercent=20",
-                "保留 20% 記憶體作為 GC 緩衝防止晉升失敗",
+                pick(
+                    "保留 20% 記憶體作為 GC 緩衝防止晉升失敗",
+                    "Reserve 20% heap headroom to avoid promotion failures",
+                ),
             ));
             args.push((
                 "-XX:G1HeapWastePercent=5",
-                "允許浪費 5% 記憶體以縮短回收時間",
+                pick(
+                    "允許浪費 5% 記憶體以縮短回收時間",
+                    "Allow 5% heap waste to shorten mixed GC cycles",
+                ),
             ));
             args.push((
                 "-XX:G1MixedGCCountTarget=4",
-                "設定混合 GC 目標次數分攤回收壓力",
+                pick(
+                    "設定混合 GC 目標次數分攤回收壓力",
+                    "Spread mixed GC work across 4 target cycles",
+                ),
             ));
             args.push((
                 "-XX:InitiatingHeapOccupancyPercent=15",
-                "提早至 15% 佔用率即開始並行標記適合 Minecraft",
+                pick(
+                    "提早至 15% 佔用率即開始並行標記適合 Minecraft",
+                    "Start concurrent marking early at 15% heap occupancy",
+                ),
             ));
             args.push((
                 "-XX:G1MixedGCLiveThresholdPercent=90",
-                "提高舊生代回收門檻值增加回收效率",
+                pick(
+                    "提高舊生代回收門檻值增加回收效率",
+                    "Raise old-gen live threshold to 90% for efficient reclamation",
+                ),
             ));
             args.push((
                 "-XX:G1RSetUpdatingPauseTimePercent=5",
-                "限制更新記憶集時間比例為 5% 縮短暫停時間",
+                pick(
+                    "限制更新記憶集時間比例為 5% 縮短暫停時間",
+                    "Cap remembered-set update time at 5% to reduce pauses",
+                ),
             ));
             args.push((
                 "-XX:SurvivorRatio=32",
-                "增大 Survivor 區比例減少物件過早晉升",
+                pick(
+                    "增大 Survivor 區比例減少物件過早晉升",
+                    "Adjust survivor ratio to reduce premature object promotion",
+                ),
             ));
             args.push((
                 "-XX:+PerfDisableSharedMem",
-                "停用效能監控資料共享記憶體防止磁碟延遲",
+                pick(
+                    "停用效能監控資料共享記憶體防止磁碟延遲",
+                    "Disable JVM perf shared memory to avoid disk I/O stalls",
+                ),
             ));
             args.push((
                 "-XX:MaxTenuringThreshold=1",
-                "設定物件最大晉升年齡為 1 加速回收短命物件",
+                pick(
+                    "設定物件最大晉升年齡為 1 加速回收短命物件",
+                    "Set max tenuring threshold to 1 for short-lived objects",
+                ),
             ));
             args.push((
                 "-Dusing.aikars.flags=https://mcflags.emc.gs",
-                "Aikar 參數識別標記屬性",
+                pick(
+                    "Aikar 參數識別標記屬性",
+                    "Aikar's flags identification property",
+                ),
             ));
-            args.push(("-Daikars.new.flags=true", "標記使用新版 Aikar 參數"));
+            args.push((
+                "-Daikars.new.flags=true",
+                pick(
+                    "標記使用新版 Aikar 參數",
+                    "Mark modern Aikar's flags preset",
+                ),
+            ));
         }
 
         if let Some(major) = java_major
@@ -318,18 +426,27 @@ impl JvmOptionPolicy {
         {
             args.push((
                 "--enable-native-access=ALL-UNNAMED",
-                "允許未命名模組呼叫原生方法消除 Java 22+ 警告",
+                pick(
+                    "允許未命名模組呼叫原生方法消除 Java 22+ 警告",
+                    "Allow unnamed modules native access to silence Java 22+ warnings",
+                ),
             ));
         }
 
         if loader_type.descriptor().uses_user_jvm_args_file {
             args.push((
                 "-Dfml.readTimeout=120",
-                "增加 FML 讀取逾時至 120 秒避免大型模組包斷線",
+                pick(
+                    "增加 FML 讀取逾時至 120 秒避免大型模組包斷線",
+                    "Raise FML read timeout to 120s for large modpacks",
+                ),
             ));
             args.push((
                 "-Dfml.queryResult=confirm",
-                "自動確認 FML 模組變更警告避免啟動卡住",
+                pick(
+                    "自動確認 FML 模組變更警告避免啟動卡住",
+                    "Auto-confirm FML mod-change prompts on startup",
+                ),
             ));
         }
 
@@ -345,10 +462,15 @@ impl JvmOptionPolicy {
         if existing_args.is_some_and(Self::has_gc_option) {
             return Vec::new();
         }
-        Self::recommended_jvm_args_details(java_major, memory_max_mb, loader_type)
-            .into_iter()
-            .map(|(opt, _)| opt.to_owned())
-            .collect()
+        Self::recommended_jvm_args_details_for_language(
+            java_major,
+            memory_max_mb,
+            loader_type,
+            true,
+        )
+        .into_iter()
+        .map(|(opt, _)| opt.to_owned())
+        .collect()
     }
 }
 

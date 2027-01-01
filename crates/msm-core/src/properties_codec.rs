@@ -203,6 +203,16 @@ impl ServerPropertiesValidator {
         value: &str,
         default_value: Option<&str>,
     ) -> Result<(), String> {
+        Self::validate_property_for_language(key, value, default_value, false)
+    }
+
+    pub fn validate_property_for_language(
+        key: &str,
+        value: &str,
+        default_value: Option<&str>,
+        is_english: bool,
+    ) -> Result<(), String> {
+        let pick = |zh: &'static str, en: &'static str| if is_english { en } else { zh };
         let val = value.trim();
         let lower_key = key.to_ascii_lowercase();
 
@@ -211,48 +221,85 @@ impl ServerPropertiesValidator {
                 if val.is_empty() || is_valid_host_or_ip(val) {
                     Ok(())
                 } else {
-                    Err("請填入有效的 IP 位址（如 127.0.0.1）或留空以繫結所有網路介面".to_owned())
+                    Err(pick(
+                        "請填入有效的 IP 位址（如 127.0.0.1）或留空以繫結所有網路介面",
+                        "Enter a valid IP address (e.g. 127.0.0.1) or leave empty to bind all interfaces",
+                    )
+                    .to_owned())
                 }
             }
             "management-server-host" => {
                 if val.is_empty() || is_valid_host_or_ip(val) {
                     Ok(())
                 } else {
-                    Err("請填入有效的主機名稱或 IP 位址".to_owned())
+                    Err(pick(
+                        "請填入有效的主機名稱或 IP 位址",
+                        "Enter a valid hostname or IP address",
+                    )
+                    .to_owned())
                 }
             }
-            "server-port" | "query.port" | "rcon.port" => in_range(
-                val,
-                1,
-                65_534,
-                &format!("通訊埠 {key} 必須在 1 到 65534 之間"),
-            ),
+            "server-port" | "query.port" | "rcon.port" => {
+                let msg = if is_english {
+                    format!("Port {key} must be between 1 and 65534")
+                } else {
+                    format!("通訊埠 {key} 必須在 1 到 65534 之間")
+                };
+                in_range(val, 1, 65_534, &msg)
+            }
             "management-server-port" => in_range(
                 val,
                 0,
                 65_535,
-                "管理端通訊埠必須介於 0 到 65535 之間（0 為隨機指派）",
+                pick(
+                    "管理端通訊埠必須介於 0 到 65535 之間（0 為隨機指派）",
+                    "Management port must be between 0 and 65535 (0 for random)",
+                ),
             ),
             "max-players" => in_range(
                 val,
                 0,
                 i64::from(i32::MAX),
-                "最大玩家數量必須為大於或等於 0 的整數",
+                pick(
+                    "最大玩家數量必須為大於或等於 0 的整數",
+                    "Max players must be an integer greater than or equal to 0",
+                ),
             ),
-            "view-distance" | "simulation-distance" => {
-                in_range(val, 2, 32, "距離必須介於 2 到 32 之間")
-            }
-            "entity-broadcast-range-percentage" => {
-                in_range(val, 10, 1000, "實體廣播百分比必須介於 10 到 1000 之間")
-            }
-            "function-permission-level" | "op-permission-level" => {
-                in_range(val, 0, 4, "權限等級必須介於 0 到 4 之間")
-            }
+            "view-distance" | "simulation-distance" => in_range(
+                val,
+                2,
+                32,
+                pick(
+                    "距離必須介於 2 到 32 之間",
+                    "Distance must be between 2 and 32",
+                ),
+            ),
+            "entity-broadcast-range-percentage" => in_range(
+                val,
+                10,
+                1000,
+                pick(
+                    "實體廣播百分比必須介於 10 到 1000 之間",
+                    "Entity broadcast range percentage must be between 10 and 1000",
+                ),
+            ),
+            "function-permission-level" | "op-permission-level" => in_range(
+                val,
+                0,
+                4,
+                pick(
+                    "權限等級必須介於 0 到 4 之間",
+                    "Permission level must be between 0 and 4",
+                ),
+            ),
             "max-world-size" => in_range(
                 val,
                 1,
                 29_999_984,
-                "世界最大半徑必須介於 1 到 29999984 之間",
+                pick(
+                    "世界最大半徑必須介於 1 到 29999984 之間",
+                    "Max world size must be between 1 and 29999984",
+                ),
             ),
             "spawn-protection"
             | "player-idle-timeout"
@@ -263,27 +310,50 @@ impl ServerPropertiesValidator {
                 val,
                 0,
                 i64::from(i32::MAX),
-                "此設定必須為大於或等於 0 的整數",
+                pick(
+                    "此設定必須為大於或等於 0 的整數",
+                    "This setting must be an integer greater than or equal to 0",
+                ),
             ),
             "max-tick-time" => in_range(
                 val,
                 -1,
                 i64::MAX,
-                "每 tick 最大毫秒數必須為 -1（停用）或大於等於 0 的整數",
+                pick(
+                    "每 tick 最大毫秒數必須為 -1（停用）或大於等於 0 的整數",
+                    "Max tick time must be -1 (disabled) or an integer >= 0",
+                ),
             ),
             "network-compression-threshold" => in_range(
                 val,
                 -1,
                 i64::from(i32::MAX),
-                "網路壓縮門檻值必須為 -1（停用）或大於等於 0 的整數",
+                pick(
+                    "網路壓縮門檻值必須為 -1（停用）或大於等於 0 的整數",
+                    "Network compression threshold must be -1 (disabled) or an integer >= 0",
+                ),
             ),
-            "text-filtering-version" => in_range(val, 0, 1, "文字過濾版本必須為 0 或 1"),
+            "text-filtering-version" => in_range(
+                val,
+                0,
+                1,
+                pick(
+                    "文字過濾版本必須為 0 或 1",
+                    "Text filtering version must be 0 or 1",
+                ),
+            ),
             "gamemode" => check_options(
                 key,
                 val,
                 &["survival", "creative", "adventure", "spectator"],
+                is_english,
             ),
-            "difficulty" => check_options(key, val, &["peaceful", "easy", "normal", "hard"]),
+            "difficulty" => check_options(
+                key,
+                val,
+                &["peaceful", "easy", "normal", "hard"],
+                is_english,
+            ),
             "online-mode"
             | "white-list"
             | "pvp"
@@ -297,37 +367,45 @@ impl ServerPropertiesValidator {
             | "enforce-secure-profile"
             | "spawn-monsters"
             | "spawn-animals"
-            | "spawn-npcs" => check_bool(val),
+            | "spawn-npcs" => check_bool(val, is_english),
             _ => {
                 if let Some(meta) =
                     crate::properties_metadata::ServerPropertiesMetadata::find(&lower_key)
                 {
                     if meta.is_boolean {
-                        check_bool(val)
+                        check_bool(val, is_english)
                     } else if !meta.options.is_empty() {
-                        check_options(key, val, meta.options)
+                        check_options(key, val, meta.options, is_english)
                     } else {
-                        validate_by_default_type(val, default_value.unwrap_or(meta.default_value))
+                        validate_by_default_type(
+                            val,
+                            default_value.unwrap_or(meta.default_value),
+                            is_english,
+                        )
                     }
                 } else {
-                    validate_by_default_type(val, default_value.unwrap_or(""))
+                    validate_by_default_type(val, default_value.unwrap_or(""), is_english)
                 }
             }
         }
     }
 }
 
-fn check_options(key: &str, val: &str, options: &[&str]) -> Result<(), String> {
+fn check_options(key: &str, val: &str, options: &[&str], is_english: bool) -> Result<(), String> {
     if options.iter().any(|opt| val.eq_ignore_ascii_case(opt)) {
         Ok(())
+    } else if is_english {
+        Err(format!("{key} must be one of: {}", options.join(", ")))
     } else {
         Err(format!("{key} 必須為 {} 中的一項", options.join("、")))
     }
 }
 
-fn check_bool(val: &str) -> Result<(), String> {
+fn check_bool(val: &str, is_english: bool) -> Result<(), String> {
     if val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("false") {
         Ok(())
+    } else if is_english {
+        Err("This setting only accepts true or false".to_owned())
     } else {
         Err("此設定僅允許填入 true 或 false".to_owned())
     }
@@ -340,15 +418,22 @@ fn in_range(val: &str, min: i64, max: i64, error: &str) -> Result<(), String> {
     }
 }
 
-fn validate_by_default_type(val: &str, default_value: &str) -> Result<(), String> {
+fn validate_by_default_type(
+    val: &str,
+    default_value: &str,
+    is_english: bool,
+) -> Result<(), String> {
     if default_value.eq_ignore_ascii_case("true") || default_value.eq_ignore_ascii_case("false") {
-        return check_bool(val);
+        return check_bool(val, is_english);
     }
     if default_value.parse::<i64>().is_ok() {
-        return val
-            .parse::<i64>()
-            .map(|_| ())
-            .map_err(|_| "此設定必須填入整數數值".to_owned());
+        return val.parse::<i64>().map(|_| ()).map_err(|_| {
+            if is_english {
+                "This setting must be an integer value".to_owned()
+            } else {
+                "此設定必須填入整數數值".to_owned()
+            }
+        });
     }
     Ok(())
 }

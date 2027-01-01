@@ -71,7 +71,7 @@ impl AppLogger {
             logger.write_line(
                 "WARN",
                 "session",
-                "偵測到上次執行未正常結束（session.marker 仍存在）",
+                "Previous session did not exit cleanly (session.marker still present)",
             );
         }
         Ok(logger)
@@ -158,7 +158,7 @@ impl AppLogger {
         let mut guard = self
             .inner
             .lock()
-            .map_err(|_| std::io::Error::other("日誌鎖異常"))?;
+            .map_err(|_| std::io::Error::other("Logger mutex poisoned"))?;
         if guard.file.is_some() {
             return Ok(());
         }
@@ -195,7 +195,7 @@ impl AppLogger {
     }
 
     pub fn finish_clean(&self) {
-        self.write_line("INFO", "session", "應用程式已正常結束");
+        self.write_line("INFO", "session", "Application exited cleanly");
         if let Ok(guard) = self.inner.lock()
             && guard.marker_path.exists()
         {

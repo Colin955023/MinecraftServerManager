@@ -29,7 +29,10 @@ pub fn get_server_backup_files_if_any(
         Err(err) => {
             msm_infra::AppLogger::warn_with_detail(
                 "backup",
-                format!("列出伺服器「{}」備份檔案失敗", existing.name().as_str()),
+                format!(
+                    "Failed to list backup files for server '{}'",
+                    existing.name().as_str()
+                ),
                 &err,
             );
             0
@@ -57,21 +60,27 @@ pub fn delete_server_backups_for(
         Err(err) => {
             msm_infra::AppLogger::warn_with_detail(
                 "backup",
-                format!("刪除備份前列舉伺服器「{name}」備份失敗"),
+                format!("Failed to list backups for server '{name}' before deletion"),
                 &err,
             );
             return Err(err);
         }
     };
     let mut removed = 0usize;
+    let is_en = crate::i18n::is_english_active();
     for target in backups {
         if target.is_file() {
             let label = target
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            SafeFileSystem::remove_file_checked(&target)
-                .map_err(|e| CoreError::io(format!("刪除備份檔案失敗 ({label})：{e}")))?;
+            SafeFileSystem::remove_file_checked(&target).map_err(|e| {
+                CoreError::io(if is_en {
+                    format!("Failed to delete backup file ({label}): {e}")
+                } else {
+                    format!("刪除備份檔案失敗 ({label})：{e}")
+                })
+            })?;
             removed += 1;
         }
     }
@@ -86,9 +95,10 @@ pub fn require_configured_backup_dir(
 ) -> CoreResult<PathBuf> {
     let trimmed = config_backup_path.trim();
     if trimmed.is_empty() {
-        return Err(CoreError::backup(
+        return Err(CoreError::backup(crate::i18n::tr_active(
             "尚未設定外部備份路徑，請先選擇備份資料夾（不可位於伺服器目錄或程式資料目錄內）",
-        ));
+            "External backup path is not configured. Select a backup folder outside the server and app data directories.",
+        )));
     }
     let backup_dir = PathBuf::from(trimmed);
     ServerBackupService::new(servers_root).validate_strict_backup_dir(

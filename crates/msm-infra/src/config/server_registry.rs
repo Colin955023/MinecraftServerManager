@@ -199,7 +199,7 @@ impl ServerConfigPayload {
             Err(err) => {
                 AppLogger::warn(
                     "registry",
-                    format!("略過無效伺服器名稱條目 ({})：{err}", self.name),
+                    format!("Skipping invalid server name entry ({}): {err}", self.name),
                 );
                 return None;
             }
@@ -210,7 +210,7 @@ impl ServerConfigPayload {
                 AppLogger::warn(
                     "registry",
                     format!(
-                        "略過伺服器「{}」：Minecraft 版本無效 ({})：{err}",
+                        "Skipping server '{}': invalid Minecraft version ({}): {err}",
                         self.name, self.minecraft_version
                     ),
                 );
@@ -221,7 +221,7 @@ impl ServerConfigPayload {
             AppLogger::warn(
                 "registry",
                 format!(
-                    "略過伺服器「{}」：無法識別的載入器類型 ({})",
+                    "Skipping server '{}': unrecognized loader type ({})",
                     self.name, self.loader_type
                 ),
             );
@@ -260,7 +260,10 @@ impl ServerConfigPayload {
             Err(err) => {
                 AppLogger::warn(
                     "registry",
-                    format!("略過伺服器「{}」：設定驗證失敗：{err}", self.name),
+                    format!(
+                        "Skipping server '{}': config validation failed: {err}",
+                        self.name
+                    ),
                 );
                 None
             }
@@ -283,7 +286,10 @@ static SHARED_REGISTRY_CACHES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Registr
 fn shared_cache_for(file_path: &Path) -> Arc<Mutex<RegistryCache>> {
     let key = PathBuf::from(file_path.to_string_lossy().to_ascii_lowercase());
     let mut map = SHARED_REGISTRY_CACHES.lock().unwrap_or_else(|e| {
-        AppLogger::warn("registry", "伺服器清單快取表鎖狀態異常，已嘗試復原");
+        AppLogger::warn(
+            "registry",
+            "Server registry cache mutex poisoned; recovering",
+        );
         e.into_inner()
     });
     map.entry(key)
@@ -421,7 +427,10 @@ impl ServerRegistryStore {
                 cache.corrupt_active = true;
                 AppLogger::error_with_detail(
                     "registry",
-                    format!("servers.json 損毀無法解析 ({})", self.file_path.display()),
+                    format!(
+                        "servers.json is corrupt and cannot be parsed ({})",
+                        self.file_path.display()
+                    ),
                     &err,
                 );
                 let mut warn_msg = format!(
@@ -440,7 +449,7 @@ impl ServerRegistryStore {
                             AppLogger::error_with_detail(
                                 "registry",
                                 format!(
-                                    "備份損毀的 servers.json 為 .bad 失敗 ({})",
+                                    "Failed to back up corrupt servers.json to .bad ({})",
                                     self.file_path.display()
                                 ),
                                 &preserve_err,

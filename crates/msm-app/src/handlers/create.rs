@@ -24,11 +24,14 @@ fn dispatch_init_boot_event(
                     .borrow_mut()
                     .insert(prev.server_name().to_ascii_lowercase(), prev);
             }
+            let lang = msm_app::i18n::active_language();
             let mut session = ServerMonitorSession::new(server_name, server_dir);
-            session.push_display_lines(&[
-                "[初始化驗證] 正在啟動伺服器並等待就緒（偵測到 Done (...) 後將自動停止）..."
-                    .to_owned(),
-            ]);
+            session.push_display_lines(&[lang
+                .tr(
+                    "[初始化驗證] 正在啟動伺服器並等待就緒（偵測到 Done (...) 後將自動停止）...",
+                    "[Init Verification] Starting server and waiting for ready state (will stop automatically after Done (...))...",
+                )
+                .to_owned()]);
             *monitor.borrow_mut() = Some(session);
             sync_monitor_ui(w, monitor, true);
         }
@@ -60,10 +63,11 @@ fn dispatch_init_boot_event(
             verified_ready,
             summary,
         } => {
+            let lang = msm_app::i18n::active_language();
             let tag = if verified_ready {
-                "[初始化驗證完成]"
+                lang.tr("[初始化驗證完成]", "[Init Verification Passed]")
             } else {
-                "[初始化驗證未就緒]"
+                lang.tr("[初始化驗證未就緒]", "[Init Verification Incomplete]")
             };
             let line = format!("{tag} {summary}");
             let expected = init_server_name.borrow().clone();
@@ -180,14 +184,18 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_rl.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let user_dir = state_rl.borrow().user_data_dir().clone();
             let loader_idx = w.get_create_loader_index();
             let current_mc = w.get_create_mc_version().to_string();
             if current_mc.trim().is_empty() {
                 show_toast(
                     &w,
-                    "無法重新載入載入器版本",
-                    "請先選擇一個 Minecraft 版本。",
+                    lang.tr("無法重新載入載入器版本", "Cannot reload loader versions"),
+                    lang.tr(
+                        "請先選擇一個 Minecraft 版本。",
+                        "Please select a Minecraft version first.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -199,7 +207,10 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             });
             spawn_ui_task(
                 &w,
-                "正在重新載入載入器版本清單...",
+                lang.tr(
+                    "正在重新載入載入器版本清單...",
+                    "Reloading loader versions...",
+                ),
                 move || {
                     fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &current_mc, true)
                 },
@@ -207,6 +218,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                     if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
+                    let lang = msm_app::i18n::active_language();
                     match res {
                         Ok(loader_list) => {
                             w.set_create_loader_versions(to_string_model(&loader_list));
@@ -214,20 +226,38 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                                 loader_list.first().cloned().unwrap_or_default().into(),
                             );
                             let msg = if loader_list.is_empty() {
-                                "已是最新狀態，目前沒有新的版本資料。".to_owned()
+                                lang.tr(
+                                    "已是最新狀態，目前沒有新的版本資料。",
+                                    "Already up to date; no new versions available.",
+                                )
+                                .to_owned()
+                            } else if lang.is_english() {
+                                format!(
+                                    "Loader version list updated ({} available).",
+                                    loader_list.len()
+                                )
                             } else {
                                 format!(
                                     "已更新載入器版本清單，共 {} 筆可用版本。",
                                     loader_list.len()
                                 )
                             };
-                            show_toast(&w, "已更新載入器版本", &msg, ToastSeverity::Success);
-                        }
-                        Err(err) => {
                             show_toast(
                                 &w,
-                                "重新載入載入器版本失敗",
-                                &err.to_string(),
+                                lang.tr("已更新載入器版本", "Loader versions updated"),
+                                &msg,
+                                ToastSeverity::Success,
+                            );
+                        }
+                        Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr(
+                                    "重新載入載入器版本失敗",
+                                    "Failed to reload loader versions",
+                                ),
+                                &detail,
                                 ToastSeverity::Error,
                             );
                         }
@@ -244,6 +274,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_cat.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let user_dir = state_cat.borrow().user_data_dir().clone();
             let user_dir_done = user_dir.clone();
             let loader_idx = w.get_create_loader_index();
@@ -255,7 +286,10 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             });
             spawn_ui_task(
                 &w,
-                "正在重新載入 Minecraft 版本清單...",
+                lang.tr(
+                    "正在重新載入 Minecraft 版本清單...",
+                    "Reloading Minecraft versions...",
+                ),
                 move || {
                     let mc_list = fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, true)?;
                     let picked_mc = if mc_list.iter().any(|v| v == &current_mc) {
@@ -269,6 +303,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                     if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
+                    let lang = msm_app::i18n::active_language();
                     match res {
                         Ok((mc_list, picked_mc)) => {
                             let mc_count = mc_list.len();
@@ -282,13 +317,19 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                             maybe_apply_default_server_name(&w, loader_idx, &picked_mc);
                             refresh_create_jvm_preview(&w, &user_dir_done);
                             let msg = if mc_count == 0 {
-                                "已是最新狀態，目前沒有可用的 Minecraft 版本資料。".to_owned()
+                                lang.tr(
+                                    "已是最新狀態，目前沒有可用的 Minecraft 版本資料。",
+                                    "Already up to date; no Minecraft versions available.",
+                                )
+                                .to_owned()
+                            } else if lang.is_english() {
+                                format!("Minecraft version list updated ({mc_count} available).")
                             } else {
                                 format!("已更新 Minecraft 版本清單，共 {mc_count} 筆可用版本。")
                             };
                             show_toast(
                                 &w,
-                                "已更新 Minecraft 版本清單",
+                                lang.tr("已更新 Minecraft 版本清單", "Minecraft versions updated"),
                                 &msg,
                                 ToastSeverity::Success,
                             );
@@ -296,13 +337,14 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                         Err(err) => {
                             AppLogger::warn_with_detail(
                                 "catalog",
-                                "載入 Minecraft 版本清單失敗",
+                                "Failed to load Minecraft version list",
                                 &err,
                             );
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
                             show_toast(
                                 &w,
-                                "載入版本清單失敗",
-                                &err.to_string(),
+                                lang.tr("載入版本清單失敗", "Failed to load versions"),
+                                &detail,
                                 ToastSeverity::Warning,
                             );
                         }
@@ -319,6 +361,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_lc.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let user_dir = state_lc.borrow().user_data_dir().clone();
             if let Some(mc_list) = try_read_cached_mc_versions(&user_dir, loader_idx) {
                 let picked_mc = mc_list.first().cloned().unwrap_or_default();
@@ -346,7 +389,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                     });
                     spawn_ui_task(
                         &w,
-                        "正在取得載入器版本...",
+                        lang.tr("正在取得載入器版本...", "Fetching loader versions..."),
                         move || {
                             fetch_loader_versions_for_mc_cached(
                                 &user_dir, loader_idx, &mc_bg, false,
@@ -356,6 +399,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                             if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                                 return;
                             }
+                            let lang = msm_app::i18n::active_language();
                             match res {
                                 Ok(loader_list) => {
                                     let lv_model: Vec<SharedString> =
@@ -366,10 +410,14 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                                     );
                                 }
                                 Err(err) => {
+                                    let detail = msm_app::i18n::format_core_error(&err, lang);
                                     show_toast(
                                         &w,
-                                        "載入載入器版本失敗",
-                                        &err.to_string(),
+                                        lang.tr(
+                                            "載入載入器版本失敗",
+                                            "Failed to load loader versions",
+                                        ),
+                                        &detail,
                                         ToastSeverity::Warning,
                                     );
                                 }
@@ -387,7 +435,10 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             let user_dir_done = user_dir.clone();
             spawn_ui_task(
                 &w,
-                "正在切換載入器版本清單...",
+                lang.tr(
+                    "正在切換載入器版本清單...",
+                    "Loading version list for loader...",
+                ),
                 move || {
                     let mc_list =
                         fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, false)?;
@@ -408,6 +459,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                     if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
+                    let lang = msm_app::i18n::active_language();
                     match res {
                         Ok((mc_list, picked_mc, loader_list, loader_err)) => {
                             let mc_model: Vec<SharedString> =
@@ -428,18 +480,22 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                             if let Some(err_msg) = loader_err {
                                 show_toast(
                                     &w,
-                                    "載入載入器版本失敗",
+                                    lang.tr("載入載入器版本失敗", "Failed to load loader versions"),
                                     &err_msg,
                                     ToastSeverity::Warning,
                                 );
                             }
                         }
                         Err(err) => {
-                            AppLogger::warn("catalog", format!("切換載入器清單失敗：{err}"));
+                            AppLogger::warn(
+                                "catalog",
+                                format!("Failed to switch loader catalog: {err}"),
+                            );
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
                             show_toast(
                                 &w,
-                                "載入版本失敗",
-                                &err.to_string(),
+                                lang.tr("載入版本失敗", "Failed to load versions"),
+                                &detail,
                                 ToastSeverity::Warning,
                             );
                         }
@@ -456,6 +512,7 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_mc.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let user_dir = state_mc.borrow().user_data_dir().clone();
             let loader_idx = w.get_create_loader_index();
             let mc = mc_ver.to_string();
@@ -478,12 +535,13 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
             });
             spawn_ui_task(
                 &w,
-                "正在取得載入器版本...",
+                lang.tr("正在取得載入器版本...", "Fetching loader versions..."),
                 move || fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &mc, false),
                 move |w, res| {
                     if CREATE_CATALOG_GEN.with(|g| g.get()) != req_gen {
                         return;
                     }
+                    let lang = msm_app::i18n::active_language();
                     match res {
                         Ok(loader_list) => {
                             w.set_create_loader_versions(to_string_model(&loader_list));
@@ -492,10 +550,11 @@ fn register_catalog_callbacks(ctx: &super::AppContext<'_>) {
                             );
                         }
                         Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
                             show_toast(
                                 &w,
-                                "載入載入器版本失敗",
-                                &err.to_string(),
+                                lang.tr("載入載入器版本失敗", "Failed to load loader versions"),
+                                &detail,
                                 ToastSeverity::Warning,
                             );
                         }
@@ -517,11 +576,15 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
         let Some(w) = weak_url.upgrade() else {
             return;
         };
+        let lang = msm_app::i18n::active_language();
         if url.chars().any(char::is_control) {
             show_toast(
                 &w,
-                "無法開啟連結",
-                "已拒絕開啟含控制字元的外部 URL",
+                lang.tr("無法開啟連結", "Cannot open link"),
+                lang.tr(
+                    "已拒絕開啟含控制字元的外部 URL",
+                    "Blocked opening an external URL containing control characters.",
+                ),
                 ToastSeverity::Warning,
             );
             return;
@@ -538,10 +601,15 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
                     .args(["url.dll,FileProtocolHandler", parsed.as_str()])
                     .spawn()
                 {
+                    let msg = if lang.is_english() {
+                        format!("Unable to launch browser for link: {err}")
+                    } else {
+                        format!("無法啟動瀏覽器開啟連結：{err}")
+                    };
                     show_toast(
                         &w,
-                        "開啟外部連結失敗",
-                        &format!("無法啟動瀏覽器開啟連結：{err}"),
+                        lang.tr("開啟外部連結失敗", "Failed to open external link"),
+                        &msg,
                         ToastSeverity::Warning,
                     );
                 }
@@ -549,7 +617,7 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
             Err(err) => {
                 show_toast(
                     &w,
-                    "已拒絕開啟外部連結",
+                    lang.tr("已拒絕開啟外部連結", "External link blocked"),
                     &err.to_string(),
                     ToastSeverity::Warning,
                 );
@@ -564,27 +632,35 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_cj.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let user_dir = state_cj.borrow().user_data_dir().clone();
             let mc_ver = w.get_create_mc_version().to_string();
             let user_dir_bg = user_dir.clone();
             spawn_ui_task(
                 &w,
-                "正在自動偵測相容的 Java 環境...",
+                lang.tr(
+                    "正在自動偵測相容的 Java 環境...",
+                    "Detecting compatible Java runtime...",
+                ),
                 move || auto_detect_java_for_mc(&user_dir_bg, &mc_ver),
-                move |w, res| match res {
-                    Ok((java_path, hint)) => {
-                        w.set_create_java_path(java_path.into());
-                        w.set_create_java_hint(hint.into());
-                        refresh_create_jvm_preview(&w, &user_dir);
-                    }
-                    Err(err) => {
-                        w.set_create_java_hint(err.to_string().into());
-                        show_toast(
-                            &w,
-                            "自動偵測 Java 失敗",
-                            &err.to_string(),
-                            ToastSeverity::Warning,
-                        );
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok((java_path, hint)) => {
+                            w.set_create_java_path(java_path.into());
+                            w.set_create_java_hint(hint.into());
+                            refresh_create_jvm_preview(&w, &user_dir);
+                        }
+                        Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            w.set_create_java_hint(detail.clone().into());
+                            show_toast(
+                                &w,
+                                lang.tr("自動偵測 Java 失敗", "Failed to detect Java"),
+                                &detail,
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                 },
             );
@@ -623,6 +699,7 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
                 let preview = w.get_create_recommended_jvm_preview().to_string();
                 let raw_flags = preview
                     .split_once('：')
+                    .or_else(|| preview.split_once(':'))
                     .map(|(_, args)| args.trim())
                     .unwrap_or("");
                 if !raw_flags.is_empty()
@@ -638,12 +715,16 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
         let weak_rf = window.as_weak();
         window.on_create_reset_form_requested(move || {
             if let Some(w) = weak_rf.upgrade() {
+                let lang = msm_app::i18n::active_language();
                 *confirm_rf.borrow_mut() = Some(PendingConfirmAction::ResetCreateForm);
                 show_confirm(
                     &w,
-                    "重設建立表單確認",
-                    "確定要將建立伺服器表單重設為初次啟動預設值嗎？目前的輸入內容將會清除。",
-                    "確認重設",
+                    lang.tr("重設建立表單確認", "Reset Create Form"),
+                    lang.tr(
+                        "確定要將建立伺服器表單重設為初次啟動預設值嗎？目前的輸入內容將會清除。",
+                        "Reset the create server form to its default values? All current input will be cleared.",
+                    ),
+                    lang.tr("確認重設", "Reset"),
                     true,
                 );
             }
@@ -697,6 +778,7 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         let Some(w) = weak_create.upgrade() else {
             return;
         };
+        let lang = msm_app::i18n::active_language();
         let (root, user_dir) = {
             let borrowed = state_create.borrow();
             (
@@ -708,7 +790,13 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         let loader_kind = match loader_from_index(loader_idx) {
             Ok(kind) => kind,
             Err(err) => {
-                show_toast(&w, "表單驗證失敗", &err.to_string(), ToastSeverity::Warning);
+                let detail = msm_app::i18n::format_core_error(&err, lang);
+                show_toast(
+                    &w,
+                    lang.tr("表單驗證失敗", "Validation failed"),
+                    &detail,
+                    ToastSeverity::Warning,
+                );
                 return;
             }
         };
@@ -717,17 +805,23 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         if name_trimmed.is_empty() {
             show_toast(
                 &w,
-                "表單驗證失敗",
-                "請輸入伺服器名稱。",
+                lang.tr("表單驗證失敗", "Validation failed"),
+                lang.tr("請輸入伺服器名稱。", "Please enter a server name."),
                 ToastSeverity::Warning,
             );
             return;
         }
         if let Err(err) = msm_domain::ServerName::parse(name_trimmed) {
+            let detail = msm_app::i18n::format_domain_error(&err, lang);
+            let msg = if lang.is_english() {
+                format!("Invalid server name: {detail}")
+            } else {
+                format!("伺服器名稱無效：{detail}")
+            };
             show_toast(
                 &w,
-                "表單驗證失敗",
-                &format!("伺服器名稱無效：{err}"),
+                lang.tr("表單驗證失敗", "Validation failed"),
+                &msg,
                 ToastSeverity::Warning,
             );
             return;
@@ -739,10 +833,15 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
             .is_some()
             || root.join(name_trimmed).exists()
         {
+            let msg = if lang.is_english() {
+                format!("A server or folder named \"{name_trimmed}\" already exists. Please choose a different name.")
+            } else {
+                format!("伺服器名稱或目錄「{name_trimmed}」已存在，請更換名稱。")
+            };
             show_toast(
                 &w,
-                "表單驗證失敗",
-                &format!("伺服器名稱或目錄「{name_trimmed}」已存在，請更換名稱。"),
+                lang.tr("表單驗證失敗", "Validation failed"),
+                &msg,
                 ToastSeverity::Warning,
             );
             return;
@@ -751,27 +850,38 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         if mc_ver_str.trim().is_empty() {
             show_toast(
                 &w,
-                "表單驗證失敗",
-                "請先選擇 Minecraft 版本。",
+                lang.tr("表單驗證失敗", "Validation failed"),
+                lang.tr("請先選擇 Minecraft 版本。", "Please select a Minecraft version first."),
                 ToastSeverity::Warning,
             );
             return;
         }
         if let Err(err) = msm_domain::MinecraftVersion::parse(mc_ver_str.trim()) {
+            let detail = msm_app::i18n::format_domain_error(&err, lang);
+            let msg = if lang.is_english() {
+                format!("Invalid Minecraft version: {detail}")
+            } else {
+                format!("Minecraft 版本無效：{detail}")
+            };
             show_toast(
                 &w,
-                "表單驗證失敗",
-                &format!("Minecraft 版本無效：{err}"),
+                lang.tr("表單驗證失敗", "Validation failed"),
+                &msg,
                 ToastSeverity::Warning,
             );
             return;
         }
         let java_path_str = w.get_create_java_path().to_string();
         if !java_path_str.trim().is_empty() && !Path::new(java_path_str.trim()).is_file() {
+            let msg = if lang.is_english() {
+                format!("Specified Java path does not exist: {}", java_path_str.trim())
+            } else {
+                format!("指定的 Java 路徑不存在：{}", java_path_str.trim())
+            };
             show_toast(
                 &w,
-                "表單驗證失敗",
-                &format!("指定的 Java 路徑不存在：{}", java_path_str.trim()),
+                lang.tr("表單驗證失敗", "Validation failed"),
+                &msg,
                 ToastSeverity::Warning,
             );
             return;
@@ -782,21 +892,36 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
             match msm_app::server_pages::parse_memory_pair(&mem_max, &mem_min_raw) {
                 Ok(pair) => pair,
                 Err(err) => {
-                    show_toast(&w, "表單驗證失敗", &err.to_string(), ToastSeverity::Warning);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("表單驗證失敗", "Validation failed"),
+                        &detail,
+                        ToastSeverity::Warning,
+                    );
                     return;
                 }
             };
         if let Err(err) =
             msm_app::server_pages::validate_memory_against_system(mem_max_mb, mem_min_opt)
         {
-            show_toast(&w, "記憶體設定無效", &err.to_string(), ToastSeverity::Error);
+            let detail = msm_app::i18n::format_core_error(&err, lang);
+            show_toast(
+                &w,
+                lang.tr("記憶體設定無效", "Invalid memory settings"),
+                &detail,
+                ToastSeverity::Error,
+            );
             return;
         }
         if !w.get_create_accept_eula() {
             show_toast(
                 &w,
-                "表單驗證失敗",
-                "請先閱讀並同意 Minecraft EULA，未同意前無法建立伺服器。",
+                lang.tr("表單驗證失敗", "Validation failed"),
+                lang.tr(
+                    "請先閱讀並同意 Minecraft EULA，未同意前無法建立伺服器。",
+                    "Please read and accept the Minecraft EULA before creating a server.",
+                ),
                 ToastSeverity::Warning,
             );
             return;
@@ -814,7 +939,13 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         ) {
             Ok(v) => v,
             Err(err) => {
-                show_toast(&w, "JVM 參數無效", &err.to_string(), ToastSeverity::Error);
+                let detail = msm_app::i18n::format_core_error(&err, lang);
+                show_toast(
+                    &w,
+                    lang.tr("JVM 參數無效", "Invalid JVM arguments"),
+                    &detail,
+                    ToastSeverity::Error,
+                );
                 return;
             }
         };
@@ -828,8 +959,11 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         {
             show_toast(
                 &w,
-                "Invalid loader version",
-                "Loader version may only contain letters, digits, '.', '-', '_', '+' and must include a digit.",
+                lang.tr("載入器版本格式無效", "Invalid loader version"),
+                lang.tr(
+                    "載入器版本僅能包含英數字與 '.'、'-'、'_'、'+'，且須包含至少一個數字。",
+                    "Loader version may only contain letters, digits, '.', '-', '_', '+' and must include at least one digit.",
+                ),
                 ToastSeverity::Warning,
             );
             return;
@@ -849,8 +983,11 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         let Some(create_reset) = BG_TASKS.create_or_import.try_acquire() else {
             show_toast(
                 &w,
-                "建立／匯入進行中",
-                "已有伺服器正在建立或匯入中，請待完成後再試。",
+                lang.tr("建立／匯入進行中", "Create/Import in progress"),
+                lang.tr(
+                    "已有伺服器正在建立或匯入中，請待完成後再試。",
+                    "Another server is currently being created or imported. Please wait until it finishes.",
+                ),
                 ToastSeverity::Warning,
             );
             return;
@@ -860,7 +997,11 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
         let stage_target = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(48));
         let stage_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let anim_timer_slot: Rc<RefCell<Option<Timer>>> = Rc::new(RefCell::new(None));
-        w.set_busy_message("步驟 1/3：正在驗證 Java 並下載安裝載入器核心...".into());
+        let step1_msg = lang.tr(
+            "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
+            "Step 1/3: Verifying Java and downloading loader core...",
+        );
+        w.set_busy_message(step1_msg.into());
         w.set_busy_progress(5);
         {
             let weak_anim = w.as_weak();
@@ -902,7 +1043,7 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
             spawn_init_boot_pump(&w, &state_create, &monitor_create, &bg_mon_create);
         spawn_ui_task(
             &w,
-            "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
+            step1_msg,
             move || {
                 let _create_reset = create_reset;
                 create_server_online_and_verify_with_events(
@@ -910,13 +1051,14 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
                     &user_dir,
                     &input,
                     |stage| {
-                        let (base_pct, ceil_pct) = if stage.starts_with("步驟 3/") {
-                            (82, 98)
-                        } else if stage.starts_with("步驟 2/") {
-                            (50, 80)
-                        } else {
-                            (10, 48)
-                        };
+                        let (base_pct, ceil_pct) =
+                            if stage.starts_with("步驟 3/") || stage.starts_with("Step 3/") {
+                                (82, 98)
+                            } else if stage.starts_with("步驟 2/") || stage.starts_with("Step 2/") {
+                                (50, 80)
+                            } else {
+                                (10, 48)
+                            };
                         target_cb.store(ceil_pct, std::sync::atomic::Ordering::Release);
                         let msg = stage.to_owned();
                         let weak_s = weak_stage.clone();
@@ -941,6 +1083,7 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
                     t.stop();
                 }
                 drain_boot(&w);
+                let lang = msm_app::i18n::active_language();
                 match res {
                     Ok((created, init_report)) => {
                         let created_name = created.config.name().as_str().to_owned();
@@ -957,26 +1100,41 @@ fn register_create_submit(ctx: &super::AppContext<'_>) {
                         let (toast_title, sev) = if go_manage {
                             AppLogger::info(
                                 "create",
-                                format!("建立伺服器 {created_name}：{}", init_report.summary),
+                                format!("Server created: {created_name} ({})", init_report.summary),
                             );
-                            ("已建立伺服器", ToastSeverity::Success)
+                            (lang.tr("已建立伺服器", "Server created"), ToastSeverity::Success)
                         } else {
                             AppLogger::warn(
                                 "create",
-                                format!("建立伺服器 {created_name}：{}", init_report.summary),
+                                format!(
+                                    "Server created (init not ready): {created_name} ({})",
+                                    init_report.summary
+                                ),
                             );
-                            ("已建立伺服器（初始化未就緒）", ToastSeverity::Error)
+                            (
+                                lang.tr(
+                                    "已建立伺服器（初始化未就緒）",
+                                    "Server created (init incomplete)",
+                                ),
+                                ToastSeverity::Error,
+                            )
                         };
-                        show_toast(
-                            &w,
-                            toast_title,
-                            &format!("{created_name}：{}", init_report.summary),
-                            sev,
-                        );
+                        let toast_body = if lang.is_english() {
+                            format!("{created_name}: {}", init_report.summary)
+                        } else {
+                            format!("{created_name}：{}", init_report.summary)
+                        };
+                        show_toast(&w, toast_title, &toast_body, sev);
                     }
                     Err(err) => {
-                        AppLogger::warn_with_detail("create", "建立伺服器失敗", &err);
-                        show_toast(&w, "建立伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                        AppLogger::warn_with_detail("create", "Server creation failed", &err);
+                        let detail = msm_app::i18n::format_core_error(&err, lang);
+                        show_toast(
+                            &w,
+                            lang.tr("建立伺服器失敗", "Failed to create server"),
+                            &detail,
+                            ToastSeverity::Error,
+                        );
                     }
                 }
             },
@@ -1000,6 +1158,7 @@ fn register_import_submit(ctx: &super::AppContext<'_>) {
         let Some(w) = weak_import.upgrade() else {
             return;
         };
+        let lang = msm_app::i18n::active_language();
         let (root, user_dir) = {
             let borrowed = state_import.borrow();
             (
@@ -1036,16 +1195,26 @@ fn register_import_submit(ctx: &super::AppContext<'_>) {
             if w.get_confirm_visible() || confirm_import.borrow().is_some() {
                 show_toast(
                     &w,
-                    "請先處理目前對話框",
-                    "目前仍有未關閉的確認視窗，請先完成後再執行遷移匯入。",
+                    lang.tr("請先處理目前對話框", "Active dialog pending"),
+                    lang.tr(
+                        "目前仍有未關閉的確認視窗，請先完成後再執行遷移匯入。",
+                        "Please resolve the current confirmation dialog before starting a move import.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
             }
-            let confirm_msg = format!(
-                "您選擇了「遷移模式」，匯入完成並驗證後將刪除原始來源：\n{}\n\n確定要繼續嗎？",
-                raw_source.trim()
-            );
+            let confirm_msg = if lang.is_english() {
+                format!(
+                    "You selected Move mode. After the import finishes and is verified, the original source will be deleted:\n{}\n\nAre you sure you want to continue?",
+                    raw_source.trim()
+                )
+            } else {
+                format!(
+                    "您選擇了「遷移模式」，匯入完成並驗證後將刪除原始來源：\n{}\n\n確定要繼續嗎？",
+                    raw_source.trim()
+                )
+            };
             let state_c = state_import.clone();
             let monitor_c = monitor_import.clone();
             let bg_c = bg_mon_import.clone();
@@ -1062,13 +1231,19 @@ fn register_import_submit(ctx: &super::AppContext<'_>) {
                 }),
                 on_cancel: None,
             });
-            show_confirm(&w, "確認遷移匯入", &confirm_msg, "確認遷移", true);
+            show_confirm(
+                &w,
+                lang.tr("確認遷移匯入", "Confirm Move Import"),
+                &confirm_msg,
+                lang.tr("確認遷移", "Move & Import"),
+                true,
+            );
             return;
         }
         AppLogger::info(
             "import",
             format!(
-                "開始匯入伺服器：kind={src_kind:?}, mode={transfer_mode:?}, name={resolved_name}"
+                "Starting server import: kind={src_kind:?}, mode={transfer_mode:?}, name={resolved_name}"
             ),
         );
         start_import_server_task(
@@ -1101,14 +1276,18 @@ fn start_import_server_task(
     input: ImportServerFormInput,
     ctx: ImportFollowupCtx,
 ) {
+    let lang = msm_app::i18n::active_language();
     let state_done = ctx.state.clone();
     let monitor_done = ctx.monitor.clone();
     let bg_mon_done = ctx.bg_monitors.clone();
     let Some(import_reset) = BG_TASKS.create_or_import.try_acquire() else {
         show_toast(
             w,
-            "建立／匯入進行中",
-            "已有伺服器正在建立或匯入中，請待完成後再試。",
+            lang.tr("建立／匯入進行中", "Create/Import in progress"),
+            lang.tr(
+                "已有伺服器正在建立或匯入中，請待完成後再試。",
+                "Another server is currently being created or imported. Please wait until it finishes.",
+            ),
             ToastSeverity::Warning,
         );
         return;
@@ -1119,7 +1298,7 @@ fn start_import_server_task(
     let user_dir_bg = user_dir;
     spawn_ui_task(
         w,
-        "正在準備匯入伺服器...",
+        lang.tr("正在準備匯入伺服器...", "Preparing server import..."),
         move || {
             let _import_reset = import_reset;
             let outcome = import_server_online_with_events(
@@ -1149,6 +1328,7 @@ fn start_import_server_task(
         },
         move |w, res| {
             drain_boot(&w);
+            let lang = msm_app::i18n::active_language();
             match res {
                 Ok((outcome, missing_java)) => {
                     w.set_import_source_path("".into());
@@ -1160,12 +1340,27 @@ fn start_import_server_task(
                     let selected_row =
                         refresh_server_list(&w, &state_done, Some(&outcome.server_name));
                     let mut detail = if outcome.pending_mrpack_files > 0 {
+                        if lang.is_english() {
+                            format!(
+                                "{} ({} {}, {} pending downloads)",
+                                outcome.server_name,
+                                outcome.loader_display,
+                                outcome.minecraft_version,
+                                outcome.pending_mrpack_files
+                            )
+                        } else {
+                            format!(
+                                "{}（{} {}，待下載資源 {} 項）",
+                                outcome.server_name,
+                                outcome.loader_display,
+                                outcome.minecraft_version,
+                                outcome.pending_mrpack_files
+                            )
+                        }
+                    } else if lang.is_english() {
                         format!(
-                            "{}（{} {}，待下載資源 {} 項）",
-                            outcome.server_name,
-                            outcome.loader_display,
-                            outcome.minecraft_version,
-                            outcome.pending_mrpack_files
+                            "{} ({} {})",
+                            outcome.server_name, outcome.loader_display, outcome.minecraft_version
                         )
                     } else {
                         format!(
@@ -1174,15 +1369,41 @@ fn start_import_server_task(
                         )
                     };
                     if let Some(note) = &outcome.transfer_note {
-                        detail.push('；');
+                        detail.push_str(if lang.is_english() { "; " } else { "；" });
                         detail.push_str(note);
                     }
                     if init_failed {
-                        AppLogger::warn("import", &detail);
-                        show_toast(&w, "匯入初始化未就緒", &detail, ToastSeverity::Error);
+                        AppLogger::warn(
+                            "import",
+                            format!(
+                                "Server imported (init not ready): {} ({} {})",
+                                outcome.server_name,
+                                outcome.loader_display,
+                                outcome.minecraft_version
+                            ),
+                        );
+                        show_toast(
+                            &w,
+                            lang.tr("匯入初始化未就緒", "Import init incomplete"),
+                            &detail,
+                            ToastSeverity::Error,
+                        );
                     } else {
-                        AppLogger::info("import", &detail);
-                        show_toast(&w, "匯入完成", &detail, ToastSeverity::Success);
+                        AppLogger::info(
+                            "import",
+                            format!(
+                                "Server imported: {} ({} {})",
+                                outcome.server_name,
+                                outcome.loader_display,
+                                outcome.minecraft_version
+                            ),
+                        );
+                        show_toast(
+                            &w,
+                            lang.tr("匯入完成", "Import complete"),
+                            &detail,
+                            ToastSeverity::Success,
+                        );
                     }
 
                     let weak_follow = w.as_weak();
@@ -1201,8 +1422,14 @@ fn start_import_server_task(
                     });
                 }
                 Err(err) => {
-                    AppLogger::warn("import", format!("匯入伺服器失敗：{err}"));
-                    show_toast(&w, "匯入伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                    AppLogger::warn("import", format!("Server import failed: {err}"));
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("匯入伺服器失敗", "Failed to import server"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                 }
             }
         },
@@ -1216,6 +1443,7 @@ fn handle_post_import_followups(
     resolved_missing_java: Option<u32>,
     ctx: ImportFollowupCtx,
 ) {
+    let lang = msm_app::i18n::active_language();
     let state_follow = ctx.state.clone();
     let confirm_follow = ctx.pending_confirm.clone();
     let matched_row = selected_row.filter(|r| r.name.eq_ignore_ascii_case(&outcome.server_name));
@@ -1237,10 +1465,17 @@ fn handle_post_import_followups(
     {
         let suggested = msm_app::server_pages::suggested_max_memory_mb(sys_total_mb);
         if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
-            let prompt = format!(
-                "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即自動調整為建議值 {} MB（若最小記憶體大於建議值將同步調降），並儲存至設定檔與啟動腳本？",
-                outcome.server_name, mem_max_mb, sys_total_mb, suggested
-            );
+            let prompt = if lang.is_english() {
+                format!(
+                    "Imported server \"{}\" has max memory set to {} MB, exceeding total system RAM ({} MB).\n\nAutomatically adjust to the recommended {} MB (also lowering min memory if needed) and update the config and launch script?",
+                    outcome.server_name, mem_max_mb, sys_total_mb, suggested
+                )
+            } else {
+                format!(
+                    "匯入的伺服器「{}」最大記憶體設定為 {} MB，已超過系統實體總記憶體（{} MB）。\n\n是否要立即自動調整為建議值 {} MB（若最小記憶體大於建議值將同步調降），並儲存至設定檔與啟動腳本？",
+                    outcome.server_name, mem_max_mb, sys_total_mb, suggested
+                )
+            };
             let outcome_ok = outcome.clone();
             let ctx_ok = ctx.clone();
             let state_ok = ctx_ok.state.clone();
@@ -1250,6 +1485,7 @@ fn handle_post_import_followups(
 
             *confirm_follow.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
                 on_accept: Box::new(move |win| {
+                    let lang = msm_app::i18n::active_language();
                     let (srv_root, u_dir) = {
                         let b = state_ok.borrow();
                         (b.servers_root_path(), b.user_data_dir().clone())
@@ -1288,11 +1524,11 @@ fn handle_post_import_followups(
                             AppLogger::info(
                                 "import",
                                 format!(
-                                    "已自動調整匯入伺服器記憶體：{} -> 最大 {} MB / 最小 {} MB",
+                                    "Auto-adjusted imported server memory: {} -> max {} MB / min {}",
                                     outcome_ok.server_name,
                                     suggested,
                                     if next_min_text.is_empty() {
-                                        "未指定"
+                                        "unset"
                                     } else {
                                         next_min_text.as_str()
                                     }
@@ -1300,13 +1536,21 @@ fn handle_post_import_followups(
                             );
                             win.invoke_navigate_requested(NavPage::Manage.as_index());
                             refresh_server_list(win, &state_ok, Some(&outcome_ok.server_name));
-                            show_toast(
-                                win,
-                                "已自動調整記憶體",
-                                &format!(
+                            let msg = if lang.is_english() {
+                                format!(
+                                    "Adjusted \"{}\" max memory to {} MB and updated config and launch script.",
+                                    outcome_ok.server_name, suggested
+                                )
+                            } else {
+                                format!(
                                     "已將「{}」最大記憶體調整為 {} MB 並寫入設定檔與啟動腳本。",
                                     outcome_ok.server_name, suggested
-                                ),
+                                )
+                            };
+                            show_toast(
+                                win,
+                                lang.tr("已自動調整記憶體", "Memory adjusted"),
+                                &msg,
                                 ToastSeverity::Success,
                             );
                         }
@@ -1314,15 +1558,19 @@ fn handle_post_import_followups(
                             defer_eula = true;
                             AppLogger::warn_with_detail(
                                 "import",
-                                format!("自動調整匯入伺服器記憶體失敗：{}", outcome_ok.server_name),
+                                format!(
+                                    "Failed to auto-adjust imported server memory: {}",
+                                    outcome_ok.server_name
+                                ),
                                 &err,
                             );
                             win.invoke_navigate_requested(NavPage::Manage.as_index());
                             refresh_server_list(win, &state_ok, Some(&outcome_ok.server_name));
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
                             show_toast(
                                 win,
-                                "自動調整記憶體失敗",
-                                &err.to_string(),
+                                lang.tr("自動調整記憶體失敗", "Failed to adjust memory"),
+                                &detail,
                                 ToastSeverity::Error,
                             );
                         }
@@ -1339,16 +1587,30 @@ fn handle_post_import_followups(
                     );
                 })),
             });
-            show_confirm(w, "記憶體設定超過系統總量", &prompt, "自動調整", false);
+            show_confirm(
+                w,
+                lang.tr("記憶體設定超過系統總量", "Memory Exceeds System RAM"),
+                &prompt,
+                lang.tr("自動調整", "Auto-Adjust"),
+                false,
+            );
             return;
         }
-        show_toast(
-            w,
-            "記憶體設定超過系統總量",
-            &format!(
+        let warn_msg = if lang.is_english() {
+            format!(
+                "\"{}\" max memory ({} MB) exceeds total system RAM ({} MB). Recommended: {} MB.",
+                outcome.server_name, mem_max_mb, sys_total_mb, suggested
+            )
+        } else {
+            format!(
                 "「{}」最大記憶體 {} MB 超過系統總量 {} MB，建議調整為 {} MB。",
                 outcome.server_name, mem_max_mb, sys_total_mb, suggested
-            ),
+            )
+        };
+        show_toast(
+            w,
+            lang.tr("記憶體設定超過系統總量", "Memory exceeds system RAM"),
+            &warn_msg,
             ToastSeverity::Warning,
         );
     }
@@ -1363,6 +1625,7 @@ fn prompt_import_eula_or_java(
     defer_eula_init: bool,
     ctx: ImportFollowupCtx,
 ) {
+    let lang = msm_app::i18n::active_language();
     let state_follow = ctx.state;
     let mon_follow = ctx.monitor;
     let bg_follow = ctx.bg_monitors;
@@ -1370,32 +1633,43 @@ fn prompt_import_eula_or_java(
     if outcome.is_mrpack && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
         show_toast(
             w,
-            "尚未同意 EULA",
-            "已匯入 .mrpack 模組包；為確保安全不會自動啟動，請先於管理頁面同意 Minecraft EULA 並確認設定後，再於監控頁手動啟動。",
+            lang.tr("尚未同意 EULA", "EULA not accepted"),
+            lang.tr(
+                "已匯入 .mrpack 模組包；為確保安全不會自動啟動，請先於管理頁面同意 Minecraft EULA 並確認設定後，再於監控頁手動啟動。",
+                "Modpack (.mrpack) imported. For safety it will not auto-start; accept the Minecraft EULA and verify settings in Server Management before starting from Monitor.",
+            ),
             ToastSeverity::Info,
         );
     } else if !defer_eula_init && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
         if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
-            let eula_prompt = format!(
-                "匯入的伺服器「{}」尚未建立或同意 Minecraft EULA（eula.txt）。\n\n是否同意 Minecraft EULA 並寫入 eula=true，並立即執行初始化與結構檢查？",
-                outcome.server_name
-            );
+            let eula_prompt = if lang.is_english() {
+                format!(
+                    "Imported server \"{}\" has not accepted the Minecraft EULA (eula.txt).\n\nAccept the Minecraft EULA (write eula=true) and run initialization and integrity checks now?",
+                    outcome.server_name
+                )
+            } else {
+                format!(
+                    "匯入的伺服器「{}」尚未建立或同意 Minecraft EULA（eula.txt）。\n\n是否同意 Minecraft EULA 並寫入 eula=true，並立即執行初始化與結構檢查？",
+                    outcome.server_name
+                )
+            };
             let outcome_ok = outcome.clone();
             let outcome_cancel = outcome;
             let confirm_ok = confirm_follow.clone();
             let confirm_cancel = confirm_follow.clone();
             *confirm_follow.borrow_mut() = Some(PendingConfirmAction::DeferredCallback {
                 on_accept: Box::new(move |win| {
+                    let lang = msm_app::i18n::active_language();
                     let eula_path = outcome_ok
                         .server_dir
                         .join(msm_domain::ServerDefaults::EULA_FILE);
                     if let Err(err) =
                         msm_infra::SafeFileSystem::write_atomic(&eula_path, b"eula=true\r\n")
                     {
-                        AppLogger::warn_with_detail("import", "寫入 eula.txt 失敗", &err);
+                        AppLogger::warn_with_detail("import", "Failed to write eula.txt", &err);
                         show_toast(
                             win,
-                            "寫入 EULA 失敗",
+                            lang.tr("寫入 EULA 失敗", "Failed to write EULA"),
                             &err.to_string(),
                             ToastSeverity::Warning,
                         );
@@ -1430,7 +1704,10 @@ fn prompt_import_eula_or_java(
                     win.set_busy_progress(10);
                     spawn_ui_task(
                         win,
-                        "正在補跑伺服器初始化與啟動驗證...",
+                        lang.tr(
+                            "正在補跑伺服器初始化與啟動驗證...",
+                            "Running server initialization and boot verification...",
+                        ),
                         move || {
                             finalize_imported_server_init_with_events(
                                 &init_root,
@@ -1455,6 +1732,7 @@ fn prompt_import_eula_or_java(
                         move |win_done, init_res| {
                             drain_init(&win_done);
                             win_done.set_busy_progress(-1);
+                            let lang = msm_app::i18n::active_language();
                             match init_res {
                                 Ok(report) if report.verified_ready => {
                                     win_done.invoke_navigate_requested(NavPage::Manage.as_index());
@@ -1463,31 +1741,46 @@ fn prompt_import_eula_or_java(
                                         &state_init,
                                         Some(&init_name_done),
                                     );
-                                    AppLogger::info("import", &report.summary);
+                                    AppLogger::info(
+                                        "import",
+                                        format!(
+                                            "Import init verification passed: {init_name_done}"
+                                        ),
+                                    );
                                     show_toast(
                                         &win_done,
-                                        "初始化驗證完成",
+                                        lang.tr("初始化驗證完成", "Init verification passed"),
                                         &report.summary,
                                         ToastSeverity::Success,
                                     );
                                 }
                                 Ok(report) => {
                                     refresh_server_list(&win_done, &state_init, None);
-                                    AppLogger::warn("import", &report.summary);
+                                    AppLogger::warn(
+                                        "import",
+                                        format!(
+                                            "Import init verification incomplete: {init_name_done}"
+                                        ),
+                                    );
                                     show_toast(
                                         &win_done,
-                                        "初始化驗證失敗",
+                                        lang.tr("初始化驗證失敗", "Init verification failed"),
                                         &report.summary,
                                         ToastSeverity::Error,
                                     );
                                 }
                                 Err(err) => {
                                     refresh_server_list(&win_done, &state_init, None);
-                                    AppLogger::warn_with_detail("import", "補跑初始化失敗", &err);
+                                    AppLogger::warn_with_detail(
+                                        "import",
+                                        "Post-import initialization failed",
+                                        &err,
+                                    );
+                                    let detail = msm_app::i18n::format_core_error(&err, lang);
                                     show_toast(
                                         &win_done,
-                                        "初始化驗證失敗",
-                                        &err.to_string(),
+                                        lang.tr("初始化驗證失敗", "Init verification failed"),
+                                        &detail,
                                         ToastSeverity::Error,
                                     );
                                 }
@@ -1506,24 +1799,30 @@ fn prompt_import_eula_or_java(
             });
             show_confirm(
                 w,
-                "確認 Minecraft EULA",
+                lang.tr("確認 Minecraft EULA", "Accept Minecraft EULA"),
                 &eula_prompt,
-                "同意並初始化",
+                lang.tr("同意並初始化", "Accept & Initialize"),
                 false,
             );
             return;
         }
         show_toast(
             w,
-            "尚未同意 EULA",
-            "請先於管理頁面同意 Minecraft EULA 後再啟動伺服器進行初始化。",
+            lang.tr("尚未同意 EULA", "EULA not accepted"),
+            lang.tr(
+                "請先於管理頁面同意 Minecraft EULA 後再啟動伺服器進行初始化。",
+                "Please accept the Minecraft EULA in Server Management before starting the server to initialize.",
+            ),
             ToastSeverity::Info,
         );
     } else if defer_eula_init && !msm_infra::loaders::is_eula_accepted(&outcome.server_dir) {
         show_toast(
             w,
-            "請先儲存記憶體設定",
-            "已為你帶入建議記憶體值；儲存並同意 EULA 後再啟動伺服器進行初始化。",
+            lang.tr("請先儲存記憶體設定", "Save memory settings first"),
+            lang.tr(
+                "已為你帶入建議記憶體值；儲存並同意 EULA 後再啟動伺服器進行初始化。",
+                "Recommended memory values have been filled in. Save settings and accept the EULA before starting the server to initialize.",
+            ),
             ToastSeverity::Info,
         );
     }
@@ -1540,28 +1839,45 @@ fn prompt_missing_java_after_import(
     let Some(required_major) = missing_java else {
         return;
     };
+    let lang = msm_app::i18n::active_language();
+    let title = if lang.is_english() {
+        format!("Java {required_major} Required")
+    } else {
+        format!("缺少 Java {required_major}")
+    };
     if !w.get_confirm_visible() && confirm_follow.borrow().is_none() {
         *confirm_follow.borrow_mut() =
             Some(PendingConfirmAction::OpenJavaPageForInstall { required_major });
-        show_confirm(
-            w,
-            &format!("缺少 Java {required_major}"),
-            &format!(
+        let msg = if lang.is_english() {
+            format!(
+                "Imported server \"{}\" (MC {}) requires Java {required_major}, which is not installed locally. Open Java Management to install it?",
+                outcome.server_name, outcome.minecraft_version
+            )
+        } else {
+            format!(
                 "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，目前本機未安裝。是否前往「Java 管理」頁面安裝？",
                 outcome.server_name, outcome.minecraft_version
-            ),
-            "前往 Java 管理",
+            )
+        };
+        show_confirm(
+            w,
+            &title,
+            &msg,
+            lang.tr("前往 Java 管理", "Open Java Management"),
             false,
         );
     } else {
-        show_toast(
-            w,
-            &format!("缺少 Java {required_major}"),
-            &format!(
+        let msg = if lang.is_english() {
+            format!(
+                "Imported server \"{}\" (MC {}) requires Java {required_major}. Please install it in Java Management.",
+                outcome.server_name, outcome.minecraft_version
+            )
+        } else {
+            format!(
                 "匯入的伺服器「{}」（MC {}）需要 Java {required_major}，請至「Java 管理」安裝。",
                 outcome.server_name, outcome.minecraft_version
-            ),
-            ToastSeverity::Warning,
-        );
+            )
+        };
+        show_toast(w, &title, &msg, ToastSeverity::Warning);
     }
 }

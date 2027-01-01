@@ -66,7 +66,7 @@ fn load_server_rows_with_cache(
             Err(err) => {
                 show_toast(
                     window,
-                    "讀取伺服器清單失敗",
+                    msm_app::i18n::tr_active("讀取伺服器清單失敗", "Failed to Load Server List"),
                     &err.to_string(),
                     ToastSeverity::Error,
                 );
@@ -76,7 +76,7 @@ fn load_server_rows_with_cache(
         if let Some(warn_msg) = store.take_last_warning() {
             show_toast(
                 window,
-                "伺服器清單損毀警告",
+                msm_app::i18n::tr_active("伺服器清單損毀警告", "Server Registry Warning"),
                 &warn_msg,
                 ToastSeverity::Error,
             );
@@ -264,10 +264,19 @@ fn sync_selected_server_panel(
 
     window.set_selected_server_name(row.name.clone().into());
     window.set_selected_server_path(row.path.clone().into());
+    let lang = msm_app::i18n::active_language();
     let status = if row.is_running {
-        format!("執行中  ｜  {}", row.integrity_summary)
+        format!(
+            "{}  |  {}",
+            lang.tr("執行中", "Running"),
+            row.integrity_summary
+        )
     } else {
-        format!("已停止  ｜  {}", row.integrity_summary)
+        format!(
+            "{}  |  {}",
+            lang.tr("已停止", "Stopped"),
+            row.integrity_summary
+        )
     };
     window.set_selected_server_status(status.into());
     window.set_edit_memory_max(row.memory_max_mb.to_string().into());
@@ -287,8 +296,11 @@ fn sync_selected_server_panel(
         Err(err) => {
             show_toast(
                 window,
-                "讀取 server.properties 失敗",
-                &format!("{}：{err}", row.name),
+                lang.tr(
+                    "讀取 server.properties 失敗",
+                    "Failed to Read server.properties",
+                ),
+                &format!("{}: {err}", row.name),
                 ToastSeverity::Warning,
             );
             String::new()
@@ -347,8 +359,8 @@ pub(crate) fn refresh_backups_for(
                     Err(err) => {
                         show_toast(
                             &w,
-                            "讀取備份清單失敗",
-                            &format!("{server_bg}：{err}"),
+                            msm_app::i18n::tr_active("讀取備份清單失敗", "Failed to List Backups"),
+                            &format!("{server_bg}: {err}"),
                             ToastSeverity::Warning,
                         );
                         Vec::new()
@@ -417,13 +429,14 @@ pub(crate) fn sync_advanced_properties_model(
     category_index: i32,
     keyword: &str,
 ) {
+    let lang = msm_app::i18n::active_language();
     let target_cat = match category_index {
-        1 => Some("基本設定"),
-        2 => Some("遊戲設定"),
-        3 => Some("世界設定"),
-        4 => Some("網路與安全"),
-        5 => Some("遠端與進階"),
-        6 => Some("自訂屬性"),
+        1 => Some(lang.tr("基本設定", "General")),
+        2 => Some(lang.tr("遊戲設定", "Gameplay")),
+        3 => Some(lang.tr("世界設定", "World")),
+        4 => Some(lang.tr("網路與安全", "Network & Security")),
+        5 => Some(lang.tr("遠端與進階", "Remote & Advanced")),
+        6 => Some(lang.tr("自訂屬性", "Custom")),
         _ => None,
     };
     let kw_lower = keyword.trim().to_ascii_lowercase();
@@ -438,9 +451,17 @@ pub(crate) fn sync_advanced_properties_model(
         .map(|e| {
             let mut desc = e.description.clone();
             if e.control_kind == 1 && !desc.contains("true") && !desc.contains("false") {
-                desc.push_str("（選項：true / false）");
-            } else if e.control_kind == 2 && !e.options.is_empty() && !desc.contains("選項：") {
-                desc.push_str(&format!("（選項：{}）", e.options.join(" / ")));
+                desc.push_str(lang.tr("（選項：true / false）", " (Options: true / false)"));
+            } else if e.control_kind == 2
+                && !e.options.is_empty()
+                && !desc.contains("選項：")
+                && !desc.contains("Options:")
+            {
+                if lang.is_english() {
+                    desc.push_str(&format!(" (Options: {})", e.options.join(" / ")));
+                } else {
+                    desc.push_str(&format!("（選項：{}）", e.options.join(" / ")));
+                }
             }
             UiAdvancedPropertyItem {
                 key: e.key.clone().into(),

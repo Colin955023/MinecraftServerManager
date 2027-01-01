@@ -30,13 +30,21 @@ pub struct ModTargetServer {
 
 pub fn resolve_mod_target(servers_root: &Path, server_name: &str) -> CoreResult<ModTargetServer> {
     let trimmed = server_name.trim();
+    let is_en = crate::i18n::is_english_active();
     if trimmed.is_empty() {
-        return Err(CoreError::validation("尚未選取伺服器"));
+        return Err(CoreError::validation(crate::i18n::tr_active(
+            "尚未選取伺服器",
+            "No server selected",
+        )));
     }
     let store = ServerRegistryStore::new(servers_root);
-    let cfg = store
-        .find_by_str(trimmed)?
-        .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{trimmed}")))?;
+    let cfg = store.find_by_str(trimmed)?.ok_or_else(|| {
+        CoreError::validation(if is_en {
+            format!("Server not found: {trimmed}")
+        } else {
+            format!("找不到伺服器：{trimmed}")
+        })
+    })?;
 
     let content_dir_name = cfg.content_dir_name().to_owned();
     let content_dir = PathBuf::from(cfg.path()).join(&content_dir_name);
@@ -74,14 +82,22 @@ pub fn toggle_server_mod(content_dir: &Path, file_name: &str) -> CoreResult<Path
 }
 
 pub fn delete_server_mod(content_dir: &Path, file_name: &str) -> CoreResult<()> {
+    let is_en = crate::i18n::is_english_active();
     let file_path = validate_mod_file_path(content_dir, file_name)?;
     if !file_path.is_file() {
-        return Err(CoreError::validation(format!(
-            "找不到模組檔案：{file_name}"
-        )));
+        return Err(CoreError::validation(if is_en {
+            format!("Mod file not found: {file_name}")
+        } else {
+            format!("找不到模組檔案：{file_name}")
+        }));
     }
-    SafeFileSystem::remove_file_checked(&file_path)
-        .map_err(|e| CoreError::io(format!("刪除模組檔案失敗 {file_name}：{e}")))
+    SafeFileSystem::remove_file_checked(&file_path).map_err(|e| {
+        CoreError::io(if is_en {
+            format!("Failed to delete mod file {file_name}: {e}")
+        } else {
+            format!("刪除模組檔案失敗 {file_name}：{e}")
+        })
+    })
 }
 
 pub fn export_server_mods_to_file(
@@ -92,7 +108,13 @@ pub fn export_server_mods_to_file(
 ) -> CoreResult<PathBuf> {
     let (target, items) = scan_server_mods(servers_root, server_name, "")?;
     let format = ModListExportFormat::from_index(format_index)?;
-    ModListExporter::export_with_loader(&items, format, output_file, target.loader_kind)?;
+    ModListExporter::export_with_loader_for_language(
+        &items,
+        format,
+        output_file,
+        target.loader_kind,
+        crate::i18n::is_english_active(),
+    )?;
     Ok(output_file.to_path_buf())
 }
 
@@ -112,11 +134,11 @@ impl QueueItemStatus {
         }
     }
 
-    pub const fn status_label(self) -> &'static str {
+    pub fn status_label(self) -> &'static str {
         match self {
-            Self::Pending => "待安裝",
-            Self::Completed => "已完成",
-            Self::Failed => "失敗",
+            Self::Pending => crate::i18n::tr_active("待安裝", "Pending"),
+            Self::Completed => crate::i18n::tr_active("已完成", "Completed"),
+            Self::Failed => crate::i18n::tr_active("失敗", "Failed"),
         }
     }
 }
@@ -157,17 +179,25 @@ impl ModInstallQueue {
     }
 
     pub fn enqueue_local_jar(&mut self, jar_path: &Path) -> CoreResult<u64> {
+        let is_en = crate::i18n::is_english_active();
         if !jar_path.is_file() {
-            return Err(CoreError::validation(format!(
-                "找不到指定的 JAR 檔案：{}",
-                jar_path.display()
-            )));
+            return Err(CoreError::validation(if is_en {
+                format!("JAR file not found: {}", jar_path.display())
+            } else {
+                format!("找不到指定的 JAR 檔案：{}", jar_path.display())
+            }));
         }
         let Some(file_name) = jar_path.file_name().and_then(|s| s.to_str()) else {
-            return Err(CoreError::validation("檔案名稱無效"));
+            return Err(CoreError::validation(crate::i18n::tr_active(
+                "檔案名稱無效",
+                "Invalid file name",
+            )));
         };
         if !file_name.to_ascii_lowercase().ends_with(".jar") {
-            return Err(CoreError::validation("只支援加入 .jar 模組或外掛檔案"));
+            return Err(CoreError::validation(crate::i18n::tr_active(
+                "只支援加入 .jar 模組或外掛檔案",
+                "Only .jar mod or plugin files are supported",
+            )));
         }
 
         let source_str = jar_path.to_string_lossy().into_owned();
@@ -187,7 +217,11 @@ impl ModInstallQueue {
             display_name: file_name.to_owned(),
             source_path: source_str,
             status: QueueItemStatus::Pending,
-            detail: "本機 JAR 檔案，等待複製安裝".to_owned(),
+            detail: crate::i18n::tr_active(
+                "本機 JAR 檔案，等待複製安裝",
+                "Local JAR file, waiting to be copied",
+            )
+            .to_owned(),
         });
         Ok(id)
     }
@@ -198,9 +232,13 @@ impl ModInstallQueue {
         version_id: &str,
         display_name: &str,
     ) -> CoreResult<(u64, bool)> {
+        let is_en = crate::i18n::is_english_active();
         let pid = project_id.trim();
         if pid.is_empty() {
-            return Err(CoreError::validation("無效的 Modrinth 專案 ID"));
+            return Err(CoreError::validation(crate::i18n::tr_active(
+                "無效的 Modrinth 專案 ID",
+                "Invalid Modrinth project ID",
+            )));
         }
         let vid = version_id.trim();
         let label = if display_name.trim().is_empty() {
@@ -208,17 +246,24 @@ impl ModInstallQueue {
         } else {
             display_name.trim()
         };
+        let detail = if vid.is_empty() {
+            crate::i18n::tr_active(
+                "Modrinth 線上專案（自動選取最新相容版）",
+                "Modrinth project (auto-select latest compatible)",
+            )
+            .to_owned()
+        } else if is_en {
+            format!("Modrinth version ({vid})")
+        } else {
+            format!("Modrinth 指定版本（{vid}）")
+        };
         if let Some(existing) = self.items.iter_mut().find(|item| {
             item.status == QueueItemStatus::Pending && item.project_id.eq_ignore_ascii_case(pid)
         }) {
             let replaced = existing.version_id != vid;
             existing.version_id = vid.to_owned();
             existing.display_name = label.to_owned();
-            existing.detail = if vid.is_empty() {
-                "Modrinth 線上專案（自動選取最新相容版）".to_owned()
-            } else {
-                format!("Modrinth 指定版本（{vid}）")
-            };
+            existing.detail = detail;
             return Ok((existing.id, replaced));
         }
         self.next_id += 1;
@@ -230,11 +275,7 @@ impl ModInstallQueue {
             display_name: label.to_owned(),
             source_path: String::new(),
             status: QueueItemStatus::Pending,
-            detail: if vid.is_empty() {
-                "Modrinth 線上專案（自動選取最新相容版）".to_owned()
-            } else {
-                format!("Modrinth 指定版本（{vid}）")
-            },
+            detail,
         });
         Ok((id, false))
     }
@@ -262,29 +303,48 @@ impl ModInstallQueue {
     ) -> CoreResult<(usize, Vec<QueueItemOutcome>)> {
         let stable_dir = SafeFileSystem::resolve_stable_directory(content_dir, true)?;
         let mut installed = 0usize;
+        let is_en = crate::i18n::is_english_active();
         let mut outcomes = Vec::with_capacity(pending.len());
         for (id, source_path) in pending {
             if source_path.trim().is_empty() {
                 outcomes.push((
                     *id,
                     QueueItemStatus::Failed,
-                    "尚未提供來源 JAR 檔案路徑".to_owned(),
+                    crate::i18n::tr_active(
+                        "尚未提供來源 JAR 檔案路徑",
+                        "Source JAR path not provided",
+                    )
+                    .to_owned(),
                 ));
                 continue;
             }
             let src = PathBuf::from(source_path);
             let Some(file_name) = src.file_name().and_then(|s| s.to_str()) else {
-                outcomes.push((*id, QueueItemStatus::Failed, "來源檔名無效".to_owned()));
+                outcomes.push((
+                    *id,
+                    QueueItemStatus::Failed,
+                    crate::i18n::tr_active("來源檔名無效", "Invalid source file name").to_owned(),
+                ));
                 continue;
             };
             if !src.is_file() {
-                outcomes.push((*id, QueueItemStatus::Failed, "來源檔案不存在".to_owned()));
+                outcomes.push((
+                    *id,
+                    QueueItemStatus::Failed,
+                    crate::i18n::tr_active("來源檔案不存在", "Source file does not exist")
+                        .to_owned(),
+                ));
                 continue;
             }
             let safe_file_name = match SafeFileSystem::sanitize_single_file_name(file_name) {
                 Ok(n) => n,
                 Err(_) => {
-                    outcomes.push((*id, QueueItemStatus::Failed, "來源檔名無效".to_owned()));
+                    outcomes.push((
+                        *id,
+                        QueueItemStatus::Failed,
+                        crate::i18n::tr_active("來源檔名無效", "Invalid source file name")
+                            .to_owned(),
+                    ));
                     continue;
                 }
             };
@@ -292,7 +352,11 @@ impl ModInstallQueue {
                 outcomes.push((
                     *id,
                     QueueItemStatus::Failed,
-                    "拒絕複製符號連結或特殊檔案".to_owned(),
+                    crate::i18n::tr_active(
+                        "拒絕複製符號連結或特殊檔案",
+                        "Refused to copy symbolic link or special file",
+                    )
+                    .to_owned(),
                 ));
                 continue;
             }
@@ -301,7 +365,11 @@ impl ModInstallQueue {
                 outcomes.push((
                     *id,
                     QueueItemStatus::Failed,
-                    format!("目標已存在同名檔案：{safe_file_name}"),
+                    if is_en {
+                        format!("Target file already exists: {safe_file_name}")
+                    } else {
+                        format!("目標已存在同名檔案：{safe_file_name}")
+                    },
                 ));
                 continue;
             }
@@ -310,12 +378,24 @@ impl ModInstallQueue {
                     outcomes.push((
                         *id,
                         QueueItemStatus::Completed,
-                        format!("已安裝至 {}", dst.display()),
+                        if is_en {
+                            format!("Installed to {}", dst.display())
+                        } else {
+                            format!("已安裝至 {}", dst.display())
+                        },
                     ));
                     installed += 1;
                 }
                 Err(err) => {
-                    outcomes.push((*id, QueueItemStatus::Failed, format!("複製失敗：{err}")));
+                    outcomes.push((
+                        *id,
+                        QueueItemStatus::Failed,
+                        if is_en {
+                            format!("Copy failed: {err}")
+                        } else {
+                            format!("複製失敗：{err}")
+                        },
+                    ));
                 }
             }
         }
@@ -332,13 +412,20 @@ impl ModInstallQueue {
 }
 
 fn validate_mod_file_path(content_dir: &Path, file_name: &str) -> CoreResult<PathBuf> {
-    let safe_name = SafeFileSystem::sanitize_single_file_name(file_name)
-        .map_err(|_| CoreError::validation("模組檔名無效或包含非法路徑"))?;
+    let is_en = crate::i18n::is_english_active();
+    let safe_name = SafeFileSystem::sanitize_single_file_name(file_name).map_err(|_| {
+        CoreError::validation(crate::i18n::tr_active(
+            "模組檔名無效或包含非法路徑",
+            "Invalid mod file name or path",
+        ))
+    })?;
     let lower = safe_name.to_ascii_lowercase();
     if !lower.ends_with(".jar") && !lower.ends_with(".jar.disabled") {
-        return Err(CoreError::validation(format!(
-            "不支援的模組檔名：{safe_name}"
-        )));
+        return Err(CoreError::validation(if is_en {
+            format!("Unsupported mod file name: {safe_name}")
+        } else {
+            format!("不支援的模組檔名：{safe_name}")
+        }));
     }
     Ok(content_dir.join(safe_name))
 }
@@ -449,20 +536,37 @@ fn install_modrinth_version_with_context(
             .or_else(|| versions.first())
     }
     .ok_or_else(|| {
-        CoreError::http(format!(
-            "找不到符合 {} {}（通道：{}）的相容版本",
-            target.loader_display,
-            target.mc_version,
-            if ch.is_empty() { "all" } else { ch }
-        ))
+        let ch_lbl = if ch.is_empty() { "all" } else { ch };
+        CoreError::http(if crate::i18n::is_english_active() {
+            format!(
+                "No compatible version found for {} {} (channel: {ch_lbl})",
+                target.loader_display, target.mc_version
+            )
+        } else {
+            format!(
+                "找不到符合 {} {}（通道：{ch_lbl}）的相容版本",
+                target.loader_display, target.mc_version
+            )
+        })
     })?;
+    let is_en = crate::i18n::is_english_active();
     let file = chosen
         .files
         .iter()
         .find(|f| f.primary)
         .or_else(|| chosen.files.first())
-        .ok_or_else(|| CoreError::http("此版本沒有可下載的檔案"))?;
-    on_progress(0, 1, &format!("正在下載主檔：{}", file.filename));
+        .ok_or_else(|| {
+            CoreError::http(crate::i18n::tr_active(
+                "此版本沒有可下載的檔案",
+                "No downloadable files available for this version",
+            ))
+        })?;
+    let main_prog = if is_en {
+        format!("Downloading main file: {}", file.filename)
+    } else {
+        format!("正在下載主檔：{}", file.filename)
+    };
+    on_progress(0, 1, &main_prog);
     let installed_path = client.download_version_file(file, &target.content_dir)?;
     installed_ids.insert(project_id.trim().to_ascii_lowercase());
     if !chosen.project_id.trim().is_empty() {
@@ -496,7 +600,12 @@ fn install_modrinth_version_with_context(
         })
         .collect();
     let total_files = 1 + pending_dep_files.len();
-    on_progress(1, total_files, &format!("已下載 1 / {total_files}"));
+    let dl_one = if is_en {
+        format!("Downloaded 1 / {total_files}")
+    } else {
+        format!("已下載 1 / {total_files}")
+    };
+    on_progress(1, total_files, &dl_one);
     let dep_installed = std::sync::atomic::AtomicUsize::new(0);
     let dep_done_gate: std::sync::Mutex<usize> = std::sync::Mutex::new(1);
     let installed_dep_ids: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -523,22 +632,27 @@ fn install_modrinth_version_with_context(
                             Err(err) => {
                                 msm_infra::AppLogger::warn_with_detail(
                                     "modrinth_deps",
-                                    format!("安裝必裝相依模組 {dep_id} 失敗"),
+                                    format!("Failed to install required dependency {dep_id}"),
                                     &err,
                                 );
                                 if let Ok(mut guard) = failed_deps.lock() {
-                                    guard.push(format!("{dep_id}（{err}）"));
+                                    if is_en {
+                                        guard.push(format!("{dep_id} ({err})"));
+                                    } else {
+                                        guard.push(format!("{dep_id}（{err}）"));
+                                    }
                                 }
                             }
                         }
                         if let Ok(mut done_guard) = dep_done_gate.lock() {
                             *done_guard += 1;
                             let done = *done_guard;
-                            on_progress(
-                                done,
-                                total_files,
-                                &format!("已下載 {done} / {total_files}"),
-                            );
+                            let dl_msg = if is_en {
+                                format!("Downloaded {done} / {total_files}")
+                            } else {
+                                format!("已下載 {done} / {total_files}")
+                            };
+                            on_progress(done, total_files, &dl_msg);
                         }
                     }
                 });
@@ -581,7 +695,10 @@ pub fn check_modrinth_updates_for_selection(
         .filter(|s| !s.is_empty())
         .collect();
     if selected_set.is_empty() {
-        return Err(CoreError::validation("請先勾選至少一個要檢查更新的模組"));
+        return Err(CoreError::validation(crate::i18n::tr_active(
+            "請先勾選至少一個要檢查更新的模組",
+            "Select at least one mod to check for updates",
+        )));
     }
 
     let InstalledModHashSnapshot {
@@ -591,7 +708,10 @@ pub fn check_modrinth_updates_for_selection(
         selected_hash_set,
     } = collect_installed_tokens_and_hashes(&target.content_dir, &all_items, &selected_set);
     if selected_hash_set.is_empty() {
-        return Err(CoreError::validation("找不到已勾選的本機模組檔案"));
+        return Err(CoreError::validation(crate::i18n::tr_active(
+            "找不到已勾選的本機模組檔案",
+            "Selected local mod files were not found",
+        )));
     }
 
     let loader_slug = target.loader_display.to_ascii_lowercase();
@@ -633,6 +753,7 @@ pub fn check_modrinth_updates_for_selection(
                             .is_some_and(|h| h.eq_ignore_ascii_case(&old_hash))
                     })
                 })
+                // Only inspect versions newer than current_pos to prevent recommending downgrades.
                 && let Some(best) = vers[..current_pos]
                     .iter()
                     .find(|v| v.matches_release_channel(ch))
@@ -697,7 +818,10 @@ fn collect_installed_tokens_and_hashes(
         Err(err) => {
             AppLogger::warn(
                 "mods",
-                format!("開啟模組索引快取失敗 ({})：{err}", content_dir.display()),
+                format!(
+                    "Failed to open mod index cache ({}): {err}",
+                    content_dir.display()
+                ),
             );
             None
         }
@@ -760,7 +884,7 @@ fn collect_installed_tokens_and_hashes(
                             }
                             Err(err) => AppLogger::warn_with_detail(
                                 "mods",
-                                format!("計算模組雜湊失敗：{}", item.file_name),
+                                format!("Failed to compute mod hash: {}", item.file_name),
                                 &err,
                             ),
                         }
@@ -789,7 +913,7 @@ fn collect_installed_tokens_and_hashes(
         && let Some(ref cache) = mod_cache
         && let Err(err) = cache.save()
     {
-        AppLogger::warn("mods", format!("寫入模組索引快取失敗：{err}"));
+        AppLogger::warn("mods", format!("Failed to save mod index cache: {err}"));
     }
     InstalledModHashSnapshot {
         all_installed_tokens,
@@ -837,7 +961,11 @@ fn enrich_installed_tokens_from_modrinth(
                 }
             }
             Err(err) => {
-                AppLogger::warn_with_detail("mods", "補查已啟用本機模組 SHA-512 失敗", &err);
+                AppLogger::warn_with_detail(
+                    "mods",
+                    "Failed to look up SHA-512 for enabled local mods",
+                    &err,
+                );
             }
         }
     }
@@ -941,7 +1069,11 @@ fn build_raw_update_candidates(
         let is_major_upgrade =
             msm_infra::mods::detect_major_version_jump(&local.version, &latest_ver.version_number);
         let major_upgrade_note = if is_major_upgrade {
-            "⚠ 跨主版本升級（建議先備份存檔）".to_owned()
+            crate::i18n::tr_active(
+                "⚠ 跨主版本升級（建議先備份存檔）",
+                "⚠ Major version upgrade (world backup recommended)",
+            )
+            .to_owned()
         } else {
             String::new()
         };
@@ -991,34 +1123,63 @@ fn finalize_update_candidates(
     {
         let req_names: Vec<String> = req_ids.iter().map(|id| resolve_name(id)).collect();
         let conflict_names: Vec<String> = conflict_ids.iter().map(|id| resolve_name(id)).collect();
+        let lang = crate::i18n::active_language();
+        let sep = lang.list_sep();
         let mut parts = Vec::new();
         if !req_names.is_empty() {
-            compatibility_warnings.push(format!(
-                "{} v{} 需要缺少的必裝相依：{}",
-                cand.mod_name,
-                cand.latest_version,
-                req_names.join("、")
-            ));
-            parts.push(format!("將自動補裝依賴：{}", req_names.join("、")));
+            let joined = req_names.join(sep);
+            if lang.is_english() {
+                compatibility_warnings.push(format!(
+                    "{} v{} requires missing dependencies: {joined}",
+                    cand.mod_name, cand.latest_version
+                ));
+                parts.push(format!("Auto-install deps: {joined}"));
+            } else {
+                compatibility_warnings.push(format!(
+                    "{} v{} 需要缺少的必裝相依：{joined}",
+                    cand.mod_name, cand.latest_version
+                ));
+                parts.push(format!("將自動補裝依賴：{joined}"));
+            }
         }
         if !conflict_names.is_empty() {
-            compatibility_warnings.push(format!(
-                "{} v{} 與現有本地模組不相容：{}",
-                cand.mod_name,
-                cand.latest_version,
-                conflict_names.join("、")
-            ));
-            parts.push(format!("⚠ 衝突：{}", conflict_names.join("、")));
+            let joined = conflict_names.join(sep);
+            if lang.is_english() {
+                compatibility_warnings.push(format!(
+                    "{} v{} conflicts with installed mods: {joined}",
+                    cand.mod_name, cand.latest_version
+                ));
+                parts.push(format!("⚠ Conflict: {joined}"));
+            } else {
+                compatibility_warnings.push(format!(
+                    "{} v{} 與現有本地模組不相容：{joined}",
+                    cand.mod_name, cand.latest_version
+                ));
+                parts.push(format!("⚠ 衝突：{joined}"));
+            }
         }
         if cand.is_major_upgrade && !cand.major_upgrade_note.is_empty() {
-            compatibility_warnings.push(format!(
-                "{}（{} → {}）：{}",
-                cand.mod_name, cand.current_version, cand.latest_version, cand.major_upgrade_note
-            ));
+            if lang.is_english() {
+                compatibility_warnings.push(format!(
+                    "{} ({} -> {}): {}",
+                    cand.mod_name,
+                    cand.current_version,
+                    cand.latest_version,
+                    cand.major_upgrade_note
+                ));
+            } else {
+                compatibility_warnings.push(format!(
+                    "{}（{} → {}）：{}",
+                    cand.mod_name,
+                    cand.current_version,
+                    cand.latest_version,
+                    cand.major_upgrade_note
+                ));
+            }
             parts.push(cand.major_upgrade_note.clone());
         }
         cand.conflicts = conflict_names;
-        cand.dep_summary = parts.join(" ｜ ");
+        cand.dep_summary = parts.join(if lang.is_english() { " | " } else { " ｜ " });
         candidates.push(cand);
     }
     (candidates, compatibility_warnings)
@@ -1072,7 +1233,11 @@ pub fn list_modrinth_project_versions_with_deps(
     let local_items = match LocalModScanner::scan_directory(&target.content_dir) {
         Ok(items) => items,
         Err(err) => {
-            AppLogger::warn_with_detail("mods", "掃描本機模組目錄以比對相依性失敗", &err);
+            AppLogger::warn_with_detail(
+                "mods",
+                "Failed to scan local mods directory for dependency check",
+                &err,
+            );
             Vec::new()
         }
     };
@@ -1097,6 +1262,9 @@ pub fn list_modrinth_project_versions_with_deps(
         .unwrap_or_default();
     let resolve_name = |id: &str| resolve_project_title(&titles, id);
 
+    let lang = crate::i18n::active_language();
+    let is_en = lang.is_english();
+    let sep = lang.list_sep();
     Ok(versions
         .iter()
         .zip(plans)
@@ -1108,33 +1276,53 @@ pub fn list_modrinth_project_versions_with_deps(
                 .filter(|d| d.dependency_type == msm_infra::mods::DependencyKind::Required)
                 .count();
             if req_total == 0 {
-                parts.push("無必裝相依".to_owned());
+                parts.push(lang.tr("無必裝相依", "No required dependencies").to_owned());
             } else if plan.required_to_install.is_empty() {
-                parts.push(format!("必裝相依 {req_total} 個（本機已滿足）"));
+                parts.push(if is_en {
+                    format!("{req_total} required (satisfied locally)")
+                } else {
+                    format!("必裝相依 {req_total} 個（本機已滿足）")
+                });
             } else {
                 let req_names: Vec<String> = plan
                     .required_to_install
                     .iter()
                     .map(|id| resolve_name(id))
                     .collect();
-                parts.push(format!(
-                    "必裝相依 {req_total} 個（將自動補裝 {} 個：{}）",
-                    req_names.len(),
-                    req_names.join("、")
-                ));
+                parts.push(if is_en {
+                    format!(
+                        "{req_total} required ({} to auto-install: {})",
+                        req_names.len(),
+                        req_names.join(sep)
+                    )
+                } else {
+                    format!(
+                        "必裝相依 {req_total} 個（將自動補裝 {} 個：{}）",
+                        req_names.len(),
+                        req_names.join(sep)
+                    )
+                });
             }
             if !plan.optional_suggestions.is_empty() {
-                parts.push(format!("建議選裝 {} 個", plan.optional_suggestions.len()));
+                parts.push(if is_en {
+                    format!("{} optional", plan.optional_suggestions.len())
+                } else {
+                    format!("建議選裝 {} 個", plan.optional_suggestions.len())
+                });
             }
             let has_conflict = !plan.conflicts.is_empty();
             if has_conflict {
                 let conflict_names: Vec<String> =
                     plan.conflicts.iter().map(|id| resolve_name(id)).collect();
-                parts.push(format!("⚠ 與本機模組衝突：{}", conflict_names.join("、")));
+                parts.push(if is_en {
+                    format!("⚠ Conflicts with local: {}", conflict_names.join(sep))
+                } else {
+                    format!("⚠ 與本機模組衝突：{}", conflict_names.join(sep))
+                });
             }
             ModrinthVersionWithDeps {
                 version: ver.clone(),
-                dependency_summary: parts.join(" ｜ "),
+                dependency_summary: parts.join(if is_en { " | " } else { " ｜ " }),
                 has_conflict,
             }
         })
@@ -1175,7 +1363,7 @@ fn apply_modrinth_update_with_context(
             AppLogger::warn(
                 "mods",
                 format!(
-                    "保留停用狀態改名失敗 ({} -> {})：{err}",
+                    "Failed to rename updated file to preserve disabled state ({} -> {}): {err}",
                     downloaded_path.display(),
                     disabled_path.display()
                 ),
@@ -1184,14 +1372,19 @@ fn apply_modrinth_update_with_context(
                 AppLogger::warn(
                     "mods",
                     format!(
-                        "回滾移除已下載更新檔失敗 ({})：{rm_err}",
+                        "Failed to roll back downloaded update file ({}): {rm_err}",
                         downloaded_path.display()
                     ),
                 );
             }
-            return Err(CoreError::io(format!(
-                "更新保留停用狀態改名失敗，已中止以避免靜默重新啟用：{err}"
-            )));
+            let msg = if crate::i18n::is_english_active() {
+                format!(
+                    "Failed to preserve disabled state after update; aborted to avoid silently re-enabling: {err}"
+                )
+            } else {
+                format!("更新保留停用狀態改名失敗，已中止以避免靜默重新啟用：{err}")
+            };
+            return Err(CoreError::io(msg));
         }
         disabled_path
     } else {
@@ -1207,12 +1400,23 @@ fn apply_modrinth_update_with_context(
         {
             AppLogger::warn(
                 "mods",
-                format!("更新後移除舊模組檔失敗 ({})：{err}", old_path.display()),
+                format!(
+                    "Failed to remove old mod file after update ({}): {err}",
+                    old_path.display()
+                ),
             );
-            return Err(CoreError::io(format!(
-                "新版本已寫入但舊檔案 {} 無法移除，請關閉伺服器後手動刪除避免雙版本衝突：{err}",
-                candidate.local_file_name
-            )));
+            let msg = if crate::i18n::is_english_active() {
+                format!(
+                    "The new version was saved, but old file {} could not be removed. Stop the server and delete it manually to avoid duplicate versions: {err}",
+                    candidate.local_file_name
+                )
+            } else {
+                format!(
+                    "新版本已寫入但舊檔案 {} 無法移除，請關閉伺服器後手動刪除避免雙版本衝突：{err}",
+                    candidate.local_file_name
+                )
+            };
+            return Err(CoreError::io(msg));
         }
     }
     Ok(new_path)
@@ -1232,7 +1436,7 @@ pub fn batch_set_mods_enabled(
                 Err(err) => {
                     AppLogger::warn_with_detail(
                         "mods",
-                        format!("批次切換模組狀態失敗：{}", item.file_name),
+                        format!("Batch mod toggle failed: {}", item.file_name),
                         &err,
                     );
                     failed.push((item.file_name, err.to_string()));
@@ -1250,8 +1454,12 @@ static LOCAL_JAR_SHA512_CACHE: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 fn cached_local_jar_sha512(path: &Path) -> CoreResult<String> {
-    let meta = fs::metadata(path)
-        .map_err(|e| CoreError::io(format!("讀取本機 JAR 屬性失敗 ({})：{e}", path.display())))?;
+    let meta = fs::metadata(path).map_err(|e| {
+        CoreError::io(format!(
+            "Failed to read local JAR metadata ({}): {e}",
+            path.display()
+        ))
+    })?;
     let mtime_nanos = meta
         .modified()
         .ok()
@@ -1306,7 +1514,11 @@ where
     let loader_slug = target.loader_display.to_ascii_lowercase();
     let total_updates = candidates.len();
 
-    on_progress(0, total_updates, "開始更新模組...");
+    on_progress(
+        0,
+        total_updates,
+        crate::i18n::tr_active("開始更新模組...", "Starting mod updates..."),
+    );
     let shared_client = ModrinthClient::new()?;
     let ParallelModUpdateResult {
         updated_files,
@@ -1315,10 +1527,12 @@ where
     } = execute_parallel_mod_updates(&target, &shared_client, candidates, &on_progress);
 
     if updated_files.is_empty() && !failed_items.is_empty() {
-        return Err(CoreError::http(format!(
-            "所有勾選模組更新失敗：{}",
-            failed_items[0].1
-        )));
+        let msg = if crate::i18n::is_english_active() {
+            format!("All selected mod updates failed: {}", failed_items[0].1)
+        } else {
+            format!("所有勾選模組更新失敗：{}", failed_items[0].1)
+        };
+        return Err(CoreError::http(msg));
     }
 
     let local_items = LocalModScanner::scan_directory(&target.content_dir).unwrap_or_default();
@@ -1397,7 +1611,7 @@ where
                         Err(err) => {
                             AppLogger::error_with_detail(
                                 "mods",
-                                format!("平行更新模組 {} 失敗", cand.mod_name),
+                                format!("Parallel mod update failed for {}", cand.mod_name),
                                 &err,
                             );
                             if let Ok(mut guard) = failed_items_mutex.lock() {
@@ -1406,11 +1620,12 @@ where
                         }
                     }
                     let done = done_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    on_progress(
-                        done,
-                        total_updates,
-                        &format!("已下載更新 {done} / {total_updates}"),
-                    );
+                    let msg = if crate::i18n::is_english_active() {
+                        format!("Downloaded updates {done} / {total_updates}")
+                    } else {
+                        format!("已下載更新 {done} / {total_updates}")
+                    };
+                    on_progress(done, total_updates, &msg);
                 }
             });
         }
@@ -1476,7 +1691,9 @@ where
                                     Err(err) => {
                                         AppLogger::warn_with_detail(
                                             "modrinth_deps",
-                                            format!("更新時補裝必裝依賴 {dep_id} 失敗"),
+                                            format!(
+                                                "Failed to install required dependency {dep_id} during update"
+                                            ),
                                             &err,
                                         );
                                         if let Ok(mut g) = failed_deps.lock() {
@@ -1488,19 +1705,28 @@ where
                                 AppLogger::warn(
                                     "modrinth_deps",
                                     format!(
-                                        "找不到必裝依賴 {dep_id} 適用於 MC {} / {loader_slug} 的下載檔",
+                                        "No compatible download found for required dependency {dep_id} (MC {} / {loader_slug})",
                                         target.mc_version
                                     ),
                                 );
                                 if let Ok(mut g) = failed_deps.lock() {
-                                    g.push((dep_id.clone(), "找不到相容版本或下載檔".to_owned()));
+                                    g.push((
+                                        dep_id.clone(),
+                                        crate::i18n::tr_active(
+                                            "找不到相容版本或下載檔",
+                                            "No compatible version or download found",
+                                        )
+                                        .to_owned(),
+                                    ));
                                 }
                             }
                         }
                         Err(err) => {
                             AppLogger::warn_with_detail(
                                 "modrinth_deps",
-                                format!("查詢必裝相依性 {dep_id} 相容版本失敗"),
+                                format!(
+                                    "Failed to query compatible versions for required dependency {dep_id}"
+                                ),
                                 &err,
                             );
                             if let Ok(mut g) = failed_deps.lock() {
@@ -1509,11 +1735,12 @@ where
                         }
                     }
                     let d = dep_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    on_progress(
-                        total_updates + d,
-                        total_updates + total_deps,
-                        &format!("正在補裝依賴 {d} / {total_deps}"),
-                    );
+                    let msg = if crate::i18n::is_english_active() {
+                        format!("Installing dependencies {d} / {total_deps}")
+                    } else {
+                        format!("正在補裝依賴 {d} / {total_deps}")
+                    };
+                    on_progress(total_updates + d, total_updates + total_deps, &msg);
                 }
             });
         }
@@ -1568,7 +1795,7 @@ pub fn resolve_enabled_local_project_tokens(
                         AppLogger::warn_with_detail(
                             "mods",
                             format!(
-                                "開啟模組索引快取失敗 ({})，改用記憶體雜湊快取",
+                                "Failed to open mod index cache ({}); falling back to in-memory hash cache",
                                 parent.display()
                             ),
                             &err,
@@ -1600,7 +1827,7 @@ pub fn resolve_enabled_local_project_tokens(
             Ok(h) => installed_enabled_hashes.push(h),
             Err(err) => AppLogger::warn_with_detail(
                 "mods",
-                format!("計算已啟用模組雜湊失敗：{}", m.file_name),
+                format!("Failed to hash enabled mod: {}", m.file_name),
                 &err,
             ),
         }
@@ -1611,7 +1838,7 @@ pub fn resolve_enabled_local_project_tokens(
         {
             AppLogger::warn_with_detail(
                 "mods",
-                format!("儲存模組雜湊索引快取失敗 ({})", dir.display()),
+                format!("Failed to save mod hash index cache ({})", dir.display()),
                 &err,
             );
         }
@@ -1629,7 +1856,11 @@ pub fn resolve_enabled_local_project_tokens(
                 }
             }
             Err(err) => {
-                AppLogger::warn_with_detail("mods", "批次反查已啟用本機模組 SHA-512 失敗", &err);
+                AppLogger::warn_with_detail(
+                    "mods",
+                    "Batch SHA-512 lookup for enabled local mods failed",
+                    &err,
+                );
             }
         }
     }
@@ -1714,7 +1945,11 @@ fn collect_queue_compatibility_deps(
                 }
             }
             Err(err) => {
-                AppLogger::warn_with_detail("mods", "批次反查佇列本機 JAR SHA-512 失敗", &err);
+                AppLogger::warn_with_detail(
+                    "mods",
+                    "Batch SHA-512 lookup for queued local JARs failed",
+                    &err,
+                );
             }
         }
     }
@@ -1762,7 +1997,10 @@ fn collect_queue_compatibility_deps(
             Err(err) => {
                 AppLogger::warn_with_detail(
                     "mods",
-                    format!("相容性檢查查詢專案「{}」版本清單失敗", item.project_id),
+                    format!(
+                        "Compatibility check failed to fetch versions for project '{}'",
+                        item.project_id
+                    ),
                     &err,
                 );
             }
@@ -1819,9 +2057,17 @@ fn build_queue_compatibility_report(
             (orig_id, title)
         })
         .collect();
+    let is_en = crate::i18n::is_english_active();
     let mut conflicts: Vec<String> = conflict_entries
         .into_iter()
-        .map(|(owner, target_id)| format!("{owner} 與 {} 衝突", resolve_name(&target_id)))
+        .map(|(owner, target_id)| {
+            let target_name = resolve_name(&target_id);
+            if is_en {
+                format!("{owner} conflicts with {target_name}")
+            } else {
+                format!("{owner} 與 {target_name} 衝突")
+            }
+        })
         .collect();
     let mut warned_client_only: std::collections::HashSet<String> =
         std::collections::HashSet::new();
@@ -1832,10 +2078,14 @@ fn build_queue_compatibility_report(
             .is_some_and(|s| s.eq_ignore_ascii_case("unsupported"))
             && warned_client_only.insert(lower)
         {
-            conflicts.push(format!(
-                "{} 標記為僅限用戶端（server_side=unsupported），伺服器端可能無法載入",
-                resolve_name(&pid)
-            ));
+            let name = resolve_name(&pid);
+            conflicts.push(if is_en {
+                format!(
+                    "{name} is marked client-only (server_side=unsupported) and may fail to load on a server"
+                )
+            } else {
+                format!("{name} 標記為僅限用戶端（server_side=unsupported），伺服器端可能無法載入")
+            });
         }
     }
 
@@ -1989,16 +2239,32 @@ where
             ) {
                 Ok((_, dep_count, failed_deps)) => {
                     succeeded += 1;
+                    let is_en = crate::i18n::is_english_active();
                     let detail = if !failed_deps.is_empty() {
-                        format!(
-                            "已安裝主檔，但 {} 個必裝相依失敗：{}",
-                            failed_deps.len(),
-                            failed_deps.join("；")
-                        )
+                        if is_en {
+                            format!(
+                                "Installed main file, but {} required dependencies failed: {}",
+                                failed_deps.len(),
+                                failed_deps.join("; ")
+                            )
+                        } else {
+                            format!(
+                                "已安裝主檔，但 {} 個必裝相依失敗：{}",
+                                failed_deps.len(),
+                                failed_deps.join("；")
+                            )
+                        }
                     } else if dep_count > 0 {
-                        format!("已從 Modrinth 安裝（含 {dep_count} 個必裝相依性）")
+                        if is_en {
+                            format!(
+                                "Installed from Modrinth (with {dep_count} required dependencies)"
+                            )
+                        } else {
+                            format!("已從 Modrinth 安裝（含 {dep_count} 個必裝相依性）")
+                        }
                     } else {
-                        "已從 Modrinth 安裝完成".to_owned()
+                        crate::i18n::tr_active("已從 Modrinth 安裝完成", "Installed from Modrinth")
+                            .to_owned()
                     };
                     outcomes.push((item.id, QueueItemStatus::Completed, detail));
                 }

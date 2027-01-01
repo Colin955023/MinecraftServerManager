@@ -37,7 +37,7 @@ pub(crate) fn show_confirm(
     window.set_confirm_message(message.into());
     window.set_confirm_ok_text(ok_text.into());
     window.set_confirm_secondary_text("".into());
-    window.set_confirm_cancel_text("取消".into());
+    window.set_confirm_cancel_text(msm_app::i18n::tr_active("取消", "Cancel").into());
     window.set_confirm_danger(danger);
     window.set_confirm_visible(true);
 }
@@ -48,20 +48,35 @@ pub(crate) fn show_update_available_dialog(
     current_ver: &str,
     info: &AvailableUpdateInfo,
 ) {
+    let lang = msm_app::i18n::active_language();
     *confirm_slot.borrow_mut() = Some(PendingConfirmAction::PromptAppUpdate {
         release_page_url: info.release_page_url.clone(),
     });
-    window.set_confirm_title(format!("發現新版本 {}", info.tag_name).into());
-    window.set_confirm_message(
-        format!(
-            "發現新版本 {}（目前版本：v{current_ver}）！\n\n更新內容：\n{}\n\n是否立即更新主程式？",
-            info.tag_name, info.release_notes
-        )
+    window.set_confirm_title(
+        if lang.is_english() {
+            format!("New Version Available: {}", info.tag_name)
+        } else {
+            format!("發現新版本 {}", info.tag_name)
+        }
         .into(),
     );
-    window.set_confirm_ok_text("立即更新".into());
-    window.set_confirm_secondary_text("前往 Release 頁面".into());
-    window.set_confirm_cancel_text("取消".into());
+    window.set_confirm_message(
+        if lang.is_english() {
+            format!(
+                "A new version {} is available (current: v{current_ver})!\n\nRelease notes:\n{}\n\nUpdate now?",
+                info.tag_name, info.release_notes
+            )
+        } else {
+            format!(
+                "發現新版本 {}（目前版本：v{current_ver}）！\n\n更新內容：\n{}\n\n是否立即更新主程式？",
+                info.tag_name, info.release_notes
+            )
+        }
+        .into(),
+    );
+    window.set_confirm_ok_text(lang.tr("立即更新", "Update Now").into());
+    window.set_confirm_secondary_text(lang.tr("前往 Release 頁面", "Open Release Page").into());
+    window.set_confirm_cancel_text(lang.tr("取消", "Cancel").into());
     window.set_confirm_danger(false);
     window.set_confirm_visible(true);
 }
@@ -163,7 +178,7 @@ pub(crate) fn window_hwnd(window: &MainWindow) -> Option<isize> {
 }
 
 pub(crate) fn show_toast(window: &MainWindow, title: &str, message: &str, severity: ToastSeverity) {
-    let log_line = format!("{title}：{message}");
+    let log_line = format!("{title}: {message}");
     let sound_kind = match severity {
         ToastSeverity::Info => {
             AppLogger::info("notify", &log_line);
@@ -210,6 +225,11 @@ pub(crate) fn show_toast(window: &MainWindow, title: &str, message: &str, severi
 
 pub(crate) fn open_dir_with_toast(window: &MainWindow, path: &Path) {
     if let Err(msg) = open_directory_in_explorer(path) {
-        show_toast(window, "開啟資料夾失敗", &msg, ToastSeverity::Error);
+        show_toast(
+            window,
+            msm_app::i18n::tr_active("開啟資料夾失敗", "Failed to Open Folder"),
+            &msg,
+            ToastSeverity::Error,
+        );
     }
 }

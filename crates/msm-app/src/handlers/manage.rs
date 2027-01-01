@@ -20,6 +20,7 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_ul.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let root = state_ul.borrow().servers_root_path();
             let Ok(Some(cfg)) = ServerRegistryStore::new(&root).find_by_str(&selected) else {
@@ -32,8 +33,11 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             else {
                 show_toast(
                     &w,
-                    "不支援升級",
-                    "此載入器目前不支援一鍵線上升級",
+                    lang.tr("不支援升級", "Upgrade not supported"),
+                    lang.tr(
+                        "此載入器目前不支援一鍵線上升級",
+                        "One-click online upgrade is not supported for this loader.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -42,7 +46,10 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             let user_dir = state_ul.borrow().user_data_dir().clone();
             spawn_ui_task(
                 &w,
-                "正在載入可升級版本清單...",
+                lang.tr(
+                    "正在載入可升級版本清單...",
+                    "Loading available upgrade versions...",
+                ),
                 move || {
                     let all_mc = fetch_mc_versions_for_loader_cached(&user_dir, loader_idx, false)?;
                     let cur_ver = msm_domain::FlexVersion::new(&current_mc);
@@ -63,28 +70,45 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
                     };
                     Ok::<_, msm_core::CoreError>((mc_list, picked, lv, lv_err))
                 },
-                |w, res| match res {
-                    Ok((mc_list, picked, lv, lv_err)) => {
-                        let mc_m: Vec<SharedString> = mc_list.into_iter().map(Into::into).collect();
-                        let lv_m: Vec<SharedString> = lv.iter().cloned().map(Into::into).collect();
-                        w.set_upgrade_mc_versions(to_model(mc_m));
-                        w.set_upgrade_target_mc(picked.into());
-                        w.set_upgrade_loader_versions(to_model(lv_m));
-                        w.set_upgrade_target_loader_ver(
-                            lv.first().cloned().unwrap_or_default().into(),
-                        );
-                        if let Some(err_msg) = lv_err {
+                |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok((mc_list, picked, lv, lv_err)) => {
+                            let mc_m: Vec<SharedString> =
+                                mc_list.into_iter().map(Into::into).collect();
+                            let lv_m: Vec<SharedString> =
+                                lv.iter().cloned().map(Into::into).collect();
+                            w.set_upgrade_mc_versions(to_model(mc_m));
+                            w.set_upgrade_target_mc(picked.into());
+                            w.set_upgrade_loader_versions(to_model(lv_m));
+                            w.set_upgrade_target_loader_ver(
+                                lv.first().cloned().unwrap_or_default().into(),
+                            );
+                            if let Some(err_msg) = lv_err {
+                                show_toast(
+                                    &w,
+                                    lang.tr(
+                                        "載入升級載入器版本失敗",
+                                        "Failed to load upgrade loader versions",
+                                    ),
+                                    &err_msg,
+                                    ToastSeverity::Warning,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            AppLogger::warn(
+                                "upgrade",
+                                format!("Failed to load upgrade version list: {err}"),
+                            );
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
                             show_toast(
                                 &w,
-                                "載入升級載入器版本失敗",
-                                &err_msg,
+                                lang.tr("載入版本失敗", "Failed to load versions"),
+                                &detail,
                                 ToastSeverity::Warning,
                             );
                         }
-                    }
-                    Err(err) => {
-                        AppLogger::warn("upgrade", format!("載入升級版本清單失敗：{err}"));
-                        show_toast(&w, "載入版本失敗", &err.to_string(), ToastSeverity::Warning);
                     }
                 },
             );
@@ -97,6 +121,7 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_um.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let root = state_um.borrow().servers_root_path();
             let Ok(Some(cfg)) = ServerRegistryStore::new(&root).find_by_str(&selected) else {
@@ -113,22 +138,32 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             let mc = mc_ver.to_string();
             spawn_ui_task(
                 &w,
-                "正在取得目標載入器版本...",
+                lang.tr(
+                    "正在取得目標載入器版本...",
+                    "Fetching target loader versions...",
+                ),
                 move || fetch_loader_versions_for_mc_cached(&user_dir, loader_idx, &mc, false),
-                |w, res| match res {
-                    Ok(lv) => {
-                        w.set_upgrade_loader_versions(to_string_model(&lv));
-                        w.set_upgrade_target_loader_ver(
-                            lv.first().cloned().unwrap_or_default().into(),
-                        );
-                    }
-                    Err(err) => {
-                        show_toast(
-                            &w,
-                            "載入目標載入器版本失敗",
-                            &err.to_string(),
-                            ToastSeverity::Warning,
-                        );
+                |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok(lv) => {
+                            w.set_upgrade_loader_versions(to_string_model(&lv));
+                            w.set_upgrade_target_loader_ver(
+                                lv.first().cloned().unwrap_or_default().into(),
+                            );
+                        }
+                        Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr(
+                                    "載入目標載入器版本失敗",
+                                    "Failed to load target loader versions",
+                                ),
+                                &detail,
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                 },
             );
@@ -142,6 +177,7 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_ux.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let (root, user_dir, retention) = {
                 let b = state_ux.borrow();
@@ -162,10 +198,17 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             if let Some(cur_mc) = current_mc_opt
                 && msm_domain::FlexVersion::new(&mc_s) < msm_domain::FlexVersion::new(&cur_mc)
             {
+                let msg = if lang.is_english() {
+                    format!(
+                        "Target version {mc_s} is lower than current version {cur_mc}. Core upgrades only support upgrading to a newer version."
+                    )
+                } else {
+                    format!("目標版本 {mc_s} 低於目前版本 {cur_mc}，核心升級僅支援往上升級。")
+                };
                 show_toast(
                     &w,
-                    "不允許降級核心",
-                    &format!("目標版本 {mc_s} 低於目前版本 {cur_mc}，核心升級僅支援往上升級。"),
+                    lang.tr("不允許降級核心", "Core downgrade not allowed"),
+                    &msg,
                     ToastSeverity::Warning,
                 );
                 return;
@@ -173,48 +216,82 @@ fn register_upgrade_callbacks(ctx: &super::AppContext<'_>) {
             let state_done = state_ux.clone();
             let confirm_done = confirm_ux.clone();
             w.set_busy_progress(20);
+            let busy = if lang.is_english() {
+                format!("Safely upgrading {selected} to {mc_s}...")
+            } else {
+                format!("正在安全升級 {selected} 至 {mc_s}...")
+            };
             spawn_ui_task(
                 &w,
-                &format!("正在安全升級 {selected} 至 {mc_s}..."),
+                &busy,
                 move || upgrade_server_core(&root, &user_dir, &selected, &mc_s, &lv_s, retention),
-                move |w, res| match res {
-                    Ok(outcome) => {
-                        let srv = outcome.updated_config.name().as_str().to_owned();
-                        let mc_ver = outcome.updated_config.minecraft_version().as_str().to_owned();
-                        let loader_ver = outcome.updated_config.loader_version().to_owned();
-                        let supports_mods = outcome.updated_config.loader_type().descriptor().supports_creation;
-                        refresh_server_list(&w, &state_done, Some(&srv));
-                        AppLogger::info("upgrade", format!("{srv} 升級完成"));
-                        show_toast(
-                            &w,
-                            "核心升級完成",
-                            &format!("{srv} 已升級至 {mc_ver} {loader_ver}"),
-                            ToastSeverity::Success,
-                        );
-                        if supports_mods {
-                            let term = outcome.updated_config.loader_type().content_term();
-                            if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
-                                let prompt = format!(
-                                    "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查{term}更新？"
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok(outcome) => {
+                            let srv = outcome.updated_config.name().as_str().to_owned();
+                            let mc_ver = outcome.updated_config.minecraft_version().as_str().to_owned();
+                            let loader_ver = outcome.updated_config.loader_version().to_owned();
+                            let supports_mods = outcome.updated_config.loader_type().descriptor().supports_creation;
+                            refresh_server_list(&w, &state_done, Some(&srv));
+                            AppLogger::info("upgrade", format!("{srv} upgrade completed"));
+                            let toast_msg = if lang.is_english() {
+                                format!("{srv} upgraded to {mc_ver} {loader_ver}")
+                            } else {
+                                format!("{srv} 已升級至 {mc_ver} {loader_ver}")
+                            };
+                            show_toast(
+                                &w,
+                                lang.tr("核心升級完成", "Core upgrade complete"),
+                                &toast_msg,
+                                ToastSeverity::Success,
+                            );
+                            if supports_mods {
+                                let term = msm_app::i18n::content_term(
+                                    outcome.updated_config.loader_type().content_kind(),
+                                    lang,
                                 );
-                                *confirm_done.borrow_mut() = Some(
-                                    PendingConfirmAction::OpenModsCheckUpdatesAfterUpgrade {
-                                        server_name: srv,
-                                    },
-                                );
-                                show_confirm(
-                                    &w,
-                                    &format!("檢查{term}更新"),
-                                    &prompt,
-                                    "前往檢查",
-                                    false,
-                                );
+                                if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
+                                    let (title, prompt) = if lang.is_english() {
+                                        (
+                                            format!("Check {term} updates"),
+                                            format!(
+                                                "Core upgraded to {mc_ver} {loader_ver}.\n\nOpen Mods & Plugins to check for {term} updates now?"
+                                            ),
+                                        )
+                                    } else {
+                                        (
+                                            format!("檢查{term}更新"),
+                                            format!(
+                                                "核心已升級至 {mc_ver} {loader_ver}。\n\n是否立即前往「模組與外掛管理」檢查{term}更新？"
+                                            ),
+                                        )
+                                    };
+                                    *confirm_done.borrow_mut() = Some(
+                                        PendingConfirmAction::OpenModsCheckUpdatesAfterUpgrade {
+                                            server_name: srv,
+                                        },
+                                    );
+                                    show_confirm(
+                                        &w,
+                                        &title,
+                                        &prompt,
+                                        lang.tr("前往檢查", "Check Updates"),
+                                        false,
+                                    );
+                                }
                             }
                         }
-                    }
-                    Err(err) => {
-                        AppLogger::error_with_detail("upgrade", "核心升級失敗", &err);
-                        show_toast(&w, "核心升級失敗", &err.to_string(), ToastSeverity::Error);
+                        Err(err) => {
+                            AppLogger::error_with_detail("upgrade", "Core upgrade failed", &err);
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr("核心升級失敗", "Core upgrade failed"),
+                                &detail,
+                                ToastSeverity::Error,
+                            );
+                        }
                     }
                 },
             );
@@ -236,6 +313,7 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_bi.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let hours: u32 = match idx {
                 1 => 1,
                 2 => 3,
@@ -251,18 +329,41 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                 let updated = match cfg.with_backup_interval_hours(hours) {
                     Ok(u) => u,
                     Err(err) => {
-                        show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
+                        let detail = msm_app::i18n::format_domain_error(&err, lang);
+                        show_toast(
+                            &w,
+                            lang.tr("儲存排程失敗", "Failed to save schedule"),
+                            &detail,
+                            ToastSeverity::Error,
+                        );
                         return;
                     }
                 };
                 if let Err(err) = store.set(&updated) {
-                    AppLogger::warn("backup", format!("儲存排程備份間隔失敗：{err}"));
-                    show_toast(&w, "儲存排程失敗", &err.to_string(), ToastSeverity::Error);
+                    AppLogger::warn(
+                        "backup",
+                        format!("Failed to save scheduled backup interval: {err}"),
+                    );
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("儲存排程失敗", "Failed to save schedule"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                 } else {
                     let status_text = format_backup_schedule_status(hours);
                     w.set_manage_backup_schedule_status(status_text.clone().into());
-                    AppLogger::info("backup", format!("伺服器 {selected} {status_text}"));
-                    show_toast(&w, "排程備份已更新", &status_text, ToastSeverity::Info);
+                    AppLogger::info(
+                        "backup",
+                        format!("Server {selected} scheduled backup interval set to {hours}h"),
+                    );
+                    show_toast(
+                        &w,
+                        lang.tr("排程備份已更新", "Scheduled backup updated"),
+                        &status_text,
+                        ToastSeverity::Info,
+                    );
                 }
             }
         });
@@ -277,6 +378,7 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_bak.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let (root, user_dir, retention) = {
                 let borrowed = state_bak.borrow();
@@ -294,9 +396,13 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                 .unwrap_or_default();
             if existing_backup_path.is_empty() {
                 let hwnd = window_hwnd(&w).unwrap_or(0);
-                let Some(picked) =
-                    pick_folder(hwnd, "選擇外部備份目錄（不可位於伺服器或程式資料目錄內）")
-                else {
+                let Some(picked) = pick_folder(
+                    hwnd,
+                    lang.tr(
+                        "選擇外部備份目錄（不可位於伺服器或程式資料目錄內）",
+                        "Select External Backup Folder (outside server and app directories)",
+                    ),
+                ) else {
                     return;
                 };
                 let picked_str = picked.to_string_lossy().into_owned();
@@ -305,7 +411,13 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                         w.set_edit_backup_path(valid_dir.to_string_lossy().into_owned().into());
                     }
                     Err(err) => {
-                        show_toast(&w, "備份路徑無效", &err.to_string(), ToastSeverity::Error);
+                        let detail = msm_app::i18n::format_core_error(&err, lang);
+                        show_toast(
+                            &w,
+                            lang.tr("備份路徑無效", "Invalid backup path"),
+                            &detail,
+                            ToastSeverity::Error,
+                        );
                         return;
                     }
                 }
@@ -330,10 +442,15 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     .get(&selected.to_ascii_lowercase())
                     .is_some_and(|s| s.is_running() && s.is_ready());
                 if !is_ready {
+                    let msg = if lang.is_english() {
+                        format!("Server \"{selected}\" is still starting. Wait until it is ready before creating a backup.")
+                    } else {
+                        format!("伺服器「{selected}」尚在啟動中，請待就緒後再備份")
+                    };
                     show_toast(
                         &w,
-                        "即時熱備份前置存檔失敗",
-                        &format!("伺服器「{selected}」尚在啟動中，請待就緒後再備份"),
+                        lang.tr("即時熱備份前置存檔失敗", "Live backup pre-save failed"),
+                        &msg,
                         ToastSeverity::Warning,
                     );
                     return;
@@ -347,10 +464,15 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                                 .any(|p| p.server_name.eq_ignore_ascii_case(&selected))
                         });
                 if already_pending {
+                    let msg = if lang.is_english() {
+                        format!("A live backup is already in progress for \"{selected}\". Please wait.")
+                    } else {
+                        format!("伺服器「{selected}」正在進行即時熱備份，請等待完成")
+                    };
                     show_toast(
                         &w,
-                        "備份進行中",
-                        &format!("伺服器「{selected}」正在進行即時熱備份，請等待完成"),
+                        lang.tr("備份進行中", "Backup in progress"),
+                        &msg,
                         ToastSeverity::Info,
                     );
                     return;
@@ -364,22 +486,32 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     &job.user_dir,
                     &selected,
                     &init_cmds,
-                    "即時熱備份",
+                    "Live backup",
                 ) {
+                    let msg = if lang.is_english() {
+                        format!(
+                            "Could not send save command to running server \"{selected}\". Verify the server is running and try again (if `save-off` was sent, `save-on` will be retried automatically)."
+                        )
+                    } else {
+                        format!(
+                            "無法送出存檔指令至執行中的「{selected}」，請確認伺服器仍在執行後重試（若已送出 `save-off` 會嘗試自動補送 `save-on`）。"
+                        )
+                    };
                     show_toast(
                         &w,
-                        "即時熱備份失敗",
-                        &format!(
-                            "無法送出存檔指令至執行中的「{selected}」，請確認伺服器仍在執行後重試（若已送出 `save-off` 會嘗試自動補送 `save-on`）。"
-                        ),
+                        lang.tr("即時熱備份失敗", "Live backup failed"),
+                        &msg,
                         ToastSeverity::Error,
                     );
                     return;
                 }
                 w.set_manage_backup_note("".into());
-                w.set_busy_message(
-                    format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...").into(),
-                );
+                let waiting_msg = if lang.is_english() {
+                    format!("Waiting for {selected} to save the world before creating live backup...")
+                } else {
+                    format!("正在等待 {selected} 完成世界存檔以建立即時熱備份...")
+                };
+                w.set_busy_message(waiting_msg.into());
                 ACTIVE_LIVE_BACKUPS.with(|slot| {
                     slot.borrow_mut().insert(selected_key);
                 });
@@ -388,7 +520,11 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                 });
                 return;
             }
-            let busy = format!("正在建立 {selected} 備份...");
+            let busy = if lang.is_english() {
+                format!("Creating backup for {selected}...")
+            } else {
+                format!("正在建立 {selected} 備份...")
+            };
             let state_done = state_bak.clone();
             spawn_ui_task(
                 &w,
@@ -404,34 +540,52 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     )
                     .map(|r| (selected, r))
                 },
-                move |w, res| match res {
-                    Ok((srv, result)) => {
-                        w.set_manage_backup_note("".into());
-                        let (cur_root, cur_user) = {
-                            let b = state_done.borrow();
-                            (b.servers_root_path(), b.user_data_dir().clone())
-                        };
-                        refresh_backups_for(&w, &cur_root, &cur_user, &srv);
-                        AppLogger::info(
-                            "backup",
-                            format!(
-                                "建立離線備份完成：{}（{} 檔）",
-                                result.file_name, result.summary.entry_count
-                            ),
-                        );
-                        show_toast(
-                            &w,
-                            "備份完成",
-                            &format!(
-                                "{}（共 {} 個檔案）",
-                                result.file_name, result.summary.entry_count
-                            ),
-                            ToastSeverity::Success,
-                        );
-                    }
-                    Err(err) => {
-                        AppLogger::warn("backup", format!("建立備份失敗：{err}"));
-                        show_toast(&w, "建立備份失敗", &err.to_string(), ToastSeverity::Error);
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok((srv, result)) => {
+                            w.set_manage_backup_note("".into());
+                            let (cur_root, cur_user) = {
+                                let b = state_done.borrow();
+                                (b.servers_root_path(), b.user_data_dir().clone())
+                            };
+                            refresh_backups_for(&w, &cur_root, &cur_user, &srv);
+                            AppLogger::info(
+                                "backup",
+                                format!(
+                                    "Offline backup created: {} ({} files)",
+                                    result.file_name, result.summary.entry_count
+                                ),
+                            );
+                            let msg = if lang.is_english() {
+                                format!(
+                                    "{} ({})",
+                                    result.file_name,
+                                    lang.plural(result.summary.entry_count, "個檔案", "file", "files")
+                                )
+                            } else {
+                                format!(
+                                    "{}（共 {} 個檔案）",
+                                    result.file_name, result.summary.entry_count
+                                )
+                            };
+                            show_toast(
+                                &w,
+                                lang.tr("備份完成", "Backup complete"),
+                                &msg,
+                                ToastSeverity::Success,
+                            );
+                        }
+                        Err(err) => {
+                            AppLogger::warn("backup", format!("Backup creation failed: {err}"));
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr("建立備份失敗", "Backup failed"),
+                                &detail,
+                                ToastSeverity::Error,
+                            );
+                        }
                     }
                 },
             );
@@ -445,6 +599,7 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_cfg.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let (root, user_dir) = {
                 let borrowed = state_cfg.borrow();
@@ -461,9 +616,13 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                 .unwrap_or_default();
             if existing_backup_path.is_empty() {
                 let hwnd = window_hwnd(&w).unwrap_or(0);
-                let Some(picked) =
-                    pick_folder(hwnd, "選擇外部備份目錄（不可位於伺服器或程式資料目錄內）")
-                else {
+                let Some(picked) = pick_folder(
+                    hwnd,
+                    lang.tr(
+                        "選擇外部備份目錄（不可位於伺服器或程式資料目錄內）",
+                        "Select External Backup Folder (outside server and app directories)",
+                    ),
+                ) else {
                     return;
                 };
                 let picked_str = picked.to_string_lossy().into_owned();
@@ -472,7 +631,13 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                         w.set_edit_backup_path(valid_dir.to_string_lossy().into_owned().into());
                     }
                     Err(err) => {
-                        show_toast(&w, "備份路徑無效", &err.to_string(), ToastSeverity::Error);
+                        let detail = msm_app::i18n::format_core_error(&err, lang);
+                        show_toast(
+                            &w,
+                            lang.tr("備份路徑無效", "Invalid backup path"),
+                            &detail,
+                            ToastSeverity::Error,
+                        );
                         return;
                     }
                 }
@@ -486,7 +651,11 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     Some(trimmed.to_owned())
                 }
             };
-            let busy = format!("正在建立 {selected} 設定備份...");
+            let busy = if lang.is_english() {
+                format!("Creating config backup for {selected}...")
+            } else {
+                format!("正在建立 {selected} 設定備份...")
+            };
             let state_done = state_cfg.clone();
             spawn_ui_task(
                 &w,
@@ -500,39 +669,60 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                     )
                     .map(|r| (selected, r))
                 },
-                move |w, res| match res {
-                    Ok((srv, result)) => {
-                        w.set_manage_backup_note("".into());
-                        let (cur_root, cur_user) = {
-                            let b = state_done.borrow();
-                            (b.servers_root_path(), b.user_data_dir().clone())
-                        };
-                        refresh_backups_for(&w, &cur_root, &cur_user, &srv);
-                        AppLogger::info(
-                            "backup",
-                            format!(
-                                "建立伺服器設定備份完成：{}（{} 檔）",
-                                result.file_name, result.summary.entry_count
-                            ),
-                        );
-                        show_toast(
-                            &w,
-                            "設定備份完成",
-                            &format!(
-                                "{}（共 {} 個設定檔）",
-                                result.file_name, result.summary.entry_count
-                            ),
-                            ToastSeverity::Success,
-                        );
-                    }
-                    Err(err) => {
-                        AppLogger::warn("backup", format!("建立設定備份失敗：{err}"));
-                        show_toast(
-                            &w,
-                            "建立設定備份失敗",
-                            &err.to_string(),
-                            ToastSeverity::Error,
-                        );
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok((srv, result)) => {
+                            w.set_manage_backup_note("".into());
+                            let (cur_root, cur_user) = {
+                                let b = state_done.borrow();
+                                (b.servers_root_path(), b.user_data_dir().clone())
+                            };
+                            refresh_backups_for(&w, &cur_root, &cur_user, &srv);
+                            AppLogger::info(
+                                "backup",
+                                format!(
+                                    "Config backup created: {} ({} files)",
+                                    result.file_name, result.summary.entry_count
+                                ),
+                            );
+                            let msg = if lang.is_english() {
+                                format!(
+                                    "{} ({})",
+                                    result.file_name,
+                                    lang.plural(
+                                        result.summary.entry_count,
+                                        "個設定檔",
+                                        "config file",
+                                        "config files",
+                                    )
+                                )
+                            } else {
+                                format!(
+                                    "{}（共 {} 個設定檔）",
+                                    result.file_name, result.summary.entry_count
+                                )
+                            };
+                            show_toast(
+                                &w,
+                                lang.tr("設定備份完成", "Config backup complete"),
+                                &msg,
+                                ToastSeverity::Success,
+                            );
+                        }
+                        Err(err) => {
+                            AppLogger::warn(
+                                "backup",
+                                format!("Config backup creation failed: {err}"),
+                            );
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr("建立設定備份失敗", "Config backup failed"),
+                                &detail,
+                                ToastSeverity::Error,
+                            );
+                        }
                     }
                 },
             );
@@ -548,6 +738,7 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_rst.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let running = monitor_rst
                 .borrow()
@@ -560,8 +751,11 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
             if running {
                 show_toast(
                     &w,
-                    "無法還原備份",
-                    "伺服器正在執行中，請先安全停服再執行還原。",
+                    lang.tr("無法還原備份", "Cannot restore backup"),
+                    lang.tr(
+                        "伺服器正在執行中，請先安全停服再執行還原。",
+                        "Server is currently running. Stop it safely before restoring.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -571,13 +765,20 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
                 server_name: selected.clone(),
                 file_name: file_str.clone(),
             });
+            let msg = if lang.is_english() {
+                format!(
+                    "Restore \"{selected}\" to backup \"{file_str}\"? (Existing logs and crash-reports will be preserved.)"
+                )
+            } else {
+                format!(
+                    "確定要將「{selected}」還原至備份「{file_str}」嗎？（會保留現場 logs 與 crash-reports）"
+                )
+            };
             show_confirm(
                 &w,
-                "確認還原備份",
-                &format!(
-                    "確定要將「{selected}」還原至備份「{file_str}」嗎？（會保留現場 logs 與 crash-reports）"
-                ),
-                "確認還原",
+                lang.tr("確認還原備份", "Confirm Restore Backup"),
+                &msg,
+                lang.tr("確認還原", "Restore"),
                 true,
             );
         });
@@ -590,17 +791,23 @@ fn register_backup_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_dbk.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let file_str = file_name.to_string();
             *confirm_dbk.borrow_mut() = Some(PendingConfirmAction::DeleteBackup {
                 server_name: selected.clone(),
                 file_name: file_str.clone(),
             });
+            let msg = if lang.is_english() {
+                format!("Permanently delete backup \"{file_str}\" for \"{selected}\"?")
+            } else {
+                format!("確定要永久刪除「{selected}」的備份檔「{file_str}」嗎？")
+            };
             show_confirm(
                 &w,
-                "確認刪除備份",
-                &format!("確定要永久刪除「{selected}」的備份檔「{file_str}」嗎？"),
-                "刪除備份",
+                lang.tr("確認刪除備份", "Confirm Delete Backup"),
+                &msg,
+                lang.tr("刪除備份", "Delete Backup"),
                 true,
             );
         });
@@ -633,6 +840,7 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_reloc.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let any_running = monitor_reloc
                 .borrow()
                 .as_ref()
@@ -644,8 +852,11 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             if any_running {
                 show_toast(
                     &w,
-                    "無法遷移根目錄",
-                    "尚有伺服器正在執行中，請先安全停服後再遷移。",
+                    lang.tr("無法遷移根目錄", "Cannot relocate root directory"),
+                    lang.tr(
+                        "尚有伺服器正在執行中，請先安全停服後再遷移。",
+                        "One or more servers are still running. Stop them safely before relocating.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -654,8 +865,11 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             if new_trimmed.is_empty() {
                 show_toast(
                     &w,
-                    "請輸入路徑",
-                    "請填寫新的伺服器根目錄完整路徑。",
+                    lang.tr("請輸入路徑", "Path required"),
+                    lang.tr(
+                        "請填寫新的伺服器根目錄完整路徑。",
+                        "Please enter the full path for the new server root directory.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -671,45 +885,77 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             let state_done = state_reloc.clone();
             spawn_ui_task(
                 &w,
-                "正在遷移伺服器根目錄...",
+                lang.tr("正在遷移伺服器根目錄...", "Relocating server root directory..."),
                 move || relocate_servers_root(&user_dir, &old_root, &new_root_buf),
-                move |w, res| match res {
-                    Ok(moved) => {
-                        let reload_err = state_done.borrow_mut().reload_settings().err();
-                        let new_root_str = state_done
-                            .borrow()
-                            .servers_root_path()
-                            .display()
-                            .to_string();
-                        w.set_servers_root_label(new_root_str.clone().into());
-                        w.set_new_root_input("".into());
-                        refresh_server_list(&w, &state_done, None);
-                        if let Some(err) = reload_err {
-                            AppLogger::warn("relocate", format!("遷移後重載設定失敗：{err}"));
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok(moved) => {
+                            let reload_err = state_done.borrow_mut().reload_settings().err();
+                            let new_root_str = state_done
+                                .borrow()
+                                .servers_root_path()
+                                .display()
+                                .to_string();
+                            w.set_servers_root_label(new_root_str.clone().into());
+                            w.set_new_root_input("".into());
+                            refresh_server_list(&w, &state_done, None);
+                            if let Some(err) = reload_err {
+                                AppLogger::warn(
+                                    "relocate",
+                                    format!("Failed to reload settings after relocation: {err}"),
+                                );
+                                let detail = msm_app::i18n::format_core_error(&err, lang);
+                                let msg = if lang.is_english() {
+                                    format!(
+                                        "Relocated {}, but failed to reload settings: {detail}. Restart the application to verify the path.",
+                                        lang.plural(moved, "台伺服器", "server", "servers")
+                                    )
+                                } else {
+                                    format!(
+                                        "已遷移 {moved} 台伺服器，但重新載入設定檔失敗：{detail}。請重新啟動程式確認路徑。"
+                                    )
+                                };
+                                show_toast(
+                                    &w,
+                                    lang.tr(
+                                        "遷移完成但重載設定失敗",
+                                        "Relocated, but failed to reload settings",
+                                    ),
+                                    &msg,
+                                    ToastSeverity::Warning,
+                                );
+                            } else {
+                                AppLogger::info(
+                                    "relocate",
+                                    format!("Relocated {moved} server(s) to {new_root_str}"),
+                                );
+                                let msg = if lang.is_english() {
+                                    format!(
+                                        "Relocated {} to {new_root_str}",
+                                        lang.plural(moved, "台伺服器", "server", "servers")
+                                    )
+                                } else {
+                                    format!("已遷移 {moved} 台伺服器至 {new_root_str}")
+                                };
+                                show_toast(
+                                    &w,
+                                    lang.tr("根目錄遷移完成", "Root directory relocated"),
+                                    &msg,
+                                    ToastSeverity::Success,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            AppLogger::warn("relocate", format!("Root directory relocation failed: {err}"));
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
                             show_toast(
                                 &w,
-                                "遷移完成但重載設定失敗",
-                                &format!(
-                                    "已遷移 {moved} 台伺服器，但重新載入設定檔失敗：{err}。請重新啟動程式確認路徑。"
-                                ),
-                                ToastSeverity::Warning,
-                            );
-                        } else {
-                            AppLogger::info(
-                                "relocate",
-                                format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
-                            );
-                            show_toast(
-                                &w,
-                                "根目錄遷移完成",
-                                &format!("已遷移 {moved} 台伺服器至 {new_root_str}"),
-                                ToastSeverity::Success,
+                                lang.tr("根目錄遷移失敗", "Root relocation failed"),
+                                &detail,
+                                ToastSeverity::Error,
                             );
                         }
-                    }
-                    Err(err) => {
-                        AppLogger::warn("relocate", format!("根目錄遷移失敗：{err}"));
-                        show_toast(&w, "根目錄遷移失敗", &err.to_string(), ToastSeverity::Error);
                     }
                 },
             );
@@ -748,6 +994,7 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_del.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let running = monitor_del.borrow().as_ref().is_some_and(|s| {
                 s.server_name().eq_ignore_ascii_case(name.as_str()) && s.is_running()
             }) || bg_mon_del
@@ -757,14 +1004,27 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             if running {
                 show_toast(
                     &w,
-                    "無法刪除伺服器",
-                    "伺服器正在執行中，請先安全停服再刪除。",
+                    lang.tr("無法刪除伺服器", "Cannot delete server"),
+                    lang.tr(
+                        "伺服器正在執行中，請先安全停服再刪除。",
+                        "Server is currently running. Stop it safely before deleting.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
             }
             let msg = if delete_files {
-                format!("確定要移除「{name}」並永久刪除其伺服器資料夾嗎？此動作無法復原。")
+                if lang.is_english() {
+                    format!(
+                        "Remove \"{name}\" and permanently delete its server folder? This action cannot be undone."
+                    )
+                } else {
+                    format!("確定要移除「{name}」並永久刪除其伺服器資料夾嗎？此動作無法復原。")
+                }
+            } else if lang.is_english() {
+                format!(
+                    "Remove \"{name}\" from the managed list? (The server folder will be kept on disk.)"
+                )
             } else {
                 format!("確定要從清單移除「{name}」嗎？（伺服器資料夾仍會保留）")
             };
@@ -772,7 +1032,13 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
                 name: name.to_string(),
                 delete_files,
             });
-            show_confirm(&w, "刪除伺服器確認", &msg, "確認刪除", true);
+            show_confirm(
+                &w,
+                lang.tr("刪除伺服器確認", "Confirm Delete Server"),
+                &msg,
+                lang.tr("確認刪除", "Delete"),
+                true,
+            );
         });
     }
 
@@ -785,6 +1051,7 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_mon.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let root = {
                 let borrowed = state_mon.borrow();
                 borrowed.servers_root_path()
@@ -830,35 +1097,41 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
                     let mon_log = monitor_open.clone();
                     spawn_ui_task(
                         &w,
-                        "正在讀取最新日誌...",
+                        lang.tr("正在讀取最新日誌...", "Loading latest log..."),
                         move || ServerMonitorSession::read_latest_log_lines(&log_dir),
-                        move |win, res| match res {
-                            Ok(lines) if !lines.is_empty() => {
-                                let applied = {
-                                    let mut guard = mon_log.borrow_mut();
-                                    if let Some(session) = guard.as_mut()
-                                        && session.server_name().eq_ignore_ascii_case(&srv_expected)
-                                        && !session.is_running()
-                                        && session.displayed_rows().is_empty()
-                                    {
-                                        session.push_display_lines(&lines);
-                                        true
-                                    } else {
-                                        false
+                        move |win, res| {
+                            let lang = msm_app::i18n::active_language();
+                            match res {
+                                Ok(lines) if !lines.is_empty() => {
+                                    let applied = {
+                                        let mut guard = mon_log.borrow_mut();
+                                        if let Some(session) = guard.as_mut()
+                                            && session
+                                                .server_name()
+                                                .eq_ignore_ascii_case(&srv_expected)
+                                            && !session.is_running()
+                                            && session.displayed_rows().is_empty()
+                                        {
+                                            session.push_display_lines(&lines);
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    };
+                                    if applied {
+                                        sync_monitor_ui(&win, &mon_log, false);
                                     }
-                                };
-                                if applied {
-                                    sync_monitor_ui(&win, &mon_log, false);
                                 }
-                            }
-                            Ok(_) => {}
-                            Err(err) => {
-                                show_toast(
-                                    &win,
-                                    "讀取最新日誌失敗",
-                                    &err.to_string(),
-                                    ToastSeverity::Warning,
-                                );
+                                Ok(_) => {}
+                                Err(err) => {
+                                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                                    show_toast(
+                                        &win,
+                                        lang.tr("讀取最新日誌失敗", "Failed to load latest log"),
+                                        &detail,
+                                        ToastSeverity::Warning,
+                                    );
+                                }
                             }
                         },
                     );
@@ -883,29 +1156,70 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_scan.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let root = state_scan.borrow().servers_root_path();
             let state_done = state_scan.clone();
             spawn_ui_task(
                 &w,
-                "正在重新偵測伺服器存放區...",
+                lang.tr(
+                    "正在重新偵測伺服器存放區...",
+                    "Rescanning server directory...",
+                ),
                 move || scan_servers_directory(&root),
-                move |w, res| match res {
-                    Ok(report) => {
-                        let newly_first = report.newly_added.first().cloned();
-                        refresh_server_list(&w, &state_done, newly_first.as_deref());
-                        let mut msg = format!(
-                            "已管理 {} 個，新增 {} 個，跳過 {} 個",
-                            report.already_managed,
-                            report.newly_added.len(),
-                            report.skipped.len()
-                        );
-                        if !report.newly_added.is_empty() {
-                            msg.push_str(&format!("（新增：{}）", report.newly_added.join("、")));
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok(report) => {
+                            let newly_first = report.newly_added.first().cloned();
+                            refresh_server_list(&w, &state_done, newly_first.as_deref());
+                            let mut msg = if lang.is_english() {
+                                format!(
+                                    "{} managed, {} added, {} skipped",
+                                    report.already_managed,
+                                    report.newly_added.len(),
+                                    report.skipped.len()
+                                )
+                            } else {
+                                format!(
+                                    "已管理 {} 個，新增 {} 個，跳過 {} 個",
+                                    report.already_managed,
+                                    report.newly_added.len(),
+                                    report.skipped.len()
+                                )
+                            };
+                            if !report.newly_added.is_empty() {
+                                let sep = lang.list_sep();
+                                if lang.is_english() {
+                                    msg.push_str(&format!(
+                                        " (Added: {})",
+                                        report.newly_added.join(sep)
+                                    ));
+                                } else {
+                                    msg.push_str(&format!(
+                                        "（新增：{}）",
+                                        report.newly_added.join(sep)
+                                    ));
+                                }
+                            }
+                            show_toast(
+                                &w,
+                                lang.tr(
+                                    "伺服器存放區重新偵測完成",
+                                    "Server directory scan complete",
+                                ),
+                                &msg,
+                                ToastSeverity::Success,
+                            );
                         }
-                        show_toast(&w, "伺服器存放區重新偵測完成", &msg, ToastSeverity::Success);
-                    }
-                    Err(err) => {
-                        show_toast(&w, "重新偵測失敗", &err.to_string(), ToastSeverity::Error);
+                        Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr("重新偵測失敗", "Rescan failed"),
+                                &detail,
+                                ToastSeverity::Error,
+                            );
+                        }
                     }
                 },
             );
@@ -919,30 +1233,57 @@ fn register_server_list_and_lifecycle(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_rd.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let root = state_rd.borrow().servers_root_path();
             let name_owned = name.to_string();
             let state_done = state_rd.clone();
+            let busy = if lang.is_english() {
+                format!("Redetecting server \"{name_owned}\"...")
+            } else {
+                format!("正在重新偵測伺服器「{name_owned}」...")
+            };
             spawn_ui_task(
                 &w,
-                &format!("正在重新偵測伺服器「{name_owned}」..."),
+                &busy,
                 move || redetect_single_server(&root, &name_owned),
-                move |w, res| match res {
-                    Ok(updated) => {
-                        refresh_server_list(&w, &state_done, Some(updated.name().as_str()));
-                        show_toast(
-                            &w,
-                            "重新偵測完成",
-                            &format!(
-                                "{}：{} / MC {}",
-                                updated.name().as_str(),
-                                updated.loader_type().descriptor().display_name,
-                                updated.minecraft_version().as_str()
-                            ),
-                            ToastSeverity::Success,
-                        );
-                    }
-                    Err(err) => {
-                        show_toast(&w, "重新偵測失敗", &err.to_string(), ToastSeverity::Error);
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok(updated) => {
+                            refresh_server_list(&w, &state_done, Some(updated.name().as_str()));
+                            let loader_label =
+                                msm_app::i18n::loader_display_name(updated.loader_type(), lang);
+                            let msg = if lang.is_english() {
+                                format!(
+                                    "{}: {} / MC {}",
+                                    updated.name().as_str(),
+                                    loader_label,
+                                    updated.minecraft_version().as_str()
+                                )
+                            } else {
+                                format!(
+                                    "{}：{} / MC {}",
+                                    updated.name().as_str(),
+                                    loader_label,
+                                    updated.minecraft_version().as_str()
+                                )
+                            };
+                            show_toast(
+                                &w,
+                                lang.tr("重新偵測完成", "Redetection complete"),
+                                &msg,
+                                ToastSeverity::Success,
+                            );
+                        }
+                        Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr("重新偵測失敗", "Redetection failed"),
+                                &detail,
+                                ToastSeverity::Error,
+                            );
+                        }
                     }
                 },
             );
@@ -961,6 +1302,7 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_mj.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let (root, user_dir) = {
                 let b = state_mj.borrow();
@@ -974,19 +1316,23 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
                 .unwrap_or_default();
             spawn_ui_task(
                 &w,
-                "正在偵測相容 Java...",
+                lang.tr("正在偵測相容 Java...", "Detecting compatible Java..."),
                 move || auto_detect_java_for_mc(&user_dir, &mc_ver),
-                move |w, res| match res {
-                    Ok((java_path, _hint)) => {
-                        w.set_edit_java_path(java_path.into());
-                    }
-                    Err(err) => {
-                        show_toast(
-                            &w,
-                            "自動偵測 Java 失敗",
-                            &err.to_string(),
-                            ToastSeverity::Warning,
-                        );
+                move |w, res| {
+                    let lang = msm_app::i18n::active_language();
+                    match res {
+                        Ok((java_path, _hint)) => {
+                            w.set_edit_java_path(java_path.into());
+                        }
+                        Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
+                            show_toast(
+                                &w,
+                                lang.tr("自動偵測 Java 失敗", "Auto-detect Java failed"),
+                                &detail,
+                                ToastSeverity::Warning,
+                            );
+                        }
                     }
                 },
             );
@@ -1000,6 +1346,7 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_save.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             let (root, user_dir) = {
                 let borrowed = state_save.borrow();
@@ -1027,7 +1374,13 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
             ) {
                 Ok(v) => v,
                 Err(err) => {
-                    show_toast(&w, "JVM 參數無效", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("JVM 參數無效", "Invalid JVM arguments"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                     return;
                 }
             };
@@ -1045,7 +1398,13 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
                     refresh_server_list(&w, &state_save, Some(&selected));
                 }
                 Err(err) => {
-                    show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("儲存設定失敗", "Failed to save settings"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                 }
             }
         });
@@ -1058,6 +1417,7 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_rb.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             if selected.trim().is_empty() {
                 return;
@@ -1073,28 +1433,36 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
                 Ok(target) => {
                     AppLogger::info(
                         "server",
-                        format!("已重建伺服器啟動腳本：{selected}（目標：{target}）"),
+                        format!("Rebuilt start script for {selected} (target: {target})"),
                     );
                     refresh_server_list(&w, &state_rb, Some(&selected));
+                    let msg = if lang.is_english() {
+                        format!(
+                            "Rebuilt start_server.bat for \"{selected}\" using current settings (target: {target})"
+                        )
+                    } else {
+                        format!(
+                            "已依目前設定重建「{selected}」的 start_server.bat（目標：{target}）"
+                        )
+                    };
                     show_toast(
                         &w,
-                        "已重建啟動腳本",
-                        &format!(
-                            "已依目前設定重建「{selected}」的 start_server.bat（目標：{target}）"
-                        ),
+                        lang.tr("已重建啟動腳本", "Start script rebuilt"),
+                        &msg,
                         ToastSeverity::Success,
                     );
                 }
                 Err(err) => {
                     AppLogger::warn_with_detail(
                         "server",
-                        format!("重建啟動腳本失敗：{selected}"),
+                        format!("Failed to rebuild start script for {selected}"),
                         &err,
                     );
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
                     show_toast(
                         &w,
-                        "重建啟動腳本失敗",
-                        &err.to_string(),
+                        lang.tr("重建啟動腳本失敗", "Failed to rebuild start script"),
+                        &detail,
                         ToastSeverity::Error,
                     );
                 }
@@ -1109,6 +1477,7 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_eula.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let selected = w.get_selected_server_name().to_string();
             if selected.trim().is_empty() {
                 w.set_edit_eula_accepted(false);
@@ -1119,21 +1488,35 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
                 Ok(()) => {
                     AppLogger::info(
                         "server",
-                        format!("已更新伺服器 EULA 狀態：{selected} -> eula={accepted}"),
+                        format!("Updated server EULA status: {selected} -> eula={accepted}"),
                     );
                     refresh_server_list(&w, &state_eula, Some(&selected));
                     if accepted {
+                        let msg = if lang.is_english() {
+                            format!("Updated eula.txt for \"{selected}\" to eula=true")
+                        } else {
+                            format!("已將「{selected}」的 eula.txt 更新為 eula=true")
+                        };
                         show_toast(
                             &w,
-                            "已同意 EULA",
-                            &format!("已將「{selected}」的 eula.txt 更新為 eula=true"),
+                            lang.tr("已同意 EULA", "EULA accepted"),
+                            &msg,
                             ToastSeverity::Success,
                         );
                     } else {
+                        let msg = if lang.is_english() {
+                            format!(
+                                "Updated eula.txt for \"{selected}\" to eula=false (must accept again before next start)"
+                            )
+                        } else {
+                            format!(
+                                "已將「{selected}」的 eula.txt 更新為 eula=false（下次啟動前需重新同意）"
+                            )
+                        };
                         show_toast(
                             &w,
-                            "已取消同意 EULA",
-                            &format!("已將「{selected}」的 eula.txt 更新為 eula=false（下次啟動前需重新同意）"),
+                            lang.tr("已取消同意 EULA", "EULA acceptance revoked"),
+                            &msg,
                             ToastSeverity::Info,
                         );
                     }
@@ -1142,10 +1525,16 @@ fn register_server_settings_callbacks(ctx: &super::AppContext<'_>) {
                     w.set_edit_eula_accepted(!accepted);
                     AppLogger::warn_with_detail(
                         "server",
-                        format!("更新 EULA 失敗：{selected}"),
+                        format!("Failed to update EULA for {selected}"),
                         &err,
                     );
-                    show_toast(&w, "更新 EULA 失敗", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("更新 EULA 失敗", "Failed to update EULA"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                 }
             }
         });
@@ -1161,6 +1550,7 @@ fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_reload_prop.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let dir = w.get_selected_server_path().to_string();
             if dir.is_empty() {
                 return;
@@ -1171,10 +1561,14 @@ fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
                     w.set_properties_text(text.into());
                 }
                 Err(err) => {
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
                     show_toast(
                         &w,
-                        "讀取 server.properties 失敗",
-                        &err.to_string(),
+                        lang.tr(
+                            "讀取 server.properties 失敗",
+                            "Failed to read server.properties",
+                        ),
+                        &detail,
                         ToastSeverity::Error,
                     );
                 }
@@ -1219,6 +1613,7 @@ fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_vp.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let dir = w.get_selected_server_path().to_string();
             if dir.is_empty() {
                 return;
@@ -1258,18 +1653,30 @@ fn register_properties_callbacks(ctx: &super::AppContext<'_>) {
                     ADVANCED_PROPS_CACHE.with(|cell| {
                         *cell.borrow_mut() = refreshed;
                     });
+                    let msg = if lang.is_english() {
+                        format!(
+                            "Validated and saved successfully ({}).",
+                            lang.plural(count, "項屬性", "property", "properties")
+                        )
+                    } else {
+                        format!("設定已通過驗證並成功寫入檔案（共 {count} 項屬性）。")
+                    };
                     show_toast(
                         &w,
-                        "已儲存 server.properties",
-                        &format!("設定已通過驗證並成功寫入檔案（共 {count} 項屬性）。"),
+                        lang.tr("已儲存 server.properties", "Saved server.properties"),
+                        &msg,
                         ToastSeverity::Success,
                     );
                 }
                 Err(err) => {
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
                     show_toast(
                         &w,
-                        "server.properties 驗證失敗",
-                        &err.to_string(),
+                        lang.tr(
+                            "server.properties 驗證失敗",
+                            "server.properties validation failed",
+                        ),
+                        &detail,
                         ToastSeverity::Error,
                     );
                 }

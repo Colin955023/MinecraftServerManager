@@ -39,7 +39,7 @@ tests/
 5. **Win10/11 Visuals & DPI**: Detects the true OS build via `RtlGetVersion` at startup. Applies native Mica and rounded corners on Windows 11, falling back to a dark title bar and simulated Mica tint on Windows 10. Restores window coordinates, size, and maximized state via `SetWindowPlacement` once the `HWND` is ready. UI scaling is applied through `SLINT_SCALE_FACTOR`; confirming a change releases the single-instance lock, strips inherited stale environment variables, and restarts automatically.
 6. **Mod & Dependency Resolution**: Inspects Jar-in-Jar embedded dependencies (`embedded_ids`) and integrates with Modrinth (hash-first lookup, batched version caching, Quilt expanded to `["quilt", "fabric"]`, NeoForge kept as `["neoforge"]`, client-only mod filtering, and major-version upgrade warnings).
 
-## Shared Entry Points & Architecture Rules (R1–R14, carried from v2.3.2 and aligned with Rust)
+## Shared Entry Points & Architecture Rules (R1–R15, carried from v2.3.2 and aligned with Rust)
 
 > Rules marked **Automated** are enforced on every `cargo test` run by [architecture.rs](../tests/msm-arch-tests/tests/architecture.rs). Update both this table and the test suite whenever adding a shared entry point or allowlisted exception.
 
@@ -59,6 +59,7 @@ tests/
 | R12 | Shared Slint components | Use `MemoryWarningBanner` for memory warnings and Slint `ConfirmDialog` for confirmation dialogs | Code review | None |
 | R13 | PowerShell script standard | Every `.ps1` script under `scripts/` must be UTF-8 with BOM and begin with `#Requires -Version 7.1` | Automated | None |
 | R14 | Test temp-directory hygiene | Use `TempTestDir` from `tests/common/mod.rs` (RAII cleanup + PID + atomic counter) | Code review | `crates/msm-win32/tests/fs_handle_tests.rs` (standalone low-level crate with its own RAII + PID + atomic counter helper) |
+| R15 | i18n unmanaged CJK guard | Centralize all Slint UI strings in `crates/msm-app/ui/strings.slint`; forbid unmanaged CJK characters in `msm-win32`, `msm-domain`, and non-allowlisted `msm-core` sources | Automated | `crates/msm-app/ui/strings.slint` (Slint global string table); `crates/msm-core/src/{properties_metadata.rs,properties_codec.rs,jvm_policy.rs}` (bilingual metadata and validation copy) |
 
 ## Build & Security Toolchain
 

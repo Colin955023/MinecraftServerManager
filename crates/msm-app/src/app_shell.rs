@@ -157,10 +157,15 @@ impl AppShellState {
             std::process::id()
         ));
         std::fs::create_dir(&trial_root).map_err(|e| {
-            msm_core::CoreError::io(format!(
-                "建立試用臨時目錄失敗 ({})：{e}",
-                trial_root.display()
-            ))
+            let msg = if crate::i18n::is_english_active() {
+                format!(
+                    "Failed to create trial temp directory ({}): {e}",
+                    trial_root.display()
+                )
+            } else {
+                format!("建立試用臨時目錄失敗 ({})：{e}", trial_root.display())
+            };
+            msm_core::CoreError::io(msg)
         })?;
         let resolved_trial = SafeFileSystem::resolve_stable_directory(&trial_root, true)?;
         let servers_root =
@@ -274,7 +279,10 @@ impl AppShellState {
             match store.snapshot() {
                 Ok(map) => self.server_count = map.len(),
                 Err(err) => {
-                    msm_infra::AppLogger::warn("shell", format!("讀取伺服器清單失敗：{err}"));
+                    msm_infra::AppLogger::warn(
+                        "shell",
+                        format!("Failed to read server registry: {err}"),
+                    );
                     self.server_count = 0;
                 }
             }
@@ -284,7 +292,10 @@ impl AppShellState {
         match running.find_orphans() {
             Ok(items) => self.running_count = items.len(),
             Err(err) => {
-                msm_infra::AppLogger::warn("shell", format!("讀取執行中登記失敗：{err}"));
+                msm_infra::AppLogger::warn(
+                    "shell",
+                    format!("Failed to read running-server registry: {err}"),
+                );
                 self.running_count = 0;
             }
         }
@@ -312,7 +323,12 @@ impl AppShellState {
         let normalized = match hex.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
                 let parsed = RgbColor::parse_hex(raw).ok_or_else(|| {
-                    msm_core::CoreError::validation(format!("無效的色碼格式：{raw}"))
+                    let msg = if crate::i18n::is_english_active() {
+                        format!("Invalid hex color format: {raw}")
+                    } else {
+                        format!("無效的色碼格式：{raw}")
+                    };
+                    msm_core::CoreError::validation(msg)
                 })?;
                 Some(parsed.to_hex())
             }
@@ -386,14 +402,20 @@ pub fn cleanup_trial_dirs(
         && !msm_win32::fs_handle::is_reparse_point(trial).unwrap_or(true)
         && let Err(err) = std::fs::remove_dir_all(trial)
     {
-        eprintln!("清理試用模式暫存目錄失敗 ({})：{err}", trial.display());
+        eprintln!(
+            "Failed to clean up trial temp directory ({}): {err}",
+            trial.display()
+        );
     }
     if let Some(official) = official_dir_to_clean
         && is_empty_fresh_official_dir(official)
         && !msm_win32::fs_handle::is_reparse_point(official).unwrap_or(true)
         && let Err(err) = std::fs::remove_dir_all(official)
     {
-        eprintln!("清理空的正式初始目錄失敗 ({})：{err}", official.display());
+        eprintln!(
+            "Failed to clean up empty initial data directory ({}): {err}",
+            official.display()
+        );
     }
 }
 

@@ -54,7 +54,7 @@ impl LiveBackupCoordinator {
 
     pub fn begin_pause_save(&mut self) -> Result<&'static str, &'static str> {
         if self.state != LiveBackupState::Idle {
-            return Err("伺服器正在執行備份流程中");
+            return Err("Backup is already in progress");
         }
         self.state = LiveBackupState::PausingSave;
         self.save_disabled = true;
@@ -63,7 +63,7 @@ impl LiveBackupCoordinator {
 
     pub fn begin_flush_save(&mut self) -> Result<&'static str, &'static str> {
         if self.state != LiveBackupState::PausingSave {
-            return Err("狀態不正確，必須先暫停自動存檔");
+            return Err("Invalid state: auto-save must be paused first");
         }
         self.state = LiveBackupState::FlushingSave;
         Ok("save-all flush")
@@ -79,7 +79,7 @@ impl LiveBackupCoordinator {
 
     pub fn mark_saved_and_begin_archiving(&mut self) -> Result<(), &'static str> {
         if self.state != LiveBackupState::FlushingSave {
-            return Err("目前不在等待世界存檔階段");
+            return Err("Not currently waiting for world save");
         }
         self.state = LiveBackupState::Archiving;
         Ok(())

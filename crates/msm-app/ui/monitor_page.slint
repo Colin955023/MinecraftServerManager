@@ -15,6 +15,7 @@ import {
     SuccessButton,
     TabButton,
 } from "components.slint";
+import { Strings } from "strings.slint";
 
 export struct UiConsoleRow {
     tag: string,
@@ -36,9 +37,9 @@ export struct UiMonitorPlayerRow {
 
 component PlayerListCard inherits SectionCard {
     in property <[string]> items: [];
-    in property <string> placeholder-text: "新增玩家名稱";
-    in property <string> add-button-text: "新增";
-    in property <string> remove-button-text: "移除";
+    in property <string> placeholder-text: Strings.monitor-player-placeholder;
+    in property <string> add-button-text: Strings.common-add;
+    in property <string> remove-button-text: Strings.common-remove;
     in property <color> item-color: AppTheme.text-primary;
     in property <bool> monospace: false;
     in-out property <string> input-text: "";
@@ -75,7 +76,7 @@ component PlayerListCard inherits SectionCard {
     }
 
     if items.length == 0: Text {
-        text: "無紀錄";
+        text: Strings.monitor-player-empty-list;
         font-size: 12px;
         color: AppTheme.text-muted;
     }
@@ -124,7 +125,7 @@ export component MonitorPage inherits VerticalLayout {
     in-out property <bool> auto-scroll-enabled: true;
     in-out property <length> console-font-size: 12px;
 
-    in property <string> network-source-label: "偵測中...";
+    in property <string> network-source-label: Strings.common-detecting;
     in property <string> network-adapter-detail: "";
     in property <string> network-wifi-name: "";
     in property <string> network-ip-raw: "";
@@ -133,7 +134,7 @@ export component MonitorPage inherits VerticalLayout {
     in property <bool> network-is-vpn: false;
     in property <bool> network-port-open: false;
     in property <bool> network-local-open: false;
-    in property <string> network-port-status: "尚未探測";
+    in property <string> network-port-status: Strings.common-not-probed;
     in-out property <bool> network-ip-revealed: false;
     in-out property <int> network-filter-index: 0;
     in property <bool> network-is-bound-ip: false;
@@ -190,15 +191,15 @@ export component MonitorPage inherits VerticalLayout {
             spacing: 4px;
 
             Text {
-                text: server-name == "" ? "伺服器監控" : "伺服器監控：\{server-name}";
+                text: server-name == "" ? Strings.monitor-title : "\{Strings.monitor-title-prefix}\{server-name}";
                 font-size: 24px;
                 font-weight: 700;
                 color: AppTheme.text-primary;
             }
 
             Text {
-                text: (is-running && is-ready) ? "狀態：● 伺服器已就緒"
-                    : (is-running ? "狀態：● 啟動執行中" : "狀態：○ 已停止");
+                text: (is-running && is-ready) ? Strings.monitor-status-ready
+                    : (is-running ? Strings.monitor-status-starting : Strings.monitor-status-stopped);
                 font-size: 13px;
                 color: (is-running && is-ready) ? AppTheme.success
                     : (is-running ? AppTheme.warning : AppTheme.text-muted);
@@ -210,26 +211,26 @@ export component MonitorPage inherits VerticalLayout {
             alignment: end;
 
             SuccessButton {
-                text: "啟動伺服器";
+                text: Strings.monitor-btn-start;
                 enabled: server-name != "" && !is-running;
                 clicked => { root.start-requested(); }
             }
 
             DangerButton {
-                text: "停止伺服器";
+                text: Strings.monitor-btn-stop;
                 enabled: is-running;
                 clicked => { root.stop-requested(); }
             }
 
             DangerButton {
-                text: "強制終止";
+                text: Strings.monitor-btn-kill;
                 enabled: is-running;
                 clicked => { root.force-kill-requested(); }
             }
 
             Button {
                 height: 30px;
-                text: "重新整理";
+                text: Strings.common-refresh;
                 clicked => { root.refresh-requested(); }
             }
         }
@@ -240,25 +241,25 @@ export component MonitorPage inherits VerticalLayout {
 
         StatCard {
             horizontal-stretch: 1;
-            label: "記憶體使用";
+            label: Strings.monitor-stat-mem;
             value: memory-label;
         }
 
         StatCard {
             horizontal-stretch: 1;
-            label: "CPU 使用率";
+            label: Strings.monitor-stat-cpu;
             value: cpu-label;
         }
 
         StatCard {
             horizontal-stretch: 1;
-            label: "執行時間";
+            label: Strings.monitor-stat-uptime;
             value: uptime-label;
         }
 
         StatCard {
             horizontal-stretch: 1;
-            label: "線上玩家";
+            label: Strings.monitor-stat-players;
             value: "\{online-count}";
             value-color: online-count > 0 ? AppTheme.success : AppTheme.text-primary;
         }
@@ -316,7 +317,7 @@ export component MonitorPage inherits VerticalLayout {
 
                         Text {
                             text: network-ip-raw == ""
-                                ? "無法取得位址"
+                                ? Strings.monitor-net-unavailable
                                 : ((network-ip-revealed ? network-ip-raw : network-ip-masked) + ":\{network-port}");
                             font-size: 13px;
                             font-weight: 600;
@@ -329,7 +330,7 @@ export component MonitorPage inherits VerticalLayout {
 
                 Text {
                     horizontal-stretch: 1;
-                    text: "｜  " + network-port-status;
+                    text: "|  " + network-port-status;
                     font-size: 12px;
                     font-weight: 600;
                     color: network-port-open ? AppTheme.success
@@ -342,7 +343,7 @@ export component MonitorPage inherits VerticalLayout {
             if network-adapter-detail != "" || network-wifi-name != "": Text {
                 text: network-adapter-detail
                     + (network-wifi-name != ""
-                    ? ((network-adapter-detail != "" ? " · " : "") + "網路「" + (network-ip-revealed ? network-wifi-name : "••••") + "」")
+                    ? ((network-adapter-detail != "" ? " · " : "") + Strings.monitor-net-wifi-prefix + (network-ip-revealed ? network-wifi-name : "••••") + Strings.monitor-net-wifi-suffix)
                     : "");
                 font-size: 11px;
                 color: AppTheme.text-muted;
@@ -354,10 +355,10 @@ export component MonitorPage inherits VerticalLayout {
                 alignment: start;
 
                 ComboBox {
-                    width: 192px;
+                    width: Strings.is-english ? 216px : 192px;
                     enabled: !network-is-bound-ip;
-                    accessible-label: "網路位址篩選模式";
-                    model: ["自動（優先開啟埠）", "僅 VPN", "僅公網 IP", "僅區網"];
+                    accessible-label: Strings.monitor-net-filter-a11y;
+                    model: Strings.monitor-network-filter-options;
                     current-index: network-filter-index;
                     selected(_) => {
                         network-filter-index = self.current-index;
@@ -367,7 +368,7 @@ export component MonitorPage inherits VerticalLayout {
 
                 if !network-is-bound-ip && network-candidate-labels.length > 1: ComboBox {
                     width: 280px;
-                    accessible-label: "候選網路位址";
+                    accessible-label: Strings.monitor-net-candidates-a11y;
                     model: network-candidate-labels;
                     current-index: network-candidate-index;
                     selected(_) => {
@@ -378,14 +379,14 @@ export component MonitorPage inherits VerticalLayout {
 
                 Button {
                     height: 30px;
-                    text: network-ip-revealed ? "隱藏 IP" : "顯示 IP";
+                    text: network-ip-revealed ? Strings.monitor-net-hide-ip : Strings.monitor-net-show-ip;
                     enabled: network-ip-raw != "";
                     clicked => { network-ip-revealed = !network-ip-revealed; }
                 }
 
                 Button {
                     height: 30px;
-                    text: "重新探測";
+                    text: Strings.monitor-net-reprobe;
                     clicked => { root.refresh-network-requested(); }
                 }
             }
@@ -397,7 +398,7 @@ export component MonitorPage inherits VerticalLayout {
         alignment: start;
 
         TabButton {
-            text: "主控台";
+            text: Strings.monitor-tab-console;
             active: active-tab == 0;
             clicked => {
                 active-tab = 0;
@@ -406,7 +407,7 @@ export component MonitorPage inherits VerticalLayout {
         }
 
         TabButton {
-            text: "玩家列表與名單 (\{player-roster.length})";
+            text: "\{Strings.monitor-tab-players-prefix}\{player-roster.length})";
             active: active-tab == 1;
             clicked => {
                 active-tab = 1;
@@ -415,7 +416,7 @@ export component MonitorPage inherits VerticalLayout {
         }
 
         TabButton {
-            text: "崩潰報告 (\{crash-reports.length})";
+            text: "\{Strings.monitor-tab-crashes-prefix}\{crash-reports.length})";
             active: active-tab == 2;
             clicked => {
                 active-tab = 2;
@@ -425,16 +426,16 @@ export component MonitorPage inherits VerticalLayout {
     }
 
     if active-tab == 0: SectionCard {
-        heading: "即時主控台";
-        subtitle: "自動捲動至最新輸出；指令欄支援鍵盤 ↑／↓ 切換歷史指令，Ctrl+＋／－ 可調整字型大小。";
+        heading: Strings.monitor-console-heading;
+        subtitle: Strings.monitor-console-subtitle;
 
         HorizontalLayout {
             spacing: 6px;
 
             ComboBox {
                 width: 108px;
-                accessible-label: "日誌層級篩選";
-                model: ["全部", "資訊", "警告", "錯誤"];
+                accessible-label: Strings.monitor-log-level-a11y;
+                model: Strings.monitor-log-level-options;
                 current-index: level-filter;
                 selected(_) => {
                     level-filter = self.current-index;
@@ -444,8 +445,8 @@ export component MonitorPage inherits VerticalLayout {
 
             LineEdit {
                 horizontal-stretch: 1;
-                accessible-label: "主控台關鍵字篩選";
-                placeholder-text: "關鍵字篩選（不分大小寫）...";
+                accessible-label: Strings.monitor-log-search-a11y;
+                placeholder-text: Strings.monitor-log-search-placeholder;
                 text <=> keyword-filter;
                 edited(val) => {
                     root.filter-changed(level-filter, val);
@@ -453,7 +454,7 @@ export component MonitorPage inherits VerticalLayout {
             }
 
             Switch {
-                text: "自動捲動";
+                text: Strings.monitor-auto-scroll;
                 checked <=> auto-scroll-enabled;
                 toggled => {
                     if auto-scroll-enabled {
@@ -464,7 +465,7 @@ export component MonitorPage inherits VerticalLayout {
 
             Button {
                 height: 30px;
-                text: "複製輸出";
+                text: Strings.monitor-copy-logs;
                 clicked => {
                     root.copy-logs-requested();
                 }
@@ -472,7 +473,7 @@ export component MonitorPage inherits VerticalLayout {
 
             Button {
                 height: 30px;
-                text: "清除畫面";
+                text: Strings.monitor-clear-logs;
                 clicked => {
                     root.clear-logs-requested();
                 }
@@ -488,7 +489,7 @@ export component MonitorPage inherits VerticalLayout {
             if console-rows.length == 0: Text {
                 x: 16px;
                 y: 16px;
-                text: "尚無主控台輸出。";
+                text: Strings.monitor-console-empty;
                 font-size: console-font-size;
                 font-family: "Consolas";
                 color: #94a3b8;
@@ -562,8 +563,8 @@ export component MonitorPage inherits VerticalLayout {
                     horizontal-stretch: 1;
                     enabled: is-running;
                     placeholder-text: is-running
-                        ? "輸入伺服器指令（按 ↑／↓ 切換歷史指令，Enter 送出）..."
-                        : "伺服器已停止，請先啟動伺服器後再輸入指令";
+                        ? Strings.monitor-cmd-placeholder-running
+                        : Strings.monitor-cmd-placeholder-stopped;
                     text <=> command-input;
                     accepted(val) => {
                         if is-running {
@@ -573,7 +574,7 @@ export component MonitorPage inherits VerticalLayout {
                 }
 
                 AccentButton {
-                    text: "送出指令";
+                    text: Strings.monitor-send-cmd-btn;
                     enabled: is-running;
                     clicked => {
                         root.send-command-requested(command-input);
@@ -587,10 +588,10 @@ export component MonitorPage inherits VerticalLayout {
         spacing: 14px;
 
         SectionCard {
-            heading: "玩家列表（線上 \{online-count} ／ 共 \{player-roster.length}）";
+            heading: "\{Strings.monitor-roster-prefix}\{online-count}\{Strings.monitor-roster-mid}\{player-roster.length}\{Strings.monitor-roster-suffix}";
             subtitle: player-roster.length == 0
-                ? "目前尚無玩家紀錄。"
-                : "點選玩家名稱即可複製；右側按鈕可直接執行管理指令（OP、踢出、封鎖、封鎖 IP）。";
+                ? Strings.monitor-roster-empty
+                : Strings.monitor-roster-hint;
 
             if player-roster.length > 0: ListView {
                 height: min(250px, player-roster.length * 50px);
@@ -628,7 +629,7 @@ export component MonitorPage inherits VerticalLayout {
                                     alignment: start;
 
                                     Text {
-                                        text: player.is-online ? "● 線上" : "○ 離線";
+                                        text: player.is-online ? Strings.monitor-player-online : Strings.monitor-player-offline;
                                         font-size: 12px;
                                         font-weight: 700;
                                         color: player.is-online ? AppTheme.success : AppTheme.text-muted;
@@ -652,7 +653,7 @@ export component MonitorPage inherits VerticalLayout {
                                     }
 
                                     if player.is-banned: Text {
-                                        text: "[已封鎖]";
+                                        text: Strings.monitor-player-banned-tag;
                                         font-size: 11px;
                                         font-weight: 700;
                                         color: AppTheme.danger;
@@ -669,7 +670,7 @@ export component MonitorPage inherits VerticalLayout {
 
                                     Button {
                                         height: 30px;
-                                        text: player.is-op ? "取消 OP" : "OP";
+                                        text: player.is-op ? Strings.monitor-btn-deop : "OP";
                                         enabled: is-running;
                                         clicked => {
                                             root.send-command-requested((player.is-op ? "deop " : "op ") + player.name);
@@ -678,14 +679,14 @@ export component MonitorPage inherits VerticalLayout {
 
                                     Button {
                                         height: 30px;
-                                        text: "踢出";
+                                        text: Strings.monitor-btn-kick;
                                         enabled: is-running && player.is-online;
                                         clicked => { root.send-command-requested("kick " + player.name); }
                                     }
 
                                     Button {
                                         height: 30px;
-                                        text: player.is-banned ? "解除封鎖" : "封鎖";
+                                        text: player.is-banned ? Strings.monitor-btn-unban : Strings.monitor-btn-ban;
                                         enabled: is-running;
                                         clicked => {
                                             root.send-command-requested((player.is-banned ? "pardon " : "ban ") + player.name);
@@ -694,7 +695,7 @@ export component MonitorPage inherits VerticalLayout {
 
                                     Button {
                                         height: 30px;
-                                        text: "封鎖 IP";
+                                        text: Strings.monitor-btn-ban-ip;
                                         enabled: is-running && player.is-online;
                                         clicked => { root.send-command-requested("ban-ip " + player.name); }
                                     }
@@ -714,7 +715,7 @@ export component MonitorPage inherits VerticalLayout {
 
                 PlayerListCard {
                     horizontal-stretch: 1;
-                    heading: "管理員 (\{op-names.length})";
+                    heading: "\{Strings.monitor-ops-prefix}\{op-names.length})";
                     items: op-names;
                     input-text <=> root.op-input;
                     add-item(val) => { root.add-player-requested(0, val); }
@@ -723,7 +724,7 @@ export component MonitorPage inherits VerticalLayout {
 
                 PlayerListCard {
                     horizontal-stretch: 1;
-                    heading: "白名單 (\{whitelist-names.length})";
+                    heading: "\{Strings.monitor-whitelist-prefix}\{whitelist-names.length})";
                     items: whitelist-names;
                     input-text <=> root.whitelist-input;
                     add-item(val) => { root.add-player-requested(1, val); }
@@ -736,9 +737,9 @@ export component MonitorPage inherits VerticalLayout {
 
                 PlayerListCard {
                     horizontal-stretch: 1;
-                    heading: "封鎖玩家 (\{banned-names.length})";
+                    heading: "\{Strings.monitor-banned-prefix}\{banned-names.length})";
                     items: banned-names;
-                    remove-button-text: "解除封鎖";
+                    remove-button-text: Strings.monitor-btn-unban;
                     item-color: AppTheme.danger;
                     input-text <=> root.banned-input;
                     add-item(val) => { root.add-player-requested(2, val); }
@@ -747,11 +748,11 @@ export component MonitorPage inherits VerticalLayout {
 
                 PlayerListCard {
                     horizontal-stretch: 1;
-                    heading: "封鎖 IP (\{banned-ips.length})";
+                    heading: "\{Strings.monitor-banned-ip-prefix}\{banned-ips.length})";
                     items: banned-ips;
-                    placeholder-text: "輸入 IP 或玩家名稱";
-                    add-button-text: "封鎖";
-                    remove-button-text: "解除封鎖";
+                    placeholder-text: Strings.monitor-banned-ip-placeholder;
+                    add-button-text: Strings.monitor-btn-ban;
+                    remove-button-text: Strings.monitor-btn-unban;
                     item-color: AppTheme.danger;
                     monospace: true;
                     input-text <=> root.banned-ip-input;
@@ -763,8 +764,8 @@ export component MonitorPage inherits VerticalLayout {
     }
 
     if active-tab == 2: SectionCard {
-        heading: "崩潰報告 (crash-reports/)";
-        subtitle: crash-reports.length == 0 ? "目前尚無崩潰報告。" : "點選任一報告檔名檢視內容（上限 2 MB）。";
+        heading: Strings.monitor-crash-heading;
+        subtitle: crash-reports.length == 0 ? Strings.monitor-crash-empty : Strings.monitor-crash-hint;
 
         if crash-reports.length > 0: ListView {
             height: min(216px, crash-reports.length * 36px);
@@ -821,7 +822,7 @@ export component MonitorPage inherits VerticalLayout {
                 alignment: start;
 
                 DangerButton {
-                    text: "刪除選定報告";
+                    text: Strings.monitor-crash-delete-btn;
                     clicked => {
                         root.delete-crash-report-requested(selected-crash-file);
                     }

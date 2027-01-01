@@ -1,5 +1,5 @@
 use crate::defaults::ServerDefaults;
-use crate::error::DomainError;
+use crate::error::{DomainError, DomainErrorKind};
 use crate::loader::LoaderKind;
 use crate::minecraft_version::MinecraftVersion;
 use crate::server_name::ServerName;
@@ -39,21 +39,24 @@ pub struct ServerConfig {
 impl ServerConfig {
     pub fn new(params: ServerConfigParams) -> Result<Self, DomainError> {
         if params.memory_max_mb == 0 {
-            return Err(DomainError::new("最大記憶體必須大於 0 MB"));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::MaxMemoryMustBePositive,
+            ));
         }
         if let Some(min_mb) = params.memory_min_mb {
             if min_mb == 0 {
-                return Err(DomainError::new("最小記憶體必須大於 0 MB"));
+                return Err(DomainError::from_kind(
+                    DomainErrorKind::MinMemoryMustBePositive,
+                ));
             }
             if min_mb > params.memory_max_mb {
-                return Err(DomainError::new("最小記憶體不可大於最大記憶體"));
+                return Err(DomainError::from_kind(DomainErrorKind::MinMemoryExceedsMax));
             }
         }
         if !ALLOWED_BACKUP_INTERVALS.contains(&params.backup_interval_hours) {
-            return Err(DomainError::new(format!(
-                "不支援的排程備份間隔：{} 小時",
-                params.backup_interval_hours
-            )));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::UnsupportedBackupInterval(params.backup_interval_hours),
+            ));
         }
 
         Ok(Self {
@@ -140,9 +143,9 @@ impl ServerConfig {
 
     pub fn with_backup_interval_hours(&self, hours: u32) -> Result<Self, DomainError> {
         if !ALLOWED_BACKUP_INTERVALS.contains(&hours) {
-            return Err(DomainError::new(format!(
-                "不支援的排程備份間隔：{hours} 小時"
-            )));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::UnsupportedBackupInterval(hours),
+            ));
         }
         let mut next = self.clone();
         next.backup_interval_hours = hours;

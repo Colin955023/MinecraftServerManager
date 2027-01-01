@@ -19,7 +19,9 @@ pub use fs_handle::{
     get_disk_free_space_bytes, is_reparse_point, open_file_no_reparse, replace_file_atomic,
     set_hidden_attribute, strip_extended_length_prefix,
 };
-pub use network::{NetworkAdapterCandidate, NetworkInterfaceKind, enumerate_ipv4_adapters};
+pub use network::{
+    AdapterMedium, NetworkAdapterCandidate, NetworkInterfaceKind, enumerate_ipv4_adapters,
+};
 pub use process_safety::{
     JobObject, MitigationReport, ProcessCpuTimes, ProcessHandleGuard, ProcessMemoryStats,
     SleepInhibitor, apply_process_mitigations, open_process_with_times, query_process_memory,

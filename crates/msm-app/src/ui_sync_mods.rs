@@ -139,8 +139,11 @@ pub(crate) fn refresh_mods_ui_filtered_inner(
                                 Err(err) => {
                                     show_toast(
                                         &w,
-                                        "掃描模組目錄失敗",
-                                        &format!("{name_scan}：{err}"),
+                                        msm_app::i18n::tr_active(
+                                            "掃描模組目錄失敗",
+                                            "Failed to Scan Mods Folder",
+                                        ),
+                                        &format!("{name_scan}: {err}"),
                                         ToastSeverity::Warning,
                                     );
                                 }

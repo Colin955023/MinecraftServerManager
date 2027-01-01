@@ -198,3 +198,66 @@ fn powershell_scripts_use_utf8_with_bom_and_require_pwsh_7() {
         );
     }
 }
+
+fn contains_cjk_ideograph(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'))
+}
+
+#[test]
+fn r15_i18n_no_unmanaged_cjk() {
+    let root = workspace_root();
+
+    // 1. All .slint files except strings.slint must not contain unmanaged CJK characters.
+    let mut slint_files = Vec::new();
+    collect_files_by_ext(&root.join("crates/msm-app/ui"), "slint", &mut slint_files);
+    for file in slint_files {
+        let rel = relative_slash(&file);
+        if rel == "crates/msm-app/ui/strings.slint" {
+            continue;
+        }
+        let content = fs::read_to_string(&file).expect("Failed to read .slint file");
+        assert!(
+            !contains_cjk_ideograph(&content),
+            "R15 violation: {rel} must not contain unmanaged CJK characters; move UI text to crates/msm-app/ui/strings.slint"
+        );
+    }
+
+    // 2. msm-win32 and msm-domain sources must not contain unmanaged CJK characters.
+    for crate_name in ["msm-win32", "msm-domain"] {
+        let mut rs_files = Vec::new();
+        collect_files_by_ext(
+            &root.join("crates").join(crate_name).join("src"),
+            "rs",
+            &mut rs_files,
+        );
+        for file in rs_files {
+            let rel = relative_slash(&file);
+            let content = fs::read_to_string(&file).expect("Failed to read .rs file");
+            assert!(
+                !contains_cjk_ideograph(&content),
+                "R15 violation: {rel} must not contain unmanaged CJK characters"
+            );
+        }
+    }
+
+    // 3. msm-core sources may contain CJK only in the bilingual metadata allowlist.
+    const CORE_BILINGUAL_ALLOWLIST: &[&str] = &[
+        "crates/msm-core/src/properties_metadata.rs",
+        "crates/msm-core/src/properties_codec.rs",
+        "crates/msm-core/src/jvm_policy.rs",
+    ];
+    let mut core_files = Vec::new();
+    collect_files_by_ext(&root.join("crates/msm-core/src"), "rs", &mut core_files);
+    for file in core_files {
+        let rel = relative_slash(&file);
+        if CORE_BILINGUAL_ALLOWLIST.contains(&rel.as_str()) {
+            continue;
+        }
+        let content = fs::read_to_string(&file).expect("Failed to read .rs file");
+        assert!(
+            !contains_cjk_ideograph(&content),
+            "R15 violation: {rel} must not contain unmanaged CJK characters outside the bilingual metadata allowlist"
+        );
+    }
+}

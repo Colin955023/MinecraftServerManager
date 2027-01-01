@@ -116,7 +116,7 @@ fn load_unified_or_default(target_path: &Path) -> UnifiedLoaderBuildsFile {
                 AppLogger::warn(
                     "version_cache",
                     format!(
-                        "解析統一建置快取失敗 ({})，將重新初始化：{err}",
+                        "Failed to parse unified builds cache ({}); reinitializing: {err}",
                         target_path.display()
                     ),
                 );
@@ -126,7 +126,10 @@ fn load_unified_or_default(target_path: &Path) -> UnifiedLoaderBuildsFile {
         Err(err) => {
             AppLogger::warn(
                 "version_cache",
-                format!("讀取統一建置快取失敗 ({})：{err}", target_path.display()),
+                format!(
+                    "Failed to read unified builds cache ({}): {err}",
+                    target_path.display()
+                ),
             );
             empty_unified_builds()
         }
@@ -198,7 +201,7 @@ fn migrate_legacy_files_in_dir(
                                 AppLogger::warn_with_detail(
                                     "version_cache",
                                     format!(
-                                        "舊版快取檔解析失敗，已保留未刪除 ({})",
+                                        "Failed to parse legacy cache file; keeping original ({})",
                                         path.display()
                                     ),
                                     &err,
@@ -209,7 +212,10 @@ fn migrate_legacy_files_in_dir(
                     Err(err) => {
                         AppLogger::warn_with_detail(
                             "version_cache",
-                            format!("讀取舊版快取檔失敗，已保留未刪除 ({})", path.display()),
+                            format!(
+                                "Failed to read legacy cache file; keeping original ({})",
+                                path.display()
+                            ),
                             &err,
                         );
                     }
@@ -237,7 +243,7 @@ fn migrate_legacy_files_in_dir(
                     AppLogger::warn(
                         "version_cache",
                         format!(
-                            "舊版分散快取檔內容為空或無法解析，已保留未刪除 ({})",
+                            "Legacy split cache file is empty or unreadable; keeping original ({})",
                             path.display()
                         ),
                     );
@@ -258,7 +264,7 @@ fn persist_and_cleanup_migrated(
         AppLogger::warn(
             "version_cache",
             format!(
-                "整併載入器建置快取寫入失敗 ({})：{err}",
+                "Failed to write consolidated loader builds cache ({}): {err}",
                 target_path.display()
             ),
         );
@@ -268,7 +274,10 @@ fn persist_and_cleanup_migrated(
         if let Err(err) = fs::remove_file(old_path) {
             AppLogger::warn(
                 "version_cache",
-                format!("清理舊版快取檔失敗 ({})：{err}", old_path.display()),
+                format!(
+                    "Failed to remove legacy cache file ({}): {err}",
+                    old_path.display()
+                ),
             );
         }
     }
@@ -276,7 +285,7 @@ fn persist_and_cleanup_migrated(
         AppLogger::info(
             "version_cache",
             format!(
-                "已自動將 {migrated_files} 份舊版載入器建置快取整併至單一檔案（Fabric/Quilt 已改為跨 MC 通用清單）：{}",
+                "Consolidated {migrated_files} legacy loader build caches into unified file (Fabric/Quilt shared across MC versions): {}",
                 target_path.display()
             ),
         );

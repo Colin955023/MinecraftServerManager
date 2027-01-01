@@ -76,14 +76,14 @@ impl LoaderCatalogClient {
                                     Ok(_) => {
                                         crate::logging::AppLogger::info(
                                             "catalog",
-                                            format!("略過無 STABLE 下載連結的 Paper 版本：{ver}"),
+                                            format!("Skipping Paper version without STABLE download URL: {ver}"),
                                         );
                                     }
                                     Err(err) => {
                                         crate::logging::AppLogger::warn_with_detail(
                                             "catalog",
                                             format!(
-                                                "檢查 Paper {ver} 下載建置失敗，略過不寫入快取"
+                                                "Failed to verify Paper {ver} builds; skipping cache write"
                                             ),
                                             &err,
                                         );
@@ -184,7 +184,7 @@ impl LoaderCatalogClient {
                     AppLogger::warn(
                         "loader_catalog",
                         format!(
-                            "抓取 {} 版本清單為空，改用過期快取",
+                            "Fetched empty {} version list; falling back to stale cache",
                             loader.descriptor().display_name
                         ),
                     );
@@ -198,7 +198,7 @@ impl LoaderCatalogClient {
                     AppLogger::warn(
                         "loader_catalog",
                         format!(
-                            "抓取 {} 版本清單失敗（{err}），改用過期快取",
+                            "Failed to fetch {} version list ({err}); falling back to stale cache",
                             loader.descriptor().display_name
                         ),
                     );
@@ -207,7 +207,7 @@ impl LoaderCatalogClient {
                     AppLogger::warn(
                         "loader_catalog",
                         format!(
-                            "抓取 {} 版本清單失敗：{err}",
+                            "Failed to fetch {} version list: {err}",
                             loader.descriptor().display_name
                         ),
                     );
@@ -243,7 +243,7 @@ impl LoaderCatalogClient {
                     AppLogger::warn(
                         "loader_catalog",
                         format!(
-                            "抓取 {}（{mc_version}）建置版本為空，改用過期快取",
+                            "Fetched empty {} ({mc_version}) build list; falling back to stale cache",
                             loader.descriptor().display_name
                         ),
                     );
@@ -258,7 +258,7 @@ impl LoaderCatalogClient {
                     AppLogger::warn(
                         "loader_catalog",
                         format!(
-                            "抓取 {}（{mc_version}）建置版本失敗（{err}），改用過期快取",
+                            "Failed to fetch {} ({mc_version}) builds ({err}); falling back to stale cache",
                             loader.descriptor().display_name
                         ),
                     );
@@ -267,7 +267,7 @@ impl LoaderCatalogClient {
                     AppLogger::warn(
                         "loader_catalog",
                         format!(
-                            "抓取 {}（{mc_version}）建置版本失敗：{err}",
+                            "Failed to fetch {} ({mc_version}) builds: {err}",
                             loader.descriptor().display_name
                         ),
                     );

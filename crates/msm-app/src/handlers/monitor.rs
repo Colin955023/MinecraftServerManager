@@ -88,7 +88,13 @@ fn register_network_callbacks(ctx: &super::AppContext<'_>) {
                 } else {
                     format!("{masked}:{port}")
                 };
-                show_toast(&w, "已複製連線位址", &display, ToastSeverity::Info);
+                let lang = msm_app::i18n::active_language();
+                show_toast(
+                    &w,
+                    lang.tr("已複製連線位址", "Server address copied"),
+                    &display,
+                    ToastSeverity::Info,
+                );
             }
         });
     }
@@ -100,7 +106,13 @@ fn register_network_callbacks(ctx: &super::AppContext<'_>) {
             };
             let trimmed = name.trim();
             if !trimmed.is_empty() && copy_text_to_clipboard(trimmed) {
-                show_toast(&w, "已複製玩家名稱", trimmed, ToastSeverity::Info);
+                let lang = msm_app::i18n::active_language();
+                show_toast(
+                    &w,
+                    lang.tr("已複製玩家名稱", "Player name copied"),
+                    trimmed,
+                    ToastSeverity::Info,
+                );
             }
         });
     }
@@ -123,11 +135,15 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_start.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             if msm_app::server_pages::has_active_init_verification() {
                 show_toast(
                     &w,
-                    "正在進行初始化驗證",
-                    "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                    lang.tr("正在進行初始化驗證", "Init verification in progress"),
+                    lang.tr(
+                        "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                        "Server is currently running initial boot verification. Please wait for it to finish.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -154,7 +170,13 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                             );
                             if !report.is_valid {
                                 let detail = if report.missing_items.is_empty() {
-                                    "伺服器檔案結構不完整".to_owned()
+                                    lang.tr("伺服器檔案結構不完整", "Incomplete server file structure")
+                                        .to_owned()
+                                } else if lang.is_english() {
+                                    format!(
+                                        "Missing required files: {}",
+                                        report.missing_items.join(", ")
+                                    )
                                 } else {
                                     format!("缺少必要檔案：{}", report.missing_items.join("、"))
                                 };
@@ -162,9 +184,10 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                             } else if !msm_infra::loaders::is_eula_accepted(session.server_dir()) {
                                 Err((
                                     None,
-                                    msm_core::CoreError::validation(
+                                    msm_core::CoreError::validation(lang.tr(
                                         "尚未同意 Minecraft EULA（eula.txt 不存在或非 eula=true），請先同意後再啟動伺服器",
-                                    ),
+                                        "Minecraft EULA is not accepted (eula.txt is missing or not set to eula=true). Please accept the EULA before starting the server.",
+                                    )),
                                 ))
                             } else if let Err(err) =
                                 msm_app::server_pages::validate_memory_against_system(
@@ -184,21 +207,30 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                                     if Path::new(custom_java).is_file() {
                                         None
                                     } else {
+                                        let msg = if lang.is_english() {
+                                            format!("Custom Java path does not exist: {custom_java}")
+                                        } else {
+                                            format!("自訂 Java 路徑不存在：{custom_java}")
+                                        };
                                         return show_toast(
                                             &w,
-                                            "啟動伺服器失敗",
-                                            &format!("自訂 Java 路徑不存在：{custom_java}"),
+                                            lang.tr("啟動伺服器失敗", "Failed to start server"),
+                                            &msg,
                                             ToastSeverity::Error,
                                         );
                                     }
-                                } else { required.filter(|&req| !msm_app::server_pages::has_exact_java_runtime(&user_dir, req)) };
+                                } else {
+                                    required.filter(|&req| {
+                                        !msm_app::server_pages::has_exact_java_runtime(&user_dir, req)
+                                    })
+                                };
                                 if let Some(req) = missing_major {
-                                    Err((
-                                        Some(req),
-                                        msm_core::CoreError::validation(format!(
-                                            "缺少 Java {req}，無法啟動「{srv_name}」"
-                                        )),
-                                    ))
+                                    let msg = if lang.is_english() {
+                                        format!("Java {req} is required to start \"{srv_name}\".")
+                                    } else {
+                                        format!("缺少 Java {req}，無法啟動「{srv_name}」")
+                                    };
+                                    Err((Some(req), msm_core::CoreError::validation(msg)))
                                 } else if let Err(err) =
                                     ServerMonitorSession::check_port_available(session.server_dir())
                                 {
@@ -215,7 +247,13 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                             Ok(srv_name)
                         }
                     }
-                    None => Err((None, msm_core::CoreError::validation("尚未選擇監控的伺服器"))),
+                    None => Err((
+                        None,
+                        msm_core::CoreError::validation(lang.tr(
+                            "尚未選擇監控的伺服器",
+                            "No server selected for monitoring.",
+                        )),
+                    )),
                 }
             };
             let srv_name = match preflight {
@@ -224,19 +262,37 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                     *confirm_start.borrow_mut() = Some(
                         PendingConfirmAction::OpenJavaPageForInstall { required_major },
                     );
+                    let title = if lang.is_english() {
+                        format!("Java {required_major} Required")
+                    } else {
+                        format!("缺少 Java {required_major}")
+                    };
+                    let msg = if lang.is_english() {
+                        format!(
+                            "Java {required_major} (or a compatible newer version) was not detected. Go to Java Management to scan and install it?"
+                        )
+                    } else {
+                        format!(
+                            "目前系統未偵測到 Java {required_major}（或更高相容版本）。是否前往「Java 管理」頁面掃描並安裝對應版本？"
+                        )
+                    };
                     show_confirm(
                         &w,
-                        &format!("缺少 Java {required_major}"),
-                        &format!(
-                            "目前系統未偵測到 Java {required_major}（或更高相容版本）。是否前往「Java 管理」頁面掃描並安裝對應版本？"
-                        ),
-                        "前往 Java 管理",
+                        &title,
+                        &msg,
+                        lang.tr("前往 Java 管理", "Open Java Management"),
                         false,
                     );
                     return;
                 }
                 Err((None, err)) => {
-                    show_toast(&w, "啟動伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("啟動伺服器失敗", "Failed to start server"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                     return;
                 }
             };
@@ -251,7 +307,7 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                         monitor: monitor_start.clone(),
                         bg_mon: bg_mon_start.clone(),
                         state: state_start.clone(),
-                        log_prefix: "已送出啟動伺服器指令",
+                        log_prefix: "Server start command sent",
                     },
                 );
                 return;
@@ -267,12 +323,18 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                 let hwnd = window_hwnd(&w).unwrap_or(0);
                 let Some(picked) = pick_folder(
                     hwnd,
-                    "啟動前自動備份：請選擇外部備份目錄（不可位於伺服器或程式目錄內）",
+                    lang.tr(
+                        "啟動前自動備份：請選擇外部備份目錄（不可位於伺服器或程式目錄內）",
+                        "Pre-start Auto Backup: Select an external backup folder (outside server and app directories)",
+                    ),
                 ) else {
                     show_toast(
                         &w,
-                        "已取消啟動",
-                        "尚未設定外部備份目錄，已取消本次啟動前自動備份與啟動。",
+                        lang.tr("已取消啟動", "Start cancelled"),
+                        lang.tr(
+                            "尚未設定外部備份目錄，已取消本次啟動前自動備份與啟動。",
+                            "No external backup folder configured; pre-start backup and server launch cancelled.",
+                        ),
                         ToastSeverity::Info,
                     );
                     return;
@@ -281,7 +343,13 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                 if let Err(err) =
                     save_server_backup_path(&root, &user_dir, &srv_name, &picked_str)
                 {
-                    show_toast(&w, "備份路徑無效", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("備份路徑無效", "Invalid backup path"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                     return;
                 }
             }
@@ -292,7 +360,11 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
             let monitor_done = monitor_start.clone();
             let bg_mon_done = bg_mon_start.clone();
             let confirm_done = confirm_start.clone();
-            let busy = format!("正在執行 {srv_name} 啟動前自動備份...");
+            let busy = if lang.is_english() {
+                format!("Running pre-start backup for {srv_name}...")
+            } else {
+                format!("正在執行 {srv_name} 啟動前自動備份...")
+            };
             spawn_ui_task(
                 &w,
                 &busy,
@@ -306,16 +378,24 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                     )
                 },
                 move |w, backup_res| {
+                    let lang = msm_app::i18n::active_language();
                     if let Err(err) = backup_res {
                         AppLogger::warn_with_detail(
                             "backup",
-                            format!("啟動前自動備份失敗（{srv_name}）"),
+                            format!("Pre-start auto backup failed ({srv_name})"),
                             &err,
                         );
+                        let detail = msm_app::i18n::format_core_error(&err, lang);
                         if !w.get_confirm_visible() && confirm_done.borrow().is_none() {
-                            let prompt = format!(
-                                "啟動前自動備份失敗：\n{err}\n\n是否仍要繼續啟動「{srv_name}」？"
-                            );
+                            let prompt = if lang.is_english() {
+                                format!(
+                                    "Pre-start auto backup failed:\n{detail}\n\nStart \"{srv_name}\" anyway?"
+                                )
+                            } else {
+                                format!(
+                                    "啟動前自動備份失敗：\n{detail}\n\n是否仍要繼續啟動「{srv_name}」？"
+                                )
+                            };
                             let root_c = root.clone();
                             let user_dir_c = user_dir.clone();
                             let srv_c = srv_name.clone();
@@ -334,18 +414,29 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                                                 monitor: mon_c,
                                                 bg_mon: bg_c,
                                                 state: state_c,
-                                                log_prefix: "已略過失敗的啟動前備份並送出啟動指令",
+                                                log_prefix: "Skipped failed pre-start backup and sent start command",
                                             },
                                         );
                                     }),
                                     on_cancel: None,
                                 });
-                            show_confirm(&w, "啟動前自動備份失敗", &prompt, "繼續啟動", true);
+                            show_confirm(
+                                &w,
+                                lang.tr("啟動前自動備份失敗", "Pre-start Auto Backup Failed"),
+                                &prompt,
+                                lang.tr("繼續啟動", "Start Anyway"),
+                                true,
+                            );
                         } else {
+                            let msg = if lang.is_english() {
+                                format!("Backup failed; launch of \"{srv_name}\" cancelled: {detail}")
+                            } else {
+                                format!("備份失敗，已取消啟動「{srv_name}」：{detail}")
+                            };
                             show_toast(
                                 &w,
-                                "啟動前自動備份失敗",
-                                &format!("備份失敗，已取消啟動「{srv_name}」：{err}"),
+                                lang.tr("啟動前自動備份失敗", "Pre-start auto backup failed"),
+                                &msg,
                                 ToastSeverity::Error,
                             );
                         }
@@ -361,7 +452,7 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                             monitor: monitor_done.clone(),
                             bg_mon: bg_mon_done.clone(),
                             state: state_done,
-                            log_prefix: "啟動前備份完成並已送出啟動指令",
+                            log_prefix: "Pre-start backup completed and start command sent",
                         },
                     );
                 },
@@ -376,11 +467,15 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_stop.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             if msm_app::server_pages::has_active_init_verification() {
                 show_toast(
                     &w,
-                    "正在進行初始化驗證",
-                    "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                    lang.tr("正在進行初始化驗證", "Init verification in progress"),
+                    lang.tr(
+                        "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                        "Server is currently running initial boot verification. Please wait for it to finish.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -389,7 +484,10 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                 let mut guard = monitor_stop.borrow_mut();
                 match guard.as_mut() {
                     Some(session) => session.stop_server(),
-                    None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
+                    None => Err(msm_core::CoreError::validation(lang.tr(
+                        "尚未選擇監控的伺服器",
+                        "No server selected for monitoring.",
+                    ))),
                 }
             };
             match result {
@@ -397,7 +495,13 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                     sync_monitor_ui(&w, &monitor_stop, false);
                 }
                 Err(err) => {
-                    show_toast(&w, "停止失敗", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("停止失敗", "Failed to stop server"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                 }
             }
         });
@@ -411,11 +515,15 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_kill.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             if msm_app::server_pages::has_active_init_verification() {
                 show_toast(
                     &w,
-                    "正在進行初始化驗證",
-                    "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                    lang.tr("正在進行初始化驗證", "Init verification in progress"),
+                    lang.tr(
+                        "伺服器正在進行初次啟動驗證，請等待自動驗證完成。",
+                        "Server is currently running initial boot verification. Please wait for it to finish.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -426,17 +534,29 @@ fn register_lifecycle_callbacks(ctx: &super::AppContext<'_>) {
                 .map(|s| s.server_name().to_owned())
                 .unwrap_or_default();
             if srv_name.is_empty() {
-                show_toast(&w, "強制終止失敗", "尚未選擇監控的伺服器", ToastSeverity::Warning);
+                show_toast(
+                    &w,
+                    lang.tr("強制終止失敗", "Force stop failed"),
+                    lang.tr("尚未選擇監控的伺服器", "No server selected for monitoring."),
+                    ToastSeverity::Warning,
+                );
                 return;
             }
             *confirm_kill.borrow_mut() = Some(PendingConfirmAction::ForceKillMonitorServer);
+            let msg = if lang.is_english() {
+                format!(
+                    "Force stopping will immediately terminate the Java process for \"{srv_name}\", which may cause loss of unsaved world chunks or player data. Are you sure you want to force stop?"
+                )
+            } else {
+                format!(
+                    "強制終止會立即結束「{srv_name}」的 Java 行程，可能導致尚未儲存的地圖區塊或玩家資料遺失。確定要強制終止嗎？"
+                )
+            };
             show_confirm(
                 &w,
-                "強制終止伺服器確認",
-                &format!(
-                    "強制終止會立即結束「{srv_name}」的 Java 行程，可能導致尚未儲存的地圖區塊或玩家資料遺失。確定要強制終止嗎？"
-                ),
-                "確認強制終止",
+                lang.tr("強制終止伺服器確認", "Confirm Force Stop"),
+                &msg,
+                lang.tr("確認強制終止", "Force Stop"),
                 true,
             );
         });
@@ -536,26 +656,43 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
                 .map(|session| session.export_console_text())
                 .unwrap_or_default();
             if text.trim().is_empty() {
+                let lang = msm_app::i18n::active_language();
                 show_toast(
                     &w,
-                    "尚無可複製內容",
-                    "目前主控台沒有任何輸出紀錄。",
+                    lang.tr("尚無可複製內容", "Nothing to copy"),
+                    lang.tr(
+                        "目前主控台沒有任何輸出紀錄。",
+                        "The console currently has no output.",
+                    ),
                     ToastSeverity::Info,
                 );
                 return;
             }
+            let lang = msm_app::i18n::active_language();
             if copy_text_to_clipboard(&text) {
+                let line_count = text.lines().count();
+                let msg = if lang.is_english() {
+                    format!(
+                        "Copied {} of console output to clipboard.",
+                        lang.plural(line_count, "行", "line", "lines")
+                    )
+                } else {
+                    format!("已複製 {line_count} 行主控台輸出至剪貼簿。")
+                };
                 show_toast(
                     &w,
-                    "已複製主控台輸出",
-                    &format!("已複製 {} 行主控台輸出至剪貼簿。", text.lines().count()),
+                    lang.tr("已複製主控台輸出", "Console output copied"),
+                    &msg,
                     ToastSeverity::Success,
                 );
             } else {
                 show_toast(
                     &w,
-                    "複製失敗",
-                    "無法將主控台輸出寫入系統剪貼簿。",
+                    lang.tr("複製失敗", "Copy failed"),
+                    lang.tr(
+                        "無法將主控台輸出寫入系統剪貼簿。",
+                        "Unable to write console output to the system clipboard.",
+                    ),
                     ToastSeverity::Error,
                 );
             }
@@ -569,11 +706,14 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_cmd.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let result = {
                 let mut guard = monitor_cmd.borrow_mut();
                 match guard.as_mut() {
                     Some(session) => session.send_command(raw_cmd.as_str()),
-                    None => Err(msm_core::CoreError::validation("尚未選擇監控的伺服器")),
+                    None => Err(msm_core::CoreError::validation(
+                        lang.tr("尚未選擇監控的伺服器", "No server selected for monitoring."),
+                    )),
                 }
             };
             match result {
@@ -586,7 +726,13 @@ fn register_console_callbacks(ctx: &super::AppContext<'_>) {
                     }
                 }
                 Err(err) => {
-                    show_toast(&w, "送出指令失敗", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("送出指令失敗", "Failed to send command"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                 }
             }
         });
@@ -634,6 +780,7 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_ap.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let target = player_name.trim().to_owned();
             if target.is_empty() {
                 return;
@@ -651,9 +798,10 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
                 };
                 if session.is_running() {
                     if target.chars().any(|c| c.is_control() || c.is_whitespace()) {
-                        Err(msm_core::CoreError::validation(
+                        Err(msm_core::CoreError::validation(lang.tr(
                             "玩家名稱或 IP 不可包含空白或控制字元",
-                        ))
+                            "Player name or IP cannot contain whitespace or control characters.",
+                        )))
                     } else {
                         let cmd = match kind {
                             PlayerListKind::Ops => format!("op {target}"),
@@ -672,7 +820,13 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
                     schedule_player_list_refresh(&w, &monitor_ap);
                 }
                 Err(err) => {
-                    show_toast(&w, "新增玩家失敗", &err.to_string(), ToastSeverity::Warning);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("新增玩家失敗", "Failed to add player"),
+                        &detail,
+                        ToastSeverity::Warning,
+                    );
                 }
             }
         });
@@ -684,6 +838,7 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_rp.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let target = player_name.trim().to_owned();
             if target.is_empty() {
                 return;
@@ -701,9 +856,10 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
                 };
                 if session.is_running() {
                     if target.chars().any(|c| c.is_control() || c.is_whitespace()) {
-                        Err(msm_core::CoreError::validation(
+                        Err(msm_core::CoreError::validation(lang.tr(
                             "玩家名稱或 IP 不可包含空白或控制字元",
-                        ))
+                            "Player name or IP cannot contain whitespace or control characters.",
+                        )))
                     } else {
                         let cmd = match kind {
                             PlayerListKind::Ops => format!("deop {target}"),
@@ -722,7 +878,13 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
                     schedule_player_list_refresh(&w, &monitor_rp);
                 }
                 Err(err) => {
-                    show_toast(&w, "移除玩家失敗", &err.to_string(), ToastSeverity::Warning);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("移除玩家失敗", "Failed to remove player"),
+                        &detail,
+                        ToastSeverity::Warning,
+                    );
                 }
             }
         });
@@ -736,6 +898,7 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_dcr.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let Some(dir) = monitor_dcr
                 .borrow()
                 .as_ref()
@@ -748,11 +911,16 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
                 dir,
                 file_name: file_str.clone(),
             });
+            let msg = if lang.is_english() {
+                format!("Permanently delete crash report \"{file_str}\"?")
+            } else {
+                format!("確定要永久刪除崩潰報告「{file_str}」嗎？")
+            };
             show_confirm(
                 &w,
-                "確認刪除崩潰報告",
-                &format!("確定要永久刪除崩潰報告「{file_str}」嗎？"),
-                "刪除報告",
+                lang.tr("確認刪除崩潰報告", "Delete Crash Report"),
+                &msg,
+                lang.tr("刪除報告", "Delete Report"),
                 true,
             );
         });
@@ -765,6 +933,7 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
             let Some(w) = weak_cr.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let dir_opt = monitor_cr
                 .borrow()
                 .as_ref()
@@ -778,7 +947,7 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
             let monitor_done = monitor_cr.clone();
             spawn_ui_task(
                 &w,
-                "正在讀取崩潰報告...",
+                lang.tr("正在讀取崩潰報告...", "Loading crash report..."),
                 move || read_crash_report(&dir, &file_owned),
                 move |w, res| {
                     let still_same_dir = monitor_done
@@ -788,6 +957,7 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
                     if !still_same_dir {
                         return;
                     }
+                    let lang = msm_app::i18n::active_language();
                     match res {
                         Ok(content) => {
                             w.set_monitor_selected_crash_file(file_done.into());
@@ -797,10 +967,11 @@ fn register_players_and_crashes_callbacks(ctx: &super::AppContext<'_>) {
                             );
                         }
                         Err(err) => {
+                            let detail = msm_app::i18n::format_core_error(&err, lang);
                             show_toast(
                                 &w,
-                                "讀取崩潰報告失敗",
-                                &err.to_string(),
+                                lang.tr("讀取崩潰報告失敗", "Failed to read crash report"),
+                                &detail,
                                 ToastSeverity::Error,
                             );
                         }
@@ -880,8 +1051,14 @@ fn spawn_monitor_poll_timer(
             next == 0
         };
         if let Some(w) = weak_poll.upgrade() {
+            let lang = msm_app::i18n::active_language();
             for warn_msg in poll_warnings {
-                show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                show_toast(
+                    &w,
+                    lang.tr("登記表警告", "Registry warning"),
+                    &warn_msg,
+                    ToastSeverity::Warning,
+                );
             }
             if run_win_check && let Some(hwnd) = window_hwnd(&w) {
                 let max_now = is_window_maximized(hwnd);
@@ -908,12 +1085,18 @@ fn spawn_monitor_poll_timer(
                 && let Some((srv_name, srv_dir)) = ready_info
             {
                 let port = read_server_bind_endpoint(&srv_dir).1;
-                show_toast(
-                    &w,
-                    &format!("伺服器啟動成功 — {srv_name}"),
-                    &format!("伺服器 {srv_name} 啟動完成！已在通訊埠 {port} 開啟服務。"),
-                    ToastSeverity::Success,
-                );
+                let (title, msg) = if lang.is_english() {
+                    (
+                        format!("Server Online — {srv_name}"),
+                        format!("Server {srv_name} is ready and listening on port {port}."),
+                    )
+                } else {
+                    (
+                        format!("伺服器啟動成功 — {srv_name}"),
+                        format!("伺服器 {srv_name} 啟動完成！已在通訊埠 {port} 開啟服務。"),
+                    )
+                };
+                show_toast(&w, &title, &msg, ToastSeverity::Success);
                 trigger_monitor_network_probe(&w, &srv_dir);
                 sync_monitor_ui(&w, &monitor_poll, true);
             }
@@ -964,8 +1147,12 @@ fn spawn_monitor_poll_timer(
                         removed.coordinator.finish_resume();
                         actions.push(LiveBackupTickAction::FinishWithToast {
                             scheduled_key: removed.scheduled_key,
-                            title: "即時熱備份已取消",
-                            message: format!("伺服器「{srv_name}」已停止運作。"),
+                            title: lang.tr("即時熱備份已取消", "Live backup cancelled"),
+                            message: if lang.is_english() {
+                                format!("Server \"{srv_name}\" has stopped.")
+                            } else {
+                                format!("伺服器「{srv_name}」已停止運作。")
+                            },
                             severity: ToastSeverity::Warning,
                         });
                         continue;
@@ -1016,8 +1203,16 @@ fn spawn_monitor_poll_timer(
                         }
                         actions.push(LiveBackupTickAction::FinishWithToast {
                             scheduled_key: removed.scheduled_key,
-                            title: "即時熱備份前置存檔失敗",
-                            message: format!("伺服器「{srv_name}」未於 30 秒內完成存檔或指令不支援，已中止備份。"),
+                            title: lang.tr("即時熱備份前置存檔失敗", "Live backup pre-save failed"),
+                            message: if lang.is_english() {
+                                format!(
+                                    "Server \"{srv_name}\" did not finish saving within 30s or does not support the save command. Backup aborted."
+                                )
+                            } else {
+                                format!(
+                                    "伺服器「{srv_name}」未於 30 秒內完成存檔或指令不支援，已中止備份。"
+                                )
+                            },
                             severity: ToastSeverity::Warning,
                         });
                         continue;
@@ -1045,12 +1240,17 @@ fn spawn_monitor_poll_timer(
                     set_live_backup_active_logged(&user_dir, &srv_name, false);
                     AppLogger::info(
                         "backup",
-                        format!("已自動重試並成功送出 save-on 至伺服器：{srv_name}"),
+                        format!("Automatically retried and sent save-on to server: {srv_name}"),
                     );
+                    let msg = if lang.is_english() {
+                        format!("Successfully sent `save-on` to \"{srv_name}\".")
+                    } else {
+                        format!("已成功對「{srv_name}」補送 `save-on` 指令。")
+                    };
                     show_toast(
                         &w,
-                        "已恢復自動存檔",
-                        &format!("已成功對「{srv_name}」補送 `save-on` 指令。"),
+                        lang.tr("已恢復自動存檔", "Auto-save resumed"),
+                        &msg,
                         ToastSeverity::Success,
                     );
                 } else {
@@ -1095,7 +1295,7 @@ fn spawn_monitor_poll_timer(
                             AppLogger::warn(
                                 "backup",
                                 format!(
-                                    "即時備份流程無法送出指令 `{cmd}` 至執行中伺服器：{server_name}"
+                                    "Live backup failed to send command `{cmd}` to running server: {server_name}"
                                 ),
                             );
                         }
@@ -1129,7 +1329,13 @@ fn spawn_monitor_poll_timer(
                 let mut coordinator = job.coordinator;
                 let selected_for_resume = selected.clone();
                 let busy_label = if sched_key.is_some() {
-                    format!("正在建立 {selected} 排程自動備份（已暫停自動存檔）...")
+                    if lang.is_english() {
+                        format!("Creating scheduled backup for {selected} (auto-save paused)...")
+                    } else {
+                        format!("正在建立 {selected} 排程自動備份（已暫停自動存檔）...")
+                    }
+                } else if lang.is_english() {
+                    format!("Creating live backup for {selected} (auto-save paused)...")
                 } else {
                     format!("正在建立 {selected} 即時熱備份（已暫停自動存檔）...")
                 };
@@ -1186,11 +1392,12 @@ fn spawn_monitor_poll_timer(
                                 AppLogger::warn(
                                     "backup",
                                     format!(
-                                        "即時備份後無法送出 save-on 至執行中伺服器：{selected_for_resume}（已加入自動重試佇列）"
+                                        "Failed to send save-on after live backup to running server: {selected_for_resume} (queued for auto-retry)"
                                     ),
                                 );
                             }
                         }
+                        let lang = msm_app::i18n::active_language();
                         match res {
                             Ok((srv, result)) => {
                                 let (cur_root, cur_user) = {
@@ -1201,54 +1408,101 @@ fn spawn_monitor_poll_timer(
                                 AppLogger::info(
                                     "backup",
                                     format!(
-                                        "建立即時備份完成：{}（{} 檔）",
+                                        "Live backup created: {} ({} files)",
                                         result.file_name, result.summary.entry_count
                                     ),
                                 );
                                 if save_on_failed {
-                                    show_toast(
-                                        &w,
-                                        "即時熱備份已建立（請手動執行 save-on）",
-                                        &format!(
+                                    let msg = if lang.is_english() {
+                                        format!(
+                                            "Created {}, but could not automatically send `save-on`. Please run `save-on` manually in the server console to resume world auto-saving.",
+                                            result.file_name
+                                        )
+                                    } else {
+                                        format!(
                                             "已建立 {}，但無法自動送出 `save-on` 恢復自動存檔。請至伺服器主控台手動輸入 `save-on`，以免世界停止自動存檔。",
                                             result.file_name
+                                        )
+                                    };
+                                    show_toast(
+                                        &w,
+                                        lang.tr(
+                                            "即時熱備份已建立（請手動執行 save-on）",
+                                            "Live backup created (run save-on manually)",
                                         ),
+                                        &msg,
                                         ToastSeverity::Warning,
                                     );
                                 } else if !result.critical_skipped.is_empty() {
-                                    show_toast(
-                                        &w,
-                                        "即時熱備份完成（有警告）",
-                                        &format!(
+                                    let msg = if lang.is_english() {
+                                        format!(
+                                            "Created {}, but skipped {} critical file(s) (old backups not rotated): {}",
+                                            result.file_name,
+                                            result.critical_skipped.len(),
+                                            result.critical_skipped.join(", ")
+                                        )
+                                    } else {
+                                        format!(
                                             "已建立 {}，但略過 {} 個重要檔案（未輪替舊備份）：{}",
                                             result.file_name,
                                             result.critical_skipped.len(),
                                             result.critical_skipped.join(", ")
+                                        )
+                                    };
+                                    show_toast(
+                                        &w,
+                                        lang.tr(
+                                            "即時熱備份完成（有警告）",
+                                            "Live backup completed with warnings",
                                         ),
+                                        &msg,
                                         ToastSeverity::Warning,
                                     );
                                 } else {
-                                    show_toast(
-                                        &w,
-                                        "即時熱備份完成",
-                                        &format!(
+                                    let msg = if lang.is_english() {
+                                        format!(
+                                            "Created {} ({})",
+                                            result.file_name,
+                                            lang.plural(
+                                                result.summary.entry_count,
+                                                "檔",
+                                                "file",
+                                                "files",
+                                            )
+                                        )
+                                    } else {
+                                        format!(
                                             "已建立 {}（{} 檔）",
                                             result.file_name, result.summary.entry_count
-                                        ),
+                                        )
+                                    };
+                                    show_toast(
+                                        &w,
+                                        lang.tr("即時熱備份完成", "Live backup complete"),
+                                        &msg,
                                         ToastSeverity::Success,
                                     );
                                 }
                             }
                             Err(err) => {
-                                AppLogger::error_with_detail("backup", "建立即時熱備份失敗", &err);
+                                AppLogger::error_with_detail("backup", "Live backup failed", &err);
+                                let detail = msm_app::i18n::format_core_error(&err, lang);
                                 let msg = if save_on_failed {
-                                    format!("{err}\n（另無法自動送出 `save-on`，請至主控台手動輸入 `save-on` 恢復自動存檔）")
+                                    if lang.is_english() {
+                                        format!(
+                                            "{detail}\n(Also failed to send `save-on`; please run `save-on` manually in the console to resume auto-save.)"
+                                        )
+                                    } else {
+                                        format!(
+                                            "{detail}\n（另無法自動送出 `save-on`，請至主控台手動輸入 `save-on` 恢復自動存檔）"
+                                        )
+                                    }
                                 } else {
-                                    err.to_string()
+                                    detail
                                 };
                                 show_toast(
                                     &w,
-                                    "建立備份失敗",
+                                    lang.tr("建立備份失敗", "Backup failed"),
                                     &msg,
                                     ToastSeverity::Error,
                                 );
@@ -1285,7 +1539,11 @@ fn spawn_scheduled_backup_timer(
         let snapshot = match ServerRegistryStore::new(&root).snapshot() {
             Ok(s) => s,
             Err(err) => {
-                AppLogger::warn_with_detail("backup", "排程備份讀取伺服器清單失敗", &err);
+                AppLogger::warn_with_detail(
+                    "backup",
+                    "Scheduled backup failed to read server registry",
+                    &err,
+                );
                 return;
             }
         };
@@ -1341,7 +1599,7 @@ fn spawn_scheduled_backup_timer(
                 &job.user_dir,
                 &name,
                 &init_cmds,
-                "排程熱備份",
+                "Scheduled live backup",
             ) {
                 in_flight.borrow_mut().remove(&key);
                 continue;
@@ -1377,14 +1635,21 @@ fn spawn_start_server_task(w: &MainWindow, ctx: StartServerTaskCtx) {
         state,
         log_prefix,
     } = ctx;
+    let lang = msm_app::i18n::active_language();
     let root_bg = root;
     let user_bg = user_dir.clone();
     let srv_bg = srv_name.clone();
+    let busy = if lang.is_english() {
+        format!("Preparing to start {srv_name}...")
+    } else {
+        format!("正在準備啟動 {srv_name}...")
+    };
     spawn_ui_task(
         w,
-        &format!("正在準備啟動 {srv_name}..."),
+        &busy,
         move || ServerMonitorSession::prepare_start_server(&root_bg, &user_bg, &srv_bg),
         move |w, prep_res| {
+            let lang = msm_app::i18n::active_language();
             let result = prep_res.and_then(|prepared| {
                 ServerMonitorSession::check_port_available(&prepared.server_dir)?;
                 let mut guard = monitor.borrow_mut();
@@ -1402,9 +1667,12 @@ fn spawn_start_server_task(w: &MainWindow, ctx: StartServerTaskCtx) {
                         .get(&key)
                         .is_some_and(ServerMonitorSession::is_running)
                     {
-                        return Err(msm_core::CoreError::process(format!(
-                            "伺服器「{srv_name}」已在背景執行中"
-                        )));
+                        let msg = if lang.is_english() {
+                            format!("Server \"{srv_name}\" is already running in the background.")
+                        } else {
+                            format!("伺服器「{srv_name}」已在背景執行中")
+                        };
+                        return Err(msm_core::CoreError::process(msg));
                     }
                     let mut bg_session =
                         ServerMonitorSession::new(srv_name.clone(), prepared.server_dir.clone());
@@ -1416,15 +1684,26 @@ fn spawn_start_server_task(w: &MainWindow, ctx: StartServerTaskCtx) {
             });
             match result {
                 Ok((pid, warnings)) => {
-                    AppLogger::info("server", format!("{log_prefix}：{srv_name} (PID={pid})"));
+                    AppLogger::info("server", format!("{log_prefix}: {srv_name} (PID={pid})"));
                     sync_monitor_ui(&w, &monitor, true);
                     refresh_server_list(&w, &state, None);
                     for warn_msg in warnings {
-                        show_toast(&w, "登記表警告", &warn_msg, ToastSeverity::Warning);
+                        show_toast(
+                            &w,
+                            lang.tr("登記表警告", "Registry warning"),
+                            &warn_msg,
+                            ToastSeverity::Warning,
+                        );
                     }
                 }
                 Err(err) => {
-                    show_toast(&w, "啟動伺服器失敗", &err.to_string(), ToastSeverity::Error);
+                    let detail = msm_app::i18n::format_core_error(&err, lang);
+                    show_toast(
+                        &w,
+                        lang.tr("啟動伺服器失敗", "Failed to start server"),
+                        &detail,
+                        ToastSeverity::Error,
+                    );
                 }
             }
         },
@@ -1444,14 +1723,14 @@ pub(super) fn send_live_backup_init_cmds(
         if !send_command_to_running_session(monitor, bg_mon, server_name, cmd) {
             AppLogger::warn(
                 "backup",
-                format!("{label}送出指令失敗：server={server_name}, cmd={cmd}"),
+                format!("{label} failed to send command: server={server_name}, cmd={cmd}"),
             );
             if save_off_sent {
                 if send_command_to_running_session(monitor, bg_mon, server_name, "save-on") {
                     set_live_backup_active_logged(user_dir, server_name, false);
                     AppLogger::info(
                         "backup",
-                        format!("{label}中止後已自動補送 save-on：{server_name}"),
+                        format!("{label} aborted; automatically sent save-on to {server_name}"),
                     );
                 } else {
                     set_live_backup_active_logged(user_dir, server_name, true);
@@ -1464,7 +1743,7 @@ pub(super) fn send_live_backup_init_cmds(
                     AppLogger::warn(
                         "backup",
                         format!(
-                            "{label}中止後補送 save-on 失敗，已標記 live_backup_active 並加入重試佇列：{server_name}"
+                            "{label} aborted; failed to send save-on, marked live_backup_active and queued for retry: {server_name}"
                         ),
                     );
                 }

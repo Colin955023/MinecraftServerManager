@@ -11,6 +11,7 @@ mod app_context;
 mod handlers;
 mod live_backup;
 mod ui_helpers;
+mod ui_strings;
 mod ui_sync_mods;
 mod ui_sync_monitor;
 mod ui_sync_servers;
@@ -52,22 +53,19 @@ use msm_app::monitor_view::{
 };
 use msm_app::server_pages::{
     AdvancedPropertyEntry, CreateServerFormInput, ImportServerFormInput, ImportSourceKind,
-    InitBootEvent, ServerPropertiesForm, apply_advanced_property_entries_to_raw,
-    auto_detect_java_for_mc, build_advanced_property_entries,
-    combine_recommended_and_custom_jvm_args, create_backup_with_mode, create_backup_with_note,
-    create_config_backup_with_note, create_server_online_and_verify_with_events,
-    default_server_name_for, delete_server, delete_server_backup, delete_server_backups_for,
-    fetch_loader_versions_for_mc_cached, fetch_mc_versions_for_loader_cached,
-    finalize_imported_server_init_with_events, get_server_backup_files_if_any,
-    import_server_online_with_events, list_servers_with_size_cache, load_properties_text,
-    loader_from_index, preview_java_and_recommended_jvm, prewarm_version_caches,
-    relocate_servers_root, restore_server_backup, save_properties_text,
+    InitBootEvent, ServerPropertiesForm, UpdateServerSettingsInput,
+    apply_advanced_property_entries_to_raw, auto_detect_java_for_mc,
+    build_advanced_property_entries, combine_recommended_and_custom_jvm_args,
+    create_backup_with_mode, create_backup_with_note, create_config_backup_with_note,
+    create_server_online_and_verify_with_events, default_server_name_for, delete_server,
+    delete_server_backup, delete_server_backups_for, fetch_loader_versions_for_mc_cached,
+    fetch_mc_versions_for_loader_cached, finalize_imported_server_init_with_events,
+    get_server_backup_files_if_any, import_server_online_with_events, list_servers_with_size_cache,
+    load_properties_text, loader_from_index, preview_java_and_recommended_jvm,
+    prewarm_version_caches, redetect_single_server, relocate_servers_root, restore_server_backup,
+    save_properties_text, save_server_backup_path, scan_servers_directory,
     try_read_cached_loader_versions, try_read_cached_mc_versions, update_server_settings,
     upgrade_server_core,
-};
-use msm_app::server_pages::{
-    UpdateServerSettingsInput, redetect_single_server, save_server_backup_path,
-    scan_servers_directory,
 };
 use msm_app::theme::ThemeMode;
 use msm_core::{RunningServerRegistryPort, ScheduledBackupPolicy};
@@ -189,7 +187,7 @@ fn main() {
     let mitigations = apply_process_mitigations();
     if !mitigations.no_remote_images || !mitigations.disable_extension_points {
         eprintln!(
-            "部分行程安全性緩解措施未套用：no_remote_images={}, disable_extension_points={}",
+            "Some process security mitigations were not applied: no_remote_images={}, disable_extension_points={}",
             mitigations.no_remote_images, mitigations.disable_extension_points
         );
     }
@@ -213,15 +211,18 @@ fn main() {
         *cell.borrow_mut() = instance_guard;
     });
 
-    let backend_name = if force_software
+    let is_software_backend = force_software
         || std::env::var("SLINT_BACKEND")
             .map(|v| v.contains("software"))
-            .unwrap_or(false)
-    {
-        "Software Renderer（備援）"
+            .unwrap_or(false);
+    let backend_log_name = if is_software_backend {
+        "Software Renderer (Fallback)"
     } else {
-        "FemtoVG（硬體優先）"
+        "FemtoVG (Hardware Preferred)"
     };
+
+    let startup_lang = msm_app::i18n::UiLanguage::from_setting("system");
+    msm_app::i18n::set_active_language(startup_lang);
 
     let caps = WindowVisualCapabilities::detect_current();
     let user_data_dir = match RuntimePaths::user_data_dir() {
@@ -229,8 +230,15 @@ fn main() {
         Err(err) => {
             if !smoke_test {
                 show_error_message_box(
-                    "Minecraft 伺服器管理器啟動失敗",
-                    &format!("無法解析使用者資料目錄：\n{err}"),
+                    startup_lang.tr(
+                        "Minecraft 伺服器管理器啟動失敗",
+                        "Minecraft Server Manager Failed to Start",
+                    ),
+                    &if startup_lang.is_english() {
+                        format!("Failed to resolve user data directory:\n{err}")
+                    } else {
+                        format!("無法解析使用者資料目錄：\n{err}")
+                    },
                 );
             }
             std::process::exit(1);
@@ -260,29 +268,46 @@ fn main() {
     if !smoke_test {
         let log_dir = user_data_dir.join("Logs");
         if let Err(err) = AppLogger::init_global(&log_dir) {
-            eprintln!("初始化全域日誌系統失敗 ({})：{err}", log_dir.display());
+            eprintln!(
+                "Failed to initialize global logger ({}): {err}",
+                log_dir.display()
+            );
         }
         AppLogger::info(
             "startup",
             format!(
-                "啟動 MinecraftServerManager v{}（Build {}，{}，資料目錄：{}）",
+                "Starting MinecraftServerManager v{} (Build {}, {}, data dir: {})",
                 env!("CARGO_PKG_VERSION"),
                 caps.build_number,
-                backend_name,
+                backend_log_name,
                 user_data_dir.display()
             ),
         );
         let versions_cache_dir = user_data_dir.join("Cache").join("versions");
         consolidate_all_legacy_loader_caches(&versions_cache_dir);
         std::panic::set_hook(Box::new(|info| {
-            let msg = format!("未預期異常（panic）：{info}");
-            AppLogger::error("panic", &msg);
+            let lang = msm_app::i18n::active_language();
+            AppLogger::error("panic", format!("Unexpected panic: {info}"));
+            let user_msg = if lang.is_english() {
+                format!("An unexpected error occurred (panic): {info}")
+            } else {
+                format!("未預期異常（panic）：{info}")
+            };
             let log_hint = AppLogger::current_log_path()
-                .map(|p| format!("\n\n診斷日誌：\n{}", p.display()))
+                .map(|p| {
+                    if lang.is_english() {
+                        format!("\n\nDiagnostic log:\n{}", p.display())
+                    } else {
+                        format!("\n\n診斷日誌：\n{}", p.display())
+                    }
+                })
                 .unwrap_or_default();
             show_error_message_box(
-                "Minecraft 伺服器管理器發生錯誤",
-                &format!("{msg}{log_hint}"),
+                lang.tr(
+                    "Minecraft 伺服器管理器發生錯誤",
+                    "Minecraft Server Manager Error",
+                ),
+                &format!("{user_msg}{log_hint}"),
             );
         }));
     }
@@ -290,15 +315,33 @@ fn main() {
     let shell = match AppShellState::bootstrap(&user_data_dir) {
         Ok(state) => state,
         Err(err) => {
-            AppLogger::error("startup", format!("初始化主視窗狀態失敗：{err}"));
+            AppLogger::error(
+                "startup",
+                format!("Failed to initialize app shell state: {err}"),
+            );
             if !smoke_test {
                 show_error_message_box(
-                    "Minecraft 伺服器管理器啟動失敗",
-                    &format!("無法載入應用程式設定：\n{err}"),
+                    startup_lang.tr(
+                        "Minecraft 伺服器管理器啟動失敗",
+                        "Minecraft Server Manager Failed to Start",
+                    ),
+                    &if startup_lang.is_english() {
+                        format!("Failed to load application settings:\n{err}")
+                    } else {
+                        format!("無法載入應用程式設定：\n{err}")
+                    },
                 );
             }
             std::process::exit(1);
         }
+    };
+
+    let active_lang = msm_app::i18n::UiLanguage::from_setting(&shell.settings().language);
+    msm_app::i18n::set_active_language(active_lang);
+    let backend_name = if is_software_backend {
+        active_lang.tr("Software Renderer（備援）", "Software Renderer (Fallback)")
+    } else {
+        active_lang.tr("FemtoVG（硬體優先）", "FemtoVG (Hardware Preferred)")
     };
 
     if smoke_test {
@@ -311,10 +354,18 @@ fn main() {
 
     let gui_res = run_gui(shell, caps, backend_name);
     if let Err(ref err) = gui_res {
-        AppLogger::error("runtime", format!("主視窗執行錯誤：{err}"));
+        let lang = msm_app::i18n::active_language();
+        AppLogger::error("runtime", format!("Main window runtime error: {err}"));
         show_error_message_box(
-            "Minecraft 伺服器管理器執行錯誤",
-            &format!("視窗執行期間發生錯誤：\n{err}"),
+            lang.tr(
+                "Minecraft 伺服器管理器執行錯誤",
+                "Minecraft Server Manager Runtime Error",
+            ),
+            &if lang.is_english() {
+                format!("An error occurred while running the window:\n{err}")
+            } else {
+                format!("視窗執行期間發生錯誤：\n{err}")
+            },
         );
     }
     AppLogger::mark_clean_shutdown();
@@ -330,6 +381,9 @@ fn run_smoke_test(
 ) -> Result<(), slint::PlatformError> {
     let resolved = resolve_current_theme(shell);
     let window = MainWindow::new()?;
+    let active_lang = msm_app::i18n::UiLanguage::from_setting(&shell.settings().language);
+    msm_app::i18n::set_active_language(active_lang);
+    ui_strings::apply_strings(&window, active_lang);
     attach_embedded_app_icon(&window);
     sync_static_metadata(&window, shell, backend_name);
     apply_theme_to_ui(&window, &resolved, &caps);
@@ -423,6 +477,9 @@ fn init_gui_state_and_theme(
 ) {
     {
         let borrowed = state.borrow();
+        let active_lang = msm_app::i18n::UiLanguage::from_setting(&borrowed.settings().language);
+        msm_app::i18n::set_active_language(active_lang);
+        ui_strings::apply_strings(window, active_lang);
         let resolved = resolve_current_theme(&borrowed);
         sync_static_metadata(window, &borrowed, backend_name);
         apply_theme_to_ui(window, &resolved, &caps);
@@ -447,7 +504,7 @@ fn init_gui_state_and_theme(
         AppLogger::info(
             "shell",
             format!(
-                "主視窗初始化完成：伺服器根目錄={}，提示音效={}，啟動前自動備份={}，備份保留份數={}",
+                "Main window initialized: servers_root={}, sound={}, auto_backup_before_start={}, backup_retention_count={}",
                 borrowed.servers_root_path().display(),
                 initial_sound,
                 borrowed.settings().auto_backup_before_start,
@@ -475,7 +532,7 @@ fn init_gui_state_and_theme(
     if let Some(settings_warn) = msm_infra::config::take_settings_load_warning() {
         show_toast(
             window,
-            "設定檔損毀警告",
+            msm_app::i18n::tr_active("設定檔損毀警告", "Settings File Warning"),
             &settings_warn,
             ToastSeverity::Warning,
         );
@@ -488,20 +545,38 @@ fn check_and_prompt_orphan_servers(
     pending_confirm: &Rc<RefCell<Option<PendingConfirmAction>>>,
 ) {
     let user_dir_orphan = state.borrow().user_data_dir().clone();
+    let lang = msm_app::i18n::active_language();
     match msm_infra::RunningServerRegistry::with_win32(&user_dir_orphan).find_orphans() {
         Ok(orphans) if !orphans.is_empty() => {
             let bullet_list = orphans
                 .iter()
-                .map(|o| format!("• {}（PID {}）", o.server_name, o.pid))
+                .map(|o| {
+                    if lang.is_english() {
+                        format!("• {} (PID {})", o.server_name, o.pid)
+                    } else {
+                        format!("• {}（PID {}）", o.server_name, o.pid)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             let interrupted_backups: Vec<String> = orphans
                 .iter()
                 .filter(|o| o.live_backup_active)
-                .map(|o| format!("「{}」", o.server_name))
+                .map(|o| {
+                    if lang.is_english() {
+                        format!("\"{}\"", o.server_name)
+                    } else {
+                        format!("「{}」", o.server_name)
+                    }
+                })
                 .collect();
             let backup_note = if interrupted_backups.is_empty() {
                 String::new()
+            } else if lang.is_english() {
+                format!(
+                    "\n\nLive backup was interrupted for {}. Auto-save may still be disabled; stopping and restarting the server is recommended.",
+                    interrupted_backups.join(", ")
+                )
             } else {
                 format!(
                     "\n\n{}的備份中斷，自動存檔可能仍是關閉狀態，建議結束伺服器後重新啟動。",
@@ -511,7 +586,7 @@ fn check_and_prompt_orphan_servers(
             AppLogger::warn(
                 "startup",
                 format!(
-                    "偵測到先前未關閉的伺服器行程：{}",
+                    "Detected leftover server processes from a previous session: {}",
                     orphans
                         .iter()
                         .map(|o| format!(
@@ -519,29 +594,47 @@ fn check_and_prompt_orphan_servers(
                             o.server_name, o.pid, o.live_backup_active
                         ))
                         .collect::<Vec<_>>()
-                        .join("、")
+                        .join(", ")
                 ),
             );
             if !window.get_needs_initial_setup()
                 && !window.get_confirm_visible()
                 && pending_confirm.borrow().is_none()
             {
-                let message = format!(
-                    "偵測到上次程式未正常結束時遺留的伺服器行程，仍在背景執行且無法從本程式控制：\n{bullet_list}\n\n強制終止可能導致尚未寫入的世界資料遺失；若暫不處理，這些伺服器在行程結束前無法再次啟動。{backup_note}"
-                );
+                let message = if lang.is_english() {
+                    format!(
+                        "Detected server processes still running in the background from a previous session that did not close cleanly:\n{bullet_list}\n\nForce stopping them may cause unsaved world data to be lost. If skipped, these servers cannot be started again until those processes exit.{backup_note}"
+                    )
+                } else {
+                    format!(
+                        "偵測到上次程式未正常結束時遺留的伺服器行程，仍在背景執行且無法從本程式控制：\n{bullet_list}\n\n強制終止可能導致尚未寫入的世界資料遺失；若暫不處理，這些伺服器在行程結束前無法再次啟動。{backup_note}"
+                    )
+                };
                 *pending_confirm.borrow_mut() =
                     Some(PendingConfirmAction::TerminateOrphanServers { orphans });
-                show_confirm(window, "偵測到遺留的伺服器行程", &message, "強制終止", true);
-                window.set_confirm_cancel_text("暫不處理".into());
+                show_confirm(
+                    window,
+                    lang.tr(
+                        "偵測到遺留的伺服器行程",
+                        "Detached Server Processes Detected",
+                    ),
+                    &message,
+                    lang.tr("強制終止", "Force Stop"),
+                    true,
+                );
+                window.set_confirm_cancel_text(lang.tr("暫不處理", "Skip for Now").into());
             } else {
                 let summary = orphans
                     .iter()
                     .map(|o| format!("{} (PID {})", o.server_name, o.pid))
                     .collect::<Vec<_>>()
-                    .join("、");
+                    .join(lang.list_sep());
                 show_toast(
                     window,
-                    "偵測到執行中殘留伺服器",
+                    lang.tr(
+                        "偵測到執行中殘留伺服器",
+                        "Running Detached Servers Detected",
+                    ),
                     &format!("{summary}{backup_note}"),
                     ToastSeverity::Warning,
                 );
@@ -549,10 +642,14 @@ fn check_and_prompt_orphan_servers(
         }
         Ok(_) => {}
         Err(err) => {
-            AppLogger::warn_with_detail("startup", "檢查殘留孤兒伺服器行程失敗", &err);
+            AppLogger::warn_with_detail(
+                "startup",
+                "Failed to check detached server processes",
+                &err,
+            );
             show_toast(
                 window,
-                "檢查殘留伺服器失敗",
+                lang.tr("檢查殘留伺服器失敗", "Failed to Check Detached Servers"),
                 &err.to_string(),
                 ToastSeverity::Warning,
             );
@@ -570,7 +667,8 @@ fn spawn_startup_update_check(
         return None;
     }
     let update_guard = BG_TASKS.update_check.try_acquire()?;
-    window.set_update_check_status("正在檢查更新...".into());
+    let lang = msm_app::i18n::active_language();
+    window.set_update_check_status(lang.tr("正在檢查更新...", "Checking for updates...").into());
     window.set_update_status_kind(0);
     let weak_upd = window.as_weak();
     let pending_upd = pending_update.clone();
@@ -596,10 +694,15 @@ fn spawn_startup_update_check(
                 {
                     t.stop();
                 }
-                let msg = "自動檢查更新失敗：背景檢查異常中止";
-                AppLogger::warn("updater", msg);
+                AppLogger::warn("updater", "Auto update check aborted unexpectedly");
                 if let Some(w) = weak_upd.upgrade() {
-                    w.set_update_check_status(msg.into());
+                    w.set_update_check_status(
+                        msm_app::i18n::tr_active(
+                            "自動檢查更新失敗：背景檢查異常中止",
+                            "Auto update check failed: background task ended unexpectedly",
+                        )
+                        .into(),
+                    );
                     w.set_update_status_kind(0);
                 }
                 return;
@@ -613,16 +716,21 @@ fn spawn_startup_update_check(
         let Some(w) = weak_upd.upgrade() else {
             return;
         };
+        let lang = msm_app::i18n::active_language();
         match res {
             Ok(UpdateCheckStatus::UpToDate) => {
                 if let Ok(mut slot) = pending_upd.lock() {
                     *slot = None;
                 }
-                let msg = format!("目前已是最新版本（v{current_ver}）");
+                let msg = if lang.is_english() {
+                    format!("Already up to date (v{current_ver})")
+                } else {
+                    format!("目前已是最新版本（v{current_ver}）")
+                };
                 w.set_update_available(false);
-                w.set_update_check_status(msg.clone().into());
+                w.set_update_check_status(msg.into());
                 w.set_update_status_kind(1);
-                AppLogger::info("updater", &msg);
+                AppLogger::info("updater", format!("Already up to date (v{current_ver})"));
             }
             Ok(UpdateCheckStatus::UpdateAvailable(info)) => {
                 let tag = info.tag_name.clone();
@@ -631,17 +739,30 @@ fn spawn_startup_update_check(
                     *slot = Some(info);
                 }
                 w.set_update_available(true);
-                w.set_update_check_status(format!("發現新版本 {tag}（不可變正式版）").into());
+                w.set_update_check_status(
+                    if lang.is_english() {
+                        format!("New release available: {tag} (immutable)")
+                    } else {
+                        format!("發現新版本 {tag}（不可變正式版）")
+                    }
+                    .into(),
+                );
                 w.set_update_status_kind(2);
-                AppLogger::info("updater", format!("發現新版本 {tag}"));
+                AppLogger::info("updater", format!("New release available: {tag}"));
                 if w.get_confirm_visible()
                     || confirm_upd.borrow().is_some()
                     || w.get_needs_initial_setup()
                 {
                     show_toast(
                         &w,
-                        "發現新版本",
-                        &format!("{tag} 已發布，請至「關於與設定」檢視更新說明並進行更新"),
+                        lang.tr("發現新版本", "New Version Available"),
+                        &if lang.is_english() {
+                            format!(
+                                "{tag} is available. Open About & Settings to view release notes and update."
+                            )
+                        } else {
+                            format!("{tag} 已發布，請至「關於與設定」檢視更新說明並進行更新")
+                        },
                         ToastSeverity::Info,
                     );
                 } else {
@@ -649,10 +770,14 @@ fn spawn_startup_update_check(
                 }
             }
             Err(err) => {
-                let msg = format!("自動檢查更新失敗：{err}");
-                w.set_update_check_status(msg.clone().into());
+                let msg = if lang.is_english() {
+                    format!("Auto update check failed: {err}")
+                } else {
+                    format!("自動檢查更新失敗：{err}")
+                };
+                w.set_update_check_status(msg.into());
                 w.set_update_status_kind(0);
-                AppLogger::warn("updater", &msg);
+                AppLogger::warn("updater", format!("Auto update check failed: {err}"));
             }
         }
     });
@@ -668,7 +793,15 @@ fn register_initial_setup_callbacks(
     bind_pick_path(
         window,
         MainWindow::on_initial_setup_browse_requested,
-        |hwnd, _| pick_folder(hwnd, "選擇 Minecraft 伺服器存放主資料夾"),
+        |hwnd, _| {
+            pick_folder(
+                hwnd,
+                msm_app::i18n::tr_active(
+                    "選擇 Minecraft 伺服器存放主資料夾",
+                    "Select Minecraft Server Storage Folder",
+                ),
+            )
+        },
         MainWindow::set_initial_setup_path,
     );
     {
@@ -678,12 +811,16 @@ fn register_initial_setup_callbacks(
             let Some(w) = weak_init.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let trimmed = raw_path.trim();
             if trimmed.is_empty() {
                 show_toast(
                     &w,
-                    "路徑不可為空",
-                    "請先選擇或輸入有效的伺服器存放根目錄。",
+                    lang.tr("路徑不可為空", "Path Required"),
+                    lang.tr(
+                        "請先選擇或輸入有效的伺服器存放根目錄。",
+                        "Please select or enter a valid server storage folder.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -692,8 +829,11 @@ fn register_initial_setup_callbacks(
             if !chosen_path.is_absolute() {
                 show_toast(
                     &w,
-                    "路徑格式無效",
-                    "請輸入完整的絕對路徑（例如 C:\\Users\\...\\servers）。",
+                    lang.tr("路徑格式無效", "Invalid Path Format"),
+                    lang.tr(
+                        "請輸入完整的絕對路徑（例如 C:\\Users\\...\\servers）。",
+                        "Please enter a full absolute path (e.g., C:\\Users\\...\\servers).",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -701,8 +841,11 @@ fn register_initial_setup_callbacks(
             if chosen_path.is_file() {
                 show_toast(
                     &w,
-                    "路徑無效",
-                    "指定路徑是一個檔案，請選擇資料夾。",
+                    lang.tr("路徑無效", "Invalid Path"),
+                    lang.tr(
+                        "指定路徑是一個檔案，請選擇資料夾。",
+                        "The specified path points to a file. Please select a folder.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -714,11 +857,19 @@ fn register_initial_setup_callbacks(
                     w.set_servers_root_label(chosen_str.clone().into());
                     w.set_needs_initial_setup(false);
                     refresh_server_list(&w, &state_init, None);
-                    AppLogger::info("setup", format!("完成初次設定，伺服器根目錄：{chosen_str}"));
+                    AppLogger::info(
+                        "setup",
+                        format!("Initial setup completed, servers root: {chosen_str}"),
+                    );
                 }
                 Err(err) => {
-                    AppLogger::warn("setup", format!("初次設定路徑無效：{err}"));
-                    show_toast(&w, "無法建立資料夾", &err.to_string(), ToastSeverity::Error);
+                    AppLogger::warn("setup", format!("Invalid initial setup path: {err}"));
+                    show_toast(
+                        &w,
+                        lang.tr("無法建立資料夾", "Failed to Create Folder"),
+                        &err.to_string(),
+                        ToastSeverity::Error,
+                    );
                 }
             }
         });
@@ -729,12 +880,16 @@ fn register_initial_setup_callbacks(
         let weak_trial = window.as_weak();
         window.on_initial_setup_trial_requested(move || {
             if let Some(w) = weak_trial.upgrade() {
+                let lang = msm_app::i18n::active_language();
                 *confirm_trial.borrow_mut() = Some(PendingConfirmAction::EnterTrialMode);
                 show_confirm(
                     &w,
-                    "進入試用模式確認",
-                    "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n提醒：試用期間不支援需自動重新啟動程式的設定（例如「介面縮放倍率」）。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。",
-                    "開始試用",
+                    lang.tr("進入試用模式確認", "Enter Trial Mode"),
+                    lang.tr(
+                        "試用模式會將所有設定、快取、日誌與伺服器全數隔離存放於系統暫存資料夾（%TEMP%\\MinecraftServerManager-Trial-...），不會修改您現有的正式資料。\n\n提醒：試用期間不支援需自動重新啟動程式的設定（例如「介面縮放倍率」）。\n\n關閉程式時可選擇「清除並關閉」或「保留並關閉」；若之後想轉為正式使用，只需重新啟動並選擇正式伺服器存放目錄即可。",
+                        "Trial Mode isolates all settings, caches, logs, and servers in a temporary system folder (%TEMP%\\MinecraftServerManager-Trial-...) without modifying your regular data.\n\nNote: Settings that require an automatic restart (such as UI Scale) are disabled in Trial Mode.\n\nWhen closing the app, you can choose \"Clear & Close\" or \"Keep & Close\". To switch to regular mode later, simply restart the app and choose a permanent server folder.",
+                    ),
+                    lang.tr("開始試用", "Start Trial"),
                     false,
                 );
             }
@@ -743,12 +898,23 @@ fn register_initial_setup_callbacks(
 }
 
 fn register_browse_callbacks(window: &MainWindow) {
-    const JAVA_FILTERS: &[(&str, &str)] = &[("Java 執行檔", "java.exe"), ("所有檔案", "*.*")];
-    const BACKUP_TITLE: &str = "選擇外部備份目錄";
+    fn java_filters() -> &'static [(&'static str, &'static str)] {
+        if msm_app::i18n::is_english_active() {
+            &[("Java Executable", "java.exe"), ("All Files", "*.*")]
+        } else {
+            &[("Java 執行檔", "java.exe"), ("所有檔案", "*.*")]
+        }
+    }
     bind_pick_path(
         window,
         MainWindow::on_browse_create_java_requested,
-        |hwnd, _| pick_open_file(hwnd, "選擇 java.exe", JAVA_FILTERS),
+        |hwnd, _| {
+            pick_open_file(
+                hwnd,
+                msm_app::i18n::tr_active("選擇 java.exe", "Select java.exe"),
+                java_filters(),
+            )
+        },
         MainWindow::set_create_java_path,
     );
     {
@@ -757,16 +923,22 @@ fn register_browse_callbacks(window: &MainWindow) {
             let Some(w) = weak_imp.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let hwnd = window_hwnd(&w).unwrap_or(0);
             let picked = match ImportSourceKind::from_index(w.get_import_source_kind()) {
-                ImportSourceKind::Directory => pick_folder(hwnd, "選擇既有伺服器資料夾"),
-                ImportSourceKind::Zip => {
-                    pick_open_file(hwnd, "選擇伺服器 ZIP 壓縮檔", &[("ZIP 壓縮檔", "*.zip")])
-                }
+                ImportSourceKind::Directory => pick_folder(
+                    hwnd,
+                    lang.tr("選擇既有伺服器資料夾", "Select Existing Server Folder"),
+                ),
+                ImportSourceKind::Zip => pick_open_file(
+                    hwnd,
+                    lang.tr("選擇伺服器 ZIP 壓縮檔", "Select Server ZIP Archive"),
+                    &[(lang.tr("ZIP 壓縮檔", "ZIP Archive"), "*.zip")],
+                ),
                 ImportSourceKind::Mrpack => pick_open_file(
                     hwnd,
-                    "選擇 .mrpack 模組包",
-                    &[("Modrinth 模組包", "*.mrpack")],
+                    lang.tr("選擇 .mrpack 模組包", "Select .mrpack Modpack"),
+                    &[(lang.tr("Modrinth 模組包", "Modrinth Modpack"), "*.mrpack")],
                 ),
             };
             if let Some(path) = picked {
@@ -785,25 +957,48 @@ fn register_browse_callbacks(window: &MainWindow) {
     bind_pick_path(
         window,
         MainWindow::on_browse_new_root_requested,
-        |hwnd, _| pick_folder(hwnd, "選擇新的伺服器根目錄"),
+        |hwnd, _| {
+            pick_folder(
+                hwnd,
+                msm_app::i18n::tr_active("選擇新的伺服器根目錄", "Select New Servers Root Folder"),
+            )
+        },
         MainWindow::set_new_root_input,
     );
     bind_pick_path(
         window,
         MainWindow::on_browse_manage_java_requested,
-        |hwnd, _| pick_open_file(hwnd, "選擇 java.exe", JAVA_FILTERS),
+        |hwnd, _| {
+            pick_open_file(
+                hwnd,
+                msm_app::i18n::tr_active("選擇 java.exe", "Select java.exe"),
+                java_filters(),
+            )
+        },
         MainWindow::set_edit_java_path,
     );
     bind_pick_path(
         window,
         MainWindow::on_browse_manage_backup_requested,
-        |hwnd, _| pick_folder(hwnd, BACKUP_TITLE),
+        |hwnd, _| {
+            pick_folder(
+                hwnd,
+                msm_app::i18n::tr_active("選擇外部備份目錄", "Select External Backup Folder"),
+            )
+        },
         MainWindow::set_edit_backup_path,
     );
     bind_pick_path(
         window,
         MainWindow::on_browse_mod_jar_requested,
-        |hwnd, _| pick_open_file(hwnd, "選擇模組或外掛 JAR 檔案", &[("JAR 檔案", "*.jar")]),
+        |hwnd, _| {
+            let lang = msm_app::i18n::active_language();
+            pick_open_file(
+                hwnd,
+                lang.tr("選擇模組或外掛 JAR 檔案", "Select Mod or Plugin JAR File"),
+                &[(lang.tr("JAR 檔案", "JAR Files"), "*.jar")],
+            )
+        },
         MainWindow::set_mods_local_jar_input,
     );
 }
@@ -943,7 +1138,12 @@ fn register_shell_preference_callbacks(
                 match save_res {
                     Ok(()) => {}
                     Err(err) => {
-                        show_toast(&w, "儲存主題失敗", &err.to_string(), ToastSeverity::Error);
+                        show_toast(
+                            &w,
+                            msm_app::i18n::tr_active("儲存主題失敗", "Failed to Save Theme"),
+                            &err.to_string(),
+                            ToastSeverity::Error,
+                        );
                     }
                 }
             }
@@ -958,6 +1158,7 @@ fn register_shell_preference_callbacks(
             let Some(w) = weak_scale.upgrade() else {
                 return;
             };
+            let lang = msm_app::i18n::active_language();
             let previous_percent = state_scale.borrow().ui_scale();
             let previous_index = match previous_percent {
                 Some(90) => 1,
@@ -971,8 +1172,11 @@ fn register_shell_preference_callbacks(
                 w.set_ui_scale_index(previous_index);
                 show_toast(
                     &w,
-                    "試用模式不支援變更",
-                    "變更介面縮放倍率需自動重新啟動程式，請切換至正式模式後再調整。",
+                    lang.tr("試用模式不支援變更", "Unavailable in Trial Mode"),
+                    lang.tr(
+                        "變更介面縮放倍率需自動重新啟動程式，請切換至正式模式後再調整。",
+                        "Changing UI scale requires an automatic restart. Switch to regular mode first.",
+                    ),
                     ToastSeverity::Warning,
                 );
                 return;
@@ -988,20 +1192,30 @@ fn register_shell_preference_callbacks(
             if percent == previous_percent {
                 return;
             }
-            let label = percent
-                .map(|p| format!("{p}%"))
-                .unwrap_or_else(|| format!("跟隨系統 ({}%)", w.get_system_scale_percent()));
+            let label = percent.map(|p| format!("{p}%")).unwrap_or_else(|| {
+                format!(
+                    "{} ({}%)",
+                    lang.tr("跟隨系統", "Follow System"),
+                    w.get_system_scale_percent()
+                )
+            });
             *confirm_scale.borrow_mut() = Some(PendingConfirmAction::ApplyUiScaleAndRestart {
                 percent,
                 previous_index,
             });
             show_confirm(
                 &w,
-                "變更介面縮放倍率",
-                &format!(
-                    "將介面縮放倍率變更為「{label}」需要自動重新啟動程式才會套用。\n\n確定要儲存並立即重新啟動嗎？"
-                ),
-                "儲存並重新啟動",
+                lang.tr("變更介面縮放倍率", "Change UI Scale"),
+                &if lang.is_english() {
+                    format!(
+                        "Changing UI scale to \"{label}\" requires restarting the app to take effect.\n\nSave and restart now?"
+                    )
+                } else {
+                    format!(
+                        "將介面縮放倍率變更為「{label}」需要自動重新啟動程式才會套用。\n\n確定要儲存並立即重新啟動嗎？"
+                    )
+                },
+                lang.tr("儲存並重新啟動", "Save & Restart"),
                 false,
             );
         });
@@ -1025,7 +1239,12 @@ fn register_shell_preference_callbacks(
                         apply_theme_to_ui(&w, &resolved, &caps);
                     }
                     Err(err) => {
-                        show_toast(&w, "色碼格式錯誤", &err.to_string(), ToastSeverity::Warning);
+                        show_toast(
+                            &w,
+                            msm_app::i18n::tr_active("色碼格式錯誤", "Invalid Hex Color"),
+                            &err.to_string(),
+                            ToastSeverity::Warning,
+                        );
                     }
                 }
             }
@@ -1040,10 +1259,18 @@ fn register_shell_preference_callbacks(
             if let Some(w) = weak_sound.upgrade() {
                 match res {
                     Ok(()) => {
-                        AppLogger::info("settings", format!("已變更系統提示音開關：{enabled}"));
+                        AppLogger::info(
+                            "settings",
+                            format!("Updated system sound setting: {enabled}"),
+                        );
                     }
                     Err(err) => {
-                        show_toast(&w, "儲存設定失敗", &err.to_string(), ToastSeverity::Error);
+                        show_toast(
+                            &w,
+                            msm_app::i18n::tr_active("儲存設定失敗", "Failed to Save Setting"),
+                            &err.to_string(),
+                            ToastSeverity::Error,
+                        );
                     }
                 }
             }
@@ -1057,18 +1284,25 @@ fn register_shell_preference_callbacks(
             let enabled = state_test_sound.borrow().sound_effects_enabled();
             let played = play_system_sound(SystemSoundKind::Info, enabled);
             if let Some(w) = weak_test_sound.upgrade() {
+                let lang = msm_app::i18n::active_language();
                 if !enabled {
                     show_toast(
                         &w,
-                        "提示音已關閉",
-                        "請先開啟系統提示音開關後再試聽。",
+                        lang.tr("提示音已關閉", "Sound Alerts Disabled"),
+                        lang.tr(
+                            "請先開啟系統提示音開關後再試聽。",
+                            "Enable system sound alerts before testing.",
+                        ),
                         ToastSeverity::Warning,
                     );
                 } else if !played {
                     show_toast(
                         &w,
-                        "無法播放提示音",
-                        "系統目前未回應提示音請求。",
+                        lang.tr("無法播放提示音", "Unable to Play Sound"),
+                        lang.tr(
+                            "系統目前未回應提示音請求。",
+                            "The system did not respond to the sound request.",
+                        ),
                         ToastSeverity::Warning,
                     );
                 }
@@ -1108,7 +1342,9 @@ fn spawn_startup_version_prewarm(window: &MainWindow, state: &Rc<RefCell<AppShel
         {
             AppLogger::info(
                 "java_req",
-                format!("背景預載完成，新增 {added} 筆官方 Java 版本需求快取"),
+                format!(
+                    "Background preload complete: added {added} official Java requirement cache entries"
+                ),
             );
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(w) = weak_java_req.upgrade() {
@@ -1284,6 +1520,7 @@ fn handle_close_request(
     bg_mon: &Rc<RefCell<BTreeMap<String, ServerMonitorSession>>>,
     confirm_slot: &Rc<RefCell<Option<PendingConfirmAction>>>,
 ) -> bool {
+    let lang = msm_app::i18n::active_language();
     let is_running = monitor
         .borrow()
         .as_ref()
@@ -1303,8 +1540,11 @@ fn handle_close_request(
         msm_app::app_shell::CloseRequestDecision::BlockShutdownInFlight => {
             show_toast(
                 w,
-                "正在安全關閉中",
-                "伺服器正在存檔與安全停止中，請稍候完成，避免強制終止導致資料損毀。",
+                lang.tr("正在安全關閉中", "Shutting Down Safely"),
+                lang.tr(
+                    "伺服器正在存檔與安全停止中，請稍候完成，避免強制終止導致資料損毀。",
+                    "Servers are saving and stopping safely. Please wait to avoid world corruption.",
+                ),
                 ToastSeverity::Warning,
             );
             false
@@ -1312,22 +1552,28 @@ fn handle_close_request(
         msm_app::app_shell::CloseRequestDecision::BlockInitVerification => {
             show_toast(
                 w,
-                "正在初始化伺服器",
-                "伺服器正在進行初次啟動驗證，請等待完成後再關閉程式，避免留下半套檔案。",
+                lang.tr("正在初始化伺服器", "Initializing Server"),
+                lang.tr(
+                    "伺服器正在進行初次啟動驗證，請等待完成後再關閉程式，避免留下半套檔案。",
+                    "First-boot verification is in progress. Please wait for it to finish before closing.",
+                ),
                 ToastSeverity::Warning,
             );
             false
         }
         msm_app::app_shell::CloseRequestDecision::PromptTrialClose => {
             *confirm_slot.borrow_mut() = Some(PendingConfirmAction::CloseTrialMode);
-            w.set_confirm_title("結束試用模式".into());
+            w.set_confirm_title(lang.tr("結束試用模式", "Exit Trial Mode").into());
             w.set_confirm_message(
-                "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。"
-                    .into(),
+                lang.tr(
+                    "是否清除本次試用資料？\n• 「清除並關閉」：停止執行中伺服器並刪除暫存試用目錄（若正式資料夾為本次建立且無其他資料亦一併清理）。\n• 「保留並關閉」：暫時保留試用資料供下次檢視。\n• 「取消」：返回程式繼續使用。",
+                    "Would you like to clear this trial session's data?\n• \"Clear & Close\": Stop running servers and remove the temporary trial folder.\n• \"Keep & Close\": Keep trial data temporarily for later inspection.\n• \"Cancel\": Return to the application.",
+                )
+                .into(),
             );
-            w.set_confirm_ok_text("清除並關閉".into());
-            w.set_confirm_secondary_text("保留並關閉".into());
-            w.set_confirm_cancel_text("取消".into());
+            w.set_confirm_ok_text(lang.tr("清除並關閉", "Clear & Close").into());
+            w.set_confirm_secondary_text(lang.tr("保留並關閉", "Keep & Close").into());
+            w.set_confirm_cancel_text(lang.tr("取消", "Cancel").into());
             w.set_confirm_danger(true);
             w.set_confirm_visible(true);
             false
@@ -1336,9 +1582,12 @@ fn handle_close_request(
             *confirm_slot.borrow_mut() = Some(PendingConfirmAction::ShutdownWithRunningServers);
             show_confirm(
                 w,
-                "尚有伺服器執行中",
-                "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？",
-                "停服並關閉",
+                lang.tr("尚有伺服器執行中", "Servers Are Still Running"),
+                lang.tr(
+                    "關閉程式前將先送出 stop 安全停服（30 秒後若未退出，將詢問繼續等待或強制結束），確定要關閉嗎？",
+                    "A graceful \"stop\" command will be sent to running servers before closing (if still running after 30 seconds, you can wait longer or force stop). Close now?",
+                ),
+                lang.tr("停服並關閉", "Stop & Close"),
                 true,
             );
             false
@@ -1430,7 +1679,7 @@ fn show_and_restore_main_window(
         AppLogger::info(
             "window",
             format!(
-                "啟動還原主視窗：saved=({saved_x:?}, {saved_y:?}, {saved_w}x{saved_h} DIP, max={expected_max}), target=({}, {}, {}x{} px, used_saved={used_saved_bounds}), placement_ok={placement_ok}, actual_normal={actual_wp:?}, zoomed={zoomed_now}, dpi_scale={dpi_now:.2}",
+                "Restored main window on startup: saved=({saved_x:?}, {saved_y:?}, {saved_w}x{saved_h} DIP, max={expected_max}), target=({}, {}, {}x{} px, used_saved={used_saved_bounds}), placement_ok={placement_ok}, actual_normal={actual_wp:?}, zoomed={zoomed_now}, dpi_scale={dpi_now:.2}",
                 initial_bounds.x, initial_bounds.y, initial_bounds.width, initial_bounds.height,
             ),
         );
@@ -1456,14 +1705,16 @@ fn show_and_restore_main_window(
                     AppLogger::info(
                         "window",
                         format!(
-                            "首拍校正主視窗：before={cur_wp:?}/zoomed={z}, reapplied={reapplied}, after_zoomed={z_after}"
+                            "Corrected main window placement on first tick: before={cur_wp:?}/zoomed={z}, reapplied={reapplied}, after_zoomed={z_after}"
                         ),
                     );
                 } else {
                     wv.set_window_maximized(z);
                     AppLogger::info(
                         "window",
-                        format!("首拍核對主視窗一致：actual={cur_wp:?}, zoomed={z}"),
+                        format!(
+                            "Verified main window placement on first tick: actual={cur_wp:?}, zoomed={z}"
+                        ),
                     );
                 }
             }
@@ -1481,7 +1732,10 @@ fn show_and_restore_main_window(
             let done = weak_init.upgrade().is_none_or(|w| cb(&w));
             if done || n >= 120 {
                 if !done {
-                    AppLogger::warn("window", "啟動後逾時仍未取得 HWND，跳過視窗還原與 DWM 套用");
+                    AppLogger::warn(
+                        "window",
+                        "Timed out waiting for HWND on startup; skipped placement restore and DWM styling",
+                    );
                 }
                 timer_ref.stop();
             }
@@ -1552,12 +1806,15 @@ fn save_main_window_placement(
         .borrow_mut()
         .set_main_window_settings(width_dip, height_dip, rect.x, rect.y, is_max)
     {
-        AppLogger::warn("window", format!("儲存主視窗大小與位置失敗：{err}"));
+        AppLogger::warn(
+            "window",
+            format!("Failed to save main window placement: {err}"),
+        );
     } else {
         AppLogger::info(
             "window",
             format!(
-                "已儲存主視窗狀態：x={}, y={}, {}x{} px ({}x{} DIP @ {:.2}x), maximized={}",
+                "Saved main window placement: x={}, y={}, {}x{} px ({}x{} DIP @ {:.2}x), maximized={}",
                 rect.x, rect.y, rect.width, rect.height, width_dip, height_dip, scale, is_max
             ),
         );
@@ -1593,6 +1850,7 @@ where
 
 fn apply_java_rows_to_ui(window: &MainWindow, rows: Vec<JavaCandidateRow>) {
     let count = rows.len();
+    let lang = msm_app::i18n::active_language();
     let ui_items: Vec<UiJavaItem> = rows
         .into_iter()
         .map(|r| UiJavaItem {
@@ -1606,7 +1864,17 @@ fn apply_java_rows_to_ui(window: &MainWindow, rows: Vec<JavaCandidateRow>) {
         })
         .collect();
     window.set_java_items(to_model(ui_items));
-    window.set_java_status_text(format!("已完成掃描，共偵測到 {count} 個 Java 環境。").into());
+    window.set_java_status_text(
+        if lang.is_english() {
+            format!(
+                "Scan complete: detected {}.",
+                lang.plural(count, "個 Java 環境", "Java runtime", "Java runtimes")
+            )
+        } else {
+            format!("已完成掃描，共偵測到 {count} 個 Java 環境。")
+        }
+        .into(),
+    );
 }
 
 fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>, force_rescan: bool) {
@@ -1615,10 +1883,17 @@ fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>, forc
         .user_data_dir()
         .join("Cache")
         .join("versions");
-    window.set_java_status_text("正在掃描系統 Java 環境...".into());
+    let lang = msm_app::i18n::active_language();
+    window.set_java_status_text(
+        lang.tr(
+            "正在掃描系統 Java 環境...",
+            "Scanning system Java runtimes...",
+        )
+        .into(),
+    );
     spawn_ui_task(
         window,
-        "正在掃描 Java 環境...",
+        lang.tr("正在掃描 Java 環境...", "Scanning Java runtimes..."),
         move || {
             if force_rescan {
                 msm_app::java_and_settings::detect_java_runtimes_fresh(&cache_dir)
@@ -1631,8 +1906,16 @@ fn spawn_java_scan(window: &MainWindow, state: &Rc<RefCell<AppShellState>>, forc
                 apply_java_rows_to_ui(&w, rows);
             }
             Err(err) => {
-                AppLogger::warn("java", format!("掃描 Java 失敗：{err}"));
-                w.set_java_status_text(format!("掃描失敗：{err}").into());
+                let lang = msm_app::i18n::active_language();
+                AppLogger::warn("java", format!("Java scan failed: {err}"));
+                w.set_java_status_text(
+                    if lang.is_english() {
+                        format!("Scan failed: {err}")
+                    } else {
+                        format!("掃描失敗：{err}")
+                    }
+                    .into(),
+                );
             }
         },
     );
@@ -1715,6 +1998,7 @@ fn refresh_create_jvm_preview(window: &MainWindow, user_data_dir: &Path) {
             if w.get_create_use_recommended_jvm() {
                 let raw_flags = preview
                     .split_once('：')
+                    .or_else(|| preview.split_once(':'))
                     .map(|(_, args)| args.trim())
                     .unwrap_or("");
                 if !raw_flags.is_empty() {

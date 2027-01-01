@@ -7,11 +7,35 @@ pub enum NetworkInterfaceKind {
     Lan,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdapterMedium {
+    Vpn,
+    Virtual,
+    Wifi,
+    Ethernet,
+    Ppp,
+    Other,
+}
+
+impl AdapterMedium {
+    pub const fn as_english_label(self) -> &'static str {
+        match self {
+            Self::Vpn => "VPN",
+            Self::Virtual => "Virtual",
+            Self::Wifi => "Wi-Fi",
+            Self::Ethernet => "Ethernet",
+            Self::Ppp => "PPP",
+            Self::Other => "Network",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkAdapterCandidate {
     pub adapter_name: String,
     pub friendly_name: String,
     pub description: String,
+    pub medium: AdapterMedium,
     pub medium_label: &'static str,
     pub network_name: Option<String>,
     pub ip: Ipv4Addr,
@@ -106,7 +130,8 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
                                         adapter_name: label,
                                         friendly_name: friendly.clone(),
                                         description: desc.clone(),
-                                        medium_label: "VPN",
+                                        medium: AdapterMedium::Vpn,
+                                        medium_label: AdapterMedium::Vpn.as_english_label(),
                                         network_name: None,
                                         ip,
                                         kind: NetworkInterfaceKind::Vpn,
@@ -117,27 +142,28 @@ pub fn enumerate_ipv4_adapters() -> Vec<NetworkAdapterCandidate> {
                                     let is_virtual = is_virtual_host_adapter(&combined_lower)
                                         || if_type == IF_TYPE_PROP_VIRTUAL
                                         || if_type == IF_TYPE_TUNNEL;
-                                    let medium_label = if is_virtual {
-                                        "虛擬介面"
+                                    let medium = if is_virtual {
+                                        AdapterMedium::Virtual
                                     } else if if_type == IF_TYPE_IEEE80211 {
-                                        "Wi-Fi"
+                                        AdapterMedium::Wifi
                                     } else if if_type == IF_TYPE_ETHERNET_CSMACD {
-                                        "有線網路"
+                                        AdapterMedium::Ethernet
                                     } else if if_type == IF_TYPE_PPP {
-                                        "PPP"
+                                        AdapterMedium::Ppp
                                     } else {
-                                        "網路介面"
+                                        AdapterMedium::Other
                                     };
                                     let label = if friendly.is_empty() {
-                                        "區網 IP".to_owned()
+                                        "LAN IP".to_owned()
                                     } else {
-                                        format!("區網 ({friendly})")
+                                        format!("LAN ({friendly})")
                                     };
                                     results.push(NetworkAdapterCandidate {
                                         adapter_name: label,
                                         friendly_name: friendly.clone(),
                                         description: desc.clone(),
-                                        medium_label,
+                                        medium,
+                                        medium_label: medium.as_english_label(),
                                         network_name: network_name.clone(),
                                         ip,
                                         kind: NetworkInterfaceKind::Lan,

@@ -107,7 +107,9 @@ pub(crate) fn set_live_backup_active_logged(user_data_dir: &Path, server_name: &
     {
         AppLogger::warn_with_detail(
             "backup",
-            format!("更新即時備份狀態旗標失敗（server={server_name}, active={active}）"),
+            format!(
+                "Failed to update live backup status flag (server={server_name}, active={active})"
+            ),
             &err,
         );
     }

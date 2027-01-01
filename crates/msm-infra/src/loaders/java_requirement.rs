@@ -188,7 +188,7 @@ impl MinecraftJavaRequirementService {
         if let Err(err) = self.load_cache() {
             crate::logging::AppLogger::warn_with_detail(
                 "java_req",
-                "讀取本機 Java 需求快取失敗",
+                "Failed to read local Java requirement cache",
                 &err,
             );
         }
@@ -230,7 +230,7 @@ impl MinecraftJavaRequirementService {
         if let Err(err) = self.load_cache() {
             crate::logging::AppLogger::warn_with_detail(
                 "java_req",
-                "解析 Java 需求前讀取本機快取失敗，將改由官方 API 查詢",
+                "Failed to read local Java requirement cache; querying official API",
                 &err,
             );
         }
@@ -264,7 +264,7 @@ impl MinecraftJavaRequirementService {
         if let Err(err) = self.load_cache() {
             crate::logging::AppLogger::warn_with_detail(
                 "java_req",
-                "背景預載 Java 需求前讀取本機快取失敗",
+                "Failed to read local Java requirement cache before background preload",
                 &err,
             );
         }

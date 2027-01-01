@@ -11,6 +11,7 @@ import {
     DangerButton,
     SectionCard,
 } from "components.slint";
+import { Strings } from "strings.slint";
 
 export component SettingsPage inherits VerticalLayout {
     in property <length> pane-width: 900px;
@@ -57,16 +58,17 @@ export component SettingsPage inherits VerticalLayout {
         spacing: 4px;
 
         Text {
-            text: "關於與設定";
+            text: Strings.settings-title;
             font-size: 24px;
             font-weight: 700;
             color: AppTheme.text-primary;
         }
 
         Text {
-            text: "檢視軟體資訊與授權，並調整外觀主題、強調色、提示音效、自動更新與備份策略。";
+            text: Strings.settings-subtitle;
             font-size: 13px;
             color: AppTheme.text-muted;
+            wrap: word-wrap;
         }
     }
 
@@ -81,26 +83,26 @@ export component SettingsPage inherits VerticalLayout {
 
             SectionCard {
                 heading: "Minecraft Server Manager";
-                subtitle: "Minecraft 伺服器管理工具（v\{app-version}）";
+                subtitle: "\{Strings.settings-about-subtitle-prefix}\{app-version}\{Strings.settings-about-subtitle-suffix}";
 
                 VerticalLayout {
                     spacing: 6px;
 
                     Text {
-                        text: "• 開發者：Colin955023";
+                        text: Strings.settings-dev-line;
                         font-size: 13px;
                         color: AppTheme.text-muted;
                     }
 
                     Text {
-                        text: "• 架構：Rust（edition 2024）+ Slint（x64）";
+                        text: Strings.settings-arch-line;
                         font-size: 13px;
                         color: AppTheme.text-muted;
                         wrap: word-wrap;
                     }
 
                     Text {
-                        text: "• 渲染後端：\{renderer-label}";
+                        text: "\{Strings.settings-renderer-prefix}\{renderer-label}";
                         font-size: 13px;
                         color: AppTheme.text-muted;
                         wrap: word-wrap;
@@ -109,7 +111,7 @@ export component SettingsPage inherits VerticalLayout {
             }
 
             SectionCard {
-                heading: "授權條款";
+                heading: Strings.settings-license-heading;
 
                 VerticalLayout {
                     spacing: 6px;
@@ -121,14 +123,14 @@ export component SettingsPage inherits VerticalLayout {
                     }
 
                     Text {
-                        text: "• 採用 GNU General Public License v3.0（GPL-3.0-only）";
+                        text: Strings.settings-license-gpl;
                         font-size: 13px;
                         color: AppTheme.text-muted;
                         wrap: word-wrap;
                     }
 
                     Text {
-                        text: "• 本程式不提供任何擔保（詳見 GPLv3 第 15、16 條）";
+                        text: Strings.settings-license-warranty;
                         font-size: 13px;
                         color: AppTheme.text-muted;
                         wrap: word-wrap;
@@ -137,7 +139,7 @@ export component SettingsPage inherits VerticalLayout {
             }
 
             SectionCard {
-                heading: "資料路徑";
+                heading: Strings.settings-paths-heading;
 
                 VerticalLayout {
                     spacing: 6px;
@@ -148,13 +150,13 @@ export component SettingsPage inherits VerticalLayout {
                         data-dir-touch := TouchArea {
                             mouse-cursor: pointer;
                             accessible-role: button;
-                            accessible-label: "開啟主程式資料資料夾";
+                            accessible-label: Strings.settings-open-data-dir-a11y;
                             clicked => { root.open-data-dir-requested(); }
                         }
 
                         Text {
                             width: parent.width;
-                            text: "主程式資料：\{data-dir-label}";
+                            text: "\{Strings.settings-data-dir-prefix}\{data-dir-label}";
                             font-size: 12px;
                             color: data-dir-touch.has-hover ? AppTheme.accent : AppTheme.text-muted;
                             wrap: word-wrap;
@@ -162,7 +164,7 @@ export component SettingsPage inherits VerticalLayout {
                     }
 
                     Text {
-                        text: "快取大小：cache \{cache-size-label} · log \{log-size-label}";
+                        text: "\{Strings.settings-cache-size-prefix}\{cache-size-label} · log \{log-size-label}";
                         font-size: 12px;
                         color: AppTheme.text-muted;
                         wrap: word-wrap;
@@ -177,13 +179,13 @@ export component SettingsPage inherits VerticalLayout {
             alignment: start;
 
             SectionCard {
-                heading: "外觀主題";
-                subtitle: "跟隨 Windows 深淺色設定，統一套用中性 Fluent 配色、圓角與內嵌向量圖示。";
+                heading: Strings.settings-theme-heading;
+                subtitle: Strings.settings-theme-subtitle;
 
                 ComboBox {
                     width: 180px;
-                    accessible-label: "外觀主題模式";
-                    model: ["跟隨系統", "深色模式", "淺色模式"];
+                    accessible-label: Strings.settings-theme-a11y;
+                    model: Strings.settings-theme-options;
                     current-index: theme-mode-index;
                     selected(_) => {
                         theme-mode-index = self.current-index;
@@ -193,17 +195,17 @@ export component SettingsPage inherits VerticalLayout {
             }
 
             SectionCard {
-                heading: "介面縮放倍率";
+                heading: Strings.settings-scale-heading;
                 subtitle: is-trial-mode
-                    ? "試用模式期間不支援變更介面縮放倍率（變更需自動重新啟動程式，切換至正式模式後即可調整）。"
-                    : "調整視窗與文字整體縮放比例（變更後會提示並自動重新啟動程式生效）。";
+                    ? Strings.settings-scale-trial-hint
+                    : Strings.settings-scale-subtitle;
 
                 ComboBox {
-                    width: 210px;
+                    width: 224px;
                     enabled: !is-trial-mode;
-                    accessible-label: "介面縮放倍率";
+                    accessible-label: Strings.settings-scale-a11y;
                     model: [
-                        "跟隨系統 (\{system-scale-percent}%)",
+                        "\{Strings.settings-follow-system} (\{system-scale-percent}%)",
                         "90%",
                         "100%",
                         "110%",
@@ -219,8 +221,8 @@ export component SettingsPage inherits VerticalLayout {
             }
 
             SectionCard {
-                heading: "強調色";
-                subtitle: "目前強調色：\{accent-hex}（套用至導覽選取條、強調按鈕與焦點框）";
+                heading: Strings.settings-accent-heading;
+                subtitle: "\{Strings.settings-accent-prefix}\{accent-hex}\{Strings.settings-accent-suffix}";
 
                 HorizontalLayout {
                     spacing: 10px;
@@ -228,7 +230,7 @@ export component SettingsPage inherits VerticalLayout {
 
                     AccentSwatch {
                         swatch-color: #0078D4;
-                        label: "經典藍";
+                        label: Strings.settings-swatch-blue;
                         selected: accent-hex == "#0078D4";
                         clicked => {
                             accent-input = "#0078D4";
@@ -238,7 +240,7 @@ export component SettingsPage inherits VerticalLayout {
 
                     AccentSwatch {
                         swatch-color: #107C41;
-                        label: "翡翠綠";
+                        label: Strings.settings-swatch-green;
                         selected: accent-hex == "#107C41";
                         clicked => {
                             accent-input = "#107C41";
@@ -248,7 +250,7 @@ export component SettingsPage inherits VerticalLayout {
 
                     AccentSwatch {
                         swatch-color: #6B4EFF;
-                        label: "靛紫";
+                        label: Strings.settings-swatch-purple;
                         selected: accent-hex == "#6B4EFF";
                         clicked => {
                             accent-input = "#6B4EFF";
@@ -258,7 +260,7 @@ export component SettingsPage inherits VerticalLayout {
 
                     AccentSwatch {
                         swatch-color: #D97706;
-                        label: "琥珀橘";
+                        label: Strings.settings-swatch-amber;
                         selected: accent-hex == "#D97706";
                         clicked => {
                             accent-input = "#D97706";
@@ -268,7 +270,7 @@ export component SettingsPage inherits VerticalLayout {
 
                     AccentSwatch {
                         swatch-color: #D13438;
-                        label: "珊瑚紅";
+                        label: Strings.settings-swatch-red;
                         selected: accent-hex == "#D13438";
                         clicked => {
                             accent-input = "#D13438";
@@ -278,7 +280,7 @@ export component SettingsPage inherits VerticalLayout {
 
                     AccentSwatch {
                         swatch-color: #008272;
-                        label: "青藍";
+                        label: Strings.settings-swatch-teal;
                         selected: accent-hex == "#008272";
                         clicked => {
                             accent-input = "#008272";
@@ -299,12 +301,12 @@ export component SettingsPage inherits VerticalLayout {
                     }
 
                     AccentButton {
-                        text: "套用色碼";
+                        text: Strings.settings-accent-apply-btn;
                         clicked => { root.accent-color-selected(accent-input); }
                     }
 
                     DangerButton {
-                        text: "還原預設";
+                        text: Strings.settings-accent-reset-btn;
                         clicked => {
                             root.reset-accent-color-requested();
                         }
@@ -313,30 +315,30 @@ export component SettingsPage inherits VerticalLayout {
             }
 
             SectionCard {
-                heading: "提示音效";
-                subtitle: "操作完成、警告或錯誤時播放 Windows 系統提示音。";
+                heading: Strings.settings-sound-heading;
+                subtitle: Strings.settings-sound-subtitle;
 
                 HorizontalLayout {
                     spacing: 14px;
                     alignment: start;
 
                     Switch {
-                        text: sound-enabled ? "已啟用系統提示音" : "已關閉系統提示音";
+                        text: sound-enabled ? Strings.settings-sound-on : Strings.settings-sound-off;
                         checked <=> sound-enabled;
                         toggled => { root.sound-toggled(sound-enabled); }
                     }
 
                     Button {
                         height: 30px;
-                        text: "試聽提示音";
+                        text: Strings.settings-sound-test-btn;
                         clicked => { root.test-sound-requested(); }
                     }
                 }
             }
 
             SectionCard {
-                heading: "自動更新與備份";
-                subtitle: "僅信任 GitHub 不可變發行版本並驗證 SHA-256 與 64 位元 PE 標頭。";
+                heading: Strings.settings-update-heading;
+                subtitle: Strings.settings-update-subtitle;
 
                 VerticalLayout {
                     spacing: 12px;
@@ -346,24 +348,24 @@ export component SettingsPage inherits VerticalLayout {
                         alignment: start;
 
                         Switch {
-                            text: auto-update-enabled ? "自動檢查更新" : "已停用自動更新";
+                            text: auto-update-enabled ? Strings.settings-update-on : Strings.settings-update-off;
                             checked <=> auto-update-enabled;
                             toggled => { root.auto-update-toggled(auto-update-enabled); }
                         }
 
                         if !auto-update-enabled: AccentButton {
-                            text: "立即檢查更新";
+                            text: Strings.settings-update-check-btn;
                             clicked => { root.check-update-requested(); }
                         }
 
                         if update-available: AccentButton {
-                            text: "下載並套用更新";
+                            text: Strings.settings-update-apply-btn;
                             clicked => { root.apply-update-requested(); }
                         }
                     }
 
                     Text {
-                        text: "更新狀態：\{update-check-status}";
+                        text: "\{Strings.settings-update-status-prefix}\{update-check-status}";
                         font-size: 12px;
                         font-weight: update-status-kind != 0 ? 600 : 400;
                         color: update-status-kind == 1 ? AppTheme.success
@@ -372,7 +374,7 @@ export component SettingsPage inherits VerticalLayout {
                     }
 
                     Switch {
-                        text: auto-backup-before-start ? "啟動伺服器前自動備份" : "啟動前不自動備份";
+                        text: auto-backup-before-start ? Strings.settings-auto-backup-on : Strings.settings-auto-backup-off;
                         checked <=> auto-backup-before-start;
                         toggled => { root.auto-backup-toggled(auto-backup-before-start); }
                     }
@@ -382,7 +384,7 @@ export component SettingsPage inherits VerticalLayout {
                         alignment: start;
 
                         Text {
-                            text: "備份保留份數（1–100）：";
+                            text: Strings.settings-retention-count-label;
                             font-size: 13px;
                             color: AppTheme.text-primary;
                             vertical-alignment: center;
@@ -394,7 +396,7 @@ export component SettingsPage inherits VerticalLayout {
                         }
 
                         AccentButton {
-                            text: "套用";
+                            text: Strings.common-apply;
                             clicked => { root.backup-retention-applied(backup-retention-input); }
                         }
                     }
@@ -404,7 +406,7 @@ export component SettingsPage inherits VerticalLayout {
                         alignment: start;
 
                         Text {
-                            text: "備份保留天數（0=不限）：";
+                            text: Strings.settings-retention-days-label;
                             font-size: 13px;
                             color: AppTheme.text-primary;
                             vertical-alignment: center;
@@ -416,7 +418,7 @@ export component SettingsPage inherits VerticalLayout {
                         }
 
                         AccentButton {
-                            text: "套用";
+                            text: Strings.common-apply;
                             clicked => { root.backup-retention-days-applied(backup-retention-days-input); }
                         }
                     }
@@ -426,7 +428,7 @@ export component SettingsPage inherits VerticalLayout {
                         alignment: start;
 
                         Text {
-                            text: "語言 / Language：";
+                            text: Strings.settings-language-label;
                             font-size: 13px;
                             color: AppTheme.text-primary;
                             vertical-alignment: center;
@@ -434,9 +436,9 @@ export component SettingsPage inherits VerticalLayout {
 
                         ComboBox {
                             width: 180px;
-                            model: ["跟隨系統", "繁體中文", "English"];
+                            model: Strings.settings-language-options;
                             current-index <=> language-index;
-                            accessible-label: "介面語言";
+                            accessible-label: Strings.settings-language-a11y;
                             selected => { root.language-selected(self.current-index); }
                         }
                     }

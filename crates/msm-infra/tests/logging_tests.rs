@@ -14,7 +14,7 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
     first.write_line("INFO", "test", "Authorization: Bearer super_secret_token");
     first.write_line("WARN", "test", "url?token=abc123&password=pw9");
     let first_content = fs::read_to_string(first.log_path()).expect("read log");
-    assert!(!first_content.contains("偵測到上次執行未正常結束"));
+    assert!(!first_content.contains("Previous session did not exit cleanly"));
     assert!(first_content.contains("Bearer ***"));
     assert!(first_content.contains("token=***"));
     assert!(first_content.contains("password=***"));
@@ -25,7 +25,9 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
     let second = AppLogger::open(&log_dir).expect("open second");
     let second_content = fs::read_to_string(second.log_path()).expect("read second log");
     assert_eq!(
-        second_content.matches("偵測到上次執行未正常結束").count(),
+        second_content
+            .matches("Previous session did not exit cleanly")
+            .count(),
         1
     );
     second.finish_clean();
@@ -35,7 +37,9 @@ fn logger_creates_file_masks_secrets_and_tracks_unclean_exit() {
     let third_content = fs::read_to_string(third.log_path()).expect("read third log");
     let expected_third = usize::from(third.log_path() == second.log_path());
     assert_eq!(
-        third_content.matches("偵測到上次執行未正常結束").count(),
+        third_content
+            .matches("Previous session did not exit cleanly")
+            .count(),
         expected_third
     );
     third.finish_clean();

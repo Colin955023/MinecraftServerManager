@@ -126,7 +126,7 @@ pub fn open_file_no_reparse(path: &Path, write: bool, create: bool) -> io::Resul
             CloseHandle(handle);
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "拒絕開啟符號連結或 Junction",
+                "Refusing to open symbolic link or junction",
             ));
         }
 

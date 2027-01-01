@@ -7,6 +7,7 @@ import {
 } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import { AccentButton, TabButton } from "components.slint";
+import { Strings } from "strings.slint";
 
 export struct UiAdvancedPropertyItem {
     key: string,
@@ -56,13 +57,13 @@ export component ManagePropertiesTab inherits VerticalLayout {
             spacing: 8px;
 
             TabButton {
-                text: "常用設定";
+                text: Strings.prop-tab-common;
                 active: !properties-raw-mode;
                 clicked => { properties-raw-mode = false; }
             }
 
             TabButton {
-                text: "進階設定 (\{advanced-properties.length})";
+                text: "\{Strings.prop-tab-advanced-prefix}\{advanced-properties.length})";
                 active: properties-raw-mode;
                 clicked => { properties-raw-mode = true; }
             }
@@ -73,12 +74,12 @@ export component ManagePropertiesTab inherits VerticalLayout {
 
             Button {
                 height: 30px;
-                text: "重新載入";
+                text: Strings.common-reload;
                 clicked => { root.reload-properties-requested(); }
             }
 
             AccentButton {
-                text: "驗證並儲存";
+                text: Strings.prop-save-btn;
                 clicked => {
                     root.save-visual-properties-requested();
                 }
@@ -97,7 +98,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "伺服器埠號 (server-port)";
+                    text: Strings.prop-port-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -113,7 +114,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "人數上限 (max-players)";
+                    text: Strings.prop-max-players-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -129,18 +130,13 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "預設遊戲模式 (gamemode)";
+                    text: Strings.prop-gamemode-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
 
                 ComboBox {
-                    model: [
-                        "生存 (survival)",
-                        "創造 (creative)",
-                        "冒險 (adventure)",
-                        "旁觀 (spectator)"
-                    ];
+                    model: Strings.prop-gamemode-options;
                     current-index: prop-gamemode-index;
                     selected(_) => { prop-gamemode-index = self.current-index; }
                 }
@@ -151,13 +147,13 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "遊戲難度 (difficulty)";
+                    text: Strings.prop-difficulty-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
 
                 ComboBox {
-                    model: ["和平 (peaceful)", "簡單 (easy)", "普通 (normal)", "困難 (hard)"];
+                    model: Strings.prop-difficulty-options;
                     current-index: prop-difficulty-index;
                     selected(_) => { prop-difficulty-index = self.current-index; }
                 }
@@ -168,7 +164,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
             spacing: 4px;
 
             Text {
-                text: "伺服器簡介 (motd)";
+                text: Strings.prop-motd-label;
                 font-size: 12px;
                 color: AppTheme.text-muted;
             }
@@ -187,7 +183,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "視距 (view-distance)";
+                    text: Strings.prop-view-distance-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -203,7 +199,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "模擬距離 (simulation-distance)";
+                    text: Strings.prop-sim-distance-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -219,7 +215,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "世界名稱 (level-name)";
+                    text: Strings.prop-level-name-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
@@ -235,54 +231,54 @@ export component ManagePropertiesTab inherits VerticalLayout {
                 spacing: 4px;
 
                 Text {
-                    text: "世界種子碼 (level-seed)";
+                    text: Strings.prop-level-seed-label;
                     font-size: 12px;
                     color: AppTheme.text-muted;
                 }
 
                 LineEdit {
                     text <=> prop-level-seed;
-                    placeholder-text: "留空隨機產生";
+                    placeholder-text: Strings.prop-level-seed-placeholder;
                 }
             }
         }
 
         HorizontalLayout {
-            spacing: 18px;
+            spacing: 14px;
             alignment: start;
 
             Switch {
-                text: "正版驗證 (online-mode)";
+                text: Strings.prop-online-mode-label;
                 checked <=> prop-online-mode;
             }
 
             Switch {
-                text: "白名單 (white-list)";
+                text: Strings.prop-whitelist-label;
                 checked <=> prop-white-list;
             }
 
             Switch {
-                text: "允許 PVP (pvp)";
+                text: Strings.prop-pvp-label;
                 checked <=> prop-pvp;
             }
         }
 
         HorizontalLayout {
-            spacing: 18px;
+            spacing: 14px;
             alignment: start;
 
             Switch {
-                text: "允許飛行 (allow-flight)";
+                text: Strings.prop-allow-flight-label;
                 checked <=> prop-allow-flight;
             }
 
             Switch {
-                text: "指令方塊 (enable-command-block)";
+                text: Strings.prop-cmd-block-label;
                 checked <=> prop-enable-command-block;
             }
 
             Switch {
-                text: "極限模式 (hardcore)";
+                text: Strings.prop-hardcore-label;
                 checked <=> prop-hardcore;
             }
         }
@@ -295,16 +291,8 @@ export component ManagePropertiesTab inherits VerticalLayout {
             spacing: 8px;
 
             ComboBox {
-                width: 140px;
-                model: [
-                    "全部分類",
-                    "基本設定",
-                    "遊戲設定",
-                    "世界設定",
-                    "網路與安全",
-                    "遠端與進階",
-                    "自訂屬性"
-                ];
+                width: Strings.is-english ? 190px : 140px;
+                model: Strings.prop-category-options;
                 current-index: advanced-prop-category-index;
                 selected(_) => {
                     advanced-prop-category-index = self.current-index;
@@ -314,7 +302,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
 
             LineEdit {
                 horizontal-stretch: 1;
-                placeholder-text: "搜尋進階屬性名稱或說明（例如：rcon、spawn、resource-pack）...";
+                placeholder-text: Strings.prop-search-placeholder;
                 text <=> advanced-prop-search;
                 edited(val) => {
                     root.advanced-prop-filter-changed(advanced-prop-category-index, val);
@@ -323,7 +311,7 @@ export component ManagePropertiesTab inherits VerticalLayout {
         }
 
         if advanced-properties.length == 0: Text {
-            text: "找不到符合篩選條件的進階設定項目。";
+            text: Strings.prop-search-empty;
             font-size: 12px;
             color: AppTheme.text-muted;
         }

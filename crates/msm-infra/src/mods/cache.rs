@@ -38,7 +38,10 @@ impl ModIndexPersistence {
         if !msm_win32::set_hidden_attribute(&cache_dir) {
             crate::AppLogger::warn(
                 "mods",
-                format!("設定 .modcache 隱藏屬性失敗：{}", cache_dir.display()),
+                format!(
+                    "Failed to set hidden attribute on .modcache: {}",
+                    cache_dir.display()
+                ),
             );
         }
         let index_path = cache_dir.join("mod_index.json");
@@ -49,7 +52,7 @@ impl ModIndexPersistence {
                 crate::AppLogger::warn(
                     "mods",
                     format!(
-                        "模組快取索引解析失敗 ({})，將重建：{err}",
+                        "Failed to parse mod index cache ({}); rebuilding: {err}",
                         index_path.display()
                     ),
                 );

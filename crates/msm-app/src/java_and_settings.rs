@@ -29,6 +29,7 @@ pub fn detect_java_runtimes_fresh(cache_dir: &Path) -> CoreResult<Vec<JavaCandid
 }
 
 fn map_runtimes_to_rows(runtimes: Vec<msm_core::JavaRuntimeInfo>) -> Vec<JavaCandidateRow> {
+    let lang = crate::i18n::active_language();
     runtimes
         .into_iter()
         .map(|rt| {
@@ -41,12 +42,12 @@ fn map_runtimes_to_rows(runtimes: Vec<msm_core::JavaRuntimeInfo>) -> Vec<JavaCan
                 path: rt.path,
                 major_version: rt.major_version,
                 arch_label: if rt.is_64_bit {
-                    "64 位元".to_owned()
+                    lang.tr("64 位元", "64-bit").to_owned()
                 } else {
-                    "32 位元".to_owned()
+                    lang.tr("32 位元", "32-bit").to_owned()
                 },
                 vendor: if rt.vendor.trim().is_empty() {
-                    "未知發行商".to_owned()
+                    lang.tr("未知發行商", "Unknown Vendor").to_owned()
                 } else {
                     rt.vendor
                 },
@@ -82,7 +83,10 @@ pub fn check_java_updates_winget(rows: &mut [JavaCandidateRow]) -> (usize, Vec<S
                 row.has_available_update = false;
                 msm_infra::AppLogger::warn_with_detail(
                     "java",
-                    format!("透過 winget 檢查 {} 更新失敗", row.upgrade_package_id),
+                    format!(
+                        "Failed to check winget update for {}",
+                        row.upgrade_package_id
+                    ),
                     &err,
                 );
                 failed_packages.push(row.upgrade_package_id.clone());

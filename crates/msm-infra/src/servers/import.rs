@@ -129,7 +129,10 @@ impl ServerImportWorkflow {
         {
             crate::AppLogger::warn_with_detail(
                 "import",
-                format!("匯入失敗後清理半套目標目錄失敗 ({})", dest_dir.display()),
+                format!(
+                    "Failed to clean up partial target directory after import failure ({})",
+                    dest_dir.display()
+                ),
                 &err,
             );
         }
@@ -182,7 +185,7 @@ impl ServerImportWorkflow {
                 crate::AppLogger::warn_with_detail(
                     "import",
                     format!(
-                        "ZIP 匯入直接搬移失敗，退回逐檔複製 ({} -> {})",
+                        "Direct move failed during ZIP import; falling back to file-by-file copy ({} -> {})",
                         effective_root.display(),
                         dest_dir.display()
                     ),
@@ -228,7 +231,7 @@ impl ServerImportWorkflow {
             crate::AppLogger::warn_with_detail(
                 "import",
                 format!(
-                    "ZIP 匯入失敗後清理半套目標目錄失敗 ({})",
+                    "Failed to clean up partial target directory after ZIP import failure ({})",
                     dest_dir.display()
                 ),
                 &err,
@@ -270,7 +273,10 @@ impl ServerImportWorkflow {
             Ok(()) => {
                 crate::logging::AppLogger::info(
                     "import",
-                    format!("遷移模式已安全移除原來源：{}", source_path.display()),
+                    format!(
+                        "Safely removed original source in move mode: {}",
+                        source_path.display()
+                    ),
                 );
                 (true, Some("已於遷移後移除原來源檔案".to_owned()))
             }
@@ -278,7 +284,7 @@ impl ServerImportWorkflow {
                 crate::logging::AppLogger::warn(
                     "import",
                     format!(
-                        "伺服器已匯入完成，但無法移除原來源 ({})：{err}",
+                        "Server imported, but failed to remove original source ({}): {err}",
                         source_path.display()
                     ),
                 );
@@ -320,7 +326,9 @@ impl ServerImportWorkflow {
                 {
                     crate::logging::AppLogger::warn(
                         "import",
-                        format!("MRPack 準備失敗後清理清單登記失敗：{rerr}"),
+                        format!(
+                            "Failed to remove registry entry after MRPack preparation failure: {rerr}"
+                        ),
                     );
                 }
                 if dest_dir.is_dir()
@@ -329,7 +337,7 @@ impl ServerImportWorkflow {
                     crate::logging::AppLogger::warn(
                         "import",
                         format!(
-                            "MRPack 準備失敗後清理目錄失敗 ({})：{rerr}",
+                            "Failed to clean up directory after MRPack preparation failure ({}): {rerr}",
                             dest_dir.display()
                         ),
                     );
@@ -395,7 +403,7 @@ impl ServerImportWorkflow {
             ) {
                 crate::AppLogger::warn_with_detail(
                     "import",
-                    "同步寫入 user_jvm_args.txt 失敗",
+                    "Failed to sync user_jvm_args.txt",
                     &err,
                 );
             }
@@ -406,7 +414,7 @@ impl ServerImportWorkflow {
                 if let Err(err) = fs::copy(&existing_bat, &backup_bat) {
                     crate::AppLogger::warn_with_detail(
                         "import",
-                        "備份既有 start_server.bat 至 .bak 失敗",
+                        "Failed to back up existing start_server.bat to .bak",
                         &err,
                     );
                 }
@@ -435,7 +443,7 @@ impl ServerImportWorkflow {
                     ) {
                         crate::AppLogger::warn_with_detail(
                             "import",
-                            "統一啟動腳本驗證失敗，已保留原始啟動腳本",
+                            "Unified start script verification failed; keeping original start script",
                             &err,
                         );
                         script_note = Some(format!("原始啟動腳本已保留：{err}"));
@@ -444,7 +452,7 @@ impl ServerImportWorkflow {
                 Err(err) => {
                     crate::AppLogger::warn_with_detail(
                         "import",
-                        "寫入受管 start_server.bat 失敗",
+                        "Failed to write managed start_server.bat",
                         &err,
                     );
                     script_note = Some(format!("啟動腳本更新失敗：{err}"));
@@ -655,7 +663,10 @@ fn download_single_mrpack_entry(
     if initial_charge > 0 {
         total_bytes.fetch_sub(initial_charge, Ordering::Relaxed);
     }
-    crate::logging::AppLogger::warn("mrpack", format!("下載 {} 失敗：{last_err}", entry.path));
+    crate::logging::AppLogger::warn(
+        "mrpack",
+        format!("Failed to download {}: {last_err}", entry.path),
+    );
     Err(format!("下載 {} 失敗：{last_err}", entry.path))
 }
 

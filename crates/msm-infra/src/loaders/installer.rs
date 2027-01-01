@@ -223,7 +223,10 @@ fn is_cached_installer_intact(jar_path: &Path) -> bool {
         Err(err) => {
             AppLogger::warn_with_detail(
                 "installer_cache",
-                format!("讀取安裝器雜湊記錄失敗，將重新下載：{}", sidecar.display()),
+                format!(
+                    "Failed to read installer hash record; re-downloading: {}",
+                    sidecar.display()
+                ),
                 &err,
             );
             return false;
@@ -232,7 +235,10 @@ fn is_cached_installer_intact(jar_path: &Path) -> bool {
     if !is_valid_sha256_hex(&recorded) {
         AppLogger::warn(
             "installer_cache",
-            format!("安裝器雜湊記錄格式無效，將重新下載：{}", sidecar.display()),
+            format!(
+                "Invalid installer hash record format; re-downloading: {}",
+                sidecar.display()
+            ),
         );
         return false;
     }
@@ -241,14 +247,20 @@ fn is_cached_installer_intact(jar_path: &Path) -> bool {
         Ok(_) => {
             AppLogger::warn(
                 "installer_cache",
-                format!("快取安裝器雜湊不符，將重新下載：{}", jar_path.display()),
+                format!(
+                    "Cached installer hash mismatch; re-downloading: {}",
+                    jar_path.display()
+                ),
             );
             false
         }
         Err(err) => {
             AppLogger::warn_with_detail(
                 "installer_cache",
-                format!("計算快取安裝器雜湊失敗：{}", jar_path.display()),
+                format!(
+                    "Failed to compute cached installer hash: {}",
+                    jar_path.display()
+                ),
                 &err,
             );
             false
@@ -380,7 +392,7 @@ fn obtain_cached_installer(
     if is_cached_installer_intact(&cached_path) {
         AppLogger::info(
             "installer_cache",
-            format!("重用已驗證的快取安裝器：{safe_file_name}"),
+            format!("Reusing verified cached installer: {safe_file_name}"),
         );
         on_progress(28, &format!("已命中安裝器快取：{safe_file_name}"));
         return Ok((cached_path, guard));
@@ -411,7 +423,7 @@ fn obtain_cached_installer(
     if let Err(err) = write_sha256_sidecar_hex(&cached_path, &sidecar_hex) {
         AppLogger::warn_with_detail(
             "installer_cache",
-            format!("寫入安裝器快取雜湊失敗：{safe_file_name}"),
+            format!("Failed to write installer cache hash: {safe_file_name}"),
             &err,
         );
     }
@@ -713,7 +725,7 @@ fn run_java_installer(
         let err = CoreError::process(format!("載入器安裝器執行失敗（exit={code}）：\n{tail}"));
         AppLogger::error_with_detail(
             "installer",
-            format!("{label} 安裝器執行失敗（exit={code}）"),
+            format!("{label} installer failed (exit={code})"),
             &err,
         );
         return Err(err);

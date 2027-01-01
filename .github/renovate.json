@@ -141,6 +141,7 @@
     "prConcurrentLimit": 3,
     "minimumReleaseAge": null
   },
-  "prCreation": "not-pending",
+  "internalChecksFilter": "strict",
+  "prCreation": "immediate",
   "timezone": "Asia/Taipei"
 }

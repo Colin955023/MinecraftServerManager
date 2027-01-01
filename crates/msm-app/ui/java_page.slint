@@ -1,6 +1,7 @@
 import { Button, ComboBox } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
 import { AccentButton, SectionCard } from "components.slint";
+import { Strings } from "strings.slint";
 
 export struct UiJavaItem {
     path: string,
@@ -32,14 +33,14 @@ export component JavaPage inherits VerticalLayout {
         spacing: 4px;
 
         Text {
-            text: "Java 管理";
+            text: Strings.java-title;
             font-size: 24px;
             font-weight: 700;
             color: AppTheme.text-primary;
         }
 
         Text {
-            text: "掃描系統已安裝的 Java 執行環境（自動排除 Oracle javapath shim），並透過 winget 安裝或更新。";
+            text: Strings.java-subtitle;
             font-size: 13px;
             color: AppTheme.text-muted;
             wrap: word-wrap;
@@ -47,7 +48,7 @@ export component JavaPage inherits VerticalLayout {
     }
 
     SectionCard {
-        heading: "快速操作（winget）";
+        heading: Strings.java-actions-heading;
 
         if status-text != "": Text {
             text: status-text;
@@ -58,7 +59,7 @@ export component JavaPage inherits VerticalLayout {
         }
 
         if status-text == "": Text {
-            text: "建議保留 64 位元 Java 8、17 與 21 以對應不同時期的 Minecraft 版本。";
+            text: Strings.java-default-hint;
             font-size: 12px;
             color: AppTheme.text-muted;
             wrap: word-wrap;
@@ -69,13 +70,13 @@ export component JavaPage inherits VerticalLayout {
             alignment: start;
 
             AccentButton {
-                text: "重新掃描系統 Java";
+                text: Strings.java-rescan-btn;
                 clicked => { root.scan-requested(); }
             }
 
             Button {
                 height: 30px;
-                text: "檢查 winget 更新";
+                text: Strings.java-check-updates-btn;
                 clicked => { root.check-updates-requested(); }
             }
 
@@ -84,20 +85,20 @@ export component JavaPage inherits VerticalLayout {
             }
 
             ComboBox {
-                width: 155px;
+                width: 170px;
                 model: ["Microsoft OpenJDK", "Eclipse Temurin"];
                 current-index <=> selected-vendor-index;
             }
 
             ComboBox {
-                width: 100px;
+                width: 112px;
                 model: install-versions;
                 current-index <=> selected-install-index;
             }
 
             Button {
                 height: 30px;
-                text: "安裝選定版本";
+                text: Strings.java-install-btn;
                 clicked => {
                     if selected-install-index >= 0 && selected-install-index < install-versions.length {
                         root.install-version-requested(install-versions[selected-install-index]);
@@ -108,12 +109,13 @@ export component JavaPage inherits VerticalLayout {
     }
 
     SectionCard {
-        heading: "已偵測的 Java 環境（\{java-items.length}）";
+        heading: "\{Strings.java-detected-prefix}\{java-items.length}\{Strings.java-detected-suffix}";
 
         if java-items.length == 0: Text {
-            text: "尚未偵測到 Java 或尚未執行掃描，請點選上方「重新掃描系統 Java」。";
+            text: Strings.java-empty-hint;
             font-size: 12px;
             color: AppTheme.text-muted;
+            wrap: word-wrap;
         }
 
         VerticalLayout {
@@ -184,7 +186,7 @@ export component JavaPage inherits VerticalLayout {
                             alignment: end;
 
                             if item.upgrade-package-id != "" && item.has-update: AccentButton {
-                                text: "有新版・winget 更新";
+                                text: Strings.java-upgrade-btn;
                                 clicked => {
                                     root.upgrade-package-requested(item.upgrade-package-id);
                                 }
@@ -192,7 +194,7 @@ export component JavaPage inherits VerticalLayout {
 
                             if item.upgrade-package-id != "": Button {
                                 height: 30px;
-                                text: "解除安裝";
+                                text: Strings.java-uninstall-btn;
                                 clicked => {
                                     root.uninstall-package-requested(item.upgrade-package-id);
                                 }

@@ -308,13 +308,15 @@ pub fn verify_and_cleanup_startup_scripts(
                 removed += 1;
                 crate::AppLogger::info(
                     log_tag,
-                    format!("已驗證統一 start_server.bat 並移除舊啟動腳本：{name}"),
+                    format!(
+                        "Verified unified start_server.bat and removed legacy startup script: {name}"
+                    ),
                 );
             }
             Err(err) => {
                 crate::AppLogger::warn_with_detail(
                     log_tag,
-                    format!("移除舊啟動腳本失敗：{name}"),
+                    format!("Failed to remove legacy startup script: {name}"),
                     &err,
                 );
             }
@@ -426,7 +428,9 @@ fn extract_from_java_tokens(
         if JvmOptionPolicy::is_rejected_custom_argument(trimmed) {
             crate::AppLogger::warn(
                 "import",
-                format!("匯入啟動腳本時略過不安全或不受支援的 JVM 參數：{trimmed}"),
+                format!(
+                    "Skipped unsafe or unsupported JVM argument while importing startup script: {trimmed}"
+                ),
             );
             continue;
         }

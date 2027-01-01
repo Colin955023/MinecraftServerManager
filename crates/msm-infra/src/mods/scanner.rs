@@ -123,7 +123,7 @@ impl LocalModScanner {
         if let Some(c) = cache.as_mut() {
             c.cleanup_stale(&live_names);
             if cache_dirty && let Err(err) = c.save() {
-                crate::AppLogger::warn("mods", format!("寫入模組索引快取失敗：{err}"));
+                crate::AppLogger::warn("mods", format!("Failed to write mod index cache: {err}"));
             }
         }
 
@@ -194,7 +194,10 @@ fn open_mod_index_cache(dir: &Path) -> Option<ModIndexPersistence> {
         Err(err) => {
             crate::logging::AppLogger::warn_with_detail(
                 "mods_scanner",
-                format!("開啟模組索引快取失敗 ({})，將改為無快取掃描", dir.display()),
+                format!(
+                    "Failed to open mod index cache ({}); falling back to uncached scan",
+                    dir.display()
+                ),
                 &err,
             );
             None
@@ -316,7 +319,7 @@ fn parse_uncached_mods(uncached: Vec<UncachedModTask>) -> Vec<(UncachedModTask, 
                 Err(_) => {
                     crate::logging::AppLogger::error(
                         "mods_scanner",
-                        "平行解析模組中繼資料執行緒異常中止（panic），部分模組可能未納入本次掃描",
+                        "Parallel mod metadata parser worker panicked; some mods may be omitted from this scan",
                     );
                 }
             }

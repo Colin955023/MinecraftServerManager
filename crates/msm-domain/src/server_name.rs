@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::defaults::ServerDefaults;
-use crate::error::DomainError;
+use crate::error::{DomainError, DomainErrorKind};
 
 const RESERVED_DEVICES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"];
 
@@ -17,17 +17,21 @@ impl ServerName {
 
     fn parse_with_max_len(value: &str, max_len: usize) -> Result<Self, DomainError> {
         if max_len == 0 {
-            return Err(DomainError::new("伺服器名稱上限必須大於 0"));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::ServerNameMaxLengthInvalid,
+            ));
         }
 
         if value.is_empty() || value.trim().len() != value.len() {
-            return Err(DomainError::new("伺服器名稱不可為空白或包含前後空白"));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::ServerNameEmptyOrWhitespace,
+            ));
         }
 
         if value.chars().count() > max_len {
-            return Err(DomainError::new(format!(
-                "伺服器名稱過長（上限 {max_len} 字元）"
-            )));
+            return Err(DomainError::from_kind(DomainErrorKind::ServerNameTooLong {
+                max_len,
+            }));
         }
 
         if value.eq_ignore_ascii_case(".issues")
@@ -37,7 +41,9 @@ impl ServerName {
                 .to_ascii_lowercase()
                 .starts_with(ServerDefaults::INTERNAL_PREFIX)
         {
-            return Err(DomainError::new("伺服器名稱與程式內部保留路徑衝突"));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::ServerNameReservedPath,
+            ));
         }
 
         if value == "."
@@ -46,12 +52,16 @@ impl ServerName {
             || value.ends_with(' ')
             || value.chars().any(is_invalid_windows_char)
         {
-            return Err(DomainError::new("伺服器名稱不可包含路徑片段或不合法字元"));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::ServerNameInvalidChars,
+            ));
         }
 
         let base = base_name_before_dot(value);
         if base.is_empty() || is_device_base_name(base) {
-            return Err(DomainError::new("伺服器名稱不符合 Windows 檔名規則"));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::ServerNameInvalidWindowsName,
+            ));
         }
 
         Ok(Self(value.to_owned()))

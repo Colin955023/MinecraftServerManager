@@ -191,7 +191,7 @@ impl SettingsManager {
                 crate::logging::AppLogger::error_with_detail(
                     "settings",
                     format!(
-                        "user_settings.json 格式損毀，已退回預設設定 ({})",
+                        "user_settings.json is corrupt; falling back to defaults ({})",
                         self.file_path.display()
                     ),
                     &err,
@@ -203,7 +203,7 @@ impl SettingsManager {
                     Err(preserve_err) => {
                         crate::logging::AppLogger::error_with_detail(
                             "settings",
-                            "備份損毀的 user_settings.json 為 .bad 失敗",
+                            "Failed to back up corrupt user_settings.json to .bad",
                             &preserve_err,
                         );
                         format!("且備份 .bad 失敗：{preserve_err}")

@@ -615,7 +615,7 @@ impl ModrinthClient {
                         Err(err) => {
                             crate::logging::AppLogger::warn_with_detail(
                                 "modrinth",
-                                "解析 Modrinth /v2/projects 回應 JSON 失敗",
+                                "Failed to parse Modrinth /v2/projects JSON response",
                                 &err,
                             );
                         }
@@ -624,7 +624,7 @@ impl ModrinthClient {
                 Err(err) => {
                     crate::logging::AppLogger::warn_with_detail(
                         "modrinth",
-                        "批次查詢 Modrinth 專案名稱失敗",
+                        "Batch Modrinth project title lookup failed",
                         &err,
                     );
                 }
@@ -983,7 +983,9 @@ impl ModrinthClient {
             Err(err) => {
                 crate::logging::AppLogger::warn_with_detail(
                     "modrinth_deps",
-                    format!("查詢指定依賴版本 {vid}（專案 {dep_id}）失敗，改查相容清單"),
+                    format!(
+                        "Failed to fetch pinned dependency version {vid} (project {dep_id}); falling back to compatible list"
+                    ),
                     &err,
                 );
                 None
@@ -1010,7 +1012,9 @@ impl ModrinthClient {
             Err(err) => {
                 crate::logging::AppLogger::warn_with_detail(
                     "modrinth_deps",
-                    format!("查詢遞移依賴 {dep_id} 相容版本失敗"),
+                    format!(
+                        "Failed to fetch compatible versions for transitive dependency {dep_id}"
+                    ),
                     &err,
                 );
                 None

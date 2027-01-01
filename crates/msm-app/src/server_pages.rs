@@ -130,13 +130,22 @@ pub fn import_server_with_progress<F>(
 where
     F: Fn(i32, &str),
 {
+    let lang = crate::i18n::active_language();
     let source_raw = input.source_path.trim();
     if source_raw.is_empty() {
-        return Err(CoreError::validation("請先輸入匯入來源路徑"));
+        return Err(CoreError::validation(
+            lang.tr("請先輸入匯入來源路徑", "Please enter an import source path"),
+        ));
     }
     let source_path = PathBuf::from(source_raw);
-    let name = ServerName::parse(input.name.trim())
-        .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
+    let name = ServerName::parse(input.name.trim()).map_err(|e| {
+        let detail = crate::i18n::format_domain_error(&e, lang);
+        CoreError::validation(if lang.is_english() {
+            format!("Invalid server name: {detail}")
+        } else {
+            format!("伺服器名稱無效：{detail}")
+        })
+    })?;
 
     let loader_override = match input.loader_override_index {
         0 => None,
@@ -145,10 +154,19 @@ where
 
     match input.source_kind {
         ImportSourceKind::Mrpack => {
-            on_progress(10, "正在讀取並解壓縮 .mrpack 模組包...");
+            on_progress(
+                10,
+                lang.tr(
+                    "正在讀取並解壓縮 .mrpack 模組包...",
+                    "Reading and extracting .mrpack modpack...",
+                ),
+            );
             let (imported, manifest) =
                 ServerImportWorkflow::prepare_from_mrpack(servers_root, &source_path, &name)?;
-            on_progress(100, "模組包準備完成");
+            on_progress(
+                100,
+                lang.tr("模組包準備完成", "Modpack preparation complete"),
+            );
             Ok(ImportServerOutcome {
                 server_name: imported.config.name().as_str().to_owned(),
                 server_dir: imported.server_dir,
@@ -170,10 +188,14 @@ where
             let mc_ver = if trimmed_mc.is_empty() {
                 None
             } else {
-                Some(
-                    MinecraftVersion::parse(trimmed_mc)
-                        .map_err(|e| CoreError::validation(format!("Minecraft 版本無效：{e}")))?,
-                )
+                Some(MinecraftVersion::parse(trimmed_mc).map_err(|e| {
+                    let detail = crate::i18n::format_domain_error(&e, lang);
+                    CoreError::validation(if lang.is_english() {
+                        format!("Invalid Minecraft version: {detail}")
+                    } else {
+                        format!("Minecraft 版本無效：{detail}")
+                    })
+                })?)
             };
             let imported = match input.source_kind {
                 ImportSourceKind::Directory => {
@@ -245,6 +267,8 @@ pub fn list_servers_with_size_cache(
     let java_cache_ready = cached_javas.is_some();
     let detected_javas = cached_javas.unwrap_or_default();
 
+    let lang = crate::i18n::active_language();
+    let is_en = lang.is_english();
     let rows = configs
         .into_iter()
         .map(|cfg| {
@@ -252,14 +276,16 @@ pub fn list_servers_with_size_cache(
             let report = ServerIntegrityService::inspect(server_dir, cfg.loader_type());
             let integrity_summary = if report.is_valid {
                 if report.warnings.is_empty() {
-                    "結構完整".to_owned()
+                    lang.tr("結構完整", "Intact").to_owned()
+                } else if is_en {
+                    format!("Intact (Note: {})", report.warnings.join(", "))
                 } else {
                     format!("結構完整（提醒：{}）", report.warnings.join("、"))
                 }
             } else if let Some(first) = report.missing_items.first() {
                 first.clone()
             } else {
-                "結構異常".to_owned()
+                lang.tr("結構異常", "Incomplete").to_owned()
             };
             let required_java = resolve_required_java_major_cached_only(
                 user_data_dir,
@@ -305,7 +331,7 @@ pub fn list_servers_with_size_cache(
                 size_label: size_cache
                     .get(&cfg.path().to_ascii_lowercase())
                     .cloned()
-                    .unwrap_or_else(|| "計算中...".to_owned()),
+                    .unwrap_or_else(|| lang.tr("計算中...", "Calculating...").to_owned()),
             }
         })
         .collect();
@@ -385,14 +411,22 @@ pub fn rebuild_server_start_scripts(
     let store = ServerRegistryStore::new(servers_root);
     let cfg = require_server_config(&store, server_name)?;
     let server_dir = Path::new(cfg.path());
+    let lang = crate::i18n::active_language();
     if !server_dir.is_dir() {
-        return Err(CoreError::validation("伺服器資料夾不存在"));
+        return Err(CoreError::validation(
+            lang.tr("伺服器資料夾不存在", "Server directory does not exist"),
+        ));
     }
     write_managed_start_scripts(server_dir, user_data_dir, &cfg)?.ok_or_else(|| {
-        CoreError::validation(format!(
-            "找不到 {} 的核心啟動檔或引數檔，無法重建 start_server.bat",
-            cfg.loader_type().descriptor().display_name
-        ))
+        let loader_name = cfg.loader_type().descriptor().display_name;
+        let msg = if lang.is_english() {
+            format!(
+                "Cannot rebuild start_server.bat: core launch file or arguments file not found for {loader_name}"
+            )
+        } else {
+            format!("找不到 {loader_name} 的核心啟動檔或引數檔，無法重建 start_server.bat")
+        };
+        CoreError::validation(msg)
     })
 }
 
@@ -431,7 +465,7 @@ fn write_managed_start_scripts(
     {
         msm_infra::AppLogger::warn(
             "server_pages",
-            format!("寫入 user_jvm_args.txt 失敗：{err}"),
+            format!("Failed to write user_jvm_args.txt: {err}"),
         );
     }
     let Some(target) = target_opt else {
@@ -507,7 +541,9 @@ fn log_missing_java_once(server_name: &str, mc_version: &str, detail: &str) {
     }
     msm_infra::AppLogger::warn(
         "server_pages",
-        format!("更新啟動腳本時找不到相容 Java，暫時保留預設指令：{detail}"),
+        format!(
+            "No compatible Java found while updating startup script; keeping default command: {detail}"
+        ),
     );
 }
 
@@ -535,7 +571,7 @@ pub(crate) fn cleanup_legacy_startup_scripts(
     ) {
         msm_infra::AppLogger::warn_with_detail(
             log_tag,
-            "統一啟動腳本驗證失敗，已保留舊啟動腳本",
+            "Unified startup script verification failed; keeping legacy startup scripts",
             &err,
         );
     }
@@ -553,7 +589,14 @@ pub fn loader_from_index(index: i32) -> CoreResult<LoaderKind> {
     let idx = usize::try_from(index)
         .ok()
         .filter(|&i| i < CREATABLE_LOADERS.len())
-        .ok_or_else(|| CoreError::validation(format!("不支援的載入器索引：{index}")))?;
+        .ok_or_else(|| {
+            let msg = if crate::i18n::is_english_active() {
+                format!("Unsupported loader index: {index}")
+            } else {
+                format!("不支援的載入器索引：{index}")
+            };
+            CoreError::validation(msg)
+        })?;
     Ok(CREATABLE_LOADERS[idx])
 }
 
@@ -562,44 +605,70 @@ pub fn suggested_max_memory_mb(sys_total_mb: u64) -> u32 {
 }
 
 pub fn validate_memory_against_system(max_mb: u32, min_mb: Option<u32>) -> CoreResult<()> {
+    let is_en = crate::i18n::is_english_active();
     if let Some(min) = min_mb
         && min > max_mb
     {
-        return Err(CoreError::validation(format!(
-            "最小記憶體 ({min} MB) 不可大於最大記憶體 ({max_mb} MB)"
-        )));
+        let msg = if is_en {
+            format!("Minimum memory ({min} MB) cannot exceed maximum memory ({max_mb} MB)")
+        } else {
+            format!("最小記憶體 ({min} MB) 不可大於最大記憶體 ({max_mb} MB)")
+        };
+        return Err(CoreError::validation(msg));
     }
     let sys_total_mb = msm_win32::process_safety::query_system_total_memory_mb();
     if sys_total_mb > 0 && u64::from(max_mb) > sys_total_mb {
         let suggested = suggested_max_memory_mb(sys_total_mb);
-        return Err(CoreError::validation(format!(
-            "最大記憶體 ({max_mb} MB) 超過系統實體總記憶體 ({sys_total_mb} MB)。請至少保留 2–4 GB 給 Windows（建議約 {suggested} MB）"
-        )));
+        let msg = if is_en {
+            format!(
+                "Maximum memory ({max_mb} MB) exceeds total system RAM ({sys_total_mb} MB). Reserve at least 2-4 GB for Windows (recommended: ~{suggested} MB)."
+            )
+        } else {
+            format!(
+                "最大記憶體 ({max_mb} MB) 超過系統實體總記憶體 ({sys_total_mb} MB)。請至少保留 2–4 GB 給 Windows（建議約 {suggested} MB）"
+            )
+        };
+        return Err(CoreError::validation(msg));
     }
     Ok(())
 }
 
 pub fn parse_memory_pair(max_text: &str, min_text: &str) -> CoreResult<(u32, Option<u32>)> {
-    let max_mb: u32 = max_text
-        .trim()
-        .parse()
-        .map_err(|_| CoreError::validation("最大記憶體必須為正整數（單位 MB）"))?;
+    let lang = crate::i18n::active_language();
+    let max_mb: u32 = max_text.trim().parse().map_err(|_| {
+        CoreError::validation(lang.tr(
+            "最大記憶體必須為正整數（單位 MB）",
+            "Maximum memory must be a positive integer (in MB)",
+        ))
+    })?;
     if max_mb == 0 {
-        return Err(CoreError::validation("最大記憶體必須大於 0 MB"));
+        return Err(CoreError::validation(lang.tr(
+            "最大記憶體必須大於 0 MB",
+            "Maximum memory must be greater than 0 MB",
+        )));
     }
 
     let min_trimmed = min_text.trim();
     let min_mb = if min_trimmed.is_empty() {
         None
     } else {
-        let val: u32 = min_trimmed
-            .parse()
-            .map_err(|_| CoreError::validation("最小記憶體必須為正整數（單位 MB）"))?;
+        let val: u32 = min_trimmed.parse().map_err(|_| {
+            CoreError::validation(lang.tr(
+                "最小記憶體必須為正整數（單位 MB）",
+                "Minimum memory must be a positive integer (in MB)",
+            ))
+        })?;
         if val == 0 {
-            return Err(CoreError::validation("最小記憶體必須大於 0 MB"));
+            return Err(CoreError::validation(lang.tr(
+                "最小記憶體必須大於 0 MB",
+                "Minimum memory must be greater than 0 MB",
+            )));
         }
         if val > max_mb {
-            return Err(CoreError::validation("最小記憶體不可大於最大記憶體"));
+            return Err(CoreError::validation(lang.tr(
+                "最小記憶體不可大於最大記憶體",
+                "Minimum memory cannot exceed maximum memory",
+            )));
         }
         Some(val)
     };
@@ -611,13 +680,21 @@ pub(crate) fn require_server_config(
     store: &ServerRegistryStore,
     name: &str,
 ) -> CoreResult<ServerConfig> {
+    let lang = crate::i18n::active_language();
     let target = name.trim();
     if target.is_empty() {
-        return Err(CoreError::validation("尚未選取伺服器"));
+        return Err(CoreError::validation(
+            lang.tr("尚未選取伺服器", "No server selected"),
+        ));
     }
-    store
-        .find_by_str(target)?
-        .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{target}")))
+    store.find_by_str(target)?.ok_or_else(|| {
+        let msg = if lang.is_english() {
+            format!("Server not found: {target}")
+        } else {
+            format!("找不到伺服器：{target}")
+        };
+        CoreError::validation(msg)
+    })
 }
 
 pub fn default_server_name_for(loader_index: i32, mc_version: &str) -> String {
@@ -709,7 +786,7 @@ pub fn prewarm_version_caches(user_data_dir: &Path) {
                     msm_infra::AppLogger::warn(
                         "catalog_prewarm",
                         format!(
-                            "啟動預載 {} 版本快取失敗：{err}",
+                            "Failed to prewarm {} version cache on startup: {err}",
                             loader.descriptor().display_name
                         ),
                     );
@@ -728,13 +805,17 @@ pub fn resolve_java_exe_for_mc(
     let req_service = MinecraftJavaRequirementService::new(&cache_dir);
     let required_major = req_service.resolve_required_major(mc_version)?;
 
+    let is_en = crate::i18n::is_english_active();
     let custom_trimmed = custom_java_path.trim();
     if !custom_trimmed.is_empty() {
         let p = PathBuf::from(custom_trimmed);
         if !p.is_file() {
-            return Err(CoreError::java(format!(
-                "找不到指定的自訂 Java 執行檔：{custom_trimmed}"
-            )));
+            let msg = if is_en {
+                format!("Custom Java executable not found: {custom_trimmed}")
+            } else {
+                format!("找不到指定的自訂 Java 執行檔：{custom_trimmed}")
+            };
+            return Err(CoreError::java(msg));
         }
         return Ok((p, required_major));
     }
@@ -745,9 +826,16 @@ pub fn resolve_java_exe_for_mc(
         .into_iter()
         .find(|rt| rt.major_version == required_major && rt.is_64_bit)
         .ok_or_else(|| {
-            CoreError::java(format!(
-                "Minecraft {mc_version} 需要 64 位元 Java {required_major}，請先至「Java 管理」頁面安裝對應版本或手動指定路徑。"
-            ))
+            let msg = if is_en {
+                format!(
+                    "Minecraft {mc_version} requires 64-bit Java {required_major}. Please install it from the Java Manager page or specify a path manually."
+                )
+            } else {
+                format!(
+                    "Minecraft {mc_version} 需要 64 位元 Java {required_major}，請先至「Java 管理」頁面安裝對應版本或手動指定路徑。"
+                )
+            };
+            CoreError::java(msg)
         })?;
     Ok((PathBuf::from(matched.path), required_major))
 }
@@ -758,29 +846,57 @@ pub fn evaluate_java_status(
     java_cache_ready: bool,
     detected_javas: &[msm_core::JavaRuntimeInfo],
 ) -> (bool, String) {
+    let lang = crate::i18n::active_language();
+    let is_en = lang.is_english();
     if !custom_java.is_empty() {
         if Path::new(custom_java).is_file() {
             if let Some(req) = required_java {
-                (true, format!("Java {req}（已自訂）"))
+                let label = if is_en {
+                    format!("Java {req} (Custom)")
+                } else {
+                    format!("Java {req}（已自訂）")
+                };
+                (true, label)
             } else {
-                (true, "已自訂 Java".to_owned())
+                (true, lang.tr("已自訂 Java", "Custom Java").to_owned())
             }
         } else {
-            (false, "自訂 Java 路徑不存在".to_owned())
+            (
+                false,
+                lang.tr("自訂 Java 路徑不存在", "Custom Java path not found")
+                    .to_owned(),
+            )
         }
     } else if let Some(req) = required_java {
         if !java_cache_ready {
-            (true, "Java 偵測中...".to_owned())
+            (
+                true,
+                lang.tr("Java 偵測中...", "Detecting Java...").to_owned(),
+            )
         } else if detected_javas
             .iter()
             .any(|rt| rt.major_version == req && Path::new(&rt.path).is_file())
         {
-            (true, format!("Java {req} 已就緒"))
+            let label = if is_en {
+                format!("Java {req} Ready")
+            } else {
+                format!("Java {req} 已就緒")
+            };
+            (true, label)
         } else {
-            (false, format!("缺少 Java {req}"))
+            let label = if is_en {
+                format!("Missing Java {req}")
+            } else {
+                format!("缺少 Java {req}")
+            };
+            (false, label)
         }
     } else {
-        (true, "Java 需求未快取".to_owned())
+        (
+            true,
+            lang.tr("Java 需求未快取", "Java requirement uncached")
+                .to_owned(),
+        )
     }
 }
 
@@ -793,10 +909,24 @@ pub fn create_server_online_with_progress<F>(
 where
     F: Fn(i32, &str) + Send + Sync,
 {
-    let name = ServerName::parse(input.name.trim())
-        .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
-    let minecraft_version = MinecraftVersion::parse(input.minecraft_version.trim())
-        .map_err(|e| CoreError::validation(format!("Minecraft 版本無效：{e}")))?;
+    let lang = crate::i18n::active_language();
+    let name = ServerName::parse(input.name.trim()).map_err(|e| {
+        let detail = crate::i18n::format_domain_error(&e, lang);
+        CoreError::validation(if lang.is_english() {
+            format!("Invalid server name: {detail}")
+        } else {
+            format!("伺服器名稱無效：{detail}")
+        })
+    })?;
+    let minecraft_version =
+        MinecraftVersion::parse(input.minecraft_version.trim()).map_err(|e| {
+            let detail = crate::i18n::format_domain_error(&e, lang);
+            CoreError::validation(if lang.is_english() {
+                format!("Invalid Minecraft version: {detail}")
+            } else {
+                format!("Minecraft 版本無效：{detail}")
+            })
+        })?;
     let loader_type = loader_from_index(input.loader_index)?;
     let (memory_max_mb, memory_min_mb) =
         parse_memory_pair(&input.memory_max_mb_text, &input.memory_min_mb_text)?;
@@ -811,10 +941,12 @@ where
     let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
     let server_dir = stable_root.join(name.as_str());
     if server_dir.exists() {
-        return Err(CoreError::validation(format!(
-            "伺服器目錄已存在：{}",
-            server_dir.display()
-        )));
+        let msg = if lang.is_english() {
+            format!("Server directory already exists: {}", server_dir.display())
+        } else {
+            format!("伺服器目錄已存在：{}", server_dir.display())
+        };
+        return Err(CoreError::validation(msg));
     }
     SafeFileSystem::resolve_stable_directory(&server_dir, true)?;
 
@@ -833,7 +965,7 @@ where
                 AppLogger::warn(
                     "server",
                     format!(
-                        "建立失敗後清理殘留資料夾失敗 ({})：{err}",
+                        "Failed to clean up leftover directory after creation failure ({}): {err}",
                         server_dir.display()
                     ),
                 );
@@ -865,7 +997,7 @@ where
                 AppLogger::warn(
                     "server",
                     format!(
-                        "初始化失敗後清理殘留資料夾失敗 ({})：{rm_err}",
+                        "Failed to clean up leftover directory after initialization failure ({}): {rm_err}",
                         server_dir.display()
                     ),
                 );
@@ -902,13 +1034,29 @@ where
     if input.source_kind != ImportSourceKind::Mrpack {
         return import_server_with_progress(servers_root, input, on_progress);
     }
+    let lang = crate::i18n::active_language();
     let source_raw = input.source_path.trim();
     if source_raw.is_empty() {
-        return Err(CoreError::validation("請先選擇 .mrpack 模組包檔案"));
+        return Err(CoreError::validation(lang.tr(
+            "請先選擇 .mrpack 模組包檔案",
+            "Please select a .mrpack modpack file",
+        )));
     }
-    let name = ServerName::parse(input.name.trim())
-        .map_err(|e| CoreError::validation(format!("伺服器名稱無效：{e}")))?;
-    on_progress(5, "正在讀取並解壓縮 .mrpack 覆寫檔...");
+    let name = ServerName::parse(input.name.trim()).map_err(|e| {
+        let detail = crate::i18n::format_domain_error(&e, lang);
+        CoreError::validation(if lang.is_english() {
+            format!("Invalid server name: {detail}")
+        } else {
+            format!("伺服器名稱無效：{detail}")
+        })
+    })?;
+    on_progress(
+        5,
+        lang.tr(
+            "正在讀取並解壓縮 .mrpack 覆寫檔...",
+            "Reading and extracting .mrpack overrides...",
+        ),
+    );
     let (imported, manifest) =
         ServerImportWorkflow::prepare_from_mrpack(servers_root, Path::new(source_raw), &name)?;
 
@@ -928,8 +1076,11 @@ where
     let _ = &mut on_boot_event;
     if manifest.loader_type.descriptor().supports_creation {
         extra_notes.push(
-            "已完成 .mrpack 匯入；為確保安全，不會自動啟動模組包內容，請先確認 EULA 與設定後於監控頁手動啟動"
-                .to_owned(),
+            lang.tr(
+                "已完成 .mrpack 匯入；為確保安全，不會自動啟動模組包內容，請先確認 EULA 與設定後於監控頁手動啟動",
+                ".mrpack import completed. For security, modpack servers are not auto-started; review EULA and settings, then start manually from Monitor.",
+            )
+            .to_owned(),
         );
     }
 
@@ -947,7 +1098,7 @@ where
     let final_note = if combined_note.is_empty() {
         None
     } else {
-        Some(combined_note.join("；"))
+        Some(combined_note.join(if lang.is_english() { "; " } else { "；" }))
     };
     Ok(ImportServerOutcome {
         server_name: imported.config.name().as_str().to_owned(),
@@ -970,12 +1121,24 @@ fn install_mrpack_loader_and_scripts<F>(
 where
     F: Fn(i32, &str) + Send + Sync,
 {
-    on_progress(20, "正在平行下載 .mrpack 模組資源...");
+    on_progress(
+        20,
+        crate::i18n::tr_active(
+            "正在平行下載 .mrpack 模組資源...",
+            "Downloading .mrpack mod files in parallel...",
+        ),
+    );
     let downloaded_count =
         ServerImportWorkflow::download_mrpack_files(manifest, &imported.server_dir)?;
 
     if manifest.loader_type.descriptor().supports_creation {
-        on_progress(55, "正在驗證 Java 並安裝載入器核心...");
+        on_progress(
+            55,
+            crate::i18n::tr_active(
+                "正在驗證 Java 並安裝載入器核心...",
+                "Verifying Java and installing loader core...",
+            ),
+        );
         let (java_exe, java_major) =
             resolve_java_exe_for_mc(user_data_dir, manifest.minecraft_version.as_str(), "")?;
         let launch_target = LoaderInstallerService::install_loader_with_progress(
@@ -1006,7 +1169,7 @@ where
         {
             AppLogger::warn_with_detail(
                 "import",
-                "匯入 .mrpack 後寫入 user_jvm_args.txt 失敗",
+                "Failed to write user_jvm_args.txt after .mrpack import",
                 &err,
             );
         }
@@ -1043,7 +1206,7 @@ fn cleanup_failed_mrpack_import(
     {
         msm_infra::AppLogger::warn(
             "import",
-            format!("MRPack 匯入失敗後清理清單登記失敗：{rerr}"),
+            format!("Failed to remove registry entry after .mrpack import failure: {rerr}"),
         );
     }
     if imported.server_dir.is_dir()
@@ -1052,7 +1215,7 @@ fn cleanup_failed_mrpack_import(
         msm_infra::AppLogger::warn(
             "import",
             format!(
-                "MRPack 匯入失敗後清理暫存目錄失敗 ({})：{rerr}",
+                "Failed to remove temporary directory after .mrpack import failure ({}): {rerr}",
                 imported.server_dir.display()
             ),
         );
@@ -1069,8 +1232,15 @@ pub fn upgrade_server_core(
 ) -> CoreResult<UpgradeOutcome> {
     let store = ServerRegistryStore::new(servers_root);
     let current = require_server_config(&store, server_name)?;
-    let parsed_mc = MinecraftVersion::parse(target_mc.trim())
-        .map_err(|e| CoreError::validation(format!("目標 Minecraft 版本無效：{e}")))?;
+    let lang = crate::i18n::active_language();
+    let parsed_mc = MinecraftVersion::parse(target_mc.trim()).map_err(|e| {
+        let detail = crate::i18n::format_domain_error(&e, lang);
+        CoreError::validation(if lang.is_english() {
+            format!("Invalid target Minecraft version: {detail}")
+        } else {
+            format!("目標 Minecraft 版本無效：{detail}")
+        })
+    })?;
     let (java_exe, java_major) =
         resolve_java_exe_for_mc(user_data_dir, parsed_mc.as_str(), current.java_path())?;
     let backup_root = require_configured_backup_dir(
@@ -1116,6 +1286,8 @@ fn auto_detect_java_for_mc_with_network(
     let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
     let mut runtimes = detector.detect_all().unwrap_or_default();
     runtimes.retain(|rt| rt.is_64_bit && Path::new(&rt.path).is_file());
+    let lang = crate::i18n::active_language();
+    let is_en = lang.is_english();
     if let Some(req) = required {
         if let Some(matched) = runtimes.iter().find(|rt| rt.major_version == req) {
             let ver = if matched.detailed_version.is_empty() {
@@ -1123,12 +1295,19 @@ fn auto_detect_java_for_mc_with_network(
             } else {
                 matched.detailed_version.clone()
             };
-            let hint = format!("需要 Java {req} · 本機已就緒 ({ver})");
+            let hint = if is_en {
+                format!("Requires Java {req} · Ready locally ({ver})")
+            } else {
+                format!("需要 Java {req} · 本機已就緒 ({ver})")
+            };
             return Ok((matched.path.clone(), hint));
         }
-        return Err(CoreError::validation(format!(
-            "缺少 Java {req} · 請至左側「Java 管理」安裝或手動瀏覽指定"
-        )));
+        let msg = if is_en {
+            format!("Missing Java {req} · Install from Java Manager on the left or browse manually")
+        } else {
+            format!("缺少 Java {req} · 請至左側「Java 管理」安裝或手動瀏覽指定")
+        };
+        return Err(CoreError::validation(msg));
     }
     if let Some(first) = runtimes.first() {
         let ver = if first.detailed_version.is_empty() {
@@ -1139,17 +1318,22 @@ fn auto_detect_java_for_mc_with_network(
         AppLogger::warn(
             "java",
             format!(
-                "無法自 Mojang 官方 JSON 確認 MC {mc_version} 所需 Java 主版本，暫時挑選偵測到的第一個 Java ({ver})，請確認相容性"
+                "Could not determine official Java requirement for MC {mc_version} from Mojang metadata; tentatively using first detected Java ({ver})"
             ),
         );
-        return Ok((
-            first.path.clone(),
-            format!("⚠️ 無法確認官方 Java 需求，暫選 {ver}（請確認是否相容）"),
-        ));
+        let hint = if is_en {
+            format!(
+                "⚠️ Could not verify official Java requirement; tentatively selected {ver} (verify compatibility)"
+            )
+        } else {
+            format!("⚠️ 無法確認官方 Java 需求，暫選 {ver}（請確認是否相容）")
+        };
+        return Ok((first.path.clone(), hint));
     }
-    Err(CoreError::validation(
+    Err(CoreError::validation(lang.tr(
         "未偵測到本機 Java，請至左側「Java 管理」安裝或手動瀏覽指定",
-    ))
+        "No local Java detected. Install one from Java Manager or browse manually.",
+    )))
 }
 
 pub fn preview_java_and_recommended_jvm(
@@ -1165,6 +1349,8 @@ pub fn preview_java_and_recommended_jvm(
     let detector = JavaRuntimeDetector::with_system_defaults(cache_dir);
     let runtimes = detector.detect_all().unwrap_or_default();
 
+    let lang = crate::i18n::active_language();
+    let is_en = lang.is_english();
     let trimmed_java = java_path.trim();
     let (recommended_major, java_hint) = if !trimmed_java.is_empty() {
         let matched = runtimes
@@ -1173,21 +1359,46 @@ pub fn preview_java_and_recommended_jvm(
         match (required, matched) {
             (Some(req), Some(rt)) if rt.major_version == req => (
                 Some(req),
-                format!("需要 Java {req} · 已指定 (Java {})", rt.major_version),
+                if is_en {
+                    format!("Requires Java {req} · Selected (Java {})", rt.major_version)
+                } else {
+                    format!("需要 Java {req} · 已指定 (Java {})", rt.major_version)
+                },
             ),
             (Some(req), Some(rt)) => (
                 Some(req),
-                format!(
-                    "需要 Java {req} · 目前指定為 Java {}（建議使用 Java {req}，可點「自動偵測」切換）",
-                    rt.major_version
-                ),
+                if is_en {
+                    format!(
+                        "Requires Java {req} · Currently Java {} (Java {req} recommended; click Auto-Detect to switch)",
+                        rt.major_version
+                    )
+                } else {
+                    format!(
+                        "需要 Java {req} · 目前指定為 Java {}（建議使用 Java {req}，可點「自動偵測」切換）",
+                        rt.major_version
+                    )
+                },
             ),
-            (Some(req), None) => (Some(req), format!("需要 Java {req} · 已自訂 Java 路徑")),
+            (Some(req), None) => (
+                Some(req),
+                if is_en {
+                    format!("Requires Java {req} · Custom Java path")
+                } else {
+                    format!("需要 Java {req} · 已自訂 Java 路徑")
+                },
+            ),
             (None, Some(rt)) => (
                 Some(rt.major_version),
-                format!("已指定 Java {}", rt.major_version),
+                if is_en {
+                    format!("Selected Java {}", rt.major_version)
+                } else {
+                    format!("已指定 Java {}", rt.major_version)
+                },
             ),
-            (None, None) => (None, "已自訂 Java 路徑".to_owned()),
+            (None, None) => (
+                None,
+                lang.tr("已自訂 Java 路徑", "Custom Java path").to_owned(),
+            ),
         }
     } else if let Some(req) = required {
         if let Some(rt) = runtimes.iter().find(|r| r.major_version == req) {
@@ -1198,18 +1409,40 @@ pub fn preview_java_and_recommended_jvm(
             };
             (
                 Some(req),
-                format!("需要 Java {req} · 本機已就緒 ({ver})，留空將自動使用"),
+                if is_en {
+                    format!("Requires Java {req} · Ready locally ({ver}); auto-selected if blank")
+                } else {
+                    format!("需要 Java {req} · 本機已就緒 ({ver})，留空將自動使用")
+                },
             )
         } else {
             (
                 Some(req),
-                format!("缺少 Java {req} · 請至「Java 管理」安裝或手動瀏覽指定"),
+                if is_en {
+                    format!("Missing Java {req} · Install from Java Manager or browse manually")
+                } else {
+                    format!("缺少 Java {req} · 請至「Java 管理」安裝或手動瀏覽指定")
+                },
             )
         }
     } else if !mc_version.trim().is_empty() {
-        (None, "正在取得此版本官方 Java 需求...".to_owned())
+        (
+            None,
+            lang.tr(
+                "正在取得此版本官方 Java 需求...",
+                "Fetching official Java requirement for this version...",
+            )
+            .to_owned(),
+        )
     } else {
-        (None, "留空將自動偵測並使用本機相容 Java".to_owned())
+        (
+            None,
+            lang.tr(
+                "留空將自動偵測並使用本機相容 Java",
+                "Leave blank to auto-detect a compatible local Java",
+            )
+            .to_owned(),
+        )
     };
 
     let rec_args =
@@ -1218,13 +1451,23 @@ pub fn preview_java_and_recommended_jvm(
         .iter()
         .any(|a| a.eq_ignore_ascii_case("-XX:+UseZGC"))
     {
-        "Java 21+ 推薦 ZGC"
+        lang.tr("Java 21+ 推薦 ZGC", "Java 21+ recommended ZGC")
     } else if recommended_major.is_some() {
-        "Java 8–17 推薦 G1GC (Aikar's Flags)"
+        lang.tr(
+            "Java 8–17 推薦 G1GC (Aikar's Flags)",
+            "Java 8-17 recommended G1GC (Aikar's Flags)",
+        )
     } else {
-        "預設推薦 G1GC (Aikar's Flags)"
+        lang.tr(
+            "預設推薦 G1GC (Aikar's Flags)",
+            "Default recommended G1GC (Aikar's Flags)",
+        )
     };
-    let preview = format!("{gc_mode}：{}", rec_args.join(" "));
+    let preview = if is_en {
+        format!("{gc_mode}: {}", rec_args.join(" "))
+    } else {
+        format!("{gc_mode}：{}", rec_args.join(" "))
+    };
     (java_hint, preview)
 }
 
@@ -1294,7 +1537,7 @@ pub fn resolve_required_java_major(user_data_dir: &Path, mc_version: &str) -> Op
         Err(err) => {
             AppLogger::warn_with_detail(
                 "java_req",
-                format!("查詢 Minecraft {trimmed} 官方 Java 需求失敗"),
+                format!("Failed to fetch official Java requirement for Minecraft {trimmed}"),
                 &err,
             );
             None
@@ -1306,8 +1549,12 @@ pub fn redetect_single_server(servers_root: &Path, server_name: &str) -> CoreRes
     let store = ServerRegistryStore::new(servers_root);
     let existing = require_server_config(&store, server_name)?;
     let server_dir = Path::new(existing.path());
+    let lang = crate::i18n::active_language();
     if !server_dir.is_dir() {
-        return Err(CoreError::validation("重新偵測失敗：伺服器目錄不存在"));
+        return Err(CoreError::validation(lang.tr(
+            "重新偵測失敗：伺服器目錄不存在",
+            "Re-detection failed: server directory does not exist",
+        )));
     }
 
     let detected = ServerInspector::inspect_directory(server_dir);
@@ -1317,9 +1564,10 @@ pub fn redetect_single_server(servers_root: &Path, server_name: &str) -> CoreRes
             .join(ServerDefaults::SERVER_PROPERTIES_FILE)
             .is_file();
     if !has_valid {
-        return Err(CoreError::validation(
+        return Err(CoreError::validation(lang.tr(
             "重新偵測失敗：目錄不包含有效的 Minecraft 伺服器檔案",
-        ));
+            "Re-detection failed: directory does not contain valid Minecraft server files",
+        )));
     }
 
     let next_loader = if detected.loader_type != LoaderKind::Unknown {

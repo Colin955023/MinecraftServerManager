@@ -148,7 +148,10 @@ pub fn add_player_to_list(
 ) -> CoreResult<()> {
     let name = player_name.trim();
     if name.is_empty() {
-        return Err(CoreError::validation("玩家名稱不可為空"));
+        return Err(CoreError::validation(crate::i18n::tr_active(
+            "玩家名稱不可為空",
+            "Player name cannot be empty",
+        )));
     }
     let mut bundle = ServerPlayerConfigStore::load_bundle(server_dir)?;
     let uuid = bundle
@@ -305,16 +308,28 @@ pub fn truncate_crash_report_preview(content: String) -> String {
     while end > 0 && !content.is_char_boundary(end) {
         end -= 1;
     }
-    format!(
-        "{}\n\n--- [已截斷：崩潰報告超過 128 KB，完整內容共 {} 位元組，請點選「開啟檔案」或至 crash-reports 目錄檢視] ---",
-        &content[..end],
-        content.len()
-    )
+    if crate::i18n::is_english_active() {
+        format!(
+            "{}\n\n--- [Truncated: crash report exceeds 128 KB ({} bytes total). Click 'Open File' or open the crash-reports folder to view the full report] ---",
+            &content[..end],
+            content.len()
+        )
+    } else {
+        format!(
+            "{}\n\n--- [已截斷：崩潰報告超過 128 KB，完整內容共 {} 位元組，請點選「開啟檔案」或至 crash-reports 目錄檢視] ---",
+            &content[..end],
+            content.len()
+        )
+    }
 }
 
 pub fn read_crash_report(server_dir: &Path, file_name: &str) -> CoreResult<String> {
-    let safe_name = SafeFileSystem::sanitize_single_file_name(file_name)
-        .map_err(|_| CoreError::validation("崩潰報告檔名無效或包含非法路徑"))?;
+    let safe_name = SafeFileSystem::sanitize_single_file_name(file_name).map_err(|_| {
+        CoreError::validation(crate::i18n::tr_active(
+            "崩潰報告檔名無效或包含非法路徑",
+            "Invalid crash report file name or path",
+        ))
+    })?;
 
     let path = server_dir
         .join(ServerDefaults::CRASH_REPORTS_DIR)
@@ -324,18 +339,31 @@ pub fn read_crash_report(server_dir: &Path, file_name: &str) -> CoreResult<Strin
 }
 
 pub fn delete_crash_report(server_dir: &Path, file_name: &str) -> CoreResult<()> {
-    let safe_name = SafeFileSystem::sanitize_single_file_name(file_name)
-        .map_err(|_| CoreError::validation("崩潰報告檔名無效或包含非法路徑"))?;
+    let safe_name = SafeFileSystem::sanitize_single_file_name(file_name).map_err(|_| {
+        CoreError::validation(crate::i18n::tr_active(
+            "崩潰報告檔名無效或包含非法路徑",
+            "Invalid crash report file name or path",
+        ))
+    })?;
     let target = server_dir
         .join(ServerDefaults::CRASH_REPORTS_DIR)
         .join(&safe_name);
     if !target.is_file() {
-        return Err(CoreError::validation(format!(
-            "找不到崩潰報告：{safe_name}"
-        )));
+        let msg = if crate::i18n::is_english_active() {
+            format!("Crash report not found: {safe_name}")
+        } else {
+            format!("找不到崩潰報告：{safe_name}")
+        };
+        return Err(CoreError::validation(msg));
     }
-    SafeFileSystem::remove_file_checked(&target)
-        .map_err(|e| CoreError::io(format!("刪除崩潰報告失敗：{e}")))
+    SafeFileSystem::remove_file_checked(&target).map_err(|e| {
+        let msg = if crate::i18n::is_english_active() {
+            format!("Failed to delete crash report: {e}")
+        } else {
+            format!("刪除崩潰報告失敗：{e}")
+        };
+        CoreError::io(msg)
+    })
 }
 
 static LOGICAL_CPU_CORES: OnceLock<f64> = OnceLock::new();
@@ -545,20 +573,32 @@ impl ServerMonitorSession {
         user_data_dir: &Path,
         server_name: &str,
     ) -> CoreResult<PreparedServerLaunch> {
+        let is_en = crate::i18n::is_english_active();
         let cfg = ServerRegistryStore::new(servers_root)
             .find_by_str(server_name)?
-            .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{server_name}")))?;
+            .ok_or_else(|| {
+                CoreError::validation(if is_en {
+                    format!("Server not found: {server_name}")
+                } else {
+                    format!("找不到伺服器：{server_name}")
+                })
+            })?;
         let server_dir = PathBuf::from(cfg.path());
         if !server_dir.is_dir() {
-            return Err(CoreError::validation(format!(
-                "找不到伺服器目錄：{}",
-                server_dir.display()
-            )));
+            return Err(CoreError::validation(if is_en {
+                format!("Server directory not found: {}", server_dir.display())
+            } else {
+                format!("找不到伺服器目錄：{}", server_dir.display())
+            }));
         }
 
         let launch_target =
             detect_launch_target(&server_dir, cfg.loader_type()).ok_or_else(|| {
-                CoreError::validation("找不到核心啟動檔（例如 server.jar 或 win_args.txt）")
+                CoreError::validation(if is_en {
+                    "Core launch file not found (e.g., server.jar or win_args.txt)"
+                } else {
+                    "找不到核心啟動檔（例如 server.jar 或 win_args.txt）"
+                })
             })?;
         SafeScriptValidator::validate_jvm_args(cfg.jvm_args())?;
         SafeScriptValidator::validate_launch_target(&server_dir, &launch_target)?;
@@ -599,7 +639,7 @@ impl ServerMonitorSession {
             {
                 msm_infra::AppLogger::error_with_detail(
                     "monitor",
-                    "啟動前刷新 user_jvm_args.txt 失敗，略過並繼續啟動",
+                    "Failed to refresh user_jvm_args.txt before launch; continuing startup",
                     &err,
                 );
             }
@@ -617,7 +657,7 @@ impl ServerMonitorSession {
             ) {
                 msm_infra::AppLogger::error_with_detail(
                     "monitor",
-                    "啟動前刷新受管 start_server.bat 失敗，略過並繼續啟動",
+                    "Failed to refresh managed start_server.bat before launch; continuing startup",
                     &err,
                 );
             }
@@ -672,8 +712,12 @@ impl ServerMonitorSession {
         prepared: PreparedServerLaunch,
         user_data_dir: &Path,
     ) -> CoreResult<u32> {
+        let is_en = crate::i18n::is_english_active();
         if self.process.is_some() {
-            return Err(CoreError::process("伺服器已在執行中"));
+            return Err(CoreError::process(crate::i18n::tr_active(
+                "伺服器已在執行中",
+                "Server is already running",
+            )));
         }
         let managed = ProcessRunner::new().spawn_managed(&prepared.spec)?;
         let pid = managed.pid();
@@ -689,21 +733,40 @@ impl ServerMonitorSession {
 
         let running = RunningServerRegistry::with_win32(user_data_dir);
         if let Err(err) = running.record(&self.server_name, pid) {
-            let msg = format!("寫入執行中登記表失敗：{err}");
-            msm_infra::AppLogger::warn_with_detail("monitor", "寫入執行中登記表失敗", &err);
+            let msg = if is_en {
+                format!("Failed to write running-server registry: {err}")
+            } else {
+                format!("寫入執行中登記表失敗：{err}")
+            };
+            msm_infra::AppLogger::warn_with_detail(
+                "monitor",
+                "Failed to write running-server registry",
+                &err,
+            );
             self.pending_warnings.push(msg);
         }
 
-        self.ingest_lines(&[format!(
-            "[System] 已啟動伺服器（PID {pid}，Java：{}），等待就緒訊號...",
-            prepared.java_display
-        )]);
+        let start_line = if is_en {
+            format!(
+                "[System] Server started (PID {pid}, Java: {}), waiting for ready signal...",
+                prepared.java_display
+            )
+        } else {
+            format!(
+                "[System] 已啟動伺服器（PID {pid}，Java：{}），等待就緒訊號...",
+                prepared.java_display
+            )
+        };
+        self.ingest_lines(&[start_line]);
         Ok(pid)
     }
 
     pub fn start_server(&mut self, servers_root: &Path, user_data_dir: &Path) -> CoreResult<u32> {
         if self.process.is_some() {
-            return Err(CoreError::process("伺服器已在執行中"));
+            return Err(CoreError::process(crate::i18n::tr_active(
+                "伺服器已在執行中",
+                "Server is already running",
+            )));
         }
         let prepared = Self::prepare_start_server(servers_root, user_data_dir, &self.server_name)?;
         self.spawn_prepared_server(prepared, user_data_dir)
@@ -715,10 +778,16 @@ impl ServerMonitorSession {
             return Ok(());
         }
         if trimmed.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0')) {
-            return Err(CoreError::validation("指令不可包含換行或空字元"));
+            return Err(CoreError::validation(crate::i18n::tr_active(
+                "指令不可包含換行或空字元",
+                "Command cannot contain newlines or null characters",
+            )));
         }
         let Some(proc) = self.process.as_ref() else {
-            return Err(CoreError::process("伺服器目前未在執行中，無法送出指令"));
+            return Err(CoreError::process(crate::i18n::tr_active(
+                "伺服器目前未在執行中，無法送出指令",
+                "Server is not running; cannot send command",
+            )));
         };
         proc.write_stdin_line(trimmed)?;
         self.history.push(trimmed);
@@ -735,10 +804,11 @@ impl ServerMonitorSession {
             return Ok(());
         };
         let pid = proc.pid();
+        let is_en = crate::i18n::is_english_active();
         if let Err(err) = proc.kill() {
             AppLogger::error_with_detail(
                 "monitor",
-                format!("強制終止子行程失敗 ({})", self.server_name),
+                format!("Failed to force-stop child process ({})", self.server_name),
                 &err,
             );
             return Err(err);
@@ -751,14 +821,18 @@ impl ServerMonitorSession {
                     std::thread::sleep(std::time::Duration::from_millis(25));
                 }
                 Ok(None) => {
-                    return Err(CoreError::process(format!(
-                        "已送出強制終止，但伺服器行程 PID {pid} 在 10 秒內仍未確認退出"
-                    )));
+                    return Err(CoreError::process(if is_en {
+                        format!(
+                            "Force-stop signal sent, but server process PID {pid} did not confirm exit within 10 seconds"
+                        )
+                    } else {
+                        format!("已送出強制終止，但伺服器行程 PID {pid} 在 10 秒內仍未確認退出")
+                    }));
                 }
                 Err(err) => {
                     AppLogger::error_with_detail(
                         "monitor",
-                        format!("無法確認伺服器行程 PID {pid} 已退出"),
+                        format!("Failed to confirm exit of server process PID {pid}"),
                         &err,
                     );
                     return Err(err);
@@ -771,22 +845,37 @@ impl ServerMonitorSession {
             AppLogger::warn(
                 "monitor",
                 format!(
-                    "強制終止後等待輸出讀取執行緒逾時 ({})，略過阻塞等待",
+                    "Timed out waiting for output reader threads after force-stop ({}); skipping blocking wait",
                     self.server_name
                 ),
             );
         }
         if let Err(err) = RunningServerRegistry::with_win32(user_data_dir).remove(&self.server_name)
         {
-            let msg = format!("清理執行中伺服器登記表失敗 ({})：{err}", self.server_name);
+            let msg = if is_en {
+                format!(
+                    "Failed to clean up running-server registry ({}): {err}",
+                    self.server_name
+                )
+            } else {
+                format!("清理執行中伺服器登記表失敗 ({})：{err}", self.server_name)
+            };
             AppLogger::warn_with_detail(
                 "monitor",
-                format!("清理執行中伺服器登記表失敗 ({})", self.server_name),
+                format!(
+                    "Failed to clean up running-server registry ({})",
+                    self.server_name
+                ),
                 &err,
             );
             self.pending_warnings.push(msg);
         }
-        self.ingest_lines(&[format!("[System] 已強制終止伺服器行程（PID={pid}）")]);
+        let kill_line = if is_en {
+            format!("[System] Server process force-stopped (PID={pid})")
+        } else {
+            format!("[System] 已強制終止伺服器行程（PID={pid}）")
+        };
+        self.ingest_lines(&[kill_line]);
         self.is_ready = false;
         self.memory_mb = 0;
         self.cpu_percent_tenths = 0;
@@ -801,9 +890,15 @@ impl ServerMonitorSession {
         let (bind_ip, port) = read_server_bind_endpoint(server_dir);
         let host = bind_ip.as_deref().unwrap_or("0.0.0.0");
         std::net::TcpListener::bind((host, port)).map_err(|_| {
-            CoreError::process(format!(
-                "通訊埠 {host}:{port} 已被其他程式佔用，請先關閉該程式或修改 server.properties 的 server-port / server-ip"
-            ))
+            CoreError::process(if crate::i18n::is_english_active() {
+                format!(
+                    "Port {host}:{port} is already in use by another program. Stop that program or change server-port / server-ip in server.properties."
+                )
+            } else {
+                format!(
+                    "通訊埠 {host}:{port} 已被其他程式佔用，請先關閉該程式或修改 server.properties 的 server-port / server-ip"
+                )
+            })
         })?;
         Ok(port)
     }
@@ -819,7 +914,10 @@ impl ServerMonitorSession {
                 Err(err) => {
                     AppLogger::warn_with_detail(
                         "monitor",
-                        format!("查詢伺服器「{}」行程狀態失敗", self.server_name),
+                        format!(
+                            "Failed to query process status for server '{}'",
+                            self.server_name
+                        ),
                         &err,
                     );
                     None
@@ -944,7 +1042,10 @@ impl ServerMonitorSession {
                     self.last_stats_error_logged = true;
                     msm_infra::AppLogger::warn_with_detail(
                         "monitor",
-                        format!("讀取伺服器「{}」(PID {pid}) 資源快照失敗", self.server_name),
+                        format!(
+                            "Failed to read resource snapshot for server '{}' (PID {pid})",
+                            self.server_name
+                        ),
                         &err,
                     );
                 }
@@ -964,7 +1065,7 @@ impl ServerMonitorSession {
                 msm_infra::AppLogger::warn(
                     "monitor",
                     format!(
-                        "等待伺服器「{}」輸出讀取執行緒結束逾時，略過阻塞等待",
+                        "Timed out waiting for output reader threads for server '{}'; skipping blocking wait",
                         self.server_name
                     ),
                 );
@@ -984,17 +1085,33 @@ impl ServerMonitorSession {
         self.started_at = None;
         self.players.clear();
 
+        let is_en = crate::i18n::is_english_active();
         let running = RunningServerRegistry::with_win32(user_data_dir);
         if let Err(err) = running.remove(&self.server_name) {
-            let msg = format!("移除執行中登記表失敗 ({})：{err}", self.server_name);
+            let msg = if is_en {
+                format!(
+                    "Failed to remove running-server registry entry ({}): {err}",
+                    self.server_name
+                )
+            } else {
+                format!("移除執行中登記表失敗 ({})：{err}", self.server_name)
+            };
             msm_infra::AppLogger::warn_with_detail(
                 "monitor",
-                format!("移除執行中登記表失敗 ({})", self.server_name),
+                format!(
+                    "Failed to remove running-server registry entry ({})",
+                    self.server_name
+                ),
                 &err,
             );
             self.pending_warnings.push(msg);
         }
-        self.ingest_lines(&[format!("[System] 伺服器已停止（結束代碼 {exit_code}）")]);
+        let stop_line = if is_en {
+            format!("[System] Server stopped (exit code {exit_code})")
+        } else {
+            format!("[System] 伺服器已停止（結束代碼 {exit_code}）")
+        };
+        self.ingest_lines(&[stop_line]);
         delta.state_changed = true;
         delta.players_changed = true;
         delta.console_changed = true;
@@ -1015,7 +1132,7 @@ pub fn stop_all_sessions(
         {
             AppLogger::warn_with_detail(
                 "monitor",
-                format!("送出 stop 指令至「{}」失敗", s.server_name()),
+                format!("Failed to send stop command to '{}'", s.server_name()),
                 &err,
             );
         }
@@ -1036,7 +1153,7 @@ pub fn stop_all_sessions(
                 if let Err(err) = s.force_kill(user_data_dir) {
                     AppLogger::error_with_detail(
                         "monitor",
-                        format!("強制終止伺服器失敗 ({})", s.server_name()),
+                        format!("Failed to force-stop server ({})", s.server_name()),
                         &err,
                     );
                     failed.push(s);
@@ -1222,6 +1339,7 @@ pub fn build_player_roster(server_dir: &Path, online_players: &[String]) -> Vec<
     rows
 }
 
+// Always read via ServerPropertiesStore::load() to keep os error 32 retries and size caps.
 pub fn read_server_bind_endpoint(server_dir: &Path) -> (Option<String>, u16) {
     let props_path = server_dir.join(ServerDefaults::SERVER_PROPERTIES_FILE);
     let doc = match msm_infra::config::ServerPropertiesStore::load(server_dir) {
@@ -1230,7 +1348,7 @@ pub fn read_server_bind_endpoint(server_dir: &Path) -> (Option<String>, u16) {
             if props_path.exists() {
                 msm_infra::AppLogger::warn_with_detail(
                     "monitor",
-                    "讀取 server.properties 失敗，改以預設 0.0.0.0:25565",
+                    "Failed to read server.properties; falling back to default 0.0.0.0:25565",
                     &err,
                 );
             }

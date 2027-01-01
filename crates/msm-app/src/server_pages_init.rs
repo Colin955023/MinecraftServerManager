@@ -56,7 +56,7 @@ pub fn format_init_failure_tail(
     max_bytes: usize,
 ) -> String {
     if lines.is_empty() || max_lines == 0 || max_bytes == 0 {
-        return "（無主控台輸出）".to_owned();
+        return crate::i18n::tr_active("（無主控台輸出）", "(No console output)").to_owned();
     }
     let skip = lines.len().saturating_sub(max_lines);
     let mut joined = lines
@@ -70,7 +70,8 @@ pub fn format_init_failure_tail(
         while start < joined.len() && !joined.is_char_boundary(start) {
             start += 1;
         }
-        joined = format!("...(已截斷前段)\n{}", &joined[start..]);
+        let prefix = crate::i18n::tr_active("...(已截斷前段)", "...(earlier output truncated)");
+        joined = format!("{prefix}\n{}", &joined[start..]);
     }
     joined
 }
@@ -151,14 +152,25 @@ where
     E: FnMut(InitBootEvent) + Send + Sync,
 {
     let store = ServerRegistryStore::new(servers_root);
-    let cfg = store
-        .find_by_str(server_name)?
-        .ok_or_else(|| CoreError::validation(format!("找不到伺服器：{server_name}")))?;
+    let cfg = store.find_by_str(server_name)?.ok_or_else(|| {
+        let msg = if crate::i18n::is_english_active() {
+            format!("Server not found: {server_name}")
+        } else {
+            format!("找不到伺服器：{server_name}")
+        };
+        CoreError::validation(msg)
+    })?;
     let loader = cfg.loader_type();
     if loader.descriptor().supports_creation
         && !ServerIntegrityService::inspect(server_dir, loader).is_valid
     {
-        on_progress(15, "正在驗證 Java 並補裝載入器核心結構...");
+        on_progress(
+            15,
+            crate::i18n::tr_active(
+                "正在驗證 Java 並補裝載入器核心結構...",
+                "Verifying Java and installing missing loader core files...",
+            ),
+        );
         let (java_exe, java_major) = resolve_java_exe_for_mc(
             user_data_dir,
             cfg.minecraft_version().as_str(),
@@ -189,7 +201,7 @@ where
         {
             AppLogger::warn_with_detail(
                 "import",
-                "匯入補裝核心後寫入 user_jvm_args.txt 失敗",
+                "Failed to write user_jvm_args.txt after restoring loader core during import",
                 &err,
             );
         }
@@ -215,7 +227,13 @@ where
         );
     }
 
-    on_progress(80, "正在執行初次啟動驗證...");
+    on_progress(
+        80,
+        crate::i18n::tr_active(
+            "正在執行初次啟動驗證...",
+            "Running initial startup verification...",
+        ),
+    );
     verify_server_initial_boot_with_events(
         servers_root,
         user_data_dir,
@@ -262,7 +280,11 @@ where
     E: FnMut(InitBootEvent) + Send + Sync,
 {
     let _init_guard = InitVerificationGuard::acquire();
-    let stage_msg = "正在檢查通訊埠並初次啟動伺服器以初始化檔案...";
+    let is_en = crate::i18n::is_english_active();
+    let stage_msg = crate::i18n::tr_active(
+        "正在檢查通訊埠並初次啟動伺服器以初始化檔案...",
+        "Checking port and starting server for initial setup...",
+    );
     on_stage(stage_msg);
     ServerMonitorSession::check_port_available(server_dir)?;
     on_boot_event(InitBootEvent::Started {
@@ -275,12 +297,16 @@ where
     if let Err(err) = session.start_server(servers_root, user_data_dir) {
         AppLogger::warn_with_detail(
             "init",
-            format!("初始化啟動伺服器失敗（{server_name}）"),
+            format!("Failed to start server during initial verification ({server_name})"),
             &err,
         );
         on_boot_event(InitBootEvent::Finished {
             verified_ready: false,
-            summary: format!("啟動失敗：{err}"),
+            summary: if is_en {
+                format!("Startup failed: {err}")
+            } else {
+                format!("啟動失敗：{err}")
+            },
         });
         return Err(err);
     }
@@ -295,13 +321,16 @@ where
     );
 
     if ready_detected {
-        let stop_msg = "伺服器已就緒，正在平順停止以完成初始化...";
+        let stop_msg = crate::i18n::tr_active(
+            "伺服器已就緒，正在平順停止以完成初始化...",
+            "Server is ready; stopping gracefully to finish setup...",
+        );
         on_stage(stop_msg);
         on_boot_event(InitBootEvent::Stage(stop_msg.to_owned()));
         if let Err(err) = session.stop_server() {
             AppLogger::warn_with_detail(
                 "init",
-                format!("初始化驗證送出 stop 指令失敗（{server_name}）"),
+                format!("Failed to send stop command during initial verification ({server_name})"),
                 &err,
             );
         }
@@ -330,7 +359,9 @@ where
             );
             AppLogger::error_with_detail(
                 "init",
-                format!("初始化驗證就緒後強制終止伺服器失敗（{server_name}）｜最後輸出：\n{tail}"),
+                format!(
+                    "Failed to force stop server after ready verification ({server_name}) | Last output:\n{tail}"
+                ),
                 &err,
             );
         }
@@ -343,12 +374,14 @@ where
             AppLogger::error(
                 "init",
                 format!(
-                    "初始化驗證後仍有伺服器行程無法終止（{server_name}），請至監控頁或工作管理員手動確認｜最後輸出：\n{tail}"
+                    "Server process still running after initial verification ({server_name}) | Last output:\n{tail}"
                 ),
             );
-            let summary =
-                "伺服器已就緒，但初始化結束後未能確認停止行程，請檢查監控視窗或手動結束 Java 行程"
-                    .to_owned();
+            let summary = crate::i18n::tr_active(
+                "伺服器已就緒，但初始化結束後未能確認停止行程，請檢查監控視窗或手動結束 Java 行程",
+                "Server became ready, but its process could not be confirmed stopped after setup. Please check the Monitor page or end the Java process manually.",
+            )
+            .to_owned();
             on_boot_event(InitBootEvent::Finished {
                 verified_ready: false,
                 summary: summary.clone(),
@@ -359,7 +392,11 @@ where
                 summary,
             });
         }
-        let summary = "已完成初次啟動初始化並驗證伺服器可正常啟動".to_owned();
+        let summary = crate::i18n::tr_active(
+            "已完成初次啟動初始化並驗證伺服器可正常啟動",
+            "Initial startup completed and verified successfully.",
+        )
+        .to_owned();
         on_boot_event(InitBootEvent::Finished {
             verified_ready: true,
             summary: summary.clone(),
@@ -388,21 +425,28 @@ where
                 AppLogger::warn(
                     "init",
                     format!(
-                        "初始化啟動逾時（{server_name}，超過 180 秒尚未就緒，已強制終止）｜最後輸出：\n{tail}"
+                        "Initial startup timed out ({server_name}, >180s without ready state, force stopped) | Last output:\n{tail}"
                     ),
                 );
-                "初次啟動初始化逾時（超過 180 秒尚未就緒），請於監控視窗檢查日誌".to_owned()
+                crate::i18n::tr_active(
+                    "初次啟動初始化逾時（超過 180 秒尚未就緒），請於監控視窗檢查日誌",
+                    "Initial startup timed out (not ready after 180s). Check the Monitor console logs.",
+                )
+                .to_owned()
             }
             Err(err) => {
                 AppLogger::error_with_detail(
                     "init",
                     format!(
-                        "初次啟動逾時後強制停止伺服器失敗（{server_name}）｜最後輸出：\n{tail}"
+                        "Failed to force stop server after initial startup timeout ({server_name}) | Last output:\n{tail}"
                     ),
                     &err,
                 );
-                "初次啟動初始化逾時（超過 180 秒尚未就緒），且無法確認停止行程，請手動結束 Java 行程"
-                    .to_owned()
+                crate::i18n::tr_active(
+                    "初次啟動初始化逾時（超過 180 秒尚未就緒），且無法確認停止行程，請手動結束 Java 行程",
+                    "Initial startup timed out (not ready after 180s) and the process could not be confirmed stopped. Please end the Java process manually.",
+                )
+                .to_owned()
             }
         };
         on_boot_event(InitBootEvent::Finished {
@@ -423,11 +467,15 @@ where
     );
     AppLogger::warn(
         "init",
-        format!("初始化啟動提前結束（{server_name}，已保留伺服器檔案供檢查）｜最後輸出：\n{tail}"),
+        format!(
+            "Initial startup exited early ({server_name}, server files kept for inspection) | Last output:\n{tail}"
+        ),
     );
-    let summary =
-        "伺服器結構已建立，但初次啟動提前結束；請檢視監控主控台或 logs/latest.log 錯誤訊息"
-            .to_owned();
+    let summary = crate::i18n::tr_active(
+        "伺服器結構已建立，但初次啟動提前結束；請檢視監控主控台或 logs/latest.log 錯誤訊息",
+        "Server files were created, but initial startup exited early. Check the Monitor console or logs/latest.log for errors.",
+    )
+    .to_owned();
     on_boot_event(InitBootEvent::Finished {
         verified_ready: false,
         summary: summary.clone(),
@@ -451,12 +499,21 @@ where
     E: FnMut(InitBootEvent) + Send + Sync,
 {
     let accept_eula = input.accept_eula;
-    on_stage("步驟 1/3：正在驗證 Java 並下載安裝載入器核心...");
+    let is_en = crate::i18n::is_english_active();
+    on_stage(crate::i18n::tr_active(
+        "步驟 1/3：正在驗證 Java 並下載安裝載入器核心...",
+        "Step 1/3: Verifying Java and installing loader core...",
+    ));
     let on_stage_ref = std::sync::Mutex::new(&mut on_stage);
     let created =
         create_server_online_with_progress(servers_root, user_data_dir, input, |pct, msg| {
             if let Ok(mut guard) = on_stage_ref.lock() {
-                guard(&format!("步驟 1/3（{pct}%）：{msg}"));
+                let line = if is_en {
+                    format!("Step 1/3 ({pct}%): {msg}")
+                } else {
+                    format!("步驟 1/3（{pct}%）：{msg}")
+                };
+                guard(&line);
             }
         })?;
 
@@ -466,23 +523,38 @@ where
             InitialBootVerification {
                 verified_ready: false,
                 skipped: true,
-                summary: "尚未勾選同意 EULA，已略過初次啟動初始化驗證".to_owned(),
+                summary: crate::i18n::tr_active(
+                    "尚未勾選同意 EULA，已略過初次啟動初始化驗證",
+                    "EULA not accepted; skipped initial startup verification.",
+                )
+                .to_owned(),
             },
         ));
     }
 
-    on_stage("步驟 2/3：正在初次啟動伺服器以初始化檔案並確認可正常啟動...");
+    on_stage(crate::i18n::tr_active(
+        "步驟 2/3：正在初次啟動伺服器以初始化檔案並確認可正常啟動...",
+        "Step 2/3: Starting server for initial setup and startup verification...",
+    ));
     let report = verify_server_initial_boot_with_events(
         servers_root,
         user_data_dir,
         created.config.name().as_str(),
         &created.server_dir,
         |stage| {
-            if stage.starts_with("伺服器已就緒") {
-                on_stage(&format!("步驟 3/3：{stage}"));
+            let line = if stage.starts_with("伺服器已就緒") || stage.starts_with("Server is ready")
+            {
+                if is_en {
+                    format!("Step 3/3: {stage}")
+                } else {
+                    format!("步驟 3/3：{stage}")
+                }
+            } else if is_en {
+                format!("Step 2/3: {stage}")
             } else {
-                on_stage(&format!("步驟 2/3：{stage}"));
-            }
+                format!("步驟 2/3：{stage}")
+            };
+            on_stage(&line);
         },
         &mut on_boot_event,
     )?;

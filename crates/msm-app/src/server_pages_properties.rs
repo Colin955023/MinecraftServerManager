@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use msm_core::{
-    CoreResult, PROPERTY_CATEGORIES, PropertiesDocumentCodec, PropertyControlKind,
-    ServerPropertiesMetadata,
+    CUSTOM_PROPERTY_CATEGORY, CUSTOM_PROPERTY_CATEGORY_EN, CoreResult, PROPERTY_CATEGORIES,
+    PROPERTY_CATEGORIES_EN, PropertiesDocumentCodec, PropertyControlKind, ServerPropertiesMetadata,
 };
 use msm_infra::config::ServerPropertiesStore;
 
@@ -205,6 +205,17 @@ pub struct AdvancedPropertyEntry {
 }
 
 pub fn build_advanced_property_entries(raw: &str) -> Vec<AdvancedPropertyEntry> {
+    let is_en = crate::i18n::is_english_active();
+    let categories = if is_en {
+        PROPERTY_CATEGORIES_EN
+    } else {
+        PROPERTY_CATEGORIES
+    };
+    let custom_category = if is_en {
+        CUSTOM_PROPERTY_CATEGORY_EN
+    } else {
+        CUSTOM_PROPERTY_CATEGORY
+    };
     let doc = PropertiesDocumentCodec::parse(raw);
     let mut entries: Vec<AdvancedPropertyEntry> = Vec::new();
 
@@ -229,8 +240,8 @@ pub fn build_advanced_property_entries(raw: &str) -> Vec<AdvancedPropertyEntry> 
             };
             entries.push(AdvancedPropertyEntry {
                 key: k.clone(),
-                category: meta.category.to_owned(),
-                description: meta.description.to_owned(),
+                category: meta.category_for(is_en).to_owned(),
+                description: meta.description_for(is_en).to_owned(),
                 value: v.clone(),
                 control_kind,
                 bool_value,
@@ -240,8 +251,8 @@ pub fn build_advanced_property_entries(raw: &str) -> Vec<AdvancedPropertyEntry> 
         } else {
             entries.push(AdvancedPropertyEntry {
                 key: k.clone(),
-                category: msm_core::CUSTOM_PROPERTY_CATEGORY.to_owned(),
-                description: ServerPropertiesMetadata::description_of(k),
+                category: custom_category.to_owned(),
+                description: ServerPropertiesMetadata::description_of_for_language(k, is_en),
                 value: v.clone(),
                 control_kind: 0,
                 bool_value: false,
@@ -252,10 +263,10 @@ pub fn build_advanced_property_entries(raw: &str) -> Vec<AdvancedPropertyEntry> 
     }
 
     entries.sort_by_cached_key(|a| {
-        let rank = PROPERTY_CATEGORIES
+        let rank = categories
             .iter()
             .position(|&x| x == a.category)
-            .unwrap_or(PROPERTY_CATEGORIES.len());
+            .unwrap_or(categories.len());
         (rank, a.key.clone())
     });
     entries

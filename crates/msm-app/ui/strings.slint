@@ -1,0 +1,423 @@
+export global Strings {
+    in-out property <bool> is-english: false;
+
+    // App & shell
+    in-out property <string> app-title: "Minecraft 伺服器管理器";
+    in-out property <string> trial-badge: "試用模式";
+    in-out property <string> busy-prefix: "處理中：";
+    in-out property <string> busy-progress-prefix: "處理中（";
+    in-out property <string> busy-progress-suffix: "%）：";
+
+    // Titlebar & navigation
+    in-out property <string> titlebar-back-label: "返回上一頁";
+    in-out property <string> titlebar-forward-label: "前往下一頁";
+    in-out property <string> titlebar-minimize-label: "最小化";
+    in-out property <string> titlebar-maximize-label: "最大化";
+    in-out property <string> titlebar-restore-label: "還原";
+    in-out property <string> titlebar-close-label: "關閉視窗";
+    in-out property <string> toast-close-label: "關閉通知";
+
+    in-out property <string> nav-menu-heading: "功能選單";
+    in-out property <string> nav-expand-label: "展開導覽列";
+    in-out property <string> nav-collapse-label: "收合導覽列";
+    in-out property <string> nav-create: "建立伺服器";
+    in-out property <string> nav-manage: "管理伺服器";
+    in-out property <string> nav-mods: "模組管理";
+    in-out property <string> nav-java: "Java 管理";
+    in-out property <string> nav-import: "匯入伺服器";
+    in-out property <string> nav-open-folder: "開啟資料夾";
+    in-out property <string> nav-settings: "關於與設定";
+
+    // Common buttons & placeholders
+    in-out property <string> common-confirm: "確認";
+    in-out property <string> common-cancel: "取消";
+    in-out property <string> common-close: "關閉";
+    in-out property <string> common-browse: "瀏覽...";
+    in-out property <string> common-reload: "重新載入";
+    in-out property <string> common-refresh: "重新整理";
+    in-out property <string> common-apply: "套用";
+    in-out property <string> common-remove: "移除";
+    in-out property <string> common-add: "新增";
+    in-out property <string> common-auto-detect: "自動偵測";
+    in-out property <string> common-select-all: "全選";
+    in-out property <string> common-select-none: "全不選";
+    in-out property <string> common-auto-latest: "（自動選擇最新）";
+    in-out property <string> common-auto-latest-adopted: "（自動採用最新版本）";
+    in-out property <string> common-calculating: "計算中...";
+    in-out property <string> common-detecting: "偵測中...";
+    in-out property <string> common-not-probed: "尚未探測";
+
+    // Initial setup dialog
+    in-out property <string> setup-welcome: "歡迎使用 Minecraft 伺服器管理器";
+    in-out property <string> setup-desc: "請先選擇用來存放所有 Minecraft 伺服器的主資料夾（系統會在該路徑下自動建立 servers 子資料夾，建議選擇空間充足的磁碟）。之後仍可在「管理伺服器」頁面中遷移。";
+    in-out property <string> setup-folder-label: "伺服器存放資料夾";
+    in-out property <string> setup-folder-placeholder: "例如：D:\\MinecraftServers";
+    in-out property <string> setup-browse-folder: "瀏覽資料夾...";
+    in-out property <string> setup-trial-btn: "試用模式";
+    in-out property <string> setup-confirm-btn: "確認並開始使用";
+
+    // Memory warning banner
+    in-out property <string> mem-warn-min-gt-max: "⚠ 最小記憶體不可大於最大記憶體";
+    in-out property <string> mem-warn-exceeds-prefix: "⚠ 最大記憶體超過系統實體總記憶體（";
+    in-out property <string> mem-warn-exceeds-suffix: " MB）";
+    in-out property <string> mem-warn-half-prefix: "💡 建議最大記憶體不超過系統總記憶體的一半（";
+    in-out property <string> mem-warn-half-suffix: " MB），以免影響作業系統穩定度。";
+
+    // Create page
+    in-out property <string> create-title: "建立伺服器";
+    in-out property <string> create-subtitle: "建立伺服器目錄、EULA 設定、啟動腳本並寫入 servers.json（支援 Paper、Fabric、Quilt、Forge、NeoForge）。";
+    in-out property <string> create-basic-heading: "基本資訊";
+    in-out property <string> create-basic-root-prefix: "伺服器將建立於根目錄：";
+    in-out property <string> create-name-label: "伺服器名稱（必填）";
+    in-out property <string> create-name-placeholder: "例如：MySurvival";
+    in-out property <string> create-mc-ver-label: "Minecraft 版本（必填）";
+    in-out property <string> create-loader-label: "載入器";
+    in-out property <string> create-loader-ver-selectable: "載入器版本（Forge / NeoForge 可自選）";
+    in-out property <string> create-loader-ver-auto: "載入器版本（自動採用最新版本）";
+    in-out property <string> create-mem-heading: "記憶體與啟動設定";
+    in-out property <string> create-mem-subtitle: "額外 JVM 參數會自動套用安全政策過濾，阻擋危險執行選項。";
+    in-out property <string> create-mem-max-label: "最大記憶體（MB）";
+    in-out property <string> create-mem-min-label: "最小記憶體（MB，選填）";
+    in-out property <string> create-jvm-rec-on: "已啟用內建推薦 JVM 最佳化參數（依 Java 版本自動填入 ZGC / G1GC）";
+    in-out property <string> create-jvm-rec-off: "已停用內建推薦 JVM 參數（僅使用下方自訂參數）";
+    in-out property <string> create-jvm-args-rec-label: "JVM 參數（已自動填入推薦參數，可直接編輯或補充，建立時會寫入啟動腳本）";
+    in-out property <string> create-jvm-args-custom-label: "自訂 JVM 參數（選填，建立時會寫入啟動腳本）";
+    in-out property <string> create-jvm-args-placeholder: "例如：-Dfile.encoding=UTF-8 -Duser.timezone=Asia/Taipei";
+    in-out property <string> create-java-path-label: "Java 路徑（留空自動偵測，或瀏覽指定 java.exe）";
+    in-out property <string> create-java-path-placeholder: "留空自動偵測相容 Java";
+    in-out property <string> create-eula-notice: "建立伺服器時將預設同意 Minecraft EULA（寫入 eula=true）；請先行閱讀官方條款，本程式不負相關法律責任。";
+    in-out property <string> create-eula-link: "閱讀 Minecraft EULA 條款 ↗";
+    in-out property <string> create-eula-link-a11y: "開啟 Minecraft EULA 官方網頁";
+    in-out property <string> create-submit-btn: "建立伺服器";
+    in-out property <string> create-reset-btn: "重設表單";
+
+    // Import page
+    in-out property <string> import-title: "匯入伺服器";
+    in-out property <string> import-subtitle: "支援從既有資料夾、ZIP 壓縮檔（自動剝離單層外框）或 .mrpack 模組包匯入至伺服器根目錄。";
+    in-out property <string> import-card-heading: "來源類型與路徑";
+    in-out property <string> import-card-root-prefix: "匯入目標根目錄：";
+    in-out property <string> import-kind-folder: "既有資料夾";
+    in-out property <string> import-kind-zip: "ZIP 壓縮檔";
+    in-out property <string> import-kind-mrpack: ".mrpack 模組包";
+    in-out property <string> import-path-folder-label: "來源資料夾完整路徑";
+    in-out property <string> import-path-zip-label: "ZIP 壓縮檔完整路徑";
+    in-out property <string> import-path-mrpack-label: ".mrpack 模組包完整路徑";
+    in-out property <string> import-path-folder-placeholder: "例如：D:\\OldServers\\Survival";
+    in-out property <string> import-path-zip-placeholder: "例如：D:\\Downloads\\server.zip";
+    in-out property <string> import-path-mrpack-placeholder: "例如：D:\\Downloads\\pack.mrpack";
+    in-out property <string> import-name-label: "匯入後伺服器名稱（預設帶入來源名稱）";
+    in-out property <string> import-name-placeholder: "留空將自動使用資料夾／壓縮檔／模組包名稱";
+    in-out property <string> import-mc-ver-label: "Minecraft 版本（選填，留空自動偵測）";
+    in-out property <string> import-mc-ver-placeholder: "留空自動偵測，填入則直接使用";
+    in-out property <string> import-loader-label: "載入器（選填，預設自動偵測）";
+    in-out property <[string]> import-loader-options: ["自動偵測", "Paper", "Fabric", "Quilt", "Forge", "NeoForge"];
+    in-out property <string> import-mrpack-hint: "提示：.mrpack 會自動讀取 manifest 內的 Minecraft 版本與載入器，並安全解壓縮 overrides/。";
+    in-out property <string> import-transfer-label: "匯入檔案處理方式";
+    in-out property <string> import-transfer-copy: "複製（保留原檔案）";
+    in-out property <string> import-transfer-move: "遷移（匯入完成後刪除原檔案）";
+    in-out property <string> import-transfer-move-warn: "注意：遷移模式會在伺服器完整匯入並驗證成功後刪除原始資料夾或壓縮檔。";
+    in-out property <string> import-submit-btn: "開始匯入";
+
+    // Java page
+    in-out property <string> java-title: "Java 管理";
+    in-out property <string> java-subtitle: "掃描系統已安裝的 Java 執行環境（自動排除 Oracle javapath shim），並透過 winget 安裝或更新。";
+    in-out property <string> java-actions-heading: "快速操作（winget）";
+    in-out property <string> java-default-hint: "建議保留 64 位元 Java 8、17 與 21 以對應不同時期的 Minecraft 版本。";
+    in-out property <string> java-rescan-btn: "重新掃描系統 Java";
+    in-out property <string> java-check-updates-btn: "檢查 winget 更新";
+    in-out property <string> java-install-btn: "安裝選定版本";
+    in-out property <string> java-detected-prefix: "已偵測的 Java 環境（";
+    in-out property <string> java-detected-suffix: "）";
+    in-out property <string> java-empty-hint: "尚未偵測到 Java 或尚未執行掃描，請點選上方「重新掃描系統 Java」。";
+    in-out property <string> java-upgrade-btn: "有新版・winget 更新";
+    in-out property <string> java-uninstall-btn: "解除安裝";
+
+    // Manage page
+    in-out property <string> manage-title: "管理伺服器";
+    in-out property <string> manage-subtitle: "檢視已登記伺服器狀態、調整記憶體與 JVM 參數、編輯 server.properties、建立或還原備份。";
+    in-out property <string> manage-stat-total: "已登記伺服器";
+    in-out property <string> manage-stat-running: "執行中伺服器";
+    in-out property <string> manage-stat-root: "伺服器根目錄";
+    in-out property <string> manage-quick-heading: "快速操作與根目錄遷移";
+    in-out property <string> manage-redetect-btn: "重新偵測";
+    in-out property <string> manage-relocate-placeholder: "輸入或選擇新的伺服器根目錄路徑以批次遷移...";
+    in-out property <string> manage-relocate-btn: "遷移根目錄";
+    in-out property <string> manage-list-heading: "伺服器清單";
+    in-out property <string> manage-list-empty: "尚未登記任何伺服器，請點選上方「建立伺服器」或「匯入伺服器」。";
+    in-out property <string> manage-list-hint: "左鍵選取、點兩下開啟監控，右側與下方可執行各項管理操作。";
+    in-out property <string> manage-status-running: "● 執行中";
+    in-out property <string> manage-status-stopped: "○ 已停止";
+    in-out property <string> manage-integrity-ok: "結構完整";
+    in-out property <string> manage-meta-size-label: "容量";
+    in-out property <string> manage-btn-monitor: "監控";
+    in-out property <string> manage-btn-open-dir: "開啟目錄";
+    in-out property <string> manage-settings-prefix: "伺服器設定：";
+    in-out property <string> manage-tab-basic: "基本與 JVM";
+    in-out property <string> manage-tab-backup: "備份與還原";
+    in-out property <string> manage-tab-upgrade: "核心升級";
+    in-out property <string> manage-custom-java-label: "自訂 Java 路徑（選填）";
+    in-out property <string> manage-backup-dir-label: "外部備份目錄（選填）";
+    in-out property <string> manage-jvm-args-label: "JVM 參數（選填）";
+    in-out property <string> manage-jvm-args-placeholder: "例如：-Dfile.encoding=UTF-8";
+    in-out property <string> manage-eula-accepted: "已同意 Minecraft EULA（eula.txt = true）；請自行閱讀並遵守官方條款，本程式不負相關法律責任。";
+    in-out property <string> manage-eula-not-accepted: "尚未同意 Minecraft EULA（eula.txt = false）；啟動前請先確認官方條款，本程式不負相關法律責任。";
+    in-out property <string> manage-btn-save: "儲存設定";
+    in-out property <string> manage-btn-rebuild-script: "重建啟動腳本";
+    in-out property <string> manage-delete-with-files: "同時刪除資料夾";
+    in-out property <string> manage-delete-list-only: "僅移除清單登記";
+    in-out property <string> manage-btn-delete-server: "刪除伺服器";
+    in-out property <string> manage-backup-now-btn: "立即建立備份";
+    in-out property <string> manage-backup-config-btn: "僅備份設定";
+    in-out property <string> manage-backup-restore-btn: "還原選定備份";
+    in-out property <string> manage-backup-delete-btn: "刪除選定備份";
+    in-out property <string> manage-backup-schedule-label: "排程備份：";
+    in-out property <string> manage-backup-schedule-a11y: "排程備份頻率";
+    in-out property <[string]> manage-backup-interval-options: [
+        "關閉",
+        "每 1 小時",
+        "每 3 小時",
+        "每 6 小時",
+        "每 12 小時",
+        "每 24 小時"
+    ];
+    in-out property <string> manage-backup-note-label: "手動備註：";
+    in-out property <string> manage-backup-note-placeholder: "選填：手動備份備註（如 更新前，最多 24 字）";
+    in-out property <string> manage-backup-note-a11y: "手動備份備註";
+    in-out property <string> manage-backup-empty: "目前尚無備份壓縮檔。";
+    in-out property <string> manage-upgrade-desc: "升級前會強制建立備份並驗證目標 Minecraft 版本所需 Java，若失敗會自動回復至原設定與備份。";
+    in-out property <string> manage-upgrade-mc-label: "目標 Minecraft 版本";
+    in-out property <string> manage-upgrade-loader-label: "目標載入器版本";
+    in-out property <string> manage-upgrade-load-first: "（請先點選載入版本）";
+    in-out property <string> manage-upgrade-execute-btn: "執行安全升級";
+
+    // Manage properties tab
+    in-out property <string> prop-tab-common: "常用設定";
+    in-out property <string> prop-tab-advanced-prefix: "進階設定 (";
+    in-out property <string> prop-save-btn: "驗證並儲存";
+    in-out property <string> prop-port-label: "伺服器埠號 (server-port)";
+    in-out property <string> prop-max-players-label: "人數上限 (max-players)";
+    in-out property <string> prop-gamemode-label: "預設遊戲模式 (gamemode)";
+    in-out property <[string]> prop-gamemode-options: [
+        "生存 (survival)",
+        "創造 (creative)",
+        "冒險 (adventure)",
+        "旁觀 (spectator)"
+    ];
+    in-out property <string> prop-difficulty-label: "遊戲難度 (difficulty)";
+    in-out property <[string]> prop-difficulty-options: ["和平 (peaceful)", "簡單 (easy)", "普通 (normal)", "困難 (hard)"];
+    in-out property <string> prop-motd-label: "伺服器簡介 (motd)";
+    in-out property <string> prop-view-distance-label: "視距 (view-distance)";
+    in-out property <string> prop-sim-distance-label: "模擬距離 (simulation-distance)";
+    in-out property <string> prop-level-name-label: "世界名稱 (level-name)";
+    in-out property <string> prop-level-seed-label: "世界種子碼 (level-seed)";
+    in-out property <string> prop-level-seed-placeholder: "留空隨機產生";
+    in-out property <string> prop-online-mode-label: "正版驗證 (online-mode)";
+    in-out property <string> prop-whitelist-label: "白名單 (white-list)";
+    in-out property <string> prop-pvp-label: "允許 PVP (pvp)";
+    in-out property <string> prop-allow-flight-label: "允許飛行 (allow-flight)";
+    in-out property <string> prop-cmd-block-label: "指令方塊 (enable-command-block)";
+    in-out property <string> prop-hardcore-label: "極限模式 (hardcore)";
+    in-out property <[string]> prop-category-options: [
+        "全部分類",
+        "基本設定",
+        "遊戲設定",
+        "世界設定",
+        "網路與安全",
+        "遠端與進階",
+        "自訂屬性"
+    ];
+    in-out property <string> prop-search-placeholder: "搜尋進階屬性名稱或說明（例如：rcon、spawn、resource-pack）...";
+    in-out property <string> prop-search-empty: "找不到符合篩選條件的進階設定項目。";
+
+    // Mods page
+    in-out property <string> mods-title: "模組與外掛管理";
+    in-out property <string> mods-subtitle: "管理伺服器 mods/ 與 plugins/ 目錄、快速啟用／停用、4 格式匯出與本機 JAR 安裝佇列。";
+    in-out property <string> mods-no-target: "尚未選取目標伺服器";
+    in-out property <string> mods-target-prefix: "目前目標：";
+    in-out property <string> mods-no-target-hint: "請先建立或匯入伺服器。";
+    in-out property <string> mods-content-dir-prefix: "內容目錄：";
+    in-out property <string> mods-no-server: "（無可用伺服器）";
+    in-out property <string> mods-rescan-btn: "重新掃描";
+    in-out property <string> mods-open-dir-btn: "開啟內容目錄";
+    in-out property <string> mods-channel-a11y: "發行通道篩選";
+    in-out property <[string]> mods-channel-options: ["全部通道", "Release", "Beta", "Alpha"];
+    in-out property <string> mods-check-updates-selected-prefix: "檢查更新 (已勾選 ";
+    in-out property <string> mods-check-updates-default: "檢查更新 (Modrinth)";
+    in-out property <string> mods-delete-selected-prefix: "刪除 (已勾選 ";
+    in-out property <string> mods-delete-default: "刪除已選";
+    in-out property <string> mods-tab-installed-prefix: "已安裝清單 (";
+    in-out property <string> mods-tab-queue-prefix: "安裝佇列 (";
+    in-out property <string> mods-tab-modrinth: "網路瀏覽 (Modrinth)";
+    in-out property <string> mods-installed-heading: "已安裝項目";
+    in-out property <string> mods-search-placeholder: "搜尋名稱、ID 或檔名...";
+    in-out property <[string]> mods-status-options: ["全部", "已啟用", "已停用"];
+    in-out property <string> mods-enable-all-btn: "全部啟用";
+    in-out property <string> mods-disable-all-btn: "全部停用";
+    in-out property <string> mods-export-label: "匯出：";
+    in-out property <string> mods-export-txt-btn: "匯出 TXT";
+    in-out property <string> mods-export-json-btn: "匯出 JSON";
+    in-out property <string> mods-export-html-btn: "匯出 HTML";
+    in-out property <string> mods-export-xlsx-btn: "匯出 XLSX";
+    in-out property <string> mods-updates-found-prefix: "偵測到 ";
+    in-out property <string> mods-updates-found-suffix: " 個可用更新";
+    in-out property <string> mods-open-updates-btn: "開啟更新勾選視窗";
+    in-out property <string> mods-compat-heading: "相容性與相依性檢查提醒（已比對全部本地模組）：";
+    in-out property <string> mods-installed-empty: "目錄內尚無符合條件的 .jar 或 .jar.disabled 檔案。";
+    in-out property <string> mods-state-enabled: "已啟用";
+    in-out property <string> mods-state-disabled: "已停用";
+    in-out property <string> mods-btn-reveal: "顯示";
+    in-out property <string> mods-btn-copy: "複製";
+    in-out property <string> mods-btn-web: "網頁";
+    in-out property <string> mods-btn-enable: "啟用";
+    in-out property <string> mods-btn-disable: "停用";
+    in-out property <string> mods-queue-heading: "安裝佇列";
+    in-out property <string> mods-queue-subtitle: "將本機 .jar 加入佇列後批次安裝至目前伺服器的 mods/ 或 plugins/ 目錄。";
+    in-out property <string> mods-queue-placeholder: "輸入或選擇本機 .jar 檔案完整路徑...";
+    in-out property <string> mods-enqueue-btn: "加入佇列";
+    in-out property <string> mods-run-queue-btn: "執行安裝";
+    in-out property <string> mods-import-list-btn: "從清單匯入";
+    in-out property <string> mods-clear-queue-btn: "清除已完成";
+    in-out property <string> mods-queue-empty: "目前佇列為空。";
+    in-out property <string> mods-modrinth-heading: "網路瀏覽與安裝（Modrinth）";
+    in-out property <string> mods-modrinth-subtitle: "依目前目標伺服器的載入器與 Minecraft 版本搜尋並安全下載驗證 SHA-512。";
+    in-out property <string> mods-modrinth-placeholder: "輸入關鍵字搜尋模組／外掛（例如：Sodium、Lithium、EssentialsX）...";
+    in-out property <[string]> mods-sort-options: ["相關度", "下載數", "更新時間", "最新發布"];
+    in-out property <string> mods-search-btn: "搜尋";
+    in-out property <string> mods-prev-page: "← 上一頁";
+    in-out property <string> mods-next-page: "下一頁 →";
+    in-out property <string> mods-page-prefix: "第 ";
+    in-out property <string> mods-page-suffix: " 頁";
+    in-out property <string> mods-picker-prefix: "選擇版本：";
+    in-out property <string> mods-picker-count-prefix: "（共 ";
+    in-out property <string> mods-picker-count-suffix: " 個相容版本）";
+    in-out property <string> mods-picker-loader-prefix: "載入器：";
+    in-out property <string> mods-picker-install-btn: "安裝此版本";
+    in-out property <string> mods-modrinth-empty-no-server: "請先選取目標伺服器。";
+    in-out property <string> mods-modrinth-empty-hint: "輸入關鍵字並點選「搜尋」以瀏覽 Modrinth 專案。";
+    in-out property <string> mods-downloads-prefix: "下載：";
+    in-out property <string> mods-versions-btn: "版本與相依";
+    in-out property <string> mods-install-latest-btn: "安裝最新版";
+    in-out property <string> mods-scroll-top-btn: "↑ 回到頂部";
+    in-out property <string> mods-update-modal-prefix: "模組更新檢查結果（共 ";
+    in-out property <string> mods-update-modal-suffix: " 個可更新）";
+    in-out property <string> mods-update-modal-hint: "更新時將一併自動補齊勾選項目所缺少的必裝依賴";
+    in-out property <string> mods-update-apply-btn: "一鍵更新所選";
+
+    // Monitor page
+    in-out property <string> monitor-title: "伺服器監控";
+    in-out property <string> monitor-title-prefix: "伺服器監控：";
+    in-out property <string> monitor-status-ready: "狀態：● 伺服器已就緒";
+    in-out property <string> monitor-status-starting: "狀態：● 啟動執行中";
+    in-out property <string> monitor-status-stopped: "狀態：○ 已停止";
+    in-out property <string> monitor-btn-start: "啟動伺服器";
+    in-out property <string> monitor-btn-stop: "停止伺服器";
+    in-out property <string> monitor-btn-kill: "強制終止";
+    in-out property <string> monitor-stat-mem: "記憶體使用";
+    in-out property <string> monitor-stat-cpu: "CPU 使用率";
+    in-out property <string> monitor-stat-uptime: "執行時間";
+    in-out property <string> monitor-stat-players: "線上玩家";
+    in-out property <string> monitor-net-unavailable: "無法取得位址";
+    in-out property <string> monitor-net-wifi-prefix: "網路「";
+    in-out property <string> monitor-net-wifi-suffix: "」";
+    in-out property <string> monitor-net-filter-a11y: "網路位址篩選模式";
+    in-out property <[string]> monitor-network-filter-options: ["自動（優先開啟埠）", "僅 VPN", "僅公網 IP", "僅區網"];
+    in-out property <string> monitor-net-candidates-a11y: "候選網路位址";
+    in-out property <string> monitor-net-hide-ip: "隱藏 IP";
+    in-out property <string> monitor-net-show-ip: "顯示 IP";
+    in-out property <string> monitor-net-reprobe: "重新探測";
+    in-out property <string> monitor-tab-console: "主控台";
+    in-out property <string> monitor-tab-players-prefix: "玩家列表與名單 (";
+    in-out property <string> monitor-tab-crashes-prefix: "崩潰報告 (";
+    in-out property <string> monitor-console-heading: "即時主控台";
+    in-out property <string> monitor-console-subtitle: "自動捲動至最新輸出；指令欄支援鍵盤 ↑／↓ 切換歷史指令，Ctrl+＋／－ 可調整字型大小。";
+    in-out property <string> monitor-log-level-a11y: "日誌層級篩選";
+    in-out property <[string]> monitor-log-level-options: ["全部", "資訊", "警告", "錯誤"];
+    in-out property <string> monitor-log-search-a11y: "主控台關鍵字篩選";
+    in-out property <string> monitor-log-search-placeholder: "關鍵字篩選（不分大小寫）...";
+    in-out property <string> monitor-auto-scroll: "自動捲動";
+    in-out property <string> monitor-copy-logs: "複製輸出";
+    in-out property <string> monitor-clear-logs: "清除畫面";
+    in-out property <string> monitor-console-empty: "尚無主控台輸出。";
+    in-out property <string> monitor-cmd-placeholder-running: "輸入伺服器指令（按 ↑／↓ 切換歷史指令，Enter 送出）...";
+    in-out property <string> monitor-cmd-placeholder-stopped: "伺服器已停止，請先啟動伺服器後再輸入指令";
+    in-out property <string> monitor-send-cmd-btn: "送出指令";
+    in-out property <string> monitor-roster-prefix: "玩家列表（線上 ";
+    in-out property <string> monitor-roster-mid: " ／ 共 ";
+    in-out property <string> monitor-roster-suffix: "）";
+    in-out property <string> monitor-roster-empty: "目前尚無玩家紀錄。";
+    in-out property <string> monitor-roster-hint: "點選玩家名稱即可複製；右側按鈕可直接執行管理指令（OP、踢出、封鎖、封鎖 IP）。";
+    in-out property <string> monitor-player-online: "● 線上";
+    in-out property <string> monitor-player-offline: "○ 離線";
+    in-out property <string> monitor-player-banned-tag: "[已封鎖]";
+    in-out property <string> monitor-btn-deop: "取消 OP";
+    in-out property <string> monitor-btn-kick: "踢出";
+    in-out property <string> monitor-btn-unban: "解除封鎖";
+    in-out property <string> monitor-btn-ban: "封鎖";
+    in-out property <string> monitor-btn-ban-ip: "封鎖 IP";
+    in-out property <string> monitor-player-placeholder: "新增玩家名稱";
+    in-out property <string> monitor-player-empty-list: "無紀錄";
+    in-out property <string> monitor-ops-prefix: "管理員 (";
+    in-out property <string> monitor-whitelist-prefix: "白名單 (";
+    in-out property <string> monitor-banned-prefix: "封鎖玩家 (";
+    in-out property <string> monitor-banned-ip-prefix: "封鎖 IP (";
+    in-out property <string> monitor-banned-ip-placeholder: "輸入 IP 或玩家名稱";
+    in-out property <string> monitor-crash-heading: "崩潰報告 (crash-reports/)";
+    in-out property <string> monitor-crash-empty: "目前尚無崩潰報告。";
+    in-out property <string> monitor-crash-hint: "點選任一報告檔名檢視內容（上限 2 MB）。";
+    in-out property <string> monitor-crash-delete-btn: "刪除選定報告";
+
+    // Settings page
+    in-out property <string> settings-title: "關於與設定";
+    in-out property <string> settings-subtitle: "檢視軟體資訊與授權，並調整外觀主題、強調色、提示音效、自動更新與備份策略。";
+    in-out property <string> settings-about-subtitle-prefix: "Minecraft 伺服器管理工具（v";
+    in-out property <string> settings-about-subtitle-suffix: "）";
+    in-out property <string> settings-dev-line: "• 開發者：Colin955023";
+    in-out property <string> settings-arch-line: "• 架構：Rust（edition 2024）+ Slint（x64）";
+    in-out property <string> settings-renderer-prefix: "• 渲染後端：";
+    in-out property <string> settings-license-heading: "授權條款";
+    in-out property <string> settings-license-gpl: "• 採用 GNU General Public License v3.0（GPL-3.0-only）";
+    in-out property <string> settings-license-warranty: "• 本程式不提供任何擔保（詳見 GPLv3 第 15、16 條）";
+    in-out property <string> settings-paths-heading: "資料路徑";
+    in-out property <string> settings-open-data-dir-a11y: "開啟主程式資料資料夾";
+    in-out property <string> settings-data-dir-prefix: "主程式資料：";
+    in-out property <string> settings-cache-size-prefix: "快取大小：cache ";
+    in-out property <string> settings-theme-heading: "外觀主題";
+    in-out property <string> settings-theme-subtitle: "跟隨 Windows 深淺色設定，統一套用中性 Fluent 配色、圓角與內嵌向量圖示。";
+    in-out property <string> settings-theme-a11y: "外觀主題模式";
+    in-out property <[string]> settings-theme-options: ["跟隨系統", "深色模式", "淺色模式"];
+    in-out property <string> settings-scale-heading: "介面縮放倍率";
+    in-out property <string> settings-scale-trial-hint: "試用模式期間不支援變更介面縮放倍率（變更需自動重新啟動程式，切換至正式模式後即可調整）。";
+    in-out property <string> settings-scale-subtitle: "調整視窗與文字整體縮放比例（變更後會提示並自動重新啟動程式生效）。";
+    in-out property <string> settings-scale-a11y: "介面縮放倍率";
+    in-out property <string> settings-follow-system: "跟隨系統";
+    in-out property <string> settings-accent-heading: "強調色";
+    in-out property <string> settings-accent-prefix: "目前強調色：";
+    in-out property <string> settings-accent-suffix: "（套用至導覽選取條、強調按鈕與焦點框）";
+    in-out property <string> settings-swatch-blue: "經典藍";
+    in-out property <string> settings-swatch-green: "翡翠綠";
+    in-out property <string> settings-swatch-purple: "靛紫";
+    in-out property <string> settings-swatch-amber: "琥珀橘";
+    in-out property <string> settings-swatch-red: "珊瑚紅";
+    in-out property <string> settings-swatch-teal: "青藍";
+    in-out property <string> settings-accent-apply-btn: "套用色碼";
+    in-out property <string> settings-accent-reset-btn: "還原預設";
+    in-out property <string> settings-sound-heading: "提示音效";
+    in-out property <string> settings-sound-subtitle: "操作完成、警告或錯誤時播放 Windows 系統提示音。";
+    in-out property <string> settings-sound-on: "已啟用系統提示音";
+    in-out property <string> settings-sound-off: "已關閉系統提示音";
+    in-out property <string> settings-sound-test-btn: "試聽提示音";
+    in-out property <string> settings-update-heading: "自動更新與備份";
+    in-out property <string> settings-update-subtitle: "僅信任 GitHub 不可變發行版本並驗證 SHA-256 與 64 位元 PE 標頭。";
+    in-out property <string> settings-update-on: "自動檢查更新";
+    in-out property <string> settings-update-off: "已停用自動更新";
+    in-out property <string> settings-update-check-btn: "立即檢查更新";
+    in-out property <string> settings-update-apply-btn: "下載並套用更新";
+    in-out property <string> settings-update-status-prefix: "更新狀態：";
+    in-out property <string> settings-auto-backup-on: "啟動伺服器前自動備份";
+    in-out property <string> settings-auto-backup-off: "啟動前不自動備份";
+    in-out property <string> settings-retention-count-label: "備份保留份數（1–100）：";
+    in-out property <string> settings-retention-days-label: "備份保留天數（0=不限）：";
+    in-out property <string> settings-language-label: "語言 / Language：";
+    in-out property <string> settings-language-a11y: "介面語言";
+    in-out property <[string]> settings-language-options: ["跟隨系統", "繁體中文", "English"];
+}

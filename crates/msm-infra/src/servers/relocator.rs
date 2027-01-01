@@ -129,7 +129,7 @@ fn cleanup_old_servers_root_if_empty(old_root: &Path, has_unmigrated_entries: bo
         crate::logging::AppLogger::warn(
             "relocator",
             format!(
-                "原 servers.json 含未遷移或無法解析的條目，已保留舊清單檔以防資料遺失：{}",
+                "Original servers.json contains unmigrated or unreadable entries; keeping legacy registry file: {}",
                 old_root.display()
             ),
         );
@@ -160,7 +160,7 @@ fn cleanup_old_servers_root_if_empty(old_root: &Path, has_unmigrated_entries: bo
         crate::logging::AppLogger::info(
             "relocator",
             format!(
-                "原伺服器根目錄仍有未登記檔案或資料夾，已保留：{}",
+                "Original servers root still contains unmanaged files or folders; keeping: {}",
                 old_root.display()
             ),
         );
@@ -172,11 +172,17 @@ fn cleanup_old_servers_root_if_empty(old_root: &Path, has_unmigrated_entries: bo
     match fs::remove_dir(old_root) {
         Ok(()) => crate::logging::AppLogger::info(
             "relocator",
-            format!("已刪除空的原伺服器根目錄：{}", old_root.display()),
+            format!(
+                "Removed empty original servers root: {}",
+                old_root.display()
+            ),
         ),
         Err(err) => crate::logging::AppLogger::warn_with_detail(
             "relocator",
-            format!("移除原伺服器根目錄失敗：{}", old_root.display()),
+            format!(
+                "Failed to remove original servers root: {}",
+                old_root.display()
+            ),
             &err,
         ),
     }
@@ -196,7 +202,7 @@ fn rollback_moved_dirs(
             crate::logging::AppLogger::warn(
                 "relocator",
                 format!(
-                    "遷移失敗回復搬移失敗（{} -> {}）：{err}",
+                    "Rollback move failed ({} -> {}): {err}",
                     dst_dir.display(),
                     src_dir.display()
                 ),
@@ -228,7 +234,10 @@ fn move_directory_fallback(src: &Path, dst: &Path) -> CoreResult<()> {
         {
             crate::logging::AppLogger::warn_with_detail(
                 "relocator",
-                format!("清理跨磁碟遷移失敗之半套目標目錄失敗 ({})", dst.display()),
+                format!(
+                    "Failed to clean up partial target directory after cross-volume relocation failure ({})",
+                    dst.display()
+                ),
                 &clean_err,
             );
         }

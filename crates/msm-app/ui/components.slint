@@ -1,5 +1,6 @@
 import { Button, LineEdit, ScrollView } from "std-widgets.slint";
 import { AppTheme } from "theme.slint";
+import { Strings } from "strings.slint";
 
 export component NavItem inherits Rectangle {
     in property <image> icon-source;
@@ -322,7 +323,7 @@ export component ResizeHandle inherits TouchArea {
 }
 
 export component FluentTitleBar inherits Rectangle {
-    in property <string> title: "Minecraft 伺服器管理器";
+    in property <string> title: Strings.app-title;
     in property <image> app-icon;
     in property <bool> is-maximized: false;
     in property <bool> is-trial-mode: false;
@@ -373,7 +374,7 @@ export component FluentTitleBar inherits Rectangle {
                     enabled: root.can-go-back;
                     mouse-cursor: root.can-go-back ? pointer : default;
                     accessible-role: button;
-                    accessible-label: "返回上一頁";
+                    accessible-label: Strings.titlebar-back-label;
                     clicked => {
                         root.nav-back-requested();
                     }
@@ -401,7 +402,7 @@ export component FluentTitleBar inherits Rectangle {
                     enabled: root.can-go-forward;
                     mouse-cursor: root.can-go-forward ? pointer : default;
                     accessible-role: button;
-                    accessible-label: "前往下一頁";
+                    accessible-label: Strings.titlebar-forward-label;
                     clicked => {
                         root.nav-forward-requested();
                     }
@@ -454,7 +455,7 @@ export component FluentTitleBar inherits Rectangle {
                     background: AppTheme.accent;
 
                     trial-badge-text := Text {
-                        text: "試用模式";
+                        text: Strings.trial-badge;
                         font-size: 10px;
                         font-weight: 700;
                         color: #ffffff;
@@ -480,7 +481,7 @@ export component FluentTitleBar inherits Rectangle {
             min-touch := TouchArea {
                 mouse-cursor: pointer;
                 accessible-role: button;
-                accessible-label: "最小化";
+                accessible-label: Strings.titlebar-minimize-label;
                 clicked => { root.minimize-requested(); }
             }
         }
@@ -502,7 +503,7 @@ export component FluentTitleBar inherits Rectangle {
             max-touch := TouchArea {
                 mouse-cursor: pointer;
                 accessible-role: button;
-                accessible-label: is-maximized ? "還原" : "最大化";
+                accessible-label: is-maximized ? Strings.titlebar-restore-label : Strings.titlebar-maximize-label;
                 clicked => { root.toggle-maximize-requested(); }
             }
         }
@@ -522,7 +523,7 @@ export component FluentTitleBar inherits Rectangle {
             close-win-touch := TouchArea {
                 mouse-cursor: pointer;
                 accessible-role: button;
-                accessible-label: "關閉視窗";
+                accessible-label: Strings.titlebar-close-label;
                 clicked => { root.close-requested(); }
             }
         }
@@ -535,7 +536,7 @@ export component ToastBanner inherits Rectangle {
     in property <int> severity: 0;
     callback dismissed();
 
-    width: 360px;
+    width: Strings.is-english ? 410px : 360px;
     height: banner-layout.preferred-height;
     clip: true;
     background: AppTheme.bg-card;
@@ -602,7 +603,7 @@ export component ToastBanner inherits Rectangle {
             close-touch := TouchArea {
                 mouse-cursor: pointer;
                 accessible-role: button;
-                accessible-label: "關閉通知";
+                accessible-label: Strings.toast-close-label;
                 clicked => {
                     root.dismissed();
                 }
@@ -614,9 +615,9 @@ export component ToastBanner inherits Rectangle {
 export component ConfirmDialog inherits Rectangle {
     in property <string> title: "";
     in property <string> message: "";
-    in property <string> confirm-text: "確認";
+    in property <string> confirm-text: Strings.common-confirm;
     in property <string> secondary-text: "";
-    in property <string> cancel-text: "取消";
+    in property <string> cancel-text: Strings.common-cancel;
     in property <bool> danger: false;
     callback confirmed();
     callback secondary-clicked();
@@ -631,7 +632,7 @@ export component ConfirmDialog inherits Rectangle {
     }
 
     Rectangle {
-        width: 420px;
+        width: Strings.is-english ? 480px : 420px;
         height: confirm-layout.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -661,7 +662,7 @@ export component ConfirmDialog inherits Rectangle {
 
                 VerticalLayout {
                     msg-text := Text {
-                        width: 364px;
+                        width: Strings.is-english ? 424px : 364px;
                         text: message;
                         font-size: 13px;
                         color: AppTheme.text-muted;
@@ -769,7 +770,7 @@ export component InitialSetupDialog inherits Rectangle {
     TouchArea { }
 
     Rectangle {
-        width: 520px;
+        width: Strings.is-english ? 560px : 520px;
         height: setup-layout.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -799,7 +800,7 @@ export component InitialSetupDialog inherits Rectangle {
                 }
 
                 Text {
-                    text: "歡迎使用 Minecraft 伺服器管理器";
+                    text: Strings.setup-welcome;
                     font-size: 18px;
                     font-weight: 700;
                     color: AppTheme.text-primary;
@@ -808,7 +809,7 @@ export component InitialSetupDialog inherits Rectangle {
             }
 
             Text {
-                text: "請先選擇用來存放所有 Minecraft 伺服器的主資料夾（系統會在該路徑下自動建立 servers 子資料夾，建議選擇空間充足的磁碟）。之後仍可在「管理伺服器」頁面中遷移。";
+                text: Strings.setup-desc;
                 font-size: 13px;
                 color: AppTheme.text-muted;
                 wrap: word-wrap;
@@ -818,7 +819,7 @@ export component InitialSetupDialog inherits Rectangle {
                 spacing: 6px;
 
                 Text {
-                    text: "伺服器存放資料夾";
+                    text: Strings.setup-folder-label;
                     font-size: 12px;
                     font-weight: 600;
                     color: AppTheme.text-muted;
@@ -831,12 +832,12 @@ export component InitialSetupDialog inherits Rectangle {
                         horizontal-stretch: 1;
                         height: 36px;
                         text <=> selected-path;
-                        placeholder-text: "例如：D:\\MinecraftServers";
+                        placeholder-text: Strings.setup-folder-placeholder;
                     }
 
                     Button {
                         height: 36px;
-                        text: "瀏覽資料夾...";
+                        text: Strings.setup-browse-folder;
                         clicked => { root.browse-requested(); }
                     }
                 }
@@ -848,12 +849,12 @@ export component InitialSetupDialog inherits Rectangle {
 
                 Button {
                     height: 30px;
-                    text: "試用模式";
+                    text: Strings.setup-trial-btn;
                     clicked => { root.trial-requested(); }
                 }
 
                 AccentButton {
-                    text: "確認並開始使用";
+                    text: Strings.setup-confirm-btn;
                     clicked => { root.confirm-requested(selected-path); }
                 }
             }
@@ -869,7 +870,7 @@ export component MemoryWarningBanner inherits VerticalLayout {
     spacing: 4px;
 
     if (memory-min-text.to-float() > 0 && memory-max-text.to-float() > 0 && memory-min-text.to-float() > memory-max-text.to-float()): Text {
-        text: "⚠ 最小記憶體不可大於最大記憶體";
+        text: Strings.mem-warn-min-gt-max;
         font-size: 12px;
         font-weight: 600;
         color: AppTheme.danger;
@@ -877,7 +878,7 @@ export component MemoryWarningBanner inherits VerticalLayout {
     }
 
     if (system-total-memory-mb > 0 && memory-max-text.to-float() > system-total-memory-mb): Text {
-        text: "⚠ 最大記憶體超過系統實體總記憶體（\{system-total-memory-mb} MB）";
+        text: "\{Strings.mem-warn-exceeds-prefix}\{system-total-memory-mb}\{Strings.mem-warn-exceeds-suffix}";
         font-size: 12px;
         font-weight: 600;
         color: AppTheme.danger;
@@ -885,7 +886,7 @@ export component MemoryWarningBanner inherits VerticalLayout {
     }
 
     if (system-total-memory-mb > 0 && memory-max-text.to-float() <= system-total-memory-mb && memory-max-text.to-float() > system-total-memory-mb / 2): Text {
-        text: "💡 建議最大記憶體不超過系統總記憶體的一半（\{round(system-total-memory-mb / 2)} MB），以免影響作業系統穩定度。";
+        text: "\{Strings.mem-warn-half-prefix}\{round(system-total-memory-mb / 2)}\{Strings.mem-warn-half-suffix}";
         font-size: 12px;
         color: AppTheme.warning;
         wrap: word-wrap;

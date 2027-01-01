@@ -1,6 +1,15 @@
 {
+  "files.insertFinalNewline": true,
   "files.trimFinalNewlines": true,
+  "files.watcherExclude": {
+    "**/target/**": true
+  },
+  "search.exclude": {
+    "**/target/**": true,
+    "**/Cargo.lock": true
+  },
   "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.cargo.targetDir": true,
   "[rust]": {
     "editor.defaultFormatter": "rust-lang.rust-analyzer",
     "editor.formatOnSave": true,
@@ -81,5 +90,8 @@
     "editor.detectIndentation": false,
     "files.trimTrailingWhitespace": true,
     "files.encoding": "utf8bom"
+  },
+  "[markdown]": {
+    "files.trimTrailingWhitespace": false
   }
 }

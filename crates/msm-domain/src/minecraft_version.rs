@@ -9,12 +9,9 @@ impl MinecraftVersion {
     pub fn parse(value: &str) -> Result<Self, DomainError> {
         let trimmed = value.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown") {
-            let shown = if trimmed.is_empty() {
-                "（空白）"
-            } else {
-                trimmed
-            };
-            return Err(DomainError::new(format!("無效的 Minecraft 版本：{shown}")));
+            return Err(DomainError::from_kind(
+                crate::error::DomainErrorKind::InvalidMinecraftVersion(trimmed.to_owned()),
+            ));
         }
 
         Ok(Self(trimmed.to_owned()))

@@ -283,7 +283,7 @@ pub fn spawn_wakeup_listener(pipe_name: &str, on_wakeup: impl Fn() + Send + 'sta
             }
         })
     {
-        eprintln!("啟動單一實例喚醒管道執行緒失敗：{err}");
+        eprintln!("Failed to spawn single-instance wake pipe thread: {err}");
     }
 }
 

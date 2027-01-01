@@ -175,7 +175,7 @@ impl ServerBackupService {
                 crate::AppLogger::warn_with_detail(
                     "backup",
                     format!(
-                        "無法查詢備份磁碟可用空間 ({})，略過空間預檢",
+                        "Failed to query available disk space for backup ({}); skipping pre-check",
                         stable_backup.display()
                     ),
                     &err,
@@ -202,7 +202,7 @@ impl ServerBackupService {
             crate::AppLogger::warn(
                 "backup",
                 format!(
-                    "伺服器「{server_name}」執行中備份略過 {} 個重要檔案：{}",
+                    "Live backup for server '{server_name}' skipped {} critical file(s): {}",
                     critical_skipped.len(),
                     critical_skipped.join(", ")
                 ),
@@ -215,7 +215,7 @@ impl ServerBackupService {
             crate::AppLogger::warn(
                 "backup",
                 format!(
-                    "伺服器「{server_name}」本次即時備份略過重要檔案，為避免遺失完整備份，已跳過舊備份輪替"
+                    "Live backup for server '{server_name}' skipped critical files; skipping old backup rotation to avoid losing complete backups"
                 ),
             );
         } else if let Some(limit) = retention_count {
@@ -697,7 +697,7 @@ fn restore_config_only_backup(
             crate::AppLogger::error(
                 "backup",
                 format!(
-                    "設定檔還原失敗後復原不完整，保留快照目錄供人工復原：{}",
+                    "Incomplete rollback after config restore failure; preserving snapshot directory for manual recovery: {}",
                     rollback_dir.display()
                 ),
             );
@@ -709,7 +709,10 @@ fn restore_config_only_backup(
     {
         crate::AppLogger::warn_with_detail(
             "backup",
-            format!("清理設定檔還原暫存目錄失敗 ({})", staging_dir.display()),
+            format!(
+                "Failed to clean up config restore staging directory ({})",
+                staging_dir.display()
+            ),
             &err,
         );
     }
@@ -719,7 +722,10 @@ fn restore_config_only_backup(
     {
         crate::AppLogger::warn_with_detail(
             "backup",
-            format!("清理設定檔還原快照目錄失敗 ({})", rollback_dir.display()),
+            format!(
+                "Failed to clean up config restore snapshot directory ({})",
+                rollback_dir.display()
+            ),
             &err,
         );
     }
@@ -751,7 +757,7 @@ fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkConte
             crate::AppLogger::error(
                 "backup",
                 format!(
-                    "還原失敗後嘗試復原現場檔案時發生錯誤，保留快照目錄供人工復原：{}",
+                    "Failed to restore live files after restore failure; preserving snapshot directory for manual recovery: {}",
                     rollback_dir.display()
                 ),
             );
@@ -768,7 +774,10 @@ fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkConte
         {
             crate::AppLogger::warn_with_detail(
                 "backup",
-                format!("清理還原回滾暫存目錄失敗 ({})", rollback_dir.display()),
+                format!(
+                    "Failed to clean up restore rollback directory ({})",
+                    rollback_dir.display()
+                ),
                 &err,
             );
         }
@@ -782,7 +791,10 @@ fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkConte
         {
             crate::AppLogger::warn_with_detail(
                 "backup",
-                format!("清理空伺服器目錄失敗 ({})", stable_server.display()),
+                format!(
+                    "Failed to clean up empty server directory ({})",
+                    stable_server.display()
+                ),
                 &err,
             );
         }
@@ -790,7 +802,7 @@ fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkConte
         crate::AppLogger::error(
             "backup",
             format!(
-                "還原快照目錄仍有檔案，保留供人工確認：{}",
+                "Restore snapshot directory still contains files; preserving for manual inspection: {}",
                 rollback_dir.display()
             ),
         );
@@ -800,7 +812,10 @@ fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkConte
     {
         crate::AppLogger::warn_with_detail(
             "backup",
-            format!("清理還原解壓暫存目錄失敗 ({})", staging_dir.display()),
+            format!(
+                "Failed to clean up restore extraction staging directory ({})",
+                staging_dir.display()
+            ),
             &err,
         );
     }
@@ -810,7 +825,10 @@ fn cleanup_and_rollback_restore(result: &CoreResult<()>, work: &RestoreWorkConte
     {
         crate::AppLogger::warn_with_detail(
             "backup",
-            format!("清理診斷日誌暫存目錄失敗 ({})", preserved_dir.display()),
+            format!(
+                "Failed to clean up diagnostic log staging directory ({})",
+                preserved_dir.display()
+            ),
             &err,
         );
     }
@@ -880,7 +898,10 @@ fn merge_missing_files(
                 copy_failures += 1;
                 crate::AppLogger::warn(
                     "backup",
-                    format!("還原後回寫日誌檔失敗 ({})：{err}", dst.display()),
+                    format!(
+                        "Failed to restore log file after rollback ({}): {err}",
+                        dst.display()
+                    ),
                 );
             }
         } else if preserve_latest_log_conflict
@@ -915,7 +936,7 @@ fn merge_missing_files(
                 crate::AppLogger::warn(
                     "backup",
                     format!(
-                        "保留還原前 latest.log 備份時目標檔已存在 ({})",
+                        "Target file already exists when preserving pre-restore latest.log ({})",
                         pre_restore.display()
                     ),
                 );
@@ -924,7 +945,7 @@ fn merge_missing_files(
                 crate::AppLogger::warn(
                     "backup",
                     format!(
-                        "保留還原前 latest.log 備份失敗 ({})：{err}",
+                        "Failed to preserve pre-restore latest.log backup ({}): {err}",
                         pre_restore.display()
                     ),
                 );
@@ -966,7 +987,7 @@ fn move_children(src: &Path, dst: &Path, skip_name: Option<&str>) -> CoreResult<
             if let Err(err) = remove_res {
                 crate::AppLogger::warn_with_detail(
                     "backup",
-                    format!("搬移前清理目標失敗：{}", to.display()),
+                    format!("Failed to clean up target before move: {}", to.display()),
                     &err,
                 );
                 return Err(CoreError::backup(format!(

@@ -135,7 +135,7 @@ impl ManagedProcess {
             crate::AppLogger::warn(
                 "process",
                 format!(
-                    "等待子行程 PID {} 輸出讀取執行緒結束逾時，略過阻塞等待",
+                    "Timed out waiting for child PID {} output reader threads to finish; skipping blocking wait",
                     self.pid
                 ),
             );
@@ -311,7 +311,7 @@ impl ProcessRunner {
                 if let Err(err) = j.assign_pid(pid) {
                     crate::AppLogger::warn(
                         "process",
-                        format!("無法將子行程 PID {pid} 指派至 Job Object：{err}"),
+                        format!("Failed to assign child PID {pid} to Job Object: {err}"),
                     );
                 }
                 Some(j)
@@ -320,7 +320,7 @@ impl ProcessRunner {
                 crate::AppLogger::warn(
                     "process",
                     format!(
-                        "建立 Job Object 失敗（子行程 PID {pid} 將無法隨主程式自動回收）：{err}"
+                        "Failed to create Job Object (child PID {pid} will not auto-terminate with host process): {err}"
                     ),
                 );
                 None

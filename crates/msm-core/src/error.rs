@@ -62,7 +62,7 @@ impl fmt::Display for CoreError {
             | Self::Config(msg)
             | Self::Backup(msg)
             | Self::Validation(msg) => f.write_str(msg),
-            Self::Cancelled => f.write_str("作業已取消"),
+            Self::Cancelled => f.write_str("Operation cancelled"),
         }
     }
 }

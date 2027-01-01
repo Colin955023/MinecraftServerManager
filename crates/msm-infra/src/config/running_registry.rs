@@ -96,7 +96,7 @@ impl RunningServerRegistry {
                 crate::logging::AppLogger::warn_with_detail(
                     "running_registry",
                     format!(
-                        "讀取 running_servers.json 失敗 ({})",
+                        "Failed to read running_servers.json ({})",
                         self.file_path.display()
                     ),
                     &err,
@@ -111,7 +111,7 @@ impl RunningServerRegistry {
                 crate::logging::AppLogger::warn_with_detail(
                     "running_registry",
                     format!(
-                        "解析 running_servers.json 失敗 ({})",
+                        "Failed to parse running_servers.json ({})",
                         self.file_path.display()
                     ),
                     &err,
@@ -119,11 +119,14 @@ impl RunningServerRegistry {
                 if let Ok(bad) = SafeFileSystem::preserve_corrupt_file(&self.file_path) {
                     crate::logging::AppLogger::warn(
                         "running_registry",
-                        format!("已將損毀的 running_servers.json 備份至：{}", bad.display()),
+                        format!(
+                            "Backed up corrupt running_servers.json to: {}",
+                            bad.display()
+                        ),
                     );
                 }
                 Err(CoreError::config(format!(
-                    "running_servers.json 損毀無法解析，已拒絕覆寫以保留紀錄：{err}"
+                    "running_servers.json is corrupt and cannot be parsed; refused to overwrite: {err}"
                 )))
             }
         }
@@ -159,7 +162,7 @@ impl RunningServerRegistry {
     fn write_merged_map(&self, merged: &BTreeMap<String, TrackedServerProcess>) -> CoreResult<()> {
         let payloads: Vec<TrackedServerProcessPayload> = merged.values().map(Into::into).collect();
         let json = serde_json::to_vec(&payloads)
-            .map_err(|e| CoreError::config(format!("序列化行程登記檔失敗：{e}")))?;
+            .map_err(|e| CoreError::config(format!("Failed to serialize process registry: {e}")))?;
         SafeFileSystem::write_atomic(&self.file_path, &json)
     }
 
@@ -188,7 +191,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
                 crate::logging::AppLogger::warn(
                     "running_registry",
                     format!(
-                        "無法取得伺服器「{server_name}」(PID {pid}) 的啟動時間（{other:?}），未寫入 running_servers.json"
+                        "Failed to query start time for server '{server_name}' (PID {pid}): {other:?}; skipping running_servers.json write"
                     ),
                 );
                 return Ok(());
@@ -197,7 +200,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
         let mut guard = self
             .state
             .lock()
-            .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Process registry mutex poisoned"))?;
         let key = server_name.to_ascii_lowercase();
         guard.removed.remove(&key);
         guard.session.insert(
@@ -216,7 +219,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
         let mut guard = self
             .state
             .lock()
-            .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Process registry mutex poisoned"))?;
         let key = server_name.to_ascii_lowercase();
         if let Some(entry) = guard.session.get_mut(&key) {
             if entry.live_backup_active == active {

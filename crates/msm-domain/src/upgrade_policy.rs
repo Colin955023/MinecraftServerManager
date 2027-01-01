@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::error::DomainError;
+use crate::error::{DomainError, DomainErrorKind};
 use crate::flex_version::compare_mod_versions;
 use crate::loader::LoaderKind;
 use crate::minecraft_version::MinecraftVersion;
@@ -16,29 +16,38 @@ impl ServerUpgradePolicy {
         target_loader_ver: &str,
     ) -> Result<(), DomainError> {
         if !loader.descriptor().supports_upgrade {
-            return Err(DomainError::new(format!(
-                "{} 載入器不支援核心一鍵升級",
-                loader.descriptor().display_name
-            )));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::LoaderUpgradeUnsupported(loader),
+            ));
         }
 
         let target_loader = target_loader_ver.trim();
         if loader.descriptor().requires_explicit_loader_version && target_loader.is_empty() {
-            return Err(DomainError::new("請先選擇目標載入器版本"));
+            return Err(DomainError::from_kind(
+                DomainErrorKind::TargetLoaderVersionRequired,
+            ));
         }
 
         match compare_mod_versions(target_mc.as_str(), current_mc.as_str()) {
             Ordering::Greater => Ok(()),
-            Ordering::Less => Err(DomainError::new("不支援降級 Minecraft 版本")),
+            Ordering::Less => Err(DomainError::from_kind(
+                DomainErrorKind::MinecraftDowngradeUnsupported,
+            )),
             Ordering::Equal => {
                 let current_loader = current_loader_ver.trim();
                 if target_loader.is_empty() || current_loader.is_empty() {
-                    return Err(DomainError::new("目標版本與目前版本相同"));
+                    return Err(DomainError::from_kind(
+                        DomainErrorKind::UpgradeVersionUnchanged,
+                    ));
                 }
                 match compare_mod_versions(target_loader, current_loader) {
                     Ordering::Greater => Ok(()),
-                    Ordering::Equal => Err(DomainError::new("目標版本與目前版本相同")),
-                    Ordering::Less => Err(DomainError::new("不支援降級載入器版本")),
+                    Ordering::Equal => Err(DomainError::from_kind(
+                        DomainErrorKind::UpgradeVersionUnchanged,
+                    )),
+                    Ordering::Less => Err(DomainError::from_kind(
+                        DomainErrorKind::LoaderDowngradeUnsupported,
+                    )),
                 }
             }
         }

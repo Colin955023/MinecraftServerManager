@@ -12,6 +12,12 @@ pub enum LoaderKind {
     Vanilla,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContentKind {
+    Mod,
+    Plugin,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoaderLayout {
     pub launch_jar_prefix: &'static str,
@@ -77,6 +83,7 @@ pub struct LoaderDescriptor {
     pub modrinth_id: &'static str,
     pub modrinth_query_loaders: &'static [&'static str],
     pub content_dir_name: &'static str,
+    pub content_kind: ContentKind,
     pub content_term: &'static str,
     pub supports_creation: bool,
     pub supports_upgrade: bool,
@@ -90,11 +97,12 @@ pub struct LoaderDescriptor {
 
 const UNKNOWN_DESC: LoaderDescriptor = LoaderDescriptor {
     kind: LoaderKind::Unknown,
-    display_name: "未知",
+    display_name: "Unknown",
     modrinth_id: "unknown",
     modrinth_query_loaders: &[],
     content_dir_name: ServerDefaults::MODS_DIR,
-    content_term: "模組",
+    content_kind: ContentKind::Mod,
+    content_term: "mod",
     supports_creation: false,
     supports_upgrade: false,
     requires_explicit_loader_version: false,
@@ -118,7 +126,8 @@ const PAPER_DESC: LoaderDescriptor = LoaderDescriptor {
     modrinth_id: "paper",
     modrinth_query_loaders: &["paper"],
     content_dir_name: ServerDefaults::PLUGINS_DIR,
-    content_term: "外掛",
+    content_kind: ContentKind::Plugin,
+    content_term: "plugin",
     supports_creation: true,
     supports_upgrade: true,
     requires_explicit_loader_version: false,
@@ -141,7 +150,8 @@ const FABRIC_DESC: LoaderDescriptor = LoaderDescriptor {
     modrinth_id: "fabric",
     modrinth_query_loaders: &["fabric"],
     content_dir_name: ServerDefaults::MODS_DIR,
-    content_term: "模組",
+    content_kind: ContentKind::Mod,
+    content_term: "mod",
     supports_creation: true,
     supports_upgrade: true,
     requires_explicit_loader_version: true,
@@ -164,7 +174,8 @@ const QUILT_DESC: LoaderDescriptor = LoaderDescriptor {
     modrinth_id: "quilt",
     modrinth_query_loaders: &["quilt", "fabric"],
     content_dir_name: ServerDefaults::MODS_DIR,
-    content_term: "模組",
+    content_kind: ContentKind::Mod,
+    content_term: "mod",
     supports_creation: true,
     supports_upgrade: true,
     requires_explicit_loader_version: true,
@@ -187,7 +198,8 @@ const FORGE_DESC: LoaderDescriptor = LoaderDescriptor {
     modrinth_id: "forge",
     modrinth_query_loaders: &["forge"],
     content_dir_name: ServerDefaults::MODS_DIR,
-    content_term: "模組",
+    content_kind: ContentKind::Mod,
+    content_term: "mod",
     supports_creation: true,
     supports_upgrade: true,
     requires_explicit_loader_version: true,
@@ -210,7 +222,8 @@ const NEOFORGE_DESC: LoaderDescriptor = LoaderDescriptor {
     modrinth_id: "neoforge",
     modrinth_query_loaders: &["neoforge"],
     content_dir_name: ServerDefaults::MODS_DIR,
-    content_term: "模組",
+    content_kind: ContentKind::Mod,
+    content_term: "mod",
     supports_creation: true,
     supports_upgrade: true,
     requires_explicit_loader_version: true,
@@ -273,6 +286,10 @@ impl LoaderKind {
             "vanilla" => Some(Self::Vanilla),
             _ => None,
         }
+    }
+
+    pub const fn content_kind(self) -> ContentKind {
+        self.descriptor().content_kind
     }
 
     pub const fn content_term(self) -> &'static str {

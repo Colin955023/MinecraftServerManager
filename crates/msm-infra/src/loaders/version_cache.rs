@@ -226,14 +226,17 @@ pub fn load_cached_versions(path: &Path) -> Vec<CachedLoaderVersion> {
             }
             AppLogger::warn(
                 "version_cache",
-                format!("解析版本快取失敗 ({})：格式不相容", path.display()),
+                format!(
+                    "Failed to parse version cache ({}): incompatible format",
+                    path.display()
+                ),
             );
             Vec::new()
         }
         Err(err) => {
             AppLogger::warn(
                 "version_cache",
-                format!("讀取版本快取失敗 ({})：{err}", path.display()),
+                format!("Failed to read version cache ({}): {err}", path.display()),
             );
             Vec::new()
         }
@@ -303,7 +306,7 @@ pub fn write_mc_versions_cache(
             if let Err(err) = save_cached_versions(&path, &sorted) {
                 AppLogger::warn(
                     "version_cache",
-                    format!("寫入版本快取失敗 ({})：{err}", path.display()),
+                    format!("Failed to write version cache ({}): {err}", path.display()),
                 );
             }
         }
@@ -587,7 +590,7 @@ pub fn write_loader_build_entries_memory(
         AppLogger::warn(
             "version_cache",
             format!(
-                "寫入統一載入器建置快取失敗 ({})：{err}",
+                "Failed to write unified loader builds cache ({}): {err}",
                 target_path.display()
             ),
         );

@@ -39,7 +39,7 @@ tests/
 5. **Win10/11 視覺與 DPI**：啟動時用 `RtlGetVersion` 判斷真實版本；Win11 用原生 Mica 與圓角，Win10 用深色標題列與模擬 Mica 柔和底色；主視窗於事件迴圈取得 `HWND` 後透過 `SetWindowPlacement` 還原座標、大小與最大化狀態；介面縮放倍率透過 `SLINT_SCALE_FACTOR` 套用，變更確認後會釋放單一執行個體鎖並移除繼承的舊環境變數後自動重新啟動。
 6. **模組與相依解析**：掃描 Jar-in-Jar 內嵌相依（`embedded_ids`），並與 Modrinth 查詢流程整合（Hash-first 補查、批次版本快取、Quilt 展開 `["quilt", "fabric"]`、NeoForge 維持 `["neoforge"]`、排除僅限用戶端／單人模組與跨主版本升級警示）。
 
-## 共用入口與架構規則（R1～R14，承襲 v2.3.2 規範並對齊 Rust）
+## 共用入口與架構規則（R1～R15，承襲 v2.3.2 規範並對齊 Rust）
 
 > 由 [architecture.rs](../tests/msm-arch-tests/tests/architecture.rs) 在每次 `cargo test` 自動把關標示「自動」之規則；新增共用入口或白名單例外須同步更新本表與測試。
 
@@ -59,6 +59,7 @@ tests/
 | R12 | Slint 共用元件 | 記憶體警告統一用 `MemoryWarningBanner`；確認彈窗統一用 Slint `ConfirmDialog` | 審查 | 無 |
 | R13 | PowerShell 腳本規範 | `scripts/` 下所有 `.ps1` 必須為 UTF-8 with BOM 且首行 `#Requires -Version 7.1` | 自動 | 無 |
 | R14 | 測試暫存目錄衛生 | 測試暫存目錄統一使用 `tests/common/mod.rs` 的 `TempTestDir`（RAII 自動清理 + PID + 原子序號） | 審查 | `crates/msm-win32/tests/fs_handle_tests.rs`（獨立底層 crate 無法共用 `msm-infra`／`msm-app` 之 `tests/common/mod.rs`，已自備 RAII + PID + 原子序號） |
+| R15 | i18n 零散落未受管中文 | 所有 `.slint` 介面字串集中於 `crates/msm-app/ui/strings.slint`；`msm-win32` 與 `msm-domain` 原始碼不得含未受管 CJK 字元；`msm-core` 僅限雙語中繼資料白名單檔含中文 | 自動 | `crates/msm-app/ui/strings.slint`（Slint 全域字串表）；`crates/msm-core/src/{properties_metadata.rs,properties_codec.rs,jvm_policy.rs}`（雙語中繼資料與驗證文案） |
 
 ## 建置與安全工具鏈
 

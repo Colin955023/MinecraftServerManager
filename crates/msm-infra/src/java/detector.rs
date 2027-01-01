@@ -283,7 +283,10 @@ impl JavaRuntimeDetector {
         }
         let sorted = normalize_runtimes(runtimes);
         if let Err(err) = self.save_cache(&sorted, fingerprint) {
-            crate::AppLogger::warn("java", format!("寫入 Java 偵測快取失敗：{err}"));
+            crate::AppLogger::warn(
+                "java",
+                format!("Failed to write Java detection cache: {err}"),
+            );
         }
         if let Ok(mut guard) = JAVA_MEMORY_CACHE.lock() {
             guard.insert(
