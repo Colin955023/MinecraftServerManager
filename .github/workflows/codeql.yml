@@ -35,7 +35,7 @@ jobs:
         include:
           - language: rust
             build-mode: none
-            os: windows-latest
+            os: ubuntu-latest
             timeout: 60
           - language: actions
             build-mode: none
@@ -87,7 +87,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          dependency-caching: true
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis
