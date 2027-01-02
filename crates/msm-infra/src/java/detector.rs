@@ -256,7 +256,7 @@ impl JavaRuntimeDetector {
             source_fingerprint: Some(fingerprint.to_owned()),
         };
         let json = serde_json::to_vec(&payload)
-            .map_err(|e| CoreError::java(format!("序列化 Java 快取失敗：{e}")))?;
+            .map_err(|e| CoreError::java(format!("Failed to serialize Java cache: {e}")))?;
         SafeFileSystem::write_atomic(&self.cache_dir.join(JAVA_CACHE_FILE_NAME), &json)
     }
 

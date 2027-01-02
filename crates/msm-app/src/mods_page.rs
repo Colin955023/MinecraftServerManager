@@ -108,13 +108,7 @@ pub fn export_server_mods_to_file(
 ) -> CoreResult<PathBuf> {
     let (target, items) = scan_server_mods(servers_root, server_name, "")?;
     let format = ModListExportFormat::from_index(format_index)?;
-    ModListExporter::export_with_loader_for_language(
-        &items,
-        format,
-        output_file,
-        target.loader_kind,
-        crate::i18n::is_english_active(),
-    )?;
+    ModListExporter::export_with_loader(&items, format, output_file, target.loader_kind)?;
     Ok(output_file.to_path_buf())
 }
 

@@ -13,7 +13,9 @@ pub const JAVA_REQUIREMENTS_CACHE_FILE: &str = "minecraft_java_requirements.json
 
 pub fn parse_java_major_from_value(value: &Value) -> CoreResult<u32> {
     if !value.is_object() {
-        return Err(CoreError::java("Mojang 版本 JSON 根元素必須為物件"));
+        return Err(CoreError::java(
+            "Mojang version JSON root element must be an object",
+        ));
     }
     let major = value
         .get("javaVersion")
@@ -28,7 +30,7 @@ pub fn parse_java_major_from_value(value: &Value) -> CoreResult<u32> {
 
 pub fn parse_java_major_from_version_json(json: &str) -> CoreResult<u32> {
     let value: Value = serde_json::from_str(json)
-        .map_err(|e| CoreError::java(format!("解析 Mojang 版本 JSON 失敗：{e}")))?;
+        .map_err(|e| CoreError::java(format!("Failed to parse Mojang version JSON: {e}")))?;
     parse_java_major_from_value(&value)
 }
 
@@ -47,7 +49,7 @@ pub fn parse_manifest_release_urls(manifest_json: &str) -> CoreResult<BTreeMap<S
         url: Option<String>,
     }
     let root: ManifestV2Json = serde_json::from_str(manifest_json)
-        .map_err(|e| CoreError::java(format!("解析 Mojang 版本清單失敗：{e}")))?;
+        .map_err(|e| CoreError::java(format!("Failed to parse Mojang version manifest: {e}")))?;
 
     let mut out = BTreeMap::new();
     for item in root.versions {
@@ -114,7 +116,7 @@ impl MinecraftJavaRequirementService {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => {
                 return Err(CoreError::java(format!(
-                    "讀取 Java 需求快取資訊失敗：{err}"
+                    "Failed to read Java requirement cache metadata: {err}"
                 )));
             }
         };
@@ -143,14 +145,15 @@ impl MinecraftJavaRequirementService {
             if let Ok(flat) = serde_json::from_slice::<BTreeMap<String, u32>>(content) {
                 flat
             } else {
-                let raw_val: Value = serde_json::from_slice(content)
-                    .map_err(|e| CoreError::java(format!("讀取 Java 需求快取失敗：{e}")))?;
+                let raw_val: Value = serde_json::from_slice(content).map_err(|e| {
+                    CoreError::java(format!("Failed to parse Java requirement cache: {e}"))
+                })?;
                 let obj = raw_val
                     .get("requirements")
                     .or_else(|| raw_val.get("Requirements"))
                     .and_then(Value::as_object)
                     .or_else(|| raw_val.as_object())
-                    .ok_or_else(|| CoreError::java("Java 需求快取格式無效"))?;
+                    .ok_or_else(|| CoreError::java("Invalid Java requirement cache format"))?;
                 let mut migrated = BTreeMap::new();
                 for (k, v) in obj {
                     let parsed_num = v
@@ -204,7 +207,7 @@ impl MinecraftJavaRequirementService {
         let mut guard = self
             .memory
             .lock()
-            .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
+            .map_err(|_| CoreError::java("Java requirement cache lock is poisoned"))?;
         guard.map.insert(minecraft_version.trim().to_owned(), major);
         guard.loaded = true;
         self.save_cache_locked(&mut guard)?;
@@ -212,8 +215,9 @@ impl MinecraftJavaRequirementService {
     }
 
     fn save_cache_locked(&self, guard: &mut JavaReqCache) -> CoreResult<()> {
-        let bytes = serde_json::to_vec(&guard.map)
-            .map_err(|e| CoreError::java(format!("序列化 Java 需求快取失敗：{e}")))?;
+        let bytes = serde_json::to_vec(&guard.map).map_err(|e| {
+            CoreError::java(format!("Failed to serialize Java requirement cache: {e}"))
+        })?;
         SafeFileSystem::write_atomic(&self.cache_path, &bytes)?;
         if let Ok(meta) = fs::metadata(&self.cache_path) {
             guard.last_modified = meta.modified().ok();
@@ -225,7 +229,7 @@ impl MinecraftJavaRequirementService {
     pub fn resolve_required_major(&self, minecraft_version: &str) -> CoreResult<u32> {
         let key = minecraft_version.trim();
         if key.is_empty() {
-            return Err(CoreError::java("Minecraft 版本不可為空"));
+            return Err(CoreError::java("Minecraft version cannot be empty"));
         }
         if let Err(err) = self.load_cache() {
             crate::logging::AppLogger::warn_with_detail(
@@ -252,7 +256,7 @@ impl MinecraftJavaRequirementService {
         let urls = parse_manifest_release_urls(&manifest_json)?;
         let ver_url = urls.get(key).ok_or_else(|| {
             CoreError::java(format!(
-                "Mojang 官方清單中找不到正式版本 {key}，無法判定 Java 版本需求"
+                "Release version {key} was not found in Mojang manifest; unable to determine required Java version"
             ))
         })?;
         let version_json = http.get_text(ver_url, &allowed, 4 * 1024 * 1024)?;
@@ -372,7 +376,7 @@ impl MinecraftJavaRequirementService {
             let mut guard = self
                 .memory
                 .lock()
-                .map_err(|_| CoreError::java("Java 需求快取鎖狀態異常"))?;
+                .map_err(|_| CoreError::java("Java requirement cache lock is poisoned"))?;
             for (ver, major) in batch {
                 guard.map.insert(ver, major);
             }

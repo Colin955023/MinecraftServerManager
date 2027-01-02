@@ -9,27 +9,29 @@ impl TrustedHostPolicy {
     pub fn validate_https_url(raw_url: &str, allowed_hosts: &[&str]) -> CoreResult<Url> {
         let trimmed = raw_url.trim();
         if trimmed.is_empty() {
-            return Err(CoreError::http("網址不可為空"));
+            return Err(CoreError::http("URL cannot be empty"));
         }
         let parsed =
-            Url::parse(trimmed).map_err(|e| CoreError::http(format!("網址格式無效：{e}")))?;
+            Url::parse(trimmed).map_err(|e| CoreError::http(format!("Invalid URL format: {e}")))?;
         if parsed.scheme() != "https" {
-            return Err(CoreError::http(format!("拒絕非 HTTPS 連線：{trimmed}")));
+            return Err(CoreError::http(format!(
+                "Rejected non-HTTPS connection: {trimmed}"
+            )));
         }
         if parsed.port().is_some_and(|p| p != 443) {
             return Err(CoreError::http(format!(
-                "拒絕非預設 HTTPS 通訊埠：{trimmed}"
+                "Rejected non-default HTTPS port: {trimmed}"
             )));
         }
         if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(CoreError::http("拒絕包含使用者資訊的網址"));
+            return Err(CoreError::http("Rejected URL containing userinfo"));
         }
         let Some(host) = parsed.host_str() else {
-            return Err(CoreError::http("網址缺少主機名稱"));
+            return Err(CoreError::http("URL is missing a host name"));
         };
         let host_trimmed = host.trim_end_matches('.');
         if HttpUrlPolicy::is_localhost_name(host_trimmed) {
-            return Err(CoreError::http("拒絕連線至本機主機名稱"));
+            return Err(CoreError::http("Rejected connection to localhost"));
         }
         if !allowed_hosts.iter().any(|allowed| {
             allowed
@@ -37,13 +39,15 @@ impl TrustedHostPolicy {
                 .eq_ignore_ascii_case(host_trimmed)
         }) {
             return Err(CoreError::http(format!(
-                "主機 {host_trimmed} 不在允許的白名單內"
+                "Host {host_trimmed} is not in the allowed host list"
             )));
         }
         if let Ok(ip) = host_trimmed.parse::<IpAddr>()
             && !HttpUrlPolicy::is_public_ip(ip)
         {
-            return Err(CoreError::http(format!("拒絕連線至非公開位址：{ip}")));
+            return Err(CoreError::http(format!(
+                "Rejected connection to non-public address: {ip}"
+            )));
         }
         Ok(parsed)
     }
@@ -55,21 +59,21 @@ impl TrustedHostPolicy {
     pub fn parse_external_https(raw_url: &str) -> CoreResult<Url> {
         let trimmed = raw_url.trim();
         if trimmed.is_empty() {
-            return Err(CoreError::http("網址不可為空"));
+            return Err(CoreError::http("URL cannot be empty"));
         }
         if trimmed.chars().any(char::is_control) {
-            return Err(CoreError::http("網址不可包含控制字元"));
+            return Err(CoreError::http("URL cannot contain control characters"));
         }
         let parsed =
-            Url::parse(trimmed).map_err(|e| CoreError::http(format!("網址格式無效：{e}")))?;
+            Url::parse(trimmed).map_err(|e| CoreError::http(format!("Invalid URL format: {e}")))?;
         if parsed.scheme() != "https" {
-            return Err(CoreError::http("僅允許開啟 HTTPS 連結"));
+            return Err(CoreError::http("Only HTTPS links are allowed"));
         }
         if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(CoreError::http("拒絕包含使用者資訊的網址"));
+            return Err(CoreError::http("Rejected URL containing userinfo"));
         }
         if parsed.host_str().is_none() {
-            return Err(CoreError::http("網址缺少主機名稱"));
+            return Err(CoreError::http("URL is missing a host name"));
         }
         Ok(parsed)
     }

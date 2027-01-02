@@ -34,7 +34,7 @@ impl ServerPropertiesStore {
             Some(b) => b,
             None => {
                 return Err(
-                    last_err.unwrap_or_else(|| CoreError::io("讀取 server.properties 失敗"))
+                    last_err.unwrap_or_else(|| CoreError::io("Failed to read server.properties"))
                 );
             }
         };
@@ -54,15 +54,18 @@ impl ServerPropertiesStore {
         Ok(PropertiesDocumentCodec::parse(&content))
     }
 
-    pub fn save(
+    pub fn save_for_language(
         server_dir: &Path,
         properties: &BTreeMap<String, String>,
         validate: bool,
+        is_english: bool,
     ) -> CoreResult<()> {
         if validate {
             for (key, value) in properties {
-                if let Err(err) = ServerPropertiesValidator::validate_property(key, value, None) {
-                    return Err(CoreError::validation(format!("屬性 {key} 無效：{err}")));
+                if let Err(err) = ServerPropertiesValidator::validate_property_for_language(
+                    key, value, None, is_english,
+                ) {
+                    return Err(CoreError::validation(format!("{key}: {err}")));
                 }
             }
         }

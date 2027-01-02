@@ -155,7 +155,7 @@ impl LoaderCatalogClient {
                 Ok(neoforge_mc_versions(&all))
             }
             _ => Err(CoreError::validation(format!(
-                "不支援查詢載入器 {} 的版本清單",
+                "Fetching Minecraft versions is not supported for loader {}",
                 loader.descriptor().display_name
             ))),
         }
@@ -284,7 +284,7 @@ impl LoaderCatalogClient {
     ) -> CoreResult<Vec<CachedLoaderVersion>> {
         let mc = mc_version.trim();
         if mc.is_empty() {
-            return Err(CoreError::validation("Minecraft 版本不可為空"));
+            return Err(CoreError::validation("Minecraft version cannot be empty"));
         }
         let hosts = allowed_hosts_for_loader(loader);
         match loader {
@@ -326,7 +326,7 @@ impl LoaderCatalogClient {
                 Ok(select_neoforge_compact_entries(&all, mc))
             }
             _ => Err(CoreError::validation(format!(
-                "不支援查詢載入器 {} 的建置版本",
+                "Fetching build versions is not supported for loader {}",
                 loader.descriptor().display_name
             ))),
         }

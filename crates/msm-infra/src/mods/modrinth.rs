@@ -86,11 +86,11 @@ impl ModrinthVersionInfo {
 
 pub fn parse_modrinth_search_hits(json: &str) -> CoreResult<Vec<ModrinthProjectHit>> {
     let root: Value = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Modrinth 搜尋結果失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse Modrinth search results: {e}")))?;
     let hits = root
         .get("hits")
         .and_then(Value::as_array)
-        .ok_or_else(|| CoreError::http("Modrinth 搜尋回應缺少 hits 陣列"))?;
+        .ok_or_else(|| CoreError::http("Modrinth search response is missing hits array"))?;
     let mut out = Vec::with_capacity(hits.len());
     for item in hits {
         let Some(project_id) = item.get("project_id").and_then(Value::as_str) else {
@@ -235,7 +235,7 @@ pub fn parse_modrinth_version_value(item: &Value) -> Option<ModrinthVersionInfo>
 
 pub fn parse_modrinth_versions(json: &str) -> CoreResult<Vec<ModrinthVersionInfo>> {
     let items: Vec<Value> = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Modrinth 版本清單失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse Modrinth version list: {e}")))?;
     Ok(items
         .iter()
         .filter_map(parse_modrinth_version_value)
@@ -691,7 +691,11 @@ impl ModrinthClient {
                 MAX_API_JSON_BYTES,
             )?;
             let map: std::collections::HashMap<String, Value> = serde_json::from_str(&body)
-                .map_err(|e| CoreError::http(format!("解析 Modrinth 雜湊反查回應失敗：{e}")))?;
+                .map_err(|e| {
+                    CoreError::http(format!(
+                        "Failed to parse Modrinth hash lookup response: {e}"
+                    ))
+                })?;
             for (hash, val) in map {
                 if let Some(ver) = parse_modrinth_version_value(&val) {
                     out.insert(hash.to_ascii_lowercase(), ver);
@@ -712,14 +716,14 @@ impl ModrinthClient {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"))
         {
             return Err(CoreError::validation(format!(
-                "拒絕下載非 .jar 副檔名的模組檔案：{safe_name}"
+                "Refusing to download non-.jar mod file: {safe_name}"
             )));
         }
         let stable_dir = SafeFileSystem::resolve_stable_directory(content_dir, true)?;
         let dest = stable_dir.join(&safe_name);
         if dest.exists() && msm_win32::is_reparse_point(&dest).unwrap_or(true) {
             return Err(CoreError::validation(format!(
-                "拒絕覆寫符號連結或無效目標檔案：{safe_name}"
+                "Refusing to overwrite symlink or invalid target file: {safe_name}"
             )));
         }
         let Some(sha512) = file
@@ -729,7 +733,7 @@ impl ModrinthClient {
             .filter(|s| !s.is_empty())
         else {
             return Err(CoreError::http(format!(
-                "Modrinth 檔案缺少 SHA-512 雜湊，拒絕不安全下載：{}",
+                "Modrinth file is missing SHA-512 hash; refusing insecure download: {}",
                 file.filename
             )));
         };
@@ -869,8 +873,9 @@ impl ModrinthClient {
                 MODRINTH_ALLOWED_HOSTS,
                 MAX_API_JSON_BYTES,
             )?;
-            let map: serde_json::Map<String, Value> = serde_json::from_str(&body)
-                .map_err(|e| CoreError::http(format!("解析 Modrinth 更新回應失敗：{e}")))?;
+            let map: serde_json::Map<String, Value> = serde_json::from_str(&body).map_err(|e| {
+                CoreError::http(format!("Failed to parse Modrinth update response: {e}"))
+            })?;
             for (hash_key, val) in map {
                 if let Some(ver) = parse_modrinth_version_value(&val) {
                     out.insert(hash_key.to_ascii_lowercase(), ver);

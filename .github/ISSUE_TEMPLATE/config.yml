@@ -4,7 +4,7 @@ contact_links:
     url: https://github.com/Colin955023/MinecraftServerManager/discussions
     about: Ask usage questions, share configs, or join general discussions
   - name: User Guide
-    url: https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/USER_GUIDE.en.md
+    url: https://github.com/Colin955023/MinecraftServerManager/blob/master/docs/USER_GUIDE.md
     about: System requirements, FAQ, and feature walkthroughs
   - name: Security Issues
     url: https://github.com/Colin955023/MinecraftServerManager/security/policy

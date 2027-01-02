@@ -1,83 +1,83 @@
-# Minecraft 伺服器管理器使用手冊
+# Minecraft Server Manager — User Guide
 
-**繁體中文** | [English](USER_GUIDE.en.md)
+**English** | [繁體中文](USER_GUIDE.zh-TW.md)
 
-> 本手冊以精簡條列涵蓋所有功能操作與技巧，亦作為自動化測試核對清單。
+> A concise reference covering all features, shortcuts, and workflows—also serving as an automated testing checklist.
 
-## 系統需求與環境
+## System Requirements & Environment
 
-- **系統**：Windows 10（2004+）或 Windows 11 x64（不需安裝執行環境）。
-- **Java**：依 Mojang 官方 JSON 判定需求版本（無標記即 Java 8）；缺少時可至「Java 管理」透過 `winget` 安裝。
-- **資料位置**：單一免安裝 `.exe`；正式模式不寫 `%TEMP%`，設定／快取／日誌位於 `%LOCALAPPDATA%\Programs\MinecraftServerManager`（可用 `MSM_USER_DATA_DIR` 覆寫）。
-- **網路**：直連 HTTPS（TLS 1.2／1.3），停用系統代理並逐跳驗證公開位址。
+- **OS**: Windows 10 (2004+) or Windows 11 x64 (no runtime installation required).
+- **Java**: Required versions are determined from official Mojang JSON metadata (Java 8 when unspecified). Missing runtimes can be installed via `winget` on the **Java Management** page.
+- **Data Directory**: Standalone portable `.exe`. Normal mode never writes to `%TEMP%`; settings, caches, and logs live in `%LOCALAPPDATA%\Programs\MinecraftServerManager` (overridable via `MSM_USER_DATA_DIR`).
+- **Networking**: Direct HTTPS (TLS 1.2/1.3) with system proxies disabled and per-hop public IP validation.
 
-## 首次啟動
+## First Launch
 
-1. 將 `MinecraftServerManager.exe` 放於具寫入權限的資料夾（如「下載」或「文件」，避免 `C:\Program Files`）後執行。
-2. 首次開啟二選一：
-   - **正式模式**：選擇伺服器根目錄（自動建立 `servers/` 與 `servers.json`）；之後可在「管理伺服器」遷移。
-   - **試用模式**：於 `%TEMP%` 獨立暫存執行（停用會重新啟動程式的介面縮放設定）；關閉時可選「清除並關閉」、「保留並關閉」或「取消」。
+1. Place `MinecraftServerManager.exe` in a writable folder (such as `Downloads` or `Documents`; avoid `C:\Program Files`) and double-click to run.
+2. Choose one of two modes on first launch:
+   - **Normal Mode**: Pick a server root directory (`servers/` and `servers.json` are created automatically; you can relocate it later from **Manage Servers**).
+   - **Trial Mode**: Runs inside an isolated `%TEMP%` directory (UI scaling changes that require a restart are disabled). On exit, choose **Clean Up & Exit**, **Keep & Exit**, or **Cancel**.
 
-## 快捷鍵與通用技巧
+## Shortcuts & General Tips
 
-- **頁面切換**：`Ctrl+1` 建立／`Ctrl+2` 管理／`Ctrl+3` 模組／`Ctrl+4` Java／`Ctrl+5` 匯入／`Ctrl+6` 設定；左上角 `←`／`→` 上下頁。
-- **重新整理**：於管理、模組、監控或 Java 頁按 **`F5`** 重整／重掃。
-- **關閉彈窗**：按 **`Esc`** 關閉對話框或通知。
-- **管理清單**：左鍵選取、**點兩下清單列開啟監控**。
-- **監控頁**：**點選 IP 位址直接複製 `IP:通訊埠`**；主控台按 **`Ctrl + ＋／－`** 調整字型大小；指令欄按 **`↑`／`↓`** 切換歷史指令；點選玩家名稱複製名稱。
+- **Page Navigation**: `Ctrl+1` Create / `Ctrl+2` Manage / `Ctrl+3` Mods / `Ctrl+4` Java / `Ctrl+5` Import / `Ctrl+6` Settings; top-left `←` / `→` for history navigation.
+- **Refresh**: Press **`F5`** on the Manage, Mods, Monitor, or Java page to refresh or rescan.
+- **Close Dialogs**: Press **`Esc`** to dismiss dialogs or toast notifications.
+- **Server List**: Left-click to select; **double-click a row to open Monitor**.
+- **Monitor Page**: **Click an IP address to copy `IP:Port`**; press **`Ctrl + + / -`** in the console to adjust font size; press **`↑` / `↓`** in the command box to cycle command history; click a player name to copy it.
 
-## 各頁面功能與操作
+## Pages & Features
 
-### 1. 建立伺服器（`Ctrl+1`）
-- 支援 **Paper、Fabric、Quilt、Forge、NeoForge**；填寫名稱與 MC 版本，自動配對 Java 與推薦 JVM（ZGC／G1GC 開關）。
-- 載入器版本採快取優先：Paper／Fabric／Quilt 預設最新，按「重新載入」強制抓最新版；Forge／NeoForge 可自選版本。
-- 記憶體輸入即時檢查（最小不可大於最大、超系統上限警示、建議不超過系統一半）。
-- 建立伺服器預設同意 Minecraft EULA（寫入 `eula=true`，畫面以醒目提示告知請自行閱讀官方條款且本程式不負責任）；安裝器以 `.sha256` 快取於 `Cache\installers\`（每載入器留最新 2 個）；支援「重設表單」；完成後自動初次啟動驗證。
+### 1. Create Server (`Ctrl+1`)
+- Supports **Paper, Fabric, Quilt, Forge, and NeoForge**. Enter a server name and Minecraft version to auto-match Java and recommended JVM flags (ZGC/G1GC toggle).
+- Cache-first loader versions: Paper, Fabric, and Quilt default to latest (click **Reload** to force-fetch); Forge and NeoForge allow manual version selection.
+- Real-time memory validation (min cannot exceed max, warns above system RAM, recommends keeping allocation at or below half of system RAM).
+- Creating a server accepts the Minecraft EULA by default (`eula=true`, with a prominent reminder to review Mojang's terms). Installers are cached with `.sha256` verification in `Cache\installers\` (keeping the latest 2 per loader). Supports **Reset Form** and runs an automatic first-launch verification upon creation.
 
-### 2. 管理伺服器（`Ctrl+2`）
-- 清單依**登記順序**排列，顯示結構完整性與 Java 狀態；右側按鈕：「監控」、「重新偵測」、「開啟目錄」；上方支援「遷移根目錄」與「重新偵測」。
-- **基本與 JVM**：修改記憶體、JVM 參數、Java 路徑、備份路徑；支援重建啟動腳本、儲存設定與刪除（預設同時刪除伺服器資料夾，可切換為僅移除清單登記）；EULA 狀態以醒目提示顯示（啟動前仍檢查 `eula.txt`）。
-- **server.properties**：分「常用」／「進階」雙分頁，支援分類篩選、關鍵字搜尋與輸入安全驗證，分別重新載入或儲存。
-- **備份與還原**：支援離線／即時／排程備份；清單由新到舊並顯示時間（`YYYY/MM/DD hh:mm`）與大小；還原自動暫存並還原 `logs/` 與 `crash-reports/`，失敗自動回復。
-- **核心升級**：僅往上升級；切入分頁自動載入版本（失敗可重切重試）；升級前自動備份、升級後驗證啟動，失敗自動回復，完成後詢問前往模組頁檢查更新。
+### 2. Manage Servers (`Ctrl+2`)
+- Servers are listed in **registration order**, showing structural integrity and Java readiness. Row actions: **Monitor**, **Rescan**, and **Open Folder**; top bar actions: **Relocate Root** and **Rescan**.
+- **General & JVM**: Edit memory limits, JVM arguments, Java path, and backup directory; regenerate launch scripts, save settings, or delete servers (removes the server directory by default, with a toggle to unregister only). EULA status is highlighted prominently (still verified against `eula.txt` before launch).
+- **`server.properties`**: Split into **Common** and **Advanced** tabs with category filtering, keyword search, input validation, and independent reload/save controls.
+- **Backups & Restore**: Offline, live, and scheduled backups listed newest-first with timestamps (`YYYY/MM/DD hh:mm`) and sizes. Restores automatically preserve `logs/` and `crash-reports/` and roll back on failure.
+- **Server Upgrades**: Upgrades only (downgrades blocked). Versions load automatically when entering the tab (switch away and back to retry on error). Automatically backs up before upgrading, verifies startup afterward, rolls back on failure, and prompts to check mod updates upon completion.
 
-### 3. 匯入伺服器（`Ctrl+5`）
-- 分「資料夾」、「ZIP 壓縮檔」（自動剝離單層外框）與「`.mrpack` 模組包」三種來源，資料夾／ZIP 支援「複製」或「遷移」模式。
-- 自動辨識啟動腳本（含 Forge／NeoForge `run.sh`、動態 `JAVA=` 與 wrapper）、抽取安全 JVM 與記憶體（K/M/G/T 轉 MB）。
-- 驗證新舊腳本一致後才清除重複舊啟動腳本（保留輔助腳本、不留 `.bak`）；匯入時若偵測到未同意 EULA 會詢問或略過初始化，同意後自動補裝缺失核心並驗證啟動。
-- 超過目錄深度上限（64 層）會中止並保留來源檔，避免遺失資料。
+### 3. Import Server (`Ctrl+5`)
+- Three import sources: **Folder**, **ZIP Archive** (auto-strips single wrapper directories), and **Modrinth `.mrpack`**. Folder and ZIP imports support **Copy** or **Move** mode.
+- Auto-detects launch scripts (including Forge/NeoForge `run.sh`, dynamic `JAVA=`, and wrappers) and extracts safe JVM flags and memory values (converting K/M/G/T to MB).
+- Cleans up redundant legacy launch scripts only after verifying parity with the new script (preserving helper scripts and leaving no `.bak` clutter). Prompts or skips initialization if EULA is not yet accepted; once accepted, automatically installs missing server binaries and verifies startup.
+- Aborts and preserves source files if directory depth exceeds the 64-level safety limit.
 
-### 4. 伺服器監控（從管理頁開啟）
-- 支援啟動、停止、強制終止與手動重新整理，即時顯示 CPU、記憶體、執行時間、線上人數。
-- **網路位址與通訊埠探測**：
-  - 依序優先 VPN（Radmin VPN／Tailscale／ZeroTier／Hamachi 等）→ 公網 IP（HTTPS 競速）→ 區網；若 `server.properties` 有設定 `server-ip` 則僅探測該位址並反查對應介面卡。
-  - 顯示介面卡詳細資訊（類型：VPN／Wi-Fi／有線網路／虛擬介面、驅動描述與 Wi-Fi 網路名稱）；**Wi-Fi 名稱與 IP 預設一起遮罩**，按「顯示 IP」同時揭露／隱藏。
-  - 支援篩選下拉（「自動（優先開啟埠）」、「僅 VPN」、「僅公網 IP」、「僅區網」）；偵測到 **2 個以上候選介面**時出現右側**介面切換下拉**，可直接切換顯示與複製目標。
-- **主控台**：等級／關鍵字篩選、自動捲動、複製輸出、清除畫面與指令歷史。
-- **玩家列表與名單**：統一管理線上／離線玩家（一鍵 `OP`／踢出／封鎖／封鎖 IP；「踢出」與「封鎖 IP」僅在玩家線上時啟用）與 `ops.json`、`whitelist.json`、`banned-players.json`、`banned-ips.json`。
-- **崩潰報告**：檢視（上限 2 MB）與刪除 `crash-reports/`。
+### 4. Server Monitor (opened from Manage Servers)
+- Start, stop, force-kill, and manually refresh the server while viewing real-time CPU usage, memory, uptime, and online player count.
+- **Network Address & Port Probing**:
+  - Prioritizes VPN (Radmin VPN, Tailscale, ZeroTier, Hamachi, etc.) → Public IP (parallel HTTPS race) → LAN. If `server-ip` is set in `server.properties`, only that address is probed and matched to its network adapter.
+  - Displays adapter details (type: VPN/Wi-Fi/Ethernet/Virtual, driver description, and Wi-Fi SSID). **Wi-Fi SSID and IP are masked together by default** and revealed/hidden via **Show IP**.
+  - Filter dropdown (**Auto (Open Port First)**, **VPN Only**, **Public IP Only**, **LAN Only**). When **2 or more candidate adapters** are detected, a right-hand **adapter switcher** appears to change the displayed and copied target.
+- **Console**: Log-level and keyword filtering, auto-scroll, copy output, clear screen, and command history.
+- **Players & Access Lists**: Manage online and offline players (one-click `OP`, Kick, Ban, Ban IP; **Kick** and **Ban IP** are enabled only while online) alongside `ops.json`, `whitelist.json`, `banned-players.json`, and `banned-ips.json`.
+- **Crash Reports**: View (up to 2 MB) and delete files under `crash-reports/`.
 
-### 5. 模組與外掛管理（`Ctrl+3`）
-- Paper 管理 `plugins/`，其餘載入器管理 `mods/`；上方可切換目標伺服器。
-- **已安裝清單**：關鍵字／狀態篩選、全選／全不選、全部啟用／全部停用、單筆顯示／複製／Modrinth 專案頁直連（Paper 導向 `/plugin/<id>`，其餘 `/mod/<id>`）／啟停、勾選批次刪除（「刪除 (已勾選 N)」）與檢查更新，並支援匯出 **TXT／JSON／HTML（防 XSS）／XLSX**，亦可從匯出的 JSON／TXT 清單批次反查加入安裝佇列。
-- **安裝佇列**：支援加入本機 `.jar` 與 Modrinth 項目；背景分析相依與衝突並顯示 `X / Y` 下載進度，自動補入必裝依賴（會識別 Jar-in-Jar 內嵌模組避免重複下載），完成後自動重算相容性警告。
-- **網路瀏覽（Modrinth）**：排序與分頁搜尋（預設排除僅限用戶端模組）、檢視版本（支援全部／Release／Beta／Alpha 發行通道篩選）與相依（支援 Quilt 相容 Fabric）、加入佇列或立即安裝。
-- **更新勾選視窗**：SHA-512 批次檢查、跨主版本警示色、一鍵更新並自動補齊必裝依賴（右下角「取消」關閉）。
+### 5. Mods & Plugins (`Ctrl+3`)
+- Manages `plugins/` for Paper and `mods/` for all other loaders; switch the target server from the top bar.
+- **Installed List**: Keyword and status filters, select all/none, enable/disable all, per-item reveal/copy/direct Modrinth link (`/plugin/<id>` for Paper, `/mod/<id>` otherwise)/toggle, batch delete (**Delete (N selected)**), update checks, export to **TXT / JSON / HTML (XSS-safe) / XLSX**, and batch lookup/enqueue from exported JSON/TXT lists.
+- **Install Queue**: Add local `.jar` files and Modrinth entries. Analyzes dependencies and conflicts in the background with `X / Y` download progress, automatically queuing required dependencies while recognizing Jar-in-Jar embedded mods to avoid duplicate downloads, and refreshes compatibility warnings upon completion.
+- **Browse Modrinth**: Sortable, paginated search (excludes client-only mods by default), version inspection with release-channel filtering (All / Release / Beta / Alpha), dependency previews (with Quilt → Fabric compatibility), and queue or immediate install.
+- **Update Selection Dialog**: Batched SHA-512 lookup, color-coded major-version warnings, and one-click updates with automatic required dependency resolution (close via **Cancel** at bottom-right).
 
-### 6. Java 管理（`Ctrl+4`）
-- 掃描系統已安裝 Java 與主版本比對；透過 `winget` 安裝（Microsoft OpenJDK／Eclipse Temurin）、更新或解除安裝（獨立終端機執行並顯示進度）。
-- `winget` 自 Windows 10 21H2 起內建；較舊版本請先至 Microsoft Store 更新「應用程式安裝程式（App Installer）」。
+### 6. Java Management (`Ctrl+4`)
+- Scans installed Java runtimes and checks major-version compatibility. Install (Microsoft OpenJDK / Eclipse Temurin), update, or uninstall via `winget` in a dedicated terminal window with progress output.
+- `winget` is built into Windows 10 21H2 and later; on older builds, update **App Installer** from the Microsoft Store first.
 
-### 7. 關於與設定（`Ctrl+6`）
-- 顯示開發者、架構、渲染後端（FemtoVG／Software）、GPL-3.0-only 授權、資料目錄按鈕、快取與日誌大小。
-- **外觀與偏好**：深／淺色主題、強調色預設與 `#RRGGBB` 自訂色碼（可還原預設）、介面縮放倍率（變更後重新啟動生效，試用模式停用）、語言設定（跟隨系統／繁體中文／English）、視窗位置與大小記憶、系統提示音開關與試聽。
-- **備份策略**：啟動前自動備份開關、保留份數（1–100）與保留天數（0 為不限）。
-- **自動更新**：「立即檢查更新」／「下載並套用更新」；僅信任 GitHub 不可變 Release 並驗證 `.sha256` 與 64 位元 PE 標頭。
+### 7. About & Settings (`Ctrl+6`)
+- Shows author, architecture, active renderer (`FemtoVG` / `Software`), `GPL-3.0-only` license, quick link to the data folder, and cache/log sizes.
+- **Appearance & Preferences**: Light/dark theme, accent color presets or custom `#RRGGBB` hex (with reset), UI scale factor (restarts on confirmation; disabled in Trial Mode), language selector (System / Traditional Chinese / English), window geometry persistence, and system sound toggle with preview.
+- **Backup Policy**: Pre-launch auto-backup toggle, retention count (1–100), and retention days (0 = unlimited).
+- **Auto-Update**: **Check for Updates** / **Download & Apply Update**; trusts only immutable GitHub Releases and verifies `.sha256` digests and 64-bit PE headers.
 
-## 常見問題與自動化測試備註
+## Troubleshooting & Automated Testing Notes
 
-- **啟動立刻失敗**：核對 Java 主版本，於監控頁查看主控台或「崩潰報告」。
-- **異常結束後伺服器仍在執行**：重開程式會提示強制終止或忽略。
-- **SmartScreen 警告**：未購買商業憑證，點「其他資訊」→「仍要執行」。
-- **問題回報**：至 [GitHub Issues](https://github.com/Colin955023/MinecraftServerManager/issues) 附 Windows 版本與 `%LOCALAPPDATA%\Programs\MinecraftServerManager\logs\` 日誌。
-- **自動化測試提示**：可用環境變數 `MSM_USER_DATA_DIR` 隔離測試資料與設定；UI 測試建議優先使用試用模式或獨立 `MSM_USER_DATA_DIR`，避免污染正式環境。
+- **Immediate startup failure**: Verify the required Java major version and inspect the console or **Crash Reports** on the Monitor page.
+- **Server still running after an unexpected exit**: Relaunching the app prompts you to force-terminate or ignore the orphaned process.
+- **Windows SmartScreen warning**: Because no commercial signing certificate is used, click **More info** → **Run anyway**.
+- **Bug reports**: Open a [GitHub Issue](https://github.com/Colin955023/MinecraftServerManager/issues) with your Windows version and logs from `%LOCALAPPDATA%\Programs\MinecraftServerManager\logs\`.
+- **Automated testing**: Set `MSM_USER_DATA_DIR` to isolate test data and settings; for UI tests, prefer Trial Mode or a dedicated `MSM_USER_DATA_DIR` to avoid polluting your production profile.

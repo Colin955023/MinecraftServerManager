@@ -75,7 +75,7 @@ fn validate_safe_version_token(label: &str, value: &str) -> CoreResult<String> {
     let trimmed = value.trim();
     if !crate::loaders::parsers::is_safe_version_token(trimmed) {
         return Err(CoreError::validation(format!(
-            "{label}含不合法字元：{value}"
+            "{label} contains invalid characters: {value}"
         )));
     }
     Ok(trimmed.to_owned())
@@ -217,7 +217,8 @@ fn is_cached_installer_intact(jar_path: &Path) -> bool {
         return false;
     }
     let recorded = match SafeFileSystem::read_bytes_bounded(&sidecar, 1024).and_then(|bytes| {
-        String::from_utf8(bytes).map_err(|e| CoreError::io(format!("雜湊檔編碼無效：{e}")))
+        String::from_utf8(bytes)
+            .map_err(|e| CoreError::io(format!("Invalid hash file encoding: {e}")))
     }) {
         Ok(s) => s.trim().to_owned(),
         Err(err) => {
@@ -394,11 +395,11 @@ fn obtain_cached_installer(
             "installer_cache",
             format!("Reusing verified cached installer: {safe_file_name}"),
         );
-        on_progress(28, &format!("已命中安裝器快取：{safe_file_name}"));
+        on_progress(28, &format!("Using cached installer: {safe_file_name}"));
         return Ok((cached_path, guard));
     }
 
-    on_progress(15, &format!("正在下載安裝器：{safe_file_name}..."));
+    on_progress(15, &format!("Downloading installer: {safe_file_name}..."));
     let sidecar_hex =
         if let Some(upstream_sha256) = fetch_optional_upstream_sha256(http, hosts, download_url) {
             http.download_verified(
@@ -428,7 +429,7 @@ fn obtain_cached_installer(
         );
     }
     cleanup_old_cached_installers(&cache_dir, loader, &cached_path);
-    on_progress(28, &format!("安裝器下載完成：{safe_file_name}"));
+    on_progress(28, &format!("Installer downloaded: {safe_file_name}"));
     Ok((cached_path, guard))
 }
 
@@ -457,9 +458,9 @@ impl LoaderInstallerService {
         let stable_dir = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
         let http = HttpDownloadClient::new(HTTP_USER_AGENT, Duration::from_secs(60))?;
         let hosts = allowed_hosts_for_loader(loader);
-        let mc = validate_safe_version_token("Minecraft 版本", mc_version)?;
+        let mc = validate_safe_version_token("Minecraft version", mc_version)?;
         let catalog = LoaderCatalogClient::new()?;
-        on_progress(5, "正在解析載入器版本...");
+        on_progress(5, "Resolving loader version...");
         let effective_loader_ver =
             if loader != LoaderKind::Paper && loader_version.trim().is_empty() {
                 let raw = catalog
@@ -469,15 +470,15 @@ impl LoaderInstallerService {
                     .map(|e| e.version)
                     .ok_or_else(|| {
                         CoreError::http(format!(
-                            "找不到 {} 對應 Minecraft {mc} 的可用載入器版本",
+                            "No available {} loader version found for Minecraft {mc}",
                             loader.descriptor().display_name
                         ))
                     })?;
-                validate_safe_version_token("載入器版本", &raw)?
+                validate_safe_version_token("Loader version", &raw)?
             } else if loader_version.trim().is_empty() {
                 String::new()
             } else {
-                validate_safe_version_token("載入器版本", loader_version)?
+                validate_safe_version_token("Loader version", loader_version)?
             };
 
         match loader {
@@ -512,7 +513,7 @@ impl LoaderInstallerService {
                 )
             }
             _ => Err(CoreError::validation(format!(
-                "不支援自動安裝載入器：{}",
+                "Automatic installation is not supported for loader: {}",
                 loader.descriptor().display_name
             ))),
         }
@@ -526,13 +527,13 @@ impl LoaderInstallerService {
         effective_loader_ver: &str,
         on_progress: &dyn Fn(i32, &str),
     ) -> CoreResult<String> {
-        on_progress(15, "正在查詢 Paper 下載資訊...");
+        on_progress(15, "Querying Paper download metadata...");
         let builds_url = format!("{PAPER_FILL_V3_PROJECT_URL}/versions/{mc}/builds");
         let builds_json = http.get_text(&builds_url, hosts, MAX_API_JSON_BYTES)?;
         let builds = parse_paper_fill_v3_builds(&builds_json)?;
         let selected = if effective_loader_ver.is_empty() {
             builds.first().ok_or_else(|| {
-                CoreError::http(format!("Paper {mc} 無可用的 STABLE 伺服器下載建置"))
+                CoreError::http(format!("No STABLE Paper server builds available for {mc}"))
             })?
         } else {
             builds
@@ -540,12 +541,12 @@ impl LoaderInstallerService {
                 .find(|b| b.build_id == effective_loader_ver)
                 .ok_or_else(|| {
                     CoreError::http(format!(
-                        "找不到 Paper {mc} 指定的建置版本：{effective_loader_ver}"
+                        "Paper build {effective_loader_ver} not found for Minecraft {mc}"
                     ))
                 })?
         };
         let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
-        on_progress(40, "正在下載 Paper 核心 server.jar...");
+        on_progress(40, "Downloading Paper server.jar...");
         if let Some(sha256) = selected.sha256.as_deref() {
             http.download_verified(
                 &selected.download_url,
@@ -560,7 +561,7 @@ impl LoaderInstallerService {
         } else {
             http.download_to_file(&selected.download_url, &dest, hosts, MAX_CORE_JAR_BYTES)?;
         }
-        on_progress(95, "Paper 核心下載完成");
+        on_progress(95, "Paper server core downloaded");
         Ok(ServerDefaults::SERVER_JAR_FILE.to_owned())
     }
 
@@ -572,7 +573,7 @@ impl LoaderInstallerService {
         effective_loader_ver: &str,
         on_progress: &dyn Fn(i32, &str),
     ) -> CoreResult<String> {
-        on_progress(15, "正在查詢 Fabric 安裝器版本...");
+        on_progress(15, "Querying Fabric installer version...");
         let inst_json = http.get_text(
             "https://meta.fabricmc.net/v2/versions/installer",
             hosts,
@@ -581,15 +582,16 @@ impl LoaderInstallerService {
         let installer_ver = parse_fabric_loader_versions(&inst_json)?
             .into_iter()
             .next()
-            .ok_or_else(|| CoreError::http("找不到可用的 Fabric installer 版本"))?;
-        let installer_ver = validate_safe_version_token("Fabric installer 版本", &installer_ver)?;
+            .ok_or_else(|| CoreError::http("No available Fabric installer version found"))?;
+        let installer_ver =
+            validate_safe_version_token("Fabric installer version", &installer_ver)?;
         let dl_url = format!(
             "https://meta.fabricmc.net/v2/versions/loader/{mc}/{effective_loader_ver}/{installer_ver}/server/jar"
         );
         let dest = stable_dir.join(ServerDefaults::SERVER_JAR_FILE);
-        on_progress(45, "正在下載 Fabric 核心 server.jar...");
+        on_progress(45, "Downloading Fabric server.jar...");
         http.download_to_file(&dl_url, &dest, hosts, MAX_CORE_JAR_BYTES)?;
-        on_progress(95, "Fabric 核心下載完成");
+        on_progress(95, "Fabric server core downloaded");
         Ok(ServerDefaults::SERVER_JAR_FILE.to_owned())
     }
 
@@ -608,16 +610,17 @@ impl LoaderInstallerService {
         } = args;
         let (file_name, dl_url, label, missing_msg) = match loader {
             LoaderKind::Quilt => {
-                on_progress(10, "正在查詢 Quilt 安裝器版本...");
+                on_progress(10, "Querying Quilt installer version...");
                 let meta_xml = http.get_text(
                     "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/maven-metadata.xml",
                     hosts,
                     MAX_API_JSON_BYTES,
                 )?;
-                let installer_ver = parse_maven_metadata_release(&meta_xml)
-                    .ok_or_else(|| CoreError::http("無法解析 Quilt installer 最新版本"))?;
+                let installer_ver = parse_maven_metadata_release(&meta_xml).ok_or_else(|| {
+                    CoreError::http("Failed to parse latest Quilt installer version")
+                })?;
                 let installer_ver =
-                    validate_safe_version_token("Quilt installer 版本", &installer_ver)?;
+                    validate_safe_version_token("Quilt installer version", &installer_ver)?;
                 let file_name = format!("quilt-installer-{installer_ver}.jar");
                 let dl_url = format!(
                     "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/{installer_ver}/{file_name}"
@@ -626,7 +629,7 @@ impl LoaderInstallerService {
                     file_name,
                     dl_url,
                     "Quilt",
-                    "Quilt 安裝完成後找不到核心啟動檔",
+                    "Quilt core launch file not found after installation",
                 )
             }
             LoaderKind::Forge => {
@@ -638,7 +641,7 @@ impl LoaderInstallerService {
                     file_name,
                     dl_url,
                     "Forge",
-                    "Forge 安裝完成後找不到啟動目標（win_args.txt 或 forge jar）",
+                    "Forge launch target (win_args.txt or forge jar) not found after installation",
                 )
             }
             LoaderKind::NeoForge => {
@@ -650,7 +653,7 @@ impl LoaderInstallerService {
                     file_name,
                     dl_url,
                     "NeoForge",
-                    "NeoForge 安裝完成後找不到 win_args.txt",
+                    "NeoForge win_args.txt not found after installation",
                 )
             }
             _ => unreachable!("unsupported java installer loader"),
@@ -702,14 +705,14 @@ fn run_java_installer(
     let mut estimator = InstallerProgressEstimator::new();
     on_progress(
         estimator.current(),
-        &format!("正在執行 {label} 安裝器 ({}%)...", estimator.current()),
+        &format!("Running {label} installer ({}%)...", estimator.current()),
     );
     let proc = ProcessRunner::new().spawn_managed(&spec)?;
     let (code, output) = proc.wait_with_line_callback_timeout(INSTALLER_TIMEOUT, |line| {
         let prev = estimator.current();
         let next = estimator.feed_output(line);
         if next != prev {
-            on_progress(next, &format!("正在安裝 {label} ({next}%)..."));
+            on_progress(next, &format!("Installing {label} ({next}%)..."));
         }
     })?;
     if code != 0 {
@@ -722,7 +725,7 @@ fn run_java_installer(
             .rev()
             .collect::<Vec<_>>()
             .join("\n");
-        let err = CoreError::process(format!("載入器安裝器執行失敗（exit={code}）：\n{tail}"));
+        let err = CoreError::process(format!("Loader installer failed (exit={code}):\n{tail}"));
         AppLogger::error_with_detail(
             "installer",
             format!("{label} installer failed (exit={code})"),
@@ -730,6 +733,9 @@ fn run_java_installer(
         );
         return Err(err);
     }
-    on_progress(99, &format!("{label} 安裝完成，正在驗證啟動目標..."));
+    on_progress(
+        99,
+        &format!("{label} installed, verifying launch target..."),
+    );
     Ok(())
 }

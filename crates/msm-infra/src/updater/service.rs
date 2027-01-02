@@ -81,10 +81,6 @@ pub fn select_release_notes_for_language(notes: &str, is_english: bool) -> Strin
     notes.to_owned()
 }
 
-pub fn clean_release_notes(notes: &str) -> String {
-    clean_release_notes_for_language(notes, false)
-}
-
 pub fn clean_release_notes_for_language(notes: &str, is_english: bool) -> String {
     let empty_msg = if is_english {
         "(No release notes)"
@@ -122,26 +118,19 @@ pub fn clean_release_notes_for_language(notes: &str, is_english: bool) -> String
 pub struct AppUpdateService;
 
 impl AppUpdateService {
-    pub fn check_release_json(
-        current_version: &str,
-        release_json: &str,
-    ) -> CoreResult<Option<AvailableUpdateInfo>> {
-        Self::check_release_json_for_language(current_version, release_json, false)
-    }
-
     pub fn check_release_json_for_language(
         current_version: &str,
         release_json: &str,
         is_english: bool,
     ) -> CoreResult<Option<AvailableUpdateInfo>> {
         let payload: GitHubReleasePayload = serde_json::from_str(release_json)
-            .map_err(|e| CoreError::http(format!("解析 GitHub Release JSON 失敗：{e}")))?;
+            .map_err(|e| CoreError::http(format!("Failed to parse GitHub Release JSON: {e}")))?;
         if payload.draft || payload.prerelease {
             return Ok(None);
         }
         if !payload.immutable {
             return Err(CoreError::validation(format!(
-                "Release {} 未標記為不可變（immutable），已拒絕自動更新",
+                "Release {} is not marked as immutable; auto-update rejected",
                 payload.tag_name
             )));
         }
@@ -156,24 +145,34 @@ impl AppUpdateService {
             .assets
             .iter()
             .find(|a| a.name.eq_ignore_ascii_case(RELEASE_EXE_NAME))
-            .ok_or_else(|| CoreError::http(format!("Release 缺少資產：{RELEASE_EXE_NAME}")))?;
+            .ok_or_else(|| {
+                CoreError::http(format!("Release is missing asset: {RELEASE_EXE_NAME}"))
+            })?;
         let sha_asset = payload
             .assets
             .iter()
             .find(|a| a.name.eq_ignore_ascii_case(RELEASE_SHA256_NAME))
-            .ok_or_else(|| CoreError::http(format!("Release 缺少校驗檔：{RELEASE_SHA256_NAME}")))?;
+            .ok_or_else(|| {
+                CoreError::http(format!(
+                    "Release is missing checksum file: {RELEASE_SHA256_NAME}"
+                ))
+            })?;
 
         if !GitHubReleaseTrustPolicy::is_trusted_asset_url(
             &exe_asset.browser_download_url,
             &payload.tag_name,
         ) {
-            return Err(CoreError::validation("更新執行檔下載網址未通過信任檢查"));
+            return Err(CoreError::validation(
+                "Update executable download URL failed trust check",
+            ));
         }
         if !GitHubReleaseTrustPolicy::is_trusted_asset_url(
             &sha_asset.browser_download_url,
             &payload.tag_name,
         ) {
-            return Err(CoreError::validation("更新校驗檔下載網址未通過信任檢查"));
+            return Err(CoreError::validation(
+                "Update checksum download URL failed trust check",
+            ));
         }
 
         let release_page_url =
@@ -201,10 +200,10 @@ impl AppUpdateService {
             .map(str::trim)
             .find(|l| !l.is_empty())
             .and_then(|line| line.split_whitespace().next())
-            .ok_or_else(|| CoreError::validation(".sha256 校驗檔內容為空"))?;
+            .ok_or_else(|| CoreError::validation(".sha256 checksum file is empty"))?;
         if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(CoreError::validation(format!(
-                ".sha256 雜湊格式無效：{token}"
+                "Invalid .sha256 hash format: {token}"
             )));
         }
         Ok(token.to_ascii_lowercase())
@@ -218,11 +217,15 @@ impl AppUpdateService {
         let stable_staged = SafeFileSystem::resolve_stable_path(staged_exe, false)?;
         let Some(machine) = PortableExecutableInspector::try_read_machine(&stable_staged) else {
             SafeFileSystem::try_delete_file(&stable_staged);
-            return Err(CoreError::validation("下載的更新檔非合法 PE 執行檔"));
+            return Err(CoreError::validation(
+                "Downloaded update file is not a valid PE executable",
+            ));
         };
         if !PortableExecutableInspector::is_64_bit(machine) {
             SafeFileSystem::try_delete_file(&stable_staged);
-            return Err(CoreError::validation("下載的更新檔非 64 位元 PE 執行檔"));
+            return Err(CoreError::validation(
+                "Downloaded update file is not a 64-bit PE executable",
+            ));
         }
 
         let replacement = if stable_staged.parent() == stable_target.parent() {
@@ -232,7 +235,7 @@ impl AppUpdateService {
             if fs::rename(&stable_staged, &sibling).is_err() {
                 fs::copy(&stable_staged, &sibling).map_err(|e| {
                     SafeFileSystem::try_delete_file(&sibling);
-                    CoreError::io(format!("搬移更新暫存檔失敗：{e}"))
+                    CoreError::io(format!("Failed to move staged update file: {e}"))
                 })?;
                 if let Err(err) = fs::remove_file(&stable_staged) {
                     crate::AppLogger::warn(
@@ -246,11 +249,15 @@ impl AppUpdateService {
                 let Some(copied_machine) = PortableExecutableInspector::try_read_machine(&sibling)
                 else {
                     SafeFileSystem::try_delete_file(&sibling);
-                    return Err(CoreError::validation("複製後的更新檔非合法 PE 執行檔"));
+                    return Err(CoreError::validation(
+                        "Copied update file is not a valid PE executable",
+                    ));
                 };
                 if !PortableExecutableInspector::is_64_bit(copied_machine) {
                     SafeFileSystem::try_delete_file(&sibling);
-                    return Err(CoreError::validation("複製後的更新檔非 64 位元 PE 執行檔"));
+                    return Err(CoreError::validation(
+                        "Copied update file is not a 64-bit PE executable",
+                    ));
                 }
             }
             sibling
@@ -268,7 +275,9 @@ impl AppUpdateService {
             SafeFileSystem::try_delete_file(&backup_path);
             fs::rename(&stable_target, &backup_path).map_err(|e| {
                 SafeFileSystem::try_delete_file(&replacement);
-                CoreError::io(format!("更名現有執行檔為備份失敗：{e}"))
+                CoreError::io(format!(
+                    "Failed to rename current executable to backup: {e}"
+                ))
             })?;
         }
 
@@ -285,13 +294,17 @@ impl AppUpdateService {
                         ),
                     );
                     return Err(CoreError::io(format!(
-                        "替換執行檔失敗（{err}），且回復舊版失敗（{rerr}）。舊版仍保留於 {}，請手動改名復原",
+                        "Failed to replace executable ({err}) and failed to restore previous version ({rerr}). Previous version remains at {}; rename it manually to recover",
                         backup_path.display()
                     )));
                 }
-                return Err(CoreError::io(format!("替換執行檔失敗，已回復舊版：{err}")));
+                return Err(CoreError::io(format!(
+                    "Failed to replace executable; restored previous version: {err}"
+                )));
             }
-            return Err(CoreError::io(format!("替換執行檔失敗：{err}")));
+            return Err(CoreError::io(format!(
+                "Failed to replace executable: {err}"
+            )));
         }
 
         SafeFileSystem::try_delete_file(&backup_path);

@@ -331,7 +331,7 @@ impl ServerRegistryStore {
         let mut guard = self
             .cache
             .lock()
-            .map_err(|_| CoreError::config("伺服器清單鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Server registry lock is poisoned"))?;
         self.load_or_refresh_locked(&mut guard, false)?;
         Ok(guard
             .map
@@ -353,7 +353,7 @@ impl ServerRegistryStore {
         let mut guard = self
             .cache
             .lock()
-            .map_err(|_| CoreError::config("伺服器清單鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Server registry lock is poisoned"))?;
         self.load_or_refresh_locked(&mut guard, false)?;
         Ok(guard.map.clone())
     }
@@ -362,7 +362,7 @@ impl ServerRegistryStore {
         let mut guard = self
             .cache
             .lock()
-            .map_err(|_| CoreError::config("伺服器清單鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Server registry lock is poisoned"))?;
         self.load_or_refresh_locked(&mut guard, true)?;
         guard.map.upsert_in_place(
             config.name().as_str().to_owned(),
@@ -375,7 +375,7 @@ impl ServerRegistryStore {
         let mut guard = self
             .cache
             .lock()
-            .map_err(|_| CoreError::config("伺服器清單鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Server registry lock is poisoned"))?;
         self.load_or_refresh_locked(&mut guard, true)?;
         guard.map.remove_case_insensitive(name);
         self.save_locked(&mut guard)
@@ -389,7 +389,7 @@ impl ServerRegistryStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => {
                 return Err(CoreError::config(format!(
-                    "讀取伺服器清單資訊失敗 {}：{err}",
+                    "Failed to read server registry metadata {}: {err}",
                     self.file_path.display()
                 )));
             }
@@ -434,7 +434,7 @@ impl ServerRegistryStore {
                     &err,
                 );
                 let mut warn_msg = format!(
-                    "servers.json 格式損毀無法解析（{}），請檢查 .bad 備份檔；為防止資料遺失，已暫停自動覆寫。",
+                    "servers.json is corrupt and could not be parsed ({}). Check the .bad backup file; automatic overwrites are paused to prevent data loss.",
                     self.file_path.display()
                 );
                 if !cache.corrupt_preserved {
@@ -442,7 +442,7 @@ impl ServerRegistryStore {
                         Ok(_) => cache.corrupt_preserved = true,
                         Err(preserve_err) if for_write => {
                             return Err(CoreError::config(format!(
-                                "伺服器清單檔損毀且無法備份為 .bad，已拒絕覆寫：{preserve_err}"
+                                "Server registry file is corrupt and could not be backed up to .bad; write refused: {preserve_err}"
                             )));
                         }
                         Err(preserve_err) => {
@@ -454,14 +454,16 @@ impl ServerRegistryStore {
                                 ),
                                 &preserve_err,
                             );
-                            warn_msg = format!("servers.json 損毀且備份 .bad 失敗：{preserve_err}");
+                            warn_msg = format!(
+                                "servers.json is corrupt and backing up to .bad failed: {preserve_err}"
+                            );
                         }
                     }
                 }
                 cache.last_warning = Some(warn_msg);
                 if for_write {
                     return Err(CoreError::config(format!(
-                        "伺服器清單檔損毀（已保留 .bad 備份），請先手動修復或移走損毀檔後再寫入：{err}"
+                        "Server registry file is corrupt (.bad backup preserved); repair or move it before writing: {err}"
                     )));
                 }
                 cache.map.clear();
@@ -474,7 +476,7 @@ impl ServerRegistryStore {
 
     fn save_locked(&self, cache: &mut RegistryCache) -> CoreResult<()> {
         let json = serde_json::to_vec(&cache.map)
-            .map_err(|e| CoreError::config(format!("序列化伺服器清單失敗：{e}")))?;
+            .map_err(|e| CoreError::config(format!("Failed to serialize server registry: {e}")))?;
         SafeFileSystem::write_atomic(&self.file_path, &json)?;
         cache.corrupt_preserved = false;
         cache.corrupt_active = false;

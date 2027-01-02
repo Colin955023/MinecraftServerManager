@@ -35,10 +35,14 @@ impl SafeFileSystem {
         let full = normalize_absolute(path)?;
         if create {
             ensure_no_reparse_along_path(&full)?;
-            fs::create_dir_all(&full).map_err(|e| CoreError::io(format!("建立目錄失敗：{e}")))?;
+            fs::create_dir_all(&full)
+                .map_err(|e| CoreError::io(format!("Failed to create directory: {e}")))?;
         }
         if !full.is_dir() {
-            return Err(CoreError::io(format!("目錄不存在：{}", full.display())));
+            return Err(CoreError::io(format!(
+                "Directory does not exist: {}",
+                full.display()
+            )));
         }
         ensure_no_reparse_along_path(&full)?;
         Ok(full)
@@ -62,11 +66,11 @@ impl SafeFileSystem {
         allow_trailing_separator: bool,
     ) -> CoreResult<PathBuf> {
         if raw_path.is_empty() {
-            return Err(CoreError::validation("相對路徑不可為空"));
+            return Err(CoreError::validation("Relative path cannot be empty"));
         }
         if raw_path.starts_with(['/', '\\']) || raw_path.contains(':') {
             return Err(CoreError::validation(format!(
-                "拒絕不安全的絕對或含磁碟代號路徑：{raw_path}"
+                "Rejected unsafe absolute or drive-prefixed path: {raw_path}"
             )));
         }
 
@@ -76,7 +80,9 @@ impl SafeFileSystem {
             raw_path
         };
         if trimmed.is_empty() {
-            return Err(CoreError::validation(format!("相對路徑無效：{raw_path}")));
+            return Err(CoreError::validation(format!(
+                "Invalid relative path: {raw_path}"
+            )));
         }
 
         let mut out = PathBuf::new();
@@ -89,7 +95,7 @@ impl SafeFileSystem {
                 || is_windows_device_name(part)
             {
                 return Err(CoreError::validation(format!(
-                    "拒絕不安全的路徑段落：{raw_path}"
+                    "Rejected unsafe path segment: {raw_path}"
                 )));
             }
             out.push(part);
@@ -103,7 +109,7 @@ impl SafeFileSystem {
         let candidate = stable_root.join(sanitized);
         if !is_same_or_descendant(&stable_root, &candidate) {
             return Err(CoreError::validation(format!(
-                "路徑逃逸出根目錄邊界：{relative}"
+                "Path escapes root directory boundary: {relative}"
             )));
         }
         if let Some(parent) = candidate.parent()
@@ -122,13 +128,17 @@ impl SafeFileSystem {
         let stable_root = Self::resolve_stable_directory(root, false)?;
         let canonical_root = canonical_dir_path(&stable_root)?;
         let target = Self::resolve_under_root(&stable_root, relative)?;
-        let file = open_file_no_reparse(&target, false, false)
-            .map_err(|e| CoreError::io(format!("無法安全開啟檔案 {}：{e}", target.display())))?;
+        let file = open_file_no_reparse(&target, false, false).map_err(|e| {
+            CoreError::io(format!(
+                "Failed to safely open file {}: {e}",
+                target.display()
+            ))
+        })?;
         let final_path = final_path_by_handle(&file)
-            .map_err(|e| CoreError::io(format!("無法驗證檔案真實路徑：{e}")))?;
+            .map_err(|e| CoreError::io(format!("Failed to verify real file path: {e}")))?;
         if !is_same_or_descendant(&canonical_root, &final_path) {
             return Err(CoreError::validation(format!(
-                "檔案真實路徑逃逸出根目錄：{}",
+                "Real file path escapes root directory: {}",
                 final_path.display()
             )));
         }
@@ -138,13 +148,13 @@ impl SafeFileSystem {
     pub fn read_bytes_bounded(path: &Path, max_bytes: u64) -> CoreResult<Vec<u8>> {
         let stable = Self::resolve_stable_path(path, false)?;
         let file = open_file_no_reparse(&stable, false, false)
-            .map_err(|e| CoreError::io(format!("無法開啟檔案 {}：{e}", stable.display())))?;
+            .map_err(|e| CoreError::io(format!("Failed to open file {}: {e}", stable.display())))?;
         let meta = file
             .metadata()
-            .map_err(|e| CoreError::io(format!("無法讀取檔案資訊：{e}")))?;
+            .map_err(|e| CoreError::io(format!("Failed to read file metadata: {e}")))?;
         if meta.len() > max_bytes {
             return Err(CoreError::validation(format!(
-                "檔案大小 {} 位元組超過上限 {max_bytes}",
+                "File size {} bytes exceeds limit {max_bytes}",
                 meta.len()
             )));
         }
@@ -153,10 +163,10 @@ impl SafeFileSystem {
         let mut reader = file.take(max_bytes.saturating_add(1));
         reader
             .read_to_end(&mut buf)
-            .map_err(|e| CoreError::io(format!("讀取檔案失敗：{e}")))?;
+            .map_err(|e| CoreError::io(format!("Failed to read file: {e}")))?;
         if buf.len() as u64 > max_bytes {
             return Err(CoreError::validation(format!(
-                "檔案實際讀取大小超過上限 {max_bytes}"
+                "Actual bytes read exceed limit {max_bytes}"
             )));
         }
         Ok(buf)
@@ -217,7 +227,7 @@ impl SafeFileSystem {
         if let Err(err) = write_result {
             Self::try_delete_file(&temp_path);
             return Err(CoreError::io(format!(
-                "原子寫入檔案失敗 {}：{err}",
+                "Atomic file write failed {}: {err}",
                 stable.display()
             )));
         }
@@ -233,7 +243,7 @@ impl SafeFileSystem {
             index = index.saturating_add(1);
         }
         fs::copy(&stable, &candidate)
-            .map_err(|e| CoreError::io(format!("備份損毀檔案失敗：{e}")))?;
+            .map_err(|e| CoreError::io(format!("Failed to back up corrupt file: {e}")))?;
         Ok(candidate)
     }
 
@@ -247,13 +257,18 @@ impl SafeFileSystem {
         let mut stack: Vec<(PathBuf, usize)> = vec![(stable_root.clone(), 0)];
 
         while let Some((dir, depth)) = stack.pop() {
-            let read_dir = fs::read_dir(&dir)
-                .map_err(|e| CoreError::io(format!("列舉目錄失敗 {}：{e}", dir.display())))?;
+            let read_dir = fs::read_dir(&dir).map_err(|e| {
+                CoreError::io(format!(
+                    "Failed to enumerate directory {}: {e}",
+                    dir.display()
+                ))
+            })?;
             for item in read_dir {
-                let entry = item.map_err(|e| CoreError::io(format!("讀取目錄項目失敗：{e}")))?;
+                let entry = item
+                    .map_err(|e| CoreError::io(format!("Failed to read directory entry: {e}")))?;
                 let path = entry.path();
                 let meta = fs::symlink_metadata(&path)
-                    .map_err(|e| CoreError::io(format!("讀取項目屬性失敗：{e}")))?;
+                    .map_err(|e| CoreError::io(format!("Failed to read entry metadata: {e}")))?;
                 let is_reparse = {
                     use std::os::windows::fs::MetadataExt;
                     (meta.file_attributes() & msm_win32::FILE_ATTRIBUTE_REPARSE_POINT) != 0
@@ -265,7 +280,7 @@ impl SafeFileSystem {
 
                 if entries.len() >= max_entries {
                     return Err(CoreError::validation(format!(
-                        "目錄項目數量超過上限 {max_entries}"
+                        "Directory entry count exceeds limit {max_entries}"
                     )));
                 }
                 entries.push(FileSystemEntry {
@@ -281,13 +296,16 @@ impl SafeFileSystem {
                         stack.push((path, depth + 1));
                     } else if fs::read_dir(&path)
                         .map_err(|e| {
-                            CoreError::io(format!("檢查目錄深度失敗 {}：{e}", path.display()))
+                            CoreError::io(format!(
+                                "Failed to check directory depth {}: {e}",
+                                path.display()
+                            ))
                         })?
                         .next()
                         .is_some()
                     {
                         return Err(CoreError::validation(format!(
-                            "目錄深度超過上限 {max_depth}：{}",
+                            "Directory depth exceeds limit {max_depth}: {}",
                             path.display()
                         )));
                     }
@@ -345,11 +363,11 @@ impl SafeFileSystem {
         let stable = Self::resolve_stable_path(path, false)?;
         if msm_win32::is_reparse_point(&stable).unwrap_or(true) {
             return Err(CoreError::validation(format!(
-                "拒絕刪除符號連結或特殊檔案：{}",
+                "Refusing to delete symlink or special file: {}",
                 stable.display()
             )));
         }
-        fs::remove_file(&stable).map_err(|e| CoreError::io(format!("刪除檔案失敗：{e}")))
+        fs::remove_file(&stable).map_err(|e| CoreError::io(format!("Failed to delete file: {e}")))
     }
 
     pub fn remove_dir_under_root(root: &Path, target: &Path) -> CoreResult<()> {
@@ -357,17 +375,18 @@ impl SafeFileSystem {
         let stable_target = Self::resolve_stable_directory(target, false)?;
         if !Self::is_strict_descendant(&stable_target, &stable_root) {
             return Err(CoreError::validation(format!(
-                "拒絕刪除超出根目錄的目標：{}",
+                "Refusing to delete target outside root directory: {}",
                 stable_target.display()
             )));
         }
         if msm_win32::is_reparse_point(&stable_target).unwrap_or(true) {
             return Err(CoreError::validation(format!(
-                "拒絕刪除符號連結或 Junction 目錄：{}",
+                "Refusing to delete symlink or junction directory: {}",
                 stable_target.display()
             )));
         }
-        fs::remove_dir_all(&stable_target).map_err(|e| CoreError::io(format!("刪除目錄失敗：{e}")))
+        fs::remove_dir_all(&stable_target)
+            .map_err(|e| CoreError::io(format!("Failed to delete directory: {e}")))
     }
 
     pub fn copy_file_checked(src: &Path, dst: &Path) -> CoreResult<u64> {
@@ -375,18 +394,19 @@ impl SafeFileSystem {
         let stable_dst = Self::resolve_stable_path(dst, true)?;
         if stable_dst.symlink_metadata().is_ok() {
             return Err(CoreError::validation(format!(
-                "目標已存在同名檔案：{}",
+                "Target file already exists: {}",
                 stable_dst.display()
             )));
         }
-        fs::copy(&stable_src, &stable_dst).map_err(|e| CoreError::io(format!("複製檔案失敗：{e}")))
+        fs::copy(&stable_src, &stable_dst)
+            .map_err(|e| CoreError::io(format!("Failed to copy file: {e}")))
     }
 
     pub fn rename_file_checked(src: &Path, dst: &Path) -> CoreResult<()> {
         let stable_src = Self::resolve_stable_path(src, false)?;
         let stable_dst = Self::resolve_stable_path(dst, true)?;
         fs::rename(&stable_src, &stable_dst)
-            .map_err(|e| CoreError::io(format!("移動檔案失敗：{e}")))
+            .map_err(|e| CoreError::io(format!("Failed to move file: {e}")))
     }
 }
 
@@ -429,7 +449,7 @@ impl SafeFileSystem {
         let rel_str = rel.to_string_lossy().into_owned();
         if rel_str.contains('/') || rel_str.contains('\\') {
             return Err(CoreError::validation(format!(
-                "檔名不可包含路徑階層：{file_name}"
+                "File name cannot contain path separators: {file_name}"
             )));
         }
         Ok(rel_str)
@@ -482,7 +502,7 @@ impl SafeFileSystem {
                     verified_parents.insert(parent.to_path_buf());
                 }
                 fs::copy(&entry.full_path, &target).map_err(|e| {
-                    CoreError::io(format!("複製檔案失敗 {}：{e}", target.display()))
+                    CoreError::io(format!("Failed to copy file {}: {e}", target.display()))
                 })?;
                 copied += 1;
                 if copied == 1 || copied == total_files || copied.is_multiple_of(8) {
@@ -496,13 +516,13 @@ impl SafeFileSystem {
 
 pub(crate) fn normalize_absolute(path: &Path) -> CoreResult<PathBuf> {
     if path.as_os_str().is_empty() {
-        return Err(CoreError::validation("路徑不可為空"));
+        return Err(CoreError::validation("Path cannot be empty"));
     }
     let abs = if path.is_absolute() {
         path.to_path_buf()
     } else {
         std::env::current_dir()
-            .map_err(|e| CoreError::io(format!("無法取得目前目錄：{e}")))?
+            .map_err(|e| CoreError::io(format!("Failed to get current directory: {e}")))?
             .join(path)
     };
     let mut normalized = PathBuf::new();
@@ -520,8 +540,12 @@ pub(crate) fn normalize_absolute(path: &Path) -> CoreResult<PathBuf> {
 }
 
 fn canonical_dir_path(dir: &Path) -> CoreResult<PathBuf> {
-    let raw = fs::canonicalize(dir)
-        .map_err(|e| CoreError::io(format!("無法解析目錄真實路徑 {}：{e}", dir.display())))?;
+    let raw = fs::canonicalize(dir).map_err(|e| {
+        CoreError::io(format!(
+            "Failed to resolve canonical directory path {}: {e}",
+            dir.display()
+        ))
+    })?;
     let stripped = strip_extended_length_prefix(&raw.to_string_lossy());
     Ok(PathBuf::from(stripped))
 }
@@ -541,13 +565,13 @@ fn ensure_no_reparse_along_path(path: &Path) -> CoreResult<()> {
 fn ensure_not_reparse(path: &Path) -> CoreResult<()> {
     match is_reparse_point(path) {
         Ok(true) => Err(CoreError::validation(format!(
-            "拒絕存取符號連結或 Junction：{}",
+            "Refusing to access symlink or junction: {}",
             path.display()
         ))),
         Ok(false) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(CoreError::io(format!(
-            "無法檢查路徑屬性 {}：{err}",
+            "Failed to inspect path attributes {}: {err}",
             path.display()
         ))),
     }

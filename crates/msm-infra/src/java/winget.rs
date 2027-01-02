@@ -52,7 +52,7 @@ impl JavaWingetPackageCatalog {
             (m, true) if m > 8 => Ok(format!("EclipseAdoptium.Temurin.{m}.JDK")),
             (m, false) if m > 8 => Ok(format!("Microsoft.OpenJDK.{m}")),
             _ => Err(CoreError::java(format!(
-                "不支援自動安裝 Java 主要版本 {major_version}，請手動前往官網下載"
+                "Automatic installation for Java major version {major_version} is not supported; please download it manually from the official site"
             ))),
         }
     }
@@ -115,8 +115,11 @@ impl JavaWingetInstaller {
     }
 
     fn resolve_winget_exe() -> CoreResult<PathBuf> {
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
-            .ok_or_else(|| CoreError::java("找不到 LOCALAPPDATA 環境變數，無法定位 winget.exe"))?;
+        let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+            CoreError::java(
+                "LOCALAPPDATA environment variable is missing; cannot locate winget.exe",
+            )
+        })?;
         let candidate = PathBuf::from(local_app_data)
             .join("Microsoft")
             .join("WindowsApps")
@@ -125,7 +128,7 @@ impl JavaWingetInstaller {
             Ok(candidate)
         } else {
             Err(CoreError::java(
-                "找不到系統 winget.exe。Windows 10 21H1 及以下版本預設未內建 winget，請開啟 Microsoft Store 更新或安裝「應用程式安裝程式（App Installer）」，或手動至 microsoft/winget-cli Releases 下載安裝。",
+                "System winget.exe was not found. Windows 10 21H1 and earlier do not bundle winget by default; install or update App Installer from Microsoft Store or download it from microsoft/winget-cli Releases.",
             ))
         }
     }
@@ -133,7 +136,7 @@ impl JavaWingetInstaller {
     pub fn check_package_has_update(&self, package_id: &str) -> CoreResult<bool> {
         if !JavaWingetPackageCatalog::is_valid_package_id(package_id) {
             return Err(CoreError::validation(format!(
-                "拒絕不安全的 winget 套件識別碼：{package_id}"
+                "Rejected unsafe winget package ID: {package_id}"
             )));
         }
         let winget_exe = Self::resolve_winget_exe()?;
@@ -156,7 +159,7 @@ impl JavaWingetInstaller {
         let (code, output) = proc.wait_with_collected_output()?;
         if code != 0 {
             return Err(CoreError::process(format!(
-                "winget list 檢查 {package_id} 失敗（代碼 {code}）：{}",
+                "winget list check for {package_id} failed (exit={code}): {}",
                 output.trim()
             )));
         }
@@ -170,7 +173,7 @@ impl JavaWingetInstaller {
     pub fn uninstall_package(&self, package_id: &str) -> CoreResult<()> {
         if !JavaWingetPackageCatalog::is_valid_package_id(package_id) {
             return Err(CoreError::validation(format!(
-                "拒絕不安全的 winget 套件識別碼：{package_id}"
+                "Rejected unsafe winget package ID: {package_id}"
             )));
         }
         let winget_exe = Self::resolve_winget_exe()?;
@@ -190,7 +193,7 @@ impl JavaWingetInstaller {
         )?;
         if code != 0 {
             return Err(CoreError::java(format!(
-                "winget uninstall 失敗（exit={code}），詳細輸出已於終端機視窗顯示"
+                "winget uninstall failed (exit={code}); see the console window for full output"
             )));
         }
         Ok(())
@@ -199,7 +202,7 @@ impl JavaWingetInstaller {
     fn run_winget(&self, subcommand: &str, package_id: &str) -> CoreResult<()> {
         if !JavaWingetPackageCatalog::is_valid_package_id(package_id) {
             return Err(CoreError::validation(format!(
-                "拒絕不安全的 winget 套件識別碼：{package_id}"
+                "Rejected unsafe winget package ID: {package_id}"
             )));
         }
         let winget_exe = Self::resolve_winget_exe()?;
@@ -223,7 +226,7 @@ impl JavaWingetInstaller {
                 return Ok(());
             }
             return Err(CoreError::java(format!(
-                "winget {subcommand} 失敗（exit={code}），詳細輸出已於終端機視窗顯示"
+                "winget {subcommand} failed (exit={code}); see the console window for full output"
             )));
         }
         Ok(())

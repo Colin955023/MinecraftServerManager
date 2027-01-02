@@ -93,7 +93,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             show_toast(
                                 &w,
                                 lang.tr("Java 安裝失敗", "Java Installation Failed"),
-                                &err.to_string(),
+                                &msm_app::i18n::format_core_error(&err, lang),
                                 ToastSeverity::Error,
                             );
                         }
@@ -203,7 +203,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             show_toast(
                                 &w,
                                 lang.tr("檢查更新失敗", "Update Check Failed"),
-                                &err.to_string(),
+                                &msm_app::i18n::format_core_error(&err, lang),
                                 ToastSeverity::Warning,
                             );
                         }
@@ -283,7 +283,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             show_toast(
                                 &w,
                                 lang.tr("Java 更新失敗", "Java Update Failed"),
-                                &err.to_string(),
+                                &msm_app::i18n::format_core_error(&err, lang),
                                 ToastSeverity::Error,
                             );
                         }
@@ -321,10 +321,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             if let Err(err) = state_au.borrow_mut().set_auto_update_enabled(enabled)
                 && let Some(w) = weak_au.upgrade()
             {
+                let lang = msm_app::i18n::active_language();
                 show_toast(
                     &w,
-                    msm_app::i18n::tr_active("儲存設定失敗", "Failed to Save Setting"),
-                    &err.to_string(),
+                    lang.tr("儲存設定失敗", "Failed to Save Setting"),
+                    &msm_app::i18n::format_core_error(&err, lang),
                     ToastSeverity::Error,
                 );
             }
@@ -425,7 +426,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             show_toast(
                                 &w,
                                 lang.tr("檢查更新失敗", "Update Check Failed"),
-                                &err.to_string(),
+                                &msm_app::i18n::format_core_error(&err, lang),
                                 ToastSeverity::Warning,
                             );
                         }
@@ -504,7 +505,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                             show_toast(
                                 &w,
                                 lang.tr("套用更新失敗", "Update Failed"),
-                                &err.to_string(),
+                                &msm_app::i18n::format_core_error(&err, lang),
                                 ToastSeverity::Error,
                             );
                         }
@@ -520,10 +521,11 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
             if let Err(err) = state_ab.borrow_mut().set_auto_backup_before_start(enabled)
                 && let Some(w) = weak_ab.upgrade()
             {
+                let lang = msm_app::i18n::active_language();
                 show_toast(
                     &w,
-                    msm_app::i18n::tr_active("儲存設定失敗", "Failed to Save Setting"),
-                    &err.to_string(),
+                    lang.tr("儲存設定失敗", "Failed to Save Setting"),
+                    &msm_app::i18n::format_core_error(&err, lang),
                     ToastSeverity::Error,
                 );
             }
@@ -557,7 +559,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     show_toast(
                         &w,
                         lang.tr("儲存設定失敗", "Failed to Save Setting"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -592,7 +594,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     show_toast(
                         &w,
                         lang.tr("儲存設定失敗", "Failed to Save Setting"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -604,6 +606,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
         let monitor_lg = monitor.clone();
         let mods_q_lg = mods_queue.clone();
         let mods_kw_lg = mods_keyword.clone();
+        let pending_upd_lg = pending_update.clone();
         let weak_lg = window.as_weak();
         window.on_language_selected(move |idx| {
             let Some(w) = weak_lg.upgrade() else {
@@ -615,7 +618,7 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                 show_toast(
                     &w,
                     active.tr("儲存語言設定失敗", "Failed to Save Language"),
-                    &err.to_string(),
+                    &msm_app::i18n::format_core_error(&err, active),
                     ToastSeverity::Error,
                 );
             } else {
@@ -631,6 +634,77 @@ pub(crate) fn register(ctx: &super::AppContext<'_>) {
                     }
                     .into(),
                 );
+                let current_ver = env!("CARGO_PKG_VERSION");
+                let update_status_msg = match w.get_update_status_kind() {
+                    1 => {
+                        if active.is_english() {
+                            format!("Already up to date (v{current_ver})")
+                        } else {
+                            format!("目前已是最新版本（v{current_ver}）")
+                        }
+                    }
+                    2 => {
+                        if let Some(info) = pending_upd_lg.lock().ok().and_then(|s| s.clone()) {
+                            if active.is_english() {
+                                format!("New release available: {} (immutable)", info.tag_name)
+                            } else {
+                                format!("發現新版本 {}（不可變正式版）", info.tag_name)
+                            }
+                        } else {
+                            active.tr("尚未檢查", "Not checked yet").to_owned()
+                        }
+                    }
+                    _ => active.tr("尚未檢查", "Not checked yet").to_owned(),
+                };
+                w.set_update_check_status(update_status_msg.into());
+                let existing_java = w.get_java_items();
+                let java_count = existing_java.row_count();
+                if java_count > 0 {
+                    let mut updated_java = Vec::with_capacity(java_count);
+                    for i in 0..java_count {
+                        if let Some(mut item) = existing_java.row_data(i) {
+                            let is_64 = item.arch_label.as_str().contains("64");
+                            item.arch_label = if is_64 {
+                                active.tr("64 位元", "64-bit")
+                            } else {
+                                active.tr("32 位元", "32-bit")
+                            }
+                            .into();
+                            if item.vendor.as_str() == "未知發行商"
+                                || item.vendor.as_str() == "Unknown Vendor"
+                            {
+                                item.vendor = active.tr("未知發行商", "Unknown Vendor").into();
+                            }
+                            updated_java.push(item);
+                        }
+                    }
+                    w.set_java_items(to_model(updated_java));
+                    w.set_java_status_text(
+                        if active.is_english() {
+                            format!(
+                                "Scan complete: detected {}.",
+                                active.plural(
+                                    java_count,
+                                    "個 Java 環境",
+                                    "Java runtime",
+                                    "Java runtimes",
+                                )
+                            )
+                        } else {
+                            format!("已完成掃描，共偵測到 {java_count} 個 Java 環境。")
+                        }
+                        .into(),
+                    );
+                } else {
+                    w.set_java_status_text("".into());
+                }
+                w.set_mods_compatibility_warnings(to_empty_model::<SharedString>());
+                w.set_mods_update_items(to_empty_model::<UiModUpdateItem>());
+                w.set_mods_picker_project_id("".into());
+                w.set_mods_picker_project_title("".into());
+                w.set_mods_picker_versions(to_empty_model::<UiModrinthVersion>());
+                w.set_mods_queue_compat_summary("".into());
+                w.set_mods_queue_has_conflict(false);
                 let user_dir = state_lg.borrow().user_data_dir().clone();
                 refresh_create_jvm_preview(&w, &user_dir);
                 refresh_server_list(&w, &state_lg, None);

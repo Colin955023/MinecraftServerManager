@@ -123,7 +123,7 @@ impl AppLogger {
         err: &E,
     ) {
         if let Some(logger) = GLOBAL_LOGGER.get() {
-            let msg = format!("{}：{err} | detail={err:?}", summary.as_ref());
+            let msg = format!("{}: {err} | detail={err:?}", summary.as_ref());
             logger.write_line("WARN", target, &msg);
         }
     }
@@ -134,7 +134,7 @@ impl AppLogger {
         err: &E,
     ) {
         if let Some(logger) = GLOBAL_LOGGER.get() {
-            let msg = format!("{}：{err} | detail={err:?}", summary.as_ref());
+            let msg = format!("{}: {err} | detail={err:?}", summary.as_ref());
             logger.write_line("ERROR", target, &msg);
         }
     }

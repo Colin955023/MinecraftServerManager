@@ -33,7 +33,7 @@ impl ServerIntegrityService {
             return ServerIntegrityReport {
                 is_valid: false,
                 launch_target: None,
-                missing_items: vec!["伺服器根目錄不存在".to_owned()],
+                missing_items: vec!["Server root directory does not exist".to_owned()],
                 warnings,
             };
         }
@@ -93,10 +93,12 @@ impl ServerIntegrityService {
             LoaderKind::Unknown => match launch_target.as_deref() {
                 Some(target) if !target.starts_with('@') => {
                     if let Err(err) = read_jar_metadata(&server_dir.join(target)) {
-                        missing_items.push(format!("{target}：{err}"));
+                        missing_items.push(format!("{target}: {err}"));
                     }
                 }
-                None => missing_items.push("找不到可用的伺服器核心 JAR 或引數檔".to_owned()),
+                None => {
+                    missing_items.push("No valid server core JAR or argument file found".to_owned())
+                }
                 _ => {}
             },
         }
@@ -106,18 +108,18 @@ impl ServerIntegrityService {
                 .join(ServerDefaults::USER_JVM_ARGS_FILE)
                 .is_file()
         {
-            warnings.push(format!("缺少 {}", ServerDefaults::USER_JVM_ARGS_FILE));
+            warnings.push(format!("Missing {}", ServerDefaults::USER_JVM_ARGS_FILE));
         }
         if !server_dir
             .join(ServerDefaults::START_SERVER_BAT_FILE)
             .is_file()
         {
-            warnings.push(format!("缺少 {}", ServerDefaults::START_SERVER_BAT_FILE));
+            warnings.push(format!("Missing {}", ServerDefaults::START_SERVER_BAT_FILE));
         }
         if !server_dir.join(ServerDefaults::EULA_FILE).is_file() {
-            warnings.push(format!("尚未建立 {}", ServerDefaults::EULA_FILE));
+            warnings.push(format!("{} not created yet", ServerDefaults::EULA_FILE));
         } else if !is_eula_accepted(server_dir) {
-            warnings.push("尚未同意 EULA（eula.txt 並非 eula=true）".to_owned());
+            warnings.push("EULA not accepted (eula.txt is not set to eula=true)".to_owned());
         }
 
         ServerIntegrityReport {
@@ -137,20 +139,22 @@ fn inspect_vanilla(
 ) {
     let Some(jar_name) = launch_target else {
         missing_items
-            .push("找不到 Vanilla 核心 JAR（server.jar 或 minecraft_server*.jar）".to_owned());
+            .push("Vanilla core JAR not found (server.jar or minecraft_server*.jar)".to_owned());
         return;
     };
     let meta = match read_jar_metadata(&server_dir.join(jar_name)) {
         Ok(m) => m,
         Err(err) => {
-            missing_items.push(format!("{jar_name}：{err}"));
+            missing_items.push(format!("{jar_name}: {err}"));
             return;
         }
     };
     if meta.is_bundler() {
         verify_bundler_lists(server_dir, &meta, missing_items, warnings);
     } else if meta.main_class.is_none() {
-        missing_items.push(format!("{jar_name} 缺少 META-INF/MANIFEST.MF Main-Class"));
+        missing_items.push(format!(
+            "{jar_name} is missing META-INF/MANIFEST.MF Main-Class"
+        ));
     }
 }
 
@@ -161,13 +165,13 @@ fn inspect_paper(
     warnings: &mut Vec<String>,
 ) {
     let Some(jar_name) = launch_target else {
-        missing_items.push("找不到 Paper 核心 JAR（paper-*.jar 或 server.jar）".to_owned());
+        missing_items.push("Paper core JAR not found (paper-*.jar or server.jar)".to_owned());
         return;
     };
     let meta = match read_jar_metadata(&server_dir.join(jar_name)) {
         Ok(m) => m,
         Err(err) => {
-            missing_items.push(format!("{jar_name}：{err}"));
+            missing_items.push(format!("{jar_name}: {err}"));
             return;
         }
     };
@@ -176,7 +180,7 @@ fn inspect_paper(
     } else if meta.has_patch_properties {
         let cache_dir = server_dir.join("cache");
         if !cache_dir.is_dir() {
-            warnings.push("尚未首次啟動解壓核心檔案".to_owned());
+            warnings.push("Core files not yet extracted on first launch".to_owned());
         } else {
             let has_patched_or_mojang = fs::read_dir(&cache_dir).ok().is_some_and(|rd| {
                 rd.flatten().any(|e| {
@@ -189,12 +193,13 @@ fn inspect_paper(
                 })
             });
             if !has_patched_or_mojang {
-                missing_items
-                    .push("cache/ 目錄缺少 Paperclip 產出之 patched/mojang JAR".to_owned());
+                missing_items.push("cache/ is missing Paperclip patched/mojang JAR".to_owned());
             }
         }
     } else if meta.main_class.is_none() {
-        missing_items.push(format!("{jar_name} 缺少 META-INF/MANIFEST.MF Main-Class"));
+        missing_items.push(format!(
+            "{jar_name} is missing META-INF/MANIFEST.MF Main-Class"
+        ));
     }
 }
 
@@ -220,12 +225,14 @@ fn inspect_fabric(
             return;
         };
         if !is_safe_version_token(mc_ver) || !is_safe_version_token(loader_ver) {
-            missing_items.push(format!("{exec_name} 內的 install.properties 版本字串無效"));
+            missing_items.push(format!(
+                "Invalid version string in install.properties inside {exec_name}"
+            ));
             return;
         }
         let data_dir = server_dir.join(".fabric").join("server");
         if !data_dir.is_dir() {
-            warnings.push("尚未首次啟動解壓核心檔案".to_owned());
+            warnings.push("Core files not yet extracted on first launch".to_owned());
             return;
         }
         let vanilla_jar = data_dir.join(format!("{mc_ver}-server.jar"));
@@ -233,11 +240,11 @@ fn inspect_fabric(
             "fabric-loader-server-{loader_ver}-minecraft-{mc_ver}.jar"
         ));
         if !vanilla_jar.is_file() {
-            missing_items.push(format!("缺少 .fabric/server/{mc_ver}-server.jar"));
+            missing_items.push(format!("Missing .fabric/server/{mc_ver}-server.jar"));
         }
         if !loader_jar.is_file() {
             missing_items.push(format!(
-                "缺少 .fabric/server/fabric-loader-server-{loader_ver}-minecraft-{mc_ver}.jar"
+                "Missing .fabric/server/fabric-loader-server-{loader_ver}-minecraft-{mc_ver}.jar"
             ));
         } else {
             match read_jar_metadata(&loader_jar) {
@@ -247,9 +254,13 @@ fn inspect_fabric(
                         &loader_jar,
                         &loader_meta.class_path,
                     );
-                    push_missing_summary(missing_items, "缺少 Fabric 必要函式庫", &missing_cp);
+                    push_missing_summary(
+                        missing_items,
+                        "Missing required Fabric libraries",
+                        &missing_cp,
+                    );
                 }
-                Err(err) => missing_items.push(format!("Fabric 啟動 JAR 損毀：{err}")),
+                Err(err) => missing_items.push(format!("Corrupted Fabric launcher JAR: {err}")),
             }
         }
         return;
@@ -262,12 +273,14 @@ fn inspect_fabric(
     if !has_manual_jar {
         if let Some(target) = launch_target {
             if let Err(err) = read_jar_metadata(&server_dir.join(target)) {
-                missing_items.push(format!("{target}：{err}"));
+                missing_items.push(format!("{target}: {err}"));
             } else {
-                missing_items.push("缺少 Fabric 啟動檔（fabric-server-launch.jar 或含 install.properties 之啟動 JAR）".to_owned());
+                missing_items.push(
+                    "Missing Fabric launcher (fabric-server-launch.jar or launcher JAR with install.properties)".to_owned(),
+                );
             }
         } else {
-            missing_items.push("找不到 Fabric 的核心啟動檔".to_owned());
+            missing_items.push("Fabric core launcher not found".to_owned());
         }
         return;
     }
@@ -277,20 +290,26 @@ fn inspect_fabric(
         Ok(meta) => {
             if meta.main_class.is_none() {
                 missing_items.push(format!(
-                    "{launch_jar_name} 缺少 META-INF/MANIFEST.MF Main-Class"
+                    "{launch_jar_name} is missing META-INF/MANIFEST.MF Main-Class"
                 ));
             }
             let missing_cp =
                 verify_manifest_classpath_jars(server_dir, &launch_path, &meta.class_path);
-            push_missing_summary(missing_items, "缺少 Fabric 必要函式庫", &missing_cp);
+            push_missing_summary(
+                missing_items,
+                "Missing required Fabric libraries",
+                &missing_cp,
+            );
         }
-        Err(err) => missing_items.push(format!("{launch_jar_name}：{err}")),
+        Err(err) => {
+            missing_items.push(format!("{launch_jar_name}: {err}"));
+        }
     }
 
     let lib_dir = join_library_segments(server_dir, LoaderKind::Fabric.layout().library_segments);
     if !lib_dir.is_dir() {
         missing_items.push(format!(
-            "缺少函式庫目錄：{}",
+            "Missing library directory: {}",
             LoaderKind::Fabric.layout().library_relative_path()
         ));
     }
@@ -307,7 +326,7 @@ fn inspect_quilt(server_dir: &Path, jar_names: &[String], missing_items: &mut Ve
         .iter()
         .any(|n| n.eq_ignore_ascii_case(launch_jar_name))
     {
-        missing_items.push(format!("找不到 Quilt 啟動檔：{launch_jar_name}"));
+        missing_items.push(format!("Quilt launcher not found: {launch_jar_name}"));
         return;
     }
 
@@ -316,20 +335,26 @@ fn inspect_quilt(server_dir: &Path, jar_names: &[String], missing_items: &mut Ve
         Ok(meta) => {
             if meta.main_class.is_none() {
                 missing_items.push(format!(
-                    "{launch_jar_name} 缺少 META-INF/MANIFEST.MF Main-Class"
+                    "{launch_jar_name} is missing META-INF/MANIFEST.MF Main-Class"
                 ));
             }
             let missing_cp =
                 verify_manifest_classpath_jars(server_dir, &launch_path, &meta.class_path);
-            push_missing_summary(missing_items, "缺少 Quilt 必要函式庫", &missing_cp);
+            push_missing_summary(
+                missing_items,
+                "Missing required Quilt libraries",
+                &missing_cp,
+            );
         }
-        Err(err) => missing_items.push(format!("{launch_jar_name}：{err}")),
+        Err(err) => {
+            missing_items.push(format!("{launch_jar_name}: {err}"));
+        }
     }
 
     let lib_dir = join_library_segments(server_dir, LoaderKind::Quilt.layout().library_segments);
     if !lib_dir.is_dir() {
         missing_items.push(format!(
-            "缺少函式庫目錄：{}",
+            "Missing library directory: {}",
             LoaderKind::Quilt.layout().library_relative_path()
         ));
     }
@@ -353,7 +378,7 @@ fn inspect_forge(
     if let Some(argfile_rel) = win_args_rel {
         if !forge_lib_dir.is_dir() {
             missing_items.push(format!(
-                "缺少函式庫目錄：{}",
+                "Missing library directory: {}",
                 LoaderKind::Forge.layout().library_relative_path()
             ));
         }
@@ -366,11 +391,11 @@ fn inspect_forge(
         .find(|n| LoaderKind::Forge.layout().is_shim_jar_name(n))
     {
         if let Err(err) = read_jar_metadata(&server_dir.join(shim_jar)) {
-            missing_items.push(format!("{shim_jar}：{err}"));
+            missing_items.push(format!("{shim_jar}: {err}"));
         }
         if !forge_lib_dir.is_dir() {
             missing_items.push(format!(
-                "缺少函式庫目錄：{}",
+                "Missing library directory: {}",
                 LoaderKind::Forge.layout().library_relative_path()
             ));
         }
@@ -382,24 +407,27 @@ fn inspect_forge(
         .find(|n| LoaderKind::Forge.layout().is_launch_jar_name(n))
     {
         if let Err(err) = read_jar_metadata(&server_dir.join(legacy_jar)) {
-            missing_items.push(format!("{legacy_jar}：{err}"));
+            missing_items.push(format!("{legacy_jar}: {err}"));
         }
         if !server_dir.join(ServerDefaults::LIBRARIES_DIR).is_dir() {
-            missing_items.push("缺少函式庫目錄：libraries/".to_owned());
+            missing_items.push("Missing library directory: libraries/".to_owned());
         }
         let has_vanilla = jar_names
             .iter()
             .any(|n| LoaderLayout::is_vanilla_server_jar_name(n));
         if !has_vanilla {
             warnings.push(
-                "未偵測到搭配的原版 server JAR（minecraft_server*.jar 或 server.jar）".to_owned(),
+                "Companion Vanilla server JAR not detected (minecraft_server*.jar or server.jar)"
+                    .to_owned(),
             );
         }
         return false;
     }
 
-    missing_items
-        .push("找不到 Forge 的核心啟動檔（win_args.txt、shim.jar 或舊版 forge-*.jar）".to_owned());
+    missing_items.push(
+        "Forge core launch file not found (win_args.txt, shim.jar, or legacy forge-*.jar)"
+            .to_owned(),
+    );
     false
 }
 
@@ -409,7 +437,9 @@ fn inspect_neoforge(
     missing_items: &mut Vec<String>,
 ) -> bool {
     let Some(argfile_rel) = win_args_rel else {
-        missing_items.push("找不到 NeoForge 的 win_args.txt（支援 net/neoforged/neoforge 與 1.20.1 的 net/neoforged/forge）".to_owned());
+        missing_items.push(
+            "NeoForge win_args.txt not found (supports net/neoforged/neoforge and 1.20.1 net/neoforged/forge)".to_owned(),
+        );
         return false;
     };
     let primary_lib =
@@ -419,7 +449,8 @@ fn inspect_neoforge(
         LoaderKind::NeoForge.layout().library_alt_segments,
     );
     if !primary_lib.is_dir() && !alt_lib.is_dir() {
-        missing_items.push("缺少函式庫目錄：libraries/net/neoforged/neoforge".to_owned());
+        missing_items
+            .push("Missing library directory: libraries/net/neoforged/neoforge".to_owned());
     }
     inspect_argfile_server(server_dir, argfile_rel, missing_items, false);
     true
@@ -437,7 +468,7 @@ fn inspect_argfile_server(
         .join("minecraft")
         .join("server");
     if !mc_server_lib.is_dir() {
-        missing_items.push("缺少 libraries/net/minecraft/server".to_owned());
+        missing_items.push("Missing libraries/net/minecraft/server".to_owned());
     }
 
     let argfile_path = server_dir.join(argfile_rel);
@@ -446,7 +477,11 @@ fn inspect_argfile_server(
     {
         Ok(content) if !content.trim().is_empty() => {
             let missing_jars = verify_win_args_classpath_jars(server_dir, &content);
-            push_missing_summary(missing_items, "缺少必要函式庫 JAR", &missing_jars);
+            push_missing_summary(
+                missing_items,
+                "Missing required library JARs",
+                &missing_jars,
+            );
             if check_shim_ref {
                 for tok in split_argfile_tokens(&content) {
                     let trimmed = tok.trim_matches(['"', '\'']);
@@ -469,8 +504,9 @@ fn inspect_argfile_server(
                             match safe_resolved {
                                 Some(resolved) if resolved.is_file() => {}
                                 _ => {
-                                    missing_items
-                                        .push(format!("缺少引數檔參照之 shim JAR：{cleaned}"));
+                                    missing_items.push(format!(
+                                        "Missing shim JAR referenced by argfile: {cleaned}"
+                                    ));
                                 }
                             }
                         }
@@ -479,7 +515,9 @@ fn inspect_argfile_server(
             }
         }
         _ => {
-            missing_items.push(format!("引數檔為空或無法讀取：{argfile_rel}"));
+            missing_items.push(format!(
+                "Argument file is empty or unreadable: {argfile_rel}"
+            ));
         }
     }
 }
@@ -498,33 +536,33 @@ fn verify_bundler_lists(
         || (meta.download_context_file.is_some() && cache_dir.is_dir());
 
     if !any_extracted {
-        warnings.push("尚未首次啟動解壓核心檔案".to_owned());
+        warnings.push("Core files not yet extracted on first launch".to_owned());
         return;
     }
 
     let mut missing = Vec::new();
     for rel in &meta.versions_list {
         if !is_safe_relative_subpath(rel) {
-            missing.push(format!("versions/{rel}（非法路徑）"));
+            missing.push(format!("versions/{rel} (invalid path)"));
         } else if !versions_dir.join(rel).is_file() {
             missing.push(format!("versions/{rel}"));
         }
     }
     for rel in &meta.libraries_list {
         if !is_safe_relative_subpath(rel) {
-            missing.push(format!("libraries/{rel}（非法路徑）"));
+            missing.push(format!("libraries/{rel} (invalid path)"));
         } else if !libraries_dir.join(rel).is_file() {
             missing.push(format!("libraries/{rel}"));
         }
     }
     if let Some(ctx_file) = meta.download_context_file.as_deref() {
         if !is_safe_relative_subpath(ctx_file) {
-            missing.push(format!("cache/{ctx_file}（非法路徑）"));
+            missing.push(format!("cache/{ctx_file} (invalid path)"));
         } else if !cache_dir.join(ctx_file).is_file() {
             missing.push(format!("cache/{ctx_file}"));
         }
     }
-    push_missing_summary(missing_items, "缺少 bundler 解壓檔案", &missing);
+    push_missing_summary(missing_items, "Missing bundler extracted files", &missing);
 }
 
 fn verify_configured_vanilla_jar(
@@ -535,10 +573,12 @@ fn verify_configured_vanilla_jar(
 ) {
     if !is_safe_relative_subpath(rel_path) {
         missing_items.push(format!(
-            "{loader_label} 設定之原版 JAR 路徑無效：{rel_path}"
+            "Invalid Vanilla JAR path configured for {loader_label}: {rel_path}"
         ));
     } else if !server_dir.join(rel_path).is_file() {
-        missing_items.push(format!("缺少 {loader_label} 搭配之原版核心：{rel_path}"));
+        missing_items.push(format!(
+            "Missing companion Vanilla core for {loader_label}: {rel_path}"
+        ));
     }
 }
 
@@ -566,16 +606,16 @@ fn verify_manifest_classpath_jars(
                 .components()
                 .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
         {
-            missing.push(format!("{trimmed}（非法絕對路徑）"));
+            missing.push(format!("{trimmed} (disallowed absolute path)"));
             continue;
         }
         let joined = jar_parent.join(candidate_rel);
         let Some(norm_target) = normalize_lexical(&joined) else {
-            missing.push(format!("{trimmed}（路徑無效）"));
+            missing.push(format!("{trimmed} (invalid path)"));
             continue;
         };
         if !path_starts_with_ci(&norm_target, &norm_root) || norm_target == norm_root {
-            missing.push(format!("{trimmed}（逃逸伺服器目錄）"));
+            missing.push(format!("{trimmed} (escapes server directory)"));
             continue;
         }
         if !norm_target.is_file() {
@@ -594,8 +634,8 @@ fn push_missing_summary(missing_items: &mut Vec<String>, label: &str, entries: &
         .take(3)
         .cloned()
         .collect::<Vec<_>>()
-        .join("、");
-    missing_items.push(format!("{label} {} 項（{sample}）", entries.len()));
+        .join(", ");
+    missing_items.push(format!("{label} ({}): {sample}", entries.len()));
 }
 
 fn join_library_segments(server_dir: &Path, segments: &[&str]) -> PathBuf {
@@ -652,7 +692,7 @@ fn verify_win_args_classpath_jars(server_dir: &Path, content: &str) -> Vec<Strin
                 let Some(resolved) = normalize_lexical(&raw_path)
                     .filter(|cand| path_starts_with_ci(cand, server_dir))
                 else {
-                    missing.push(format!("{cleaned}（路徑超出伺服器目錄）"));
+                    missing.push(format!("{cleaned} (path escapes server directory)"));
                     continue;
                 };
                 if !resolved.is_file() {
@@ -711,7 +751,9 @@ pub fn is_eula_accepted(server_dir: &Path) -> bool {
 
 pub fn set_eula_accepted(server_dir: &Path, accepted: bool) -> CoreResult<()> {
     if !server_dir.is_dir() {
-        return Err(CoreError::validation("伺服器根目錄不存在"));
+        return Err(CoreError::validation(
+            "Server root directory does not exist",
+        ));
     }
     let eula_path = server_dir.join(ServerDefaults::EULA_FILE);
     let next_line = if accepted { "eula=true" } else { "eula=false" };

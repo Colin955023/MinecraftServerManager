@@ -66,7 +66,7 @@ fn loader_parsing_descriptors_and_layout() {
         LoaderKind::Paper.content_kind(),
         msm_domain::ContentKind::Plugin
     );
-    assert_eq!(LoaderKind::Paper.content_term(), "plugin");
+    assert_eq!(LoaderKind::Paper.descriptor().content_term, "plugin");
     assert_eq!(LoaderKind::Paper.descriptor().content_dir_name, "plugins");
     assert_eq!(LoaderKind::Fabric.descriptor().content_dir_name, "mods");
 

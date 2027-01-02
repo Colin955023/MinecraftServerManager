@@ -67,7 +67,7 @@ fn version_cache_helpers_roundtrip_and_filtering() {
         channel: Some("recommended".to_owned()),
     };
     let display = format_loader_version_display(&entry);
-    assert_eq!(display, "47.2.0（建議）");
+    assert_eq!(display, "47.2.0 (Recommended)");
     assert_eq!(strip_loader_version_label(&display), "47.2.0");
     assert_eq!(strip_loader_version_label(" 0.16.10 "), "0.16.10");
 

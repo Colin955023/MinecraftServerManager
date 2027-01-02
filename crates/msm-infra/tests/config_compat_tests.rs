@@ -226,12 +226,12 @@ fn properties_store_and_start_scripts_validate_and_write() {
     let mut props = BTreeMap::new();
     props.insert("server-port".to_owned(), "25565".to_owned());
     props.insert("online-mode".to_owned(), "true".to_owned());
-    ServerPropertiesStore::save(root, &props, true).unwrap();
+    ServerPropertiesStore::save_for_language(root, &props, true, false).unwrap();
     let loaded = ServerPropertiesStore::load(root).unwrap();
     assert_eq!(loaded.get("server-port").map(String::as_str), Some("25565"));
 
     props.insert("server-port".to_owned(), "99999".to_owned());
-    assert!(ServerPropertiesStore::save(root, &props, true).is_err());
+    assert!(ServerPropertiesStore::save_for_language(root, &props, true, false).is_err());
 
     StartScriptWriter::write_start_bat(
         root,

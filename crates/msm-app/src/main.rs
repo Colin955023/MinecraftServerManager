@@ -650,7 +650,7 @@ fn check_and_prompt_orphan_servers(
             show_toast(
                 window,
                 lang.tr("檢查殘留伺服器失敗", "Failed to Check Detached Servers"),
-                &err.to_string(),
+                &msm_app::i18n::format_core_error(&err, lang),
                 ToastSeverity::Warning,
             );
         }
@@ -867,7 +867,7 @@ fn register_initial_setup_callbacks(
                     show_toast(
                         &w,
                         lang.tr("無法建立資料夾", "Failed to Create Folder"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -1138,10 +1138,11 @@ fn register_shell_preference_callbacks(
                 match save_res {
                     Ok(()) => {}
                     Err(err) => {
+                        let lang = msm_app::i18n::active_language();
                         show_toast(
                             &w,
-                            msm_app::i18n::tr_active("儲存主題失敗", "Failed to Save Theme"),
-                            &err.to_string(),
+                            lang.tr("儲存主題失敗", "Failed to Save Theme"),
+                            &msm_app::i18n::format_core_error(&err, lang),
                             ToastSeverity::Error,
                         );
                     }
@@ -1239,10 +1240,11 @@ fn register_shell_preference_callbacks(
                         apply_theme_to_ui(&w, &resolved, &caps);
                     }
                     Err(err) => {
+                        let lang = msm_app::i18n::active_language();
                         show_toast(
                             &w,
-                            msm_app::i18n::tr_active("色碼格式錯誤", "Invalid Hex Color"),
-                            &err.to_string(),
+                            lang.tr("色碼格式錯誤", "Invalid Hex Color"),
+                            &msm_app::i18n::format_core_error(&err, lang),
                             ToastSeverity::Warning,
                         );
                     }
@@ -1265,10 +1267,11 @@ fn register_shell_preference_callbacks(
                         );
                     }
                     Err(err) => {
+                        let lang = msm_app::i18n::active_language();
                         show_toast(
                             &w,
-                            msm_app::i18n::tr_active("儲存設定失敗", "Failed to Save Setting"),
-                            &err.to_string(),
+                            lang.tr("儲存設定失敗", "Failed to Save Setting"),
+                            &msm_app::i18n::format_core_error(&err, lang),
                             ToastSeverity::Error,
                         );
                     }

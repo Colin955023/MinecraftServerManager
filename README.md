@@ -1,6 +1,6 @@
-# Minecraft 伺服器管理器
+# Minecraft Server Manager
 
-**繁體中文** | [English](docs/README.en.md)
+**English** | [繁體中文](docs/README.zh-TW.md)
 
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![Rust](https://img.shields.io/badge/Rust-Edition%202024-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -11,53 +11,60 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Colin955023/MinecraftServerManager/badge)](https://scorecard.dev/viewer/?uri=github.com/Colin955023/MinecraftServerManager)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/11917/badge)](https://www.bestpractices.dev/projects/11917)
 
-免費開源的 Windows Minecraft 伺服器管理工具，以 **Rust + Slint** 開發，提供**免解壓縮的單一 `.exe`**，支援 Windows 10（2004+）與 Windows 11（x64）。系統需求見[使用手冊](docs/USER_GUIDE.md#系統需求與環境)。
+A free, open-source Minecraft server manager for Windows, built with **Rust + Slint**. Distributed as a **single portable `.exe`** with no installation or extraction required, supporting Windows 10 (2004+) and Windows 11 (x64). See the [User Guide](docs/USER_GUIDE.md#system-requirements--environment) for system requirements.
 
-**[下載最新版 MinecraftServerManager.exe](https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe)**（[所有版本與更新紀錄](https://github.com/Colin955023/MinecraftServerManager/releases) · [互動展示網站](https://colin955023.github.io/MinecraftServerManager/)）
+**[Download latest MinecraftServerManager.exe](https://github.com/Colin955023/MinecraftServerManager/releases/latest/download/MinecraftServerManager.exe)** ([All releases & changelog](https://github.com/Colin955023/MinecraftServerManager/releases) · [Project website](https://colin955023.github.io/MinecraftServerManager/))
 
-## 主要特色
+## Key Features
 
-- **建立與匯入**：支援 Paper、Fabric、Quilt、Forge、NeoForge；可匯入既有伺服器資料夾、ZIP 或 Modrinth 模組包（`.mrpack`，支援複製／遷移模式），依 Mojang 官方 JSON 資訊自動配對 Java，並在管理頁顯示就緒狀態與啟動防呆。
-- **多伺服器與監控**：檢視已登記伺服器狀態與背景容量計算、即時主控台（等級與關鍵字篩選、指令歷史、增量同步）、IP／VPN／介面卡與 Wi-Fi 名稱辨識、多介面切換與通訊埠探測、點選複製位址與玩家名稱、線上玩家及崩潰報告檢視。
-- **備份與名單**：支援離線／即時／排程備份、自動輪替與安全還原（保留現場 `logs/` 與 `crash-reports/`）、根目錄遷移、OP／白名單／封鎖名單，以及圖形化 `server.properties`（常用／進階／自訂屬性）驗證編輯。
-- **核心升級與 Java**：一鍵升級 Minecraft 或載入器版本（升級前自動備份、失敗自動回復，並阻擋降級）；偵測本機 Java 並經 `winget` 安裝、更新與解除安裝。
-- **模組與外掛**：掃描 `mods/` 與 Paper `plugins/`、啟用／停用切換、Modrinth 勾選更新與相依預覽、本機 JAR 安裝佇列，以及 TXT／JSON／HTML／XLSX 匯出。
-- **免安裝單一執行檔**：原生效能介面（FemtoVG 硬體加速＋軟體渲染備援）、單一 `.exe` 直接開啟（`lto = "fat"` 最佳化，零額外執行期依賴）。一般正式模式不寫入 `%TEMP%`；首次啟動亦可選擇免設定「試用模式」（於 `%TEMP%` 獨立暫存目錄體驗，關閉時可選擇清除）。
+- **Create & Import**: Supports Paper, Fabric, Quilt, Forge, and NeoForge. Import existing server folders, ZIP archives, or Modrinth `.mrpack` modpacks (copy or move mode) with automatic Java matching from official Mojang JSON metadata, readiness indicators, and startup guardrails.
+- **Multi-Server & Monitoring**: Track registered servers with background disk-usage calculation, live console (level/keyword filtering, command history, incremental sync), IP/VPN/NIC/Wi-Fi detection, multi-interface switching, port probing, click-to-copy addresses and player names, online players, and crash reports.
+- **Backups & Server Lists**: Offline, live, and scheduled backups with automatic rotation, safe restore (preserving live `logs/` and `crash-reports/`), root directory relocation, OP/whitelist/ban lists, and a validated GUI editor for `server.properties` (common, advanced, and custom entries).
+- **Server Upgrades & Java**: One-click Minecraft and loader upgrades with automatic pre-upgrade backup, rollback on failure, and downgrade protection. Detect local Java installations and install, update, or uninstall them via `winget`.
+- **Mods & Plugins**: Scan `mods/` and Paper `plugins/`, one-click enable/disable, Modrinth update selection with dependency previews, local JAR installation queue, and TXT/JSON/HTML/XLSX export.
+- **Single Portable Executable**: Native GPU-accelerated UI (FemtoVG with software fallback) compiled with `lto = "fat"` and zero extra runtime dependencies. Normal mode never writes to `%TEMP%`; optional Trial Mode runs inside an isolated `%TEMP%` directory with optional cleanup on exit.
 
-## 使用方法
+## Usage
 
-下載 `MinecraftServerManager.exe` 按兩下直接執行（免安裝、免解壓縮）。完整功能介紹、快速鍵與操作技巧請參閱**[使用手冊](docs/USER_GUIDE.md)**。
+Download `MinecraftServerManager.exe` and double-click to launch (no installer, no extraction). For full feature walkthroughs, shortcuts, and tips, see the **[User Guide](docs/USER_GUIDE.md)**.
 
 > [!NOTE]
-> **Windows 10 21H1 及較舊版本使用者注意（`winget`）**：`winget` 自 Windows 10 21H2 起才預設內建；21H1 及較舊版本請先至 **Microsoft Store** 更新或安裝「**應用程式安裝程式（App Installer）**」，或手動從 [`microsoft/winget-cli`](https://github.com/microsoft/winget-cli/releases) 下載安裝；也可以自行從官網安裝 Java 後讓本程式自動偵測。
+> **Windows SmartScreen**: Because this open-source executable is not signed with a commercial EV certificate, Windows SmartScreen may display an "Unknown publisher" warning on first launch. You can verify the release integrity against the public GitHub Actions build logs and the release `.sha256` checksum.
 
-### 從原始碼建置
+> [!NOTE]
+> **Windows 10 21H1 and earlier (`winget`)**: `winget` is preinstalled starting with Windows 10 21H2. On earlier builds, update or install **App Installer** from the Microsoft Store or download it from [`microsoft/winget-cli`](https://github.com/microsoft/winget-cli/releases). Alternatively, install Java manually from its official website and the app will auto-detect it.
 
-需要 **Windows 10（2004+）** 或 **Windows 11 x64** 與 **Rust 工具鏈**。
-- `cargo run -p msm-app` 可直接在一般 Windows PowerShell 5.1 或命令提示字元執行。
-- `scripts\*.ps1` 腳本均要求 **PowerShell 7.1 或更新版本（`pwsh`）**，Windows 內建的 **Windows PowerShell 5.1 無法替代**。PowerShell 7 可與 5.1 並行安裝：
-  - 若環境已有 `winget`：`winget install Microsoft.PowerShell`
-  - Windows 10 21H1 及較舊版本（可能未預裝 `winget`／App Installer）：請前往 Microsoft 官方文件[在 Windows 上安裝 PowerShell 7](https://learn.microsoft.com/zh-tw/powershell/scripting/install/installing-powershell-on-windows)改用 MSI／MSIX 安裝。
-  - 在既有視窗中輸入 `pwsh` 才會啟動 PowerShell 7（重新開啟終端機後可用 `pwsh -NoProfile -Command '$PSVersionTable.PSVersion'` 確認版本）。
-- 本機執行品質門禁 `scripts\rust_quality_gate.ps1` 另外需要安裝 `cargo-machete`（例如 `cargo install cargo-machete`）與 `betterleaks`（例如 `winget install Betterleaks.Betterleaks`）。
+### Building from Source
+
+Requires **Windows 10 (2004+)** or **Windows 11 x64** and the **Rust toolchain**.
+- `cargo run -p msm-app` works in standard Windows PowerShell 5.1 or Command Prompt.
+- Scripts under `scripts\*.ps1` require **PowerShell 7.1 or later (`pwsh`)**; Windows PowerShell 5.1 is not supported for these scripts. PowerShell 7 installs side-by-side with 5.1:
+  - With `winget`: `winget install Microsoft.PowerShell`
+  - On older Windows 10 builds without `winget`: see Microsoft Learn [Installing PowerShell on Windows](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) for MSI/MSIX installers.
+  - Run `pwsh` to start a PowerShell 7 session, then verify with `pwsh -NoProfile -Command '$PSVersionTable.PSVersion'`.
+- `scripts\rust_quality_gate.ps1` additionally requires `cargo-machete` (e.g., `cargo install cargo-machete`) and `betterleaks` (e.g., `winget install Betterleaks.Betterleaks`).
 
 ```powershell
-# 直接執行（一般終端機即可）
+# Run app
 cargo run -p msm-app
 
-# 品質門禁：格式、Clippy、依賴檢查、測試與機密掃描（需 PowerShell 7.1+、cargo-machete、betterleaks）
+# Quality gate: fmt, Clippy, dependency check, tests, and secret scan (requires PowerShell 7.1+, cargo-machete, betterleaks)
 pwsh -NoProfile -File scripts\rust_quality_gate.ps1
 
-# 建置單一 Release 執行檔至 output\MinecraftServerManager.exe（需 PowerShell 7.1+；加 -SmokeTest 可執行隔離環境煙霧測試）
+# Build the standalone release executable to output\MinecraftServerManager.exe (add -SmokeTest for isolated startup verification)
 pwsh -NoProfile -File scripts\rust_build.ps1
 ```
 
-## 說明文件
+## Documentation
 
-- [技術手冊](docs/TECHNICAL_OVERVIEW.md)
-- [使用手冊](docs/USER_GUIDE.md)
-- [貢獻指南](CONTRIBUTING.md)
+- [Technical Overview](docs/TECHNICAL_OVERVIEW.md)
+- [User Guide](docs/USER_GUIDE.md)
+- [Contributing Guide](CONTRIBUTING.md)
 
-## 授權條款
+## License
 
-[GPL-3.0-only](LICENSE)（第三方元件聲明見 [COPYING.md](COPYING.md)）。
+[GPL-3.0-only](LICENSE) (third-party notices in [COPYING.md](COPYING.md)).
+
+---
+
+*NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.*

@@ -44,10 +44,14 @@ impl LocalModScanner {
         let mut results = Vec::new();
         let mut uncached: Vec<UncachedModTask> = Vec::new();
 
-        for entry in fs::read_dir(dir)
-            .map_err(|e| CoreError::io(format!("讀取模組目錄失敗 {}：{e}", dir.display())))?
-        {
-            let entry = entry.map_err(|e| CoreError::io(format!("列舉模組檔失敗：{e}")))?;
+        for entry in fs::read_dir(dir).map_err(|e| {
+            CoreError::io(format!(
+                "Failed to read mod directory {}: {e}",
+                dir.display()
+            ))
+        })? {
+            let entry =
+                entry.map_err(|e| CoreError::io(format!("Failed to enumerate mod file: {e}")))?;
             let path = entry.path();
             let meta = fs::symlink_metadata(&path).ok();
             if meta
@@ -139,27 +143,29 @@ impl LocalModScanner {
     pub fn toggle_enabled(path: &Path) -> CoreResult<PathBuf> {
         if msm_win32::is_reparse_point(path).unwrap_or(true) {
             return Err(CoreError::validation(
-                "拒絕操作符號連結或 Junction 模組檔案",
+                "Refusing to modify symlink or junction mod file",
             ));
         }
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            return Err(CoreError::validation("模組檔案路徑無效"));
+            return Err(CoreError::validation("Invalid mod file path"));
         };
         let parent = path
             .parent()
-            .ok_or_else(|| CoreError::validation("找不到模組上層目錄"))?;
+            .ok_or_else(|| CoreError::validation("Mod file parent directory not found"))?;
         let new_name = if let Some(stripped) = name.strip_suffix(".disabled") {
             stripped.to_owned()
         } else if name.to_ascii_lowercase().ends_with(".jar") {
             format!("{name}.disabled")
         } else {
-            return Err(CoreError::validation(format!("不支援的模組副檔名：{name}")));
+            return Err(CoreError::validation(format!(
+                "Unsupported mod file extension: {name}"
+            )));
         };
 
         let target = parent.join(new_name);
         if target.exists() {
             return Err(CoreError::validation(format!(
-                "目標檔案已存在：{}",
+                "Target file already exists: {}",
                 target.display()
             )));
         }
@@ -825,7 +831,7 @@ fn unescape_toml_string(value: &str) -> String {
 pub fn compute_file_sha512(path: &Path) -> CoreResult<String> {
     if msm_win32::is_reparse_point(path).unwrap_or(true) {
         return Err(CoreError::validation(format!(
-            "拒絕計算符號連結或無效檔案的雜湊：{}",
+            "Refusing to compute hash for symlink or invalid file: {}",
             path.display()
         )));
     }
@@ -1034,12 +1040,12 @@ pub fn compute_file_sha512_cached(
 ) -> CoreResult<(String, bool)> {
     if msm_win32::is_reparse_point(path).unwrap_or(true) {
         return Err(CoreError::validation(format!(
-            "拒絕讀取符號連結或無效模組檔案：{}",
+            "Refusing to read symlink or invalid mod file: {}",
             path.display()
         )));
     }
-    let meta =
-        fs::metadata(path).map_err(|e| CoreError::io(format!("讀取模組檔中繼資料失敗：{e}")))?;
+    let meta = fs::metadata(path)
+        .map_err(|e| CoreError::io(format!("Failed to read mod file metadata: {e}")))?;
     let size = meta.len();
     let mtime_ticks = meta
         .modified()

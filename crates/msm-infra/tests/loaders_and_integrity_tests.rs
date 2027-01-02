@@ -285,7 +285,7 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
         unextracted
             .warnings
             .iter()
-            .any(|w| w.contains("尚未首次啟動解壓"))
+            .any(|w| w.contains("not yet extracted on first launch"))
     );
     fs::create_dir_all(van_bundler.join("versions/26.1")).unwrap();
     fs::write(van_bundler.join("versions/26.1/server-26.1.jar"), b"x").unwrap();
@@ -352,7 +352,7 @@ fn integrity_checker_supports_all_six_server_types_across_eras() {
         fab_unrun
             .warnings
             .iter()
-            .any(|w| w.contains("尚未首次啟動解壓"))
+            .any(|w| w.contains("not yet extracted on first launch"))
     );
     write_test_jar(&fab_exec.join(".fabric/server/1.21.4-server.jar"), &[]);
     write_test_jar(

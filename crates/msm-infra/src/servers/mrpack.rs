@@ -56,24 +56,25 @@ impl MrpackPackageReader {
 
         let entry = archive
             .by_name(MRPACK_INDEX_FILE)
-            .map_err(|e| CoreError::archive(format!("找不到 {MRPACK_INDEX_FILE}：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("{MRPACK_INDEX_FILE} not found: {e}")))?;
         if entry.size() > MAX_INDEX_BYTES {
             return Err(CoreError::archive(format!(
-                "{MRPACK_INDEX_FILE} 大小超過上限 {MAX_INDEX_BYTES}"
+                "{MRPACK_INDEX_FILE} size exceeds limit ({MAX_INDEX_BYTES})"
             )));
         }
         let mut index_bytes = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
         entry
             .take(MAX_INDEX_BYTES.saturating_add(1))
             .read_to_end(&mut index_bytes)
-            .map_err(|e| CoreError::archive(format!("讀取 {MRPACK_INDEX_FILE} 失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to read {MRPACK_INDEX_FILE}: {e}")))?;
         if index_bytes.len() as u64 > MAX_INDEX_BYTES {
             return Err(CoreError::archive(format!(
-                "{MRPACK_INDEX_FILE} 實際解壓縮大小超過上限 {MAX_INDEX_BYTES}"
+                "{MRPACK_INDEX_FILE} decompressed size exceeds limit ({MAX_INDEX_BYTES})"
             )));
         }
-        let index_text = std::str::from_utf8(&index_bytes)
-            .map_err(|e| CoreError::archive(format!("modrinth.index.json 非有效 UTF-8：{e}")))?;
+        let index_text = std::str::from_utf8(&index_bytes).map_err(|e| {
+            CoreError::archive(format!("modrinth.index.json is not valid UTF-8: {e}"))
+        })?;
         Self::parse_manifest_json(index_text)
     }
 
@@ -82,17 +83,17 @@ impl MrpackPackageReader {
 
         let stable = SafeFileSystem::resolve_stable_path(mrpack_path, false)?;
         let file = File::open(&stable)
-            .map_err(|e| CoreError::archive(format!("開啟 .mrpack 失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to open .mrpack: {e}")))?;
         let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
-            .map_err(|e| CoreError::archive(format!(".mrpack ZIP 格式無效：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Invalid .mrpack ZIP format: {e}")))?;
         let manifest = Self::read_manifest_from_archive(&mut archive)?;
         for i in 0..archive.len() {
             let entry = archive
                 .by_index(i)
-                .map_err(|e| CoreError::archive(format!("讀取 .mrpack 成員失敗：{e}")))?;
+                .map_err(|e| CoreError::archive(format!("Failed to read .mrpack entry: {e}")))?;
             let entry_name = entry
                 .name()
-                .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
+                .map_err(|e| CoreError::archive(format!("Invalid .mrpack entry name: {e}")))?;
             let raw = entry_name.trim_start_matches(['/', '\\']);
             if let Some(rel) = strip_override_prefix(raw)
                 && !entry.is_dir()
@@ -101,7 +102,7 @@ impl MrpackPackageReader {
                 && is_protected_override_path(rel, manifest.loader_type)
             {
                 return Err(CoreError::validation(format!(
-                    "模組包覆寫檔案不可取代受管啟動檔案或核心：{raw}"
+                    "Modpack override file cannot replace managed startup file or server core: {raw}"
                 )));
             }
         }
@@ -109,16 +110,19 @@ impl MrpackPackageReader {
     }
 
     pub fn parse_manifest_json(json: &str) -> CoreResult<MrpackManifest> {
-        let root: Value = serde_json::from_str(json)
-            .map_err(|e| CoreError::validation(format!("解析 modrinth.index.json 失敗：{e}")))?;
+        let root: Value = serde_json::from_str(json).map_err(|e| {
+            CoreError::validation(format!("Failed to parse modrinth.index.json: {e}"))
+        })?;
         if root.get("formatVersion").and_then(Value::as_u64) != Some(1) {
             return Err(CoreError::validation(
-                "僅支援 formatVersion = 1 的 Modrinth 模組包",
+                "Only Modrinth modpacks with formatVersion = 1 are supported",
             ));
         }
         let game = root.get("game").and_then(Value::as_str).unwrap_or("");
         if !game.eq_ignore_ascii_case("minecraft") {
-            return Err(CoreError::validation(format!("不支援的遊戲類型：{game}")));
+            return Err(CoreError::validation(format!(
+                "Unsupported game type: {game}"
+            )));
         }
 
         let name = root
@@ -131,7 +135,9 @@ impl MrpackPackageReader {
         let deps = root
             .get("dependencies")
             .and_then(Value::as_object)
-            .ok_or_else(|| CoreError::validation("modrinth.index.json 缺少 dependencies 定義"))?;
+            .ok_or_else(|| {
+                CoreError::validation("modrinth.index.json is missing dependencies definition")
+            })?;
 
         let mut mc_ver = None;
         let mut loader_type = None;
@@ -149,8 +155,8 @@ impl MrpackPackageReader {
             }
         }
 
-        let minecraft_version =
-            mc_ver.ok_or_else(|| CoreError::validation("模組包缺少 minecraft 版本相依"))?;
+        let minecraft_version = mc_ver
+            .ok_or_else(|| CoreError::validation("Modpack is missing minecraft dependency"))?;
         let loader_type = loader_type.unwrap_or(LoaderKind::Vanilla);
 
         let mut files = Vec::new();
@@ -167,11 +173,11 @@ impl MrpackPackageReader {
                 let path = item
                     .get("path")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| CoreError::validation("模組包檔案項目缺少 path"))?;
+                    .ok_or_else(|| CoreError::validation("Modpack file entry is missing path"))?;
                 SafeFileSystem::sanitize_relative_path(path, false)?;
                 if is_protected_override_path(path, loader_type) {
                     return Err(CoreError::validation(format!(
-                        "模組包檔案項目不可寫入受保護啟動檔案或核心：{path}"
+                        "Modpack file entry cannot write to protected startup file or server core: {path}"
                     )));
                 }
 
@@ -180,11 +186,11 @@ impl MrpackPackageReader {
                     .and_then(|h| h.get("sha512"))
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
-                        CoreError::validation(format!("檔案 {path} 缺少 sha512 雜湊"))
+                        CoreError::validation(format!("File {path} is missing sha512 hash"))
                     })?;
                 if sha512.len() != 128 || !sha512.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(CoreError::validation(format!(
-                        "檔案 {path} 的 sha512 雜湊格式無效"
+                        "File {path} has an invalid sha512 hash format"
                     )));
                 }
 
@@ -196,7 +202,7 @@ impl MrpackPackageReader {
                         };
                         if !TrustedHostPolicy::is_trusted(raw_url, MRPACK_ALLOWED_HOSTS) {
                             return Err(CoreError::validation(format!(
-                                "模組包包含未受信任的下載來源：{raw_url}"
+                                "Modpack contains untrusted download source: {raw_url}"
                             )));
                         }
                         downloads.push(raw_url.to_owned());
@@ -204,7 +210,7 @@ impl MrpackPackageReader {
                 }
                 if downloads.is_empty() {
                     return Err(CoreError::validation(format!(
-                        "檔案 {path} 缺少可用下載網址"
+                        "File {path} has no available download URLs"
                     )));
                 }
 
@@ -234,20 +240,20 @@ impl MrpackPackageReader {
         let stable_archive = SafeFileSystem::resolve_stable_path(mrpack_path, false)?;
         let dest_root = SafeFileSystem::resolve_stable_directory(server_dir, true)?;
         let file = File::open(&stable_archive)
-            .map_err(|e| CoreError::archive(format!("開啟 .mrpack 失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to open .mrpack: {e}")))?;
         let archive_len = file
             .metadata()
-            .map_err(|e| CoreError::archive(format!("讀取 .mrpack 資訊失敗：{e}")))?
+            .map_err(|e| CoreError::archive(format!("Failed to read .mrpack metadata: {e}")))?
             .len();
         let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
-            .map_err(|e| CoreError::archive(format!(".mrpack 格式無效：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Invalid .mrpack format: {e}")))?;
 
         let manifest = Self::read_manifest_from_archive(&mut archive)?;
 
         const MAX_MRPACK_MEMBERS: usize = 100_000;
         if archive.len() > MAX_MRPACK_MEMBERS {
             return Err(CoreError::archive(format!(
-                ".mrpack 成員數量超過上限（{MAX_MRPACK_MEMBERS}）"
+                ".mrpack entry count exceeds limit ({MAX_MRPACK_MEMBERS})"
             )));
         }
         let override_indices = collect_override_indices(&mut archive, manifest.loader_type)?;
@@ -295,24 +301,24 @@ impl OverrideExtractState<'_> {
 
         let mut entry = archive
             .by_index(index)
-            .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to read entry: {e}")))?;
         if is_link_or_special_node(&entry) {
             return Err(CoreError::validation(
-                "拒絕解壓縮 .mrpack 內的符號連結或特殊檔案",
+                "Refusing to extract symlink or special file from .mrpack",
             ));
         }
         let entry_name = entry
             .name()
-            .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Invalid .mrpack entry name: {e}")))?;
         let compressed_size = entry.compressed_size();
         if entry.size() > 0 && compressed_size == 0 {
             return Err(CoreError::archive(format!(
-                "覆寫檔 {entry_name} 壓縮大小無效（疑似異常或偽造壓縮檔）"
+                "Override file {entry_name} has invalid compressed size (possible malformed archive)"
             )));
         }
         if entry.size() > MAX_OVERRIDE_FILE_BYTES {
             return Err(CoreError::archive(format!(
-                "覆寫檔 {entry_name} 大小超過單檔上限（256 MB）"
+                "Override file {entry_name} exceeds per-file size limit (256 MB)"
             )));
         }
         let raw = entry_name.trim_start_matches(['/', '\\']).to_owned();
@@ -326,18 +332,18 @@ impl OverrideExtractState<'_> {
             .to_ascii_lowercase();
         if !self.seen_override_paths.insert(collision_key) {
             return Err(CoreError::validation(format!(
-                ".mrpack 覆寫區包含重複或大小寫碰撞路徑：{raw}"
+                ".mrpack overrides contain duplicate or case-colliding path: {raw}"
             )));
         }
         let target = self.dest_root.join(rel);
         if !SafeFileSystem::is_same_or_descendant(&target, self.dest_root) {
             return Err(CoreError::validation(format!(
-                "覆寫檔路徑超出伺服器目錄：{raw}"
+                "Override file path escapes server directory: {raw}"
             )));
         }
         if target.exists() && msm_win32::is_reparse_point(&target).unwrap_or(true) {
             return Err(CoreError::validation(format!(
-                "拒絕透過符號連結或 Junction 覆寫檔案：{raw}"
+                "Refusing to overwrite file via symlink or junction: {raw}"
             )));
         }
         if let Some(parent) = target.parent()
@@ -354,22 +360,22 @@ impl OverrideExtractState<'_> {
         let copy_buf = &mut self.copy_buf;
         let copy_res = (|| -> CoreResult<u64> {
             let out = File::create(&temp)
-                .map_err(|e| CoreError::archive(format!("建立暫存檔失敗：{e}")))?;
+                .map_err(|e| CoreError::archive(format!("Failed to create temp file: {e}")))?;
             let mut reader = (&mut entry as &mut zip::read::ZipFile<'_, BufReader<File>>)
                 .take(file_limit.saturating_add(1));
             let mut writer = std::io::BufWriter::with_capacity(64 * 1024, out);
             let mut copied = 0u64;
             loop {
-                let n = reader
-                    .read(copy_buf)
-                    .map_err(|e| CoreError::archive(format!("讀取覆寫檔失敗：{e}")))?;
+                let n = reader.read(copy_buf).map_err(|e| {
+                    CoreError::archive(format!("Failed to read override file: {e}"))
+                })?;
                 if n == 0 {
                     break;
                 }
                 copied = copied.saturating_add(n as u64);
                 if copied > file_limit {
                     return Err(CoreError::archive(
-                        "覆寫檔實際解壓縮大小超過安全上限（疑似壓縮炸彈）",
+                        "Override file decompressed size exceeds safety limit (possible zip bomb)",
                     ));
                 }
                 let next_total = base_total.saturating_add(copied);
@@ -381,21 +387,21 @@ impl OverrideExtractState<'_> {
                         && (next_total as f64) / (archive_len as f64) > MAX_OVERRIDE_RATIO)
                 {
                     return Err(CoreError::archive(
-                        "覆寫檔壓縮比超過安全上限（疑似壓縮炸彈）",
+                        "Override file compression ratio exceeds safety limit (possible zip bomb)",
                     ));
                 }
-                writer
-                    .write_all(&copy_buf[..n])
-                    .map_err(|e| CoreError::archive(format!("寫入覆寫檔失敗：{e}")))?;
+                writer.write_all(&copy_buf[..n]).map_err(|e| {
+                    CoreError::archive(format!("Failed to write override file: {e}"))
+                })?;
             }
             writer
                 .flush()
-                .map_err(|e| CoreError::archive(format!("重新整理覆寫檔失敗：{e}")))?;
-            let out = writer
-                .into_inner()
-                .map_err(|e| CoreError::archive(format!("寫入暫存檔失敗：{}", e.error())))?;
+                .map_err(|e| CoreError::archive(format!("Failed to flush override file: {e}")))?;
+            let out = writer.into_inner().map_err(|e| {
+                CoreError::archive(format!("Failed to write temp file: {}", e.error()))
+            })?;
             out.sync_all()
-                .map_err(|e| CoreError::archive(format!("同步暫存檔失敗：{e}")))?;
+                .map_err(|e| CoreError::archive(format!("Failed to sync temp file: {e}")))?;
             Ok(copied)
         })();
         let copied = match copy_res {
@@ -407,7 +413,7 @@ impl OverrideExtractState<'_> {
         };
         msm_win32::fs_handle::replace_file_atomic(&target, &temp).map_err(|e| {
             SafeFileSystem::try_delete_file(&temp);
-            CoreError::archive(format!("寫入覆寫檔失敗：{e}"))
+            CoreError::archive(format!("Failed to write override file: {e}"))
         })?;
         self.total_extracted_bytes = self.total_extracted_bytes.saturating_add(copied);
         Ok(true)
@@ -421,21 +427,21 @@ fn collect_override_indices(
     const MAX_MRPACK_MEMBERS: usize = 100_000;
     if archive.len() > MAX_MRPACK_MEMBERS {
         return Err(CoreError::archive(format!(
-            ".mrpack 成員數量超過上限（{MAX_MRPACK_MEMBERS}）"
+            ".mrpack entry count exceeds limit ({MAX_MRPACK_MEMBERS})"
         )));
     }
     let mut override_indices = Vec::new();
     for i in 0..archive.len() {
         let entry = archive
             .by_index(i)
-            .map_err(|e| CoreError::archive(format!("讀取成員失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to read entry: {e}")))?;
         let entry_name = entry
             .name()
-            .map_err(|e| CoreError::archive(format!(".mrpack 成員名稱無效：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Invalid .mrpack entry name: {e}")))?;
         let raw = entry_name.as_ref();
         if raw.starts_with(['/', '\\']) {
             return Err(CoreError::validation(format!(
-                "拒絕 .mrpack 內的絕對路徑成員：{raw}"
+                "Refusing absolute path entry in .mrpack: {raw}"
             )));
         }
         let Some(rel_raw) = strip_override_prefix(raw) else {
@@ -445,7 +451,9 @@ fn collect_override_indices(
             continue;
         }
         if is_protected_override_path(rel_raw, loader_type) {
-            return Err(CoreError::validation(format!("拒絕覆寫受保護檔案：{raw}")));
+            return Err(CoreError::validation(format!(
+                "Refusing to overwrite protected file: {raw}"
+            )));
         }
         override_indices.push(i);
     }

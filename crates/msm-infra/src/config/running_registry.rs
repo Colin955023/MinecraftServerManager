@@ -259,7 +259,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
         let mut guard = self
             .state
             .lock()
-            .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Running process registry lock is poisoned"))?;
         let key = server_name.to_ascii_lowercase();
         guard.session.remove(&key);
         guard.removed.insert(key);
@@ -270,7 +270,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
         let guard = self
             .state
             .lock()
-            .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
+            .map_err(|_| CoreError::config("Running process registry lock is poisoned"))?;
         let _file_guard = RUNNING_REGISTRY_FILE_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -324,7 +324,7 @@ impl RunningServerRegistryPort for RunningServerRegistry {
             let guard = self
                 .state
                 .lock()
-                .map_err(|_| CoreError::config("行程登記鎖狀態異常"))?;
+                .map_err(|_| CoreError::config("Running process registry lock is poisoned"))?;
             self.persist_merged(
                 &guard.session,
                 &guard.removed,

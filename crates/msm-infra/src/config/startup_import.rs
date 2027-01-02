@@ -231,13 +231,14 @@ pub fn verify_and_cleanup_startup_scripts(
     let stable_root = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
     let start_bat = stable_root.join(ServerDefaults::START_SERVER_BAT_FILE);
     let bytes = SafeFileSystem::read_bytes_bounded(&start_bat, MAX_SCRIPT_BYTES)
-        .map_err(|e| CoreError::io(format!("驗證新 start_server.bat 失敗：{e}")))?;
-    let content = std::str::from_utf8(&bytes)
-        .map_err(|e| CoreError::validation(format!("新 start_server.bat 非有效 UTF-8：{e}")))?;
+        .map_err(|e| CoreError::io(format!("Failed to verify new start_server.bat: {e}")))?;
+    let content = std::str::from_utf8(&bytes).map_err(|e| {
+        CoreError::validation(format!("New start_server.bat is not valid UTF-8: {e}"))
+    })?;
 
     if content.trim().is_empty() || !SafeScriptValidator::is_managed_start_script(content) {
         return Err(CoreError::validation(
-            "新 start_server.bat 未通過受管表頭驗證，已保留原始啟動腳本",
+            "New start_server.bat failed managed header verification; original startup scripts were preserved",
         ));
     }
 
@@ -248,7 +249,7 @@ pub fn verify_and_cleanup_startup_scripts(
     };
     if !content.contains(&expected_target_token) {
         return Err(CoreError::validation(format!(
-            "新 start_server.bat 缺少預期啟動目標 {expected_target_token}，已保留原始啟動腳本"
+            "New start_server.bat is missing expected launch target {expected_target_token}; original startup scripts were preserved"
         )));
     }
     let mut script_tokens: HashSet<String> = HashSet::new();
@@ -259,18 +260,18 @@ pub fn verify_and_cleanup_startup_scripts(
     }
     if expected_min_mb > 0 && !script_tokens.contains(&format!("-Xms{expected_min_mb}M")) {
         return Err(CoreError::validation(format!(
-            "新 start_server.bat 缺少預期最小記憶體 -Xms{expected_min_mb}M，已保留原始啟動腳本"
+            "New start_server.bat is missing expected minimum memory -Xms{expected_min_mb}M; original startup scripts were preserved"
         )));
     }
     if expected_max_mb > 0 && !script_tokens.contains(&format!("-Xmx{expected_max_mb}M")) {
         return Err(CoreError::validation(format!(
-            "新 start_server.bat 缺少預期最大記憶體 -Xmx{expected_max_mb}M，已保留原始啟動腳本"
+            "New start_server.bat is missing expected maximum memory -Xmx{expected_max_mb}M; original startup scripts were preserved"
         )));
     }
     for arg in expected_jvm_args {
         if !script_tokens.contains(arg) {
             return Err(CoreError::validation(format!(
-                "新 start_server.bat 缺少預期 JVM 參數 {arg}，已保留原始啟動腳本"
+                "New start_server.bat is missing expected JVM argument {arg}; original startup scripts were preserved"
             )));
         }
     }

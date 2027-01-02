@@ -33,7 +33,7 @@ impl SafeScriptValidator {
         for arg in args {
             if JvmOptionPolicy::is_rejected_custom_argument(arg) {
                 return Err(CoreError::validation(format!(
-                    "JVM 參數未通過安全性檢查：{arg}"
+                    "JVM argument failed security validation: {arg}"
                 )));
             }
         }
@@ -42,29 +42,29 @@ impl SafeScriptValidator {
 
     pub fn validate_java_command(java_path: &str) -> CoreResult<()> {
         let trimmed = java_path.trim();
-        Self::validate_quoted_script_token(trimmed, "Java 路徑")?;
+        Self::validate_quoted_script_token(trimmed, "Java path")?;
         if Self::is_java_executable_name(trimmed) {
             return Ok(());
         }
         if !Self::is_local_drive_absolute_path(trimmed) {
             return Err(CoreError::validation(format!(
-                "Java 路徑必須為本機磁碟絕對路徑：{trimmed}"
+                "Java path must be a local drive absolute path: {trimmed}"
             )));
         }
         let path = Path::new(trimmed);
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             return Err(CoreError::validation(format!(
-                "Java 執行檔名稱無效：{trimmed}"
+                "Invalid Java executable name: {trimmed}"
             )));
         };
         if !Self::is_java_executable_name(name) {
             return Err(CoreError::validation(format!(
-                "不允許的 Java 執行檔名稱：{name}"
+                "Disallowed Java executable name: {name}"
             )));
         }
         if msm_win32::fs_handle::is_reparse_point(path).unwrap_or(false) {
             return Err(CoreError::validation(format!(
-                "拒絕使用符號連結或 Junction 作為 Java 路徑：{trimmed}"
+                "Refusing to use symlink or junction as Java path: {trimmed}"
             )));
         }
         Ok(())
@@ -72,14 +72,14 @@ impl SafeScriptValidator {
 
     pub fn validate_launch_target(server_dir: &Path, launch_target: &str) -> CoreResult<()> {
         let trimmed = launch_target.trim();
-        Self::validate_quoted_script_token(trimmed, "啟動目標")?;
+        Self::validate_quoted_script_token(trimmed, "Launch target")?;
         let rel_target = trimmed
             .strip_prefix('@')
             .map(|s| s.trim_matches('"'))
             .unwrap_or(trimmed);
         if rel_target.starts_with(r"\\") || rel_target.starts_with("//") {
             return Err(CoreError::validation(format!(
-                "啟動目標禁止使用 UNC 或裝置路徑：{launch_target}"
+                "Launch target cannot use UNC or device paths: {launch_target}"
             )));
         }
         let clean_rel = SafeFileSystem::sanitize_relative_path(rel_target, false)?;
@@ -95,12 +95,12 @@ impl SafeScriptValidator {
         let resolved = SafeFileSystem::resolve_under_root(&stable_root, rel_path)?;
         if msm_win32::fs_handle::is_reparse_point(&resolved).unwrap_or(true) {
             return Err(CoreError::validation(format!(
-                "拒絕讀取符號連結或無效的 argfile：{rel_path}"
+                "Refusing to read symlink or invalid argfile: {rel_path}"
             )));
         }
         let bytes = SafeFileSystem::read_bytes_bounded(&resolved, 256 * 1024)?;
         let text = std::str::from_utf8(&bytes)
-            .map_err(|e| CoreError::validation(format!("argfile 非有效 UTF-8：{e}")))?;
+            .map_err(|e| CoreError::validation(format!("argfile is not valid UTF-8: {e}")))?;
 
         let tokens = tokenize_java_argfile(text);
         let mut expect_path_value = false;
@@ -109,7 +109,7 @@ impl SafeScriptValidator {
                 expect_path_value = false;
                 if token.trim().is_empty() || token.starts_with('-') {
                     return Err(CoreError::validation(format!(
-                        "argfile 路徑選項後不可接空值或旗標：{token}"
+                        "argfile path option cannot be followed by empty value or flag: {token}"
                     )));
                 }
                 validate_argfile_path_list(&stable_root, &token)?;
@@ -117,7 +117,7 @@ impl SafeScriptValidator {
             }
             if JvmOptionPolicy::is_rejected_argfile_argument(&token) {
                 return Err(CoreError::validation(format!(
-                    "argfile 包含不安全的 JVM 選項：{token}"
+                    "argfile contains unsafe JVM option: {token}"
                 )));
             }
             if matches!(
@@ -134,14 +134,16 @@ impl SafeScriptValidator {
             }
         }
         if expect_path_value {
-            return Err(CoreError::validation("argfile 路徑選項缺少對應路徑值"));
+            return Err(CoreError::validation(
+                "argfile path option is missing its path value",
+            ));
         }
         Ok(())
     }
 
     pub fn validate_quoted_script_token(token: &str, label: &str) -> CoreResult<()> {
         if token.trim().is_empty() {
-            return Err(CoreError::validation(format!("{label} 不可為空")));
+            return Err(CoreError::validation(format!("{label} cannot be empty")));
         }
         if token
             .chars()
@@ -149,7 +151,7 @@ impl SafeScriptValidator {
             || token.ends_with('\\')
         {
             return Err(CoreError::validation(format!(
-                "{label} 包含不安全字元（含換行、%、雙引號或結尾反斜線）：{token}"
+                "{label} contains unsafe characters (newline, %, double quote, or trailing backslash): {token}"
             )));
         }
         Ok(())
@@ -335,7 +337,7 @@ fn validate_argfile_path_list(stable_root: &Path, raw_list: &str) -> CoreResult<
     for part in raw_list.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         if part.starts_with(r"\\") || part.starts_with("//") {
             return Err(CoreError::validation(format!(
-                "argfile 路徑禁止指向 UNC 或裝置路徑：{part}"
+                "argfile path cannot point to UNC or device paths: {part}"
             )));
         }
         let candidate = Path::new(part);
@@ -346,7 +348,7 @@ fn validate_argfile_path_list(stable_root: &Path, raw_list: &str) -> CoreResult<
         };
         if !SafeFileSystem::is_same_or_descendant(&resolved, stable_root) {
             return Err(CoreError::validation(format!(
-                "argfile 路徑超出伺服器目錄邊界：{part}"
+                "argfile path escapes server directory boundary: {part}"
             )));
         }
     }

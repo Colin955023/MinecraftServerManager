@@ -33,7 +33,7 @@ impl RuntimePaths {
             let trimmed = raw.trim();
             if !is_fully_qualified_windows_path(trimmed) {
                 return Err(CoreError::validation(format!(
-                    "環境變數 {USER_DATA_ENV_VAR} 須為完整絕對路徑：{raw}"
+                    "Environment variable {USER_DATA_ENV_VAR} must be a fully qualified absolute path: {raw}"
                 )));
             }
             return Ok(PathBuf::from(trimmed));
@@ -48,7 +48,9 @@ impl RuntimePaths {
         {
             PathBuf::from(profile.trim()).join("AppData").join("Local")
         } else {
-            return Err(CoreError::io("無法取得 LOCALAPPDATA 或 USERPROFILE 目錄"));
+            return Err(CoreError::io(
+                "Unable to resolve LOCALAPPDATA or USERPROFILE directory",
+            ));
         };
 
         Ok(base.join("Programs").join(APP_NAME))

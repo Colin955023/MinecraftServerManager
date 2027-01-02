@@ -1,7 +1,8 @@
 ﻿#Requires -Version 7.1
 [CmdletBinding()]
 param(
-    [switch]$SmokeTest
+    [switch]$SmokeTest,
+    [switch]$Quiet
 )
 
 Set-StrictMode -Version Latest
@@ -12,12 +13,16 @@ Initialize-ScriptEnvironment
 
 $repoRoot = Get-RepoRoot
 $outDir = Join-Path $repoRoot "output"
-$targetExe = Join-Path $repoRoot "target\release\msm-app.exe"
+$targetDir = Get-CargoTargetDir -RepoRoot $repoRoot
+$targetExe = Join-Path $targetDir "release\msm-app.exe"
 $exeName = Get-ReleaseExeName
 $destExe = Join-Path $outDir $exeName
+$stagingExe = "$destExe.staging.exe"
 $version = Get-ProjectVersion -RepoRoot $repoRoot
 $totalSteps = if ($SmokeTest) { 4 } else { 3 }
-$buildStartedAt = Get-Date
+$stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$isCi = ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true')
+$useQuiet = $Quiet -or $isCi
 
 function Write-BuildLog
 {
@@ -36,26 +41,30 @@ Push-Location $repoRoot
 try
 {
     Write-BuildLog "[1/$totalSteps] Building single Release executable (v$version)..." -ForegroundColor Cyan
-    cargo build --quiet --release --locked -p msm-app
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $buildArgs = @("build", "--release", "--locked", "-p", "msm-app")
+    if ($useQuiet)
+    {
+        $buildArgs = @("build", "--quiet", "--release", "--locked", "-p", "msm-app")
+    }
+    Invoke-Checked "cargo build --release" { cargo @buildArgs }
 
     if (-not (Test-Path -LiteralPath $targetExe -PathType Leaf))
     {
         throw "Build artifact not found: $targetExe"
     }
 
-    Write-BuildLog "[2/$totalSteps] Copying to output\..." -ForegroundColor Cyan
+    Write-BuildLog "[2/$totalSteps] Staging artifact in output\..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-    Copy-Item -LiteralPath $targetExe -Destination $destExe -Force
 
     if ($SmokeTest)
     {
+        Copy-Item -LiteralPath $targetExe -Destination $stagingExe -Force
         Write-BuildLog "[3/$totalSteps] Running isolated smoke test (software renderer fallback)..." -ForegroundColor Cyan
         $prevBackend = $env:SLINT_BACKEND
         try
         {
             $env:SLINT_BACKEND = "winit-software"
-            Invoke-SmokeTest -ExePath $destExe -TimeoutSeconds 30
+            Invoke-SmokeTest -ExePath $stagingExe -TimeoutSeconds 30
         }
         finally
         {
@@ -68,14 +77,19 @@ try
                 $env:SLINT_BACKEND = $prevBackend
             }
         }
-        Write-BuildLog "Smoke test passed." -ForegroundColor Green
+        [System.IO.File]::Move($stagingExe, $destExe, $true)
+        Write-BuildLog "Smoke test passed and artifact promoted." -ForegroundColor Green
+    }
+    else
+    {
+        Copy-Item -LiteralPath $targetExe -Destination $destExe -Force
     }
 
     Write-BuildLog "[$totalSteps/$totalSteps] Computing artifact metadata..." -ForegroundColor Cyan
     $sizeMb = [math]::Round((Get-Item -LiteralPath $destExe).Length / 1MB, 2)
     $hash = Get-Sha256Hex -LiteralPath $destExe
-    $buildCompletedAt = Get-Date
-    $elapsed = $buildCompletedAt - $buildStartedAt
+    $stopwatch.Stop()
+    $elapsed = $stopwatch.Elapsed
     $elapsedText = "{0:00}:{1:00}:{2:00}" -f [math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
     Write-BuildLog "Version: v$version"
     Write-BuildLog "Output: $destExe ($sizeMb MB)" -ForegroundColor Green
@@ -84,5 +98,9 @@ try
 }
 finally
 {
+    if (Test-Path -LiteralPath $stagingExe)
+    {
+        Remove-Item -LiteralPath $stagingExe -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }

@@ -44,12 +44,13 @@ impl JarMetadata {
 }
 
 pub(crate) fn read_jar_metadata(jar_path: &Path) -> Result<JarMetadata, String> {
-    let stable = SafeFileSystem::resolve_stable_path(jar_path, false)
-        .map_err(|_| "不允許透過符號連結或重新剖析點載入核心 JAR".to_owned())?;
+    let stable = SafeFileSystem::resolve_stable_path(jar_path, false).map_err(|_| {
+        "Loading core JAR through symlink or reparse point is not allowed".to_owned()
+    })?;
     let file = msm_win32::open_file_no_reparse(&stable, false, false)
-        .map_err(|e| format!("開啟檔案失敗：{e}"))?;
+        .map_err(|e| format!("Failed to open file: {e}"))?;
     let mut archive = zip::ZipArchive::new(BufReader::new(file))
-        .map_err(|_| "核心 JAR 損毀或非有效 ZIP 封存檔".to_owned())?;
+        .map_err(|_| "Core JAR is corrupted or not a valid ZIP archive".to_owned())?;
 
     let mut meta = JarMetadata::default();
     if let Some(manifest) = read_small_zip_entry(&mut archive, "META-INF/MANIFEST.MF") {

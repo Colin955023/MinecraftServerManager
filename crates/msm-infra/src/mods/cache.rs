@@ -144,7 +144,7 @@ impl ModIndexPersistence {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let bytes = serde_json::to_vec(&self.entries)
-            .map_err(|e| CoreError::config(format!("序列化模組快取索引失敗：{e}")))?;
+            .map_err(|e| CoreError::config(format!("Failed to serialize mod cache index: {e}")))?;
         SafeFileSystem::write_atomic(&self.index_path, &bytes)
     }
 }

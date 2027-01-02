@@ -1,5 +1,5 @@
 use msm_app::app_shell::{AppShellState, NavPage};
-use msm_app::java_and_settings::{UpdateCheckStatus, evaluate_release_check};
+use msm_app::java_and_settings::{UpdateCheckStatus, evaluate_release_check_in_dir};
 use msm_domain::ServerDefaults;
 use msm_infra::SettingsManager;
 
@@ -33,6 +33,20 @@ fn persists_update_and_backup_preferences_with_clamping() {
 
 #[test]
 fn evaluate_release_check_enforces_immutable_and_version_order() {
+    let zh_dir = common::TempTestDir::new("msm_java_settings", "release_zh");
+    let mut zh_settings = SettingsManager::new(zh_dir.path()).load().expect("load zh");
+    zh_settings.language = "zh-TW".to_owned();
+    SettingsManager::new(zh_dir.path())
+        .save(&zh_settings)
+        .expect("save zh");
+
+    let en_dir = common::TempTestDir::new("msm_java_settings", "release_en");
+    let mut en_settings = SettingsManager::new(en_dir.path()).load().expect("load en");
+    en_settings.language = "en".to_owned();
+    SettingsManager::new(en_dir.path())
+        .save(&en_settings)
+        .expect("save en");
+
     let newer_immutable = r#"{
         "tag_name": "v3.1.0",
         "draft": false,
@@ -51,13 +65,24 @@ fn evaluate_release_check_enforces_immutable_and_version_order() {
             }
         ]
     }"#;
-    let res = evaluate_release_check("3.0.0", newer_immutable).expect("newer immutable");
+    let res_zh = evaluate_release_check_in_dir("3.0.0", newer_immutable, Some(zh_dir.path()))
+        .expect("newer immutable zh");
     assert!(matches!(
-        res,
+        res_zh,
         UpdateCheckStatus::UpdateAvailable(ref info)
             if info.tag_name == "v3.1.0"
                 && info.release_page_url == msm_infra::updater::DEFAULT_RELEASE_PAGE_URL
                 && info.release_notes == "（無更新紀錄）"
+    ));
+
+    let res_en = evaluate_release_check_in_dir("3.0.0", newer_immutable, Some(en_dir.path()))
+        .expect("newer immutable en");
+    assert!(matches!(
+        res_en,
+        UpdateCheckStatus::UpdateAvailable(ref info)
+            if info.tag_name == "v3.1.0"
+                && info.release_page_url == msm_infra::updater::DEFAULT_RELEASE_PAGE_URL
+                && info.release_notes == "(No release notes)"
     ));
 
     let with_notes_and_url = r#"{
@@ -80,7 +105,9 @@ fn evaluate_release_check_enforces_immutable_and_version_order() {
             }
         ]
     }"#;
-    let parsed_notes = evaluate_release_check("3.0.0", with_notes_and_url).expect("notes");
+    let parsed_notes =
+        evaluate_release_check_in_dir("3.0.0", with_notes_and_url, Some(zh_dir.path()))
+            .expect("notes zh");
     match parsed_notes {
         UpdateCheckStatus::UpdateAvailable(info) => {
             assert_eq!(
@@ -98,11 +125,25 @@ fn evaluate_release_check_enforces_immutable_and_version_order() {
         UpdateCheckStatus::UpToDate => panic!("expected update"),
     }
 
-    let up_to_date = evaluate_release_check("3.1.0", newer_immutable).expect("same version");
+    let parsed_notes_en =
+        evaluate_release_check_in_dir("3.0.0", with_notes_and_url, Some(en_dir.path()))
+            .expect("notes en");
+    match parsed_notes_en {
+        UpdateCheckStatus::UpdateAvailable(info) => {
+            assert!(
+                info.release_notes
+                    .ends_with("... (See the release page for full details)")
+            );
+        }
+        UpdateCheckStatus::UpToDate => panic!("expected update"),
+    }
+
+    let up_to_date =
+        evaluate_release_check_in_dir("3.1.0", newer_immutable, None).expect("same version");
     assert_eq!(up_to_date, UpdateCheckStatus::UpToDate);
 
     let mutable_release = newer_immutable.replace("\"immutable\": true", "\"immutable\": false");
-    assert!(evaluate_release_check("3.0.0", &mutable_release).is_err());
+    assert!(evaluate_release_check_in_dir("3.0.0", &mutable_release, None).is_err());
 }
 
 #[test]

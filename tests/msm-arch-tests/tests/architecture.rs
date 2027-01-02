@@ -260,4 +260,25 @@ fn r15_i18n_no_unmanaged_cjk() {
             "R15 violation: {rel} must not contain unmanaged CJK characters outside the bilingual metadata allowlist"
         );
     }
+
+    // 4. msm-infra sources must not contain unmanaged CJK characters outside the explicit bilingual allowlist.
+    const INFRA_BILINGUAL_ALLOWLIST: &[&str] = &[
+        "crates/msm-infra/src/network.rs",
+        "crates/msm-infra/src/mods/exporter.rs",
+        "crates/msm-infra/src/updater/service.rs",
+        "crates/msm-infra/src/java/winget.rs",
+    ];
+    let mut infra_files = Vec::new();
+    collect_files_by_ext(&root.join("crates/msm-infra/src"), "rs", &mut infra_files);
+    for file in infra_files {
+        let rel = relative_slash(&file);
+        if INFRA_BILINGUAL_ALLOWLIST.contains(&rel.as_str()) {
+            continue;
+        }
+        let content = fs::read_to_string(&file).expect("Failed to read .rs file");
+        assert!(
+            !contains_cjk_ideograph(&content),
+            "R15 violation: {rel} must not contain unmanaged CJK characters outside the msm-infra bilingual allowlist"
+        );
+    }
 }

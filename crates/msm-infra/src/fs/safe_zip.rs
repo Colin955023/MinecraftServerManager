@@ -68,12 +68,12 @@ impl PathCollisionTracker {
                 return Ok(());
             }
             return Err(CoreError::archive(format!(
-                "壓縮檔包含重複或大小寫碰撞路徑：{display_name}"
+                "Archive contains duplicate or case-colliding path: {display_name}"
             )));
         }
         if !is_dir && self.parents.contains(&normalized_key) {
             return Err(CoreError::archive(format!(
-                "壓縮檔包含檔案／目錄路徑衝突：{display_name}"
+                "Archive contains file/directory path conflict: {display_name}"
             )));
         }
 
@@ -89,7 +89,7 @@ impl PathCollisionTracker {
             prefix.push_str(part);
             if matches!(self.paths.get(prefix.as_str()), Some(false)) {
                 return Err(CoreError::archive(format!(
-                    "壓縮檔包含檔案／目錄路徑衝突：{display_name}"
+                    "Archive contains file/directory path conflict: {display_name}"
                 )));
             }
             if !self.parents.contains(prefix.as_str()) {
@@ -150,23 +150,23 @@ impl SafeZipArchive {
     {
         let stable_archive = SafeFileSystem::resolve_stable_path(archive_path, false)?;
         let file = File::open(&stable_archive)
-            .map_err(|e| CoreError::archive(format!("開啟壓縮檔失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to open archive: {e}")))?;
         let archive_len = file
             .metadata()
-            .map_err(|e| CoreError::archive(format!("讀取壓縮檔資訊失敗：{e}")))?
+            .map_err(|e| CoreError::archive(format!("Failed to read archive metadata: {e}")))?
             .len();
         if archive_len > limits.max_archive_bytes {
-            return Err(CoreError::archive("壓縮檔大小超過安全上限"));
+            return Err(CoreError::archive("Archive size exceeds safety limit"));
         }
 
         let dest_root = SafeFileSystem::resolve_stable_directory(destination_dir, true)?;
         let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
-            .map_err(|e| CoreError::archive(format!("ZIP 檔案格式無效：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Invalid ZIP archive format: {e}")))?;
 
         let count = archive.len();
         if count > limits.max_members {
             return Err(CoreError::archive(format!(
-                "壓縮檔成員數 {count} 超過上限 {}",
+                "Archive member count {count} exceeds limit {}",
                 limits.max_members
             )));
         }
@@ -180,10 +180,10 @@ impl SafeZipArchive {
         for i in 0..count {
             let mut entry = archive
                 .by_index(i)
-                .map_err(|e| CoreError::archive(format!("讀取壓縮檔成員失敗：{e}")))?;
+                .map_err(|e| CoreError::archive(format!("Failed to read archive member: {e}")))?;
             let raw_name = entry
                 .name()
-                .map_err(|e| CoreError::archive(format!("壓縮檔成員名稱無效：{e}")))?
+                .map_err(|e| CoreError::archive(format!("Invalid archive member name: {e}")))?
                 .into_owned();
             validate_entry_metadata(&entry, &raw_name, limits)?;
 
@@ -191,14 +191,16 @@ impl SafeZipArchive {
             if is_dir && matches!(raw_name.as_str(), "." | "./" | ".\\") {
                 continue;
             }
-            let sanitized = SafeFileSystem::sanitize_relative_path(&raw_name, true)
-                .map_err(|_| CoreError::archive(format!("壓縮檔包含不安全成員名稱：{raw_name}")))?;
+            let sanitized =
+                SafeFileSystem::sanitize_relative_path(&raw_name, true).map_err(|_| {
+                    CoreError::archive(format!("Archive contains unsafe member name: {raw_name}"))
+                })?;
             collisions.add(&sanitized, is_dir, &raw_name)?;
 
             let target = dest_root.join(&sanitized);
             if !target.starts_with(&dest_root) {
                 return Err(CoreError::archive(format!(
-                    "壓縮檔成員逃逸目標目錄：{raw_name}"
+                    "Archive member escapes target directory: {raw_name}"
                 )));
             }
 
@@ -237,7 +239,7 @@ impl SafeZipArchive {
                     Ok(_) => {
                         replace_file_atomic(&target, &temp_path).map_err(|e| {
                             SafeFileSystem::try_delete_file(&temp_path);
-                            CoreError::archive(format!("寫入解壓縮檔案失敗：{e}"))
+                            CoreError::archive(format!("Failed to write extracted file: {e}"))
                         })?;
                     }
                     Err(err) => {
@@ -418,7 +420,7 @@ impl BoundedZipWriter {
             .read(true)
             .create_new(true)
             .open(&temp_path)
-            .map_err(|e| CoreError::archive(format!("建立暫存壓縮檔失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to create temporary archive: {e}")))?;
 
         Ok(Self {
             target_path: stable_target,
@@ -439,8 +441,10 @@ impl BoundedZipWriter {
         source_path: &Path,
         skip_locked: bool,
     ) -> CoreResult<Option<u64>> {
-        let sanitized = SafeFileSystem::sanitize_relative_path(member_name, false)
-            .map_err(|_| CoreError::archive(format!("不安全的壓縮成員名稱：{member_name}")))?;
+        let sanitized =
+            SafeFileSystem::sanitize_relative_path(member_name, false).map_err(|_| {
+                CoreError::archive(format!("Unsafe archive member name: {member_name}"))
+            })?;
         let mut input = match File::open(source_path) {
             Ok(f) => f,
             Err(err)
@@ -452,14 +456,14 @@ impl BoundedZipWriter {
             }
             Err(err) => {
                 return Err(CoreError::archive(format!(
-                    "開啟壓縮來源檔失敗 {}：{err}",
+                    "Failed to open archive source file {}: {err}",
                     source_path.display()
                 )));
             }
         };
         let initial_len = input
             .metadata()
-            .map_err(|e| CoreError::archive(format!("讀取來源檔資訊失敗：{e}")))?
+            .map_err(|e| CoreError::archive(format!("Failed to read source file metadata: {e}")))?
             .len();
         self.check_member_limit(initial_len)?;
         self.collisions.add(&sanitized, false, member_name)?;
@@ -483,10 +487,10 @@ impl BoundedZipWriter {
         let writer = self
             .writer
             .as_mut()
-            .ok_or_else(|| CoreError::archive("壓縮寫入器已關閉"))?;
+            .ok_or_else(|| CoreError::archive("Archive writer is already closed"))?;
         writer
             .start_file(&normalized_name, options)
-            .map_err(|e| CoreError::archive(format!("建立壓縮成員失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to start archive member: {e}")))?;
 
         let mut written = 0u64;
         let buf = &mut self.io_buf;
@@ -498,30 +502,30 @@ impl BoundedZipWriter {
             let max_read = (remaining as usize).min(buf.len());
             let read_n = input
                 .read(&mut buf[..max_read])
-                .map_err(|e| CoreError::archive(format!("讀取來源檔失敗：{e}")))?;
+                .map_err(|e| CoreError::archive(format!("Failed to read source file: {e}")))?;
             if read_n == 0 {
                 break;
             }
             writer
                 .write_all(&buf[..read_n])
-                .map_err(|e| CoreError::archive(format!("寫入壓縮成員失敗：{e}")))?;
+                .map_err(|e| CoreError::archive(format!("Failed to write archive member: {e}")))?;
             written += read_n as u64;
         }
 
         if written != initial_len {
             return Err(CoreError::archive(format!(
-                "壓縮期間來源檔大小變動（預期 {initial_len} 位元組，實際讀取 {written}）：{}",
+                "Source file size changed during archiving (expected {initial_len} bytes, read {written}): {}",
                 source_path.display()
             )));
         }
         let mut extra = [0u8; 1];
         if input
             .read(&mut extra)
-            .map_err(|e| CoreError::archive(format!("驗證來源檔結尾失敗：{e}")))?
+            .map_err(|e| CoreError::archive(format!("Failed to verify source file EOF: {e}")))?
             > 0
         {
             return Err(CoreError::archive(format!(
-                "壓縮期間來源檔增加內容（預期 {initial_len} 位元組）：{}",
+                "Source file grew during archiving (expected {initial_len} bytes): {}",
                 source_path.display()
             )));
         }
@@ -535,20 +539,20 @@ impl BoundedZipWriter {
         let writer = self
             .writer
             .take()
-            .ok_or_else(|| CoreError::archive("壓縮寫入器已關閉"))?;
+            .ok_or_else(|| CoreError::archive("Archive writer is already closed"))?;
         let buf_writer = writer
             .finish()
-            .map_err(|e| CoreError::archive(format!("封存 ZIP 檔尾失敗：{e}")))?;
-        let file = buf_writer
-            .into_inner()
-            .map_err(|e| CoreError::archive(format!("沖寫暫存 ZIP 緩衝區失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to finalize ZIP archive: {e}")))?;
+        let file = buf_writer.into_inner().map_err(|e| {
+            CoreError::archive(format!("Failed to flush temporary ZIP buffer: {e}"))
+        })?;
         file.sync_all()
-            .map_err(|e| CoreError::archive(format!("同步暫存 ZIP 失敗：{e}")))?;
+            .map_err(|e| CoreError::archive(format!("Failed to sync temporary ZIP file: {e}")))?;
         drop(file);
 
         replace_file_atomic(&self.target_path, &self.temp_path).map_err(|e| {
             SafeFileSystem::try_delete_file(&self.temp_path);
-            CoreError::archive(format!("原子替換 ZIP 失敗：{e}"))
+            CoreError::archive(format!("Failed to atomically replace ZIP file: {e}"))
         })?;
         self.completed = true;
 
@@ -561,13 +565,17 @@ impl BoundedZipWriter {
 
     fn check_member_limit(&self, len: u64) -> CoreResult<()> {
         if self.entry_count >= self.limits.max_members {
-            return Err(CoreError::archive("壓縮檔成員數超過上限"));
+            return Err(CoreError::archive("Archive member count exceeds limit"));
         }
         if len > self.limits.max_member_bytes {
-            return Err(CoreError::archive("單一成員大小超過上限"));
+            return Err(CoreError::archive(
+                "Single archive member size exceeds limit",
+            ));
         }
         if self.total_bytes.saturating_add(len) > self.limits.max_total_bytes {
-            return Err(CoreError::archive("壓縮檔未壓縮總大小超過上限"));
+            return Err(CoreError::archive(
+                "Archive uncompressed total size exceeds limit",
+            ));
         }
         Ok(())
     }
@@ -589,7 +597,7 @@ fn validate_entry_metadata<R: Read>(
 ) -> CoreResult<()> {
     if is_link_or_special_node(entry) {
         return Err(CoreError::archive(format!(
-            "壓縮檔包含不支援的符號連結或特殊檔案：{raw_name}"
+            "Archive contains unsupported symlink or special file: {raw_name}"
         )));
     }
     let path = Path::new(raw_name);
@@ -600,7 +608,7 @@ fn validate_entry_metadata<R: Read>(
         )
     }) {
         return Err(CoreError::archive(format!(
-            "壓縮檔包含不安全成員名稱：{raw_name}"
+            "Archive contains unsafe member name: {raw_name}"
         )));
     }
 
@@ -608,22 +616,24 @@ fn validate_entry_metadata<R: Read>(
     let compressed = entry.compressed_size();
     if size > 0 && raw_name.ends_with(['/', '\\']) {
         return Err(CoreError::archive(format!(
-            "壓縮檔目錄成員不可含資料：{raw_name}"
+            "Archive directory entry cannot contain data: {raw_name}"
         )));
     }
     if size > limits.max_member_bytes {
-        return Err(CoreError::archive(format!("壓縮檔成員過大：{raw_name}")));
+        return Err(CoreError::archive(format!(
+            "Archive member is too large: {raw_name}"
+        )));
     }
     if size > 0 && compressed == 0 {
         return Err(CoreError::archive(format!(
-            "壓縮檔成員壓縮大小無效：{raw_name}"
+            "Archive member has invalid compressed size: {raw_name}"
         )));
     }
     if size > limits.ratio_check_min_member_bytes
         && (size as f64) / (compressed as f64) > limits.max_compression_ratio
     {
         return Err(CoreError::archive(format!(
-            "壓縮檔成員壓縮比例過高：{raw_name}"
+            "Archive member compression ratio is too high: {raw_name}"
         )));
     }
     Ok(())
@@ -667,7 +677,9 @@ fn copy_entry_bounded<R: Read>(
         .write(true)
         .create_new(true)
         .open(temp_path)
-        .map_err(|e| CoreError::archive(format!("建立解壓縮暫存檔失敗：{e}")))?;
+        .map_err(|e| {
+            CoreError::archive(format!("Failed to create temporary extraction file: {e}"))
+        })?;
     let writer_cap = compressed_size
         .saturating_mul(2)
         .clamp(8 * 1024, 256 * 1024) as usize;
@@ -675,9 +687,9 @@ fn copy_entry_bounded<R: Read>(
 
     let mut member_bytes = 0u64;
     loop {
-        let n = entry
-            .read(buf)
-            .map_err(|e| CoreError::archive(format!("解壓縮成員 {raw_name} 失敗：{e}")))?;
+        let n = entry.read(buf).map_err(|e| {
+            CoreError::archive(format!("Failed to extract archive member {raw_name}: {e}"))
+        })?;
         if n == 0 {
             break;
         }
@@ -686,18 +698,20 @@ fn copy_entry_bounded<R: Read>(
 
         if member_bytes > limits.max_member_bytes {
             return Err(CoreError::archive(format!(
-                "壓縮檔成員實際解壓縮大小超過上限：{raw_name}"
+                "Extracted size of archive member exceeds limit: {raw_name}"
             )));
         }
         if *total_extracted > limits.max_total_bytes {
-            return Err(CoreError::archive("壓縮檔累計解壓縮總大小超過上限"));
+            return Err(CoreError::archive(
+                "Total extracted archive size exceeds limit",
+            ));
         }
         if member_bytes > limits.ratio_check_min_member_bytes
             && compressed_size > 0
             && (member_bytes as f64) / (compressed_size as f64) > limits.max_compression_ratio
         {
             return Err(CoreError::archive(format!(
-                "壓縮檔成員實際壓縮比超過上限：{raw_name}"
+                "Actual compression ratio of archive member exceeds limit: {raw_name}"
             )));
         }
         if *total_extracted > limits.ratio_check_min_member_bytes
@@ -705,15 +719,17 @@ fn copy_entry_bounded<R: Read>(
             && (*total_extracted as f64) / (archive_len as f64) > limits.max_compression_ratio
         {
             return Err(CoreError::archive(
-                "壓縮檔累計實際壓縮比超過安全上限（疑似壓縮炸彈）",
+                "Total actual compression ratio exceeds safety limit (suspected zip bomb)",
             ));
         }
-        out.write_all(&buf[..n])
-            .map_err(|e| CoreError::archive(format!("寫入解壓縮暫存檔失敗：{e}")))?;
+        out.write_all(&buf[..n]).map_err(|e| {
+            CoreError::archive(format!("Failed to write temporary extraction file: {e}"))
+        })?;
     }
 
-    out.flush()
-        .map_err(|e| CoreError::archive(format!("沖寫解壓縮暫存檔緩衝失敗：{e}")))?;
+    out.flush().map_err(|e| {
+        CoreError::archive(format!("Failed to flush temporary extraction buffer: {e}"))
+    })?;
     Ok(member_bytes)
 }
 

@@ -189,7 +189,7 @@ fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: Pen
                 show_toast(
                     w,
                     lang.tr("刪除備份失敗", "Failed to Delete Backups"),
-                    &err.to_string(),
+                    &msm_app::i18n::format_core_error(&err, lang),
                     ToastSeverity::Error,
                 );
             }
@@ -220,7 +220,7 @@ fn dispatch_confirm_accepted(w: &MainWindow, ctx: &ConfirmAcceptCtx, action: Pen
                     show_toast(
                         w,
                         lang.tr("刪除崩潰報告失敗", "Failed to Delete Crash Report"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -497,7 +497,7 @@ fn handle_confirm_delete_server(
                     show_toast(
                         &w,
                         lang.tr("刪除伺服器失敗", "Failed to Delete Server"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -647,7 +647,7 @@ fn handle_confirm_restore_backup(
                     show_toast(
                         &w,
                         lang.tr("還原備份失敗", "Backup Restore Failed"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -692,7 +692,7 @@ fn handle_confirm_delete_backup(
             show_toast(
                 w,
                 lang.tr("刪除備份失敗", "Failed to Delete Backup"),
-                &err.to_string(),
+                &msm_app::i18n::format_core_error(&err, lang),
                 ToastSeverity::Error,
             );
         }
@@ -765,7 +765,7 @@ fn handle_confirm_force_kill_monitor(
                     show_toast(
                         &w,
                         lang.tr("強制終止失敗", "Force Stop Failed"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -861,7 +861,7 @@ fn handle_confirm_apply_ui_scale(
         show_toast(
             w,
             lang.tr("儲存縮放倍率失敗", "Failed to Save UI Scale"),
-            &err.to_string(),
+            &msm_app::i18n::format_core_error(&err, lang),
             ToastSeverity::Error,
         );
         return;
@@ -951,10 +951,11 @@ fn handle_confirm_reset_accent_color(
         }
         Err(err) => {
             AppLogger::warn_with_detail("theme", "Failed to reset accent color", &err);
+            let lang = msm_app::i18n::active_language();
             show_toast(
                 w,
-                msm_app::i18n::tr_active("套用強調色失敗", "Failed to Apply Accent Color"),
-                &err.to_string(),
+                lang.tr("套用強調色失敗", "Failed to Apply Accent Color"),
+                &msm_app::i18n::format_core_error(&err, lang),
                 ToastSeverity::Error,
             );
         }
@@ -1004,7 +1005,7 @@ fn handle_confirm_uninstall_java(
                     show_toast(
                         &w,
                         lang.tr("Java 解除安裝失敗", "Java Uninstall Failed"),
-                        &err.to_string(),
+                        &msm_app::i18n::format_core_error(&err, lang),
                         ToastSeverity::Error,
                     );
                 }
@@ -1040,7 +1041,7 @@ fn handle_confirm_enter_trial_mode(w: &MainWindow, state: &Rc<RefCell<AppShellSt
             show_toast(
                 w,
                 lang.tr("無法進入試用模式", "Failed to Enter Trial Mode"),
-                &err.to_string(),
+                &msm_app::i18n::format_core_error(&err, lang),
                 ToastSeverity::Error,
             );
         }

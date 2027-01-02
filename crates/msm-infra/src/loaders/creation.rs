@@ -39,7 +39,7 @@ impl ServerCreationWorkflow {
     ) -> CoreResult<CreateServerResult> {
         if !request.loader_type.descriptor().supports_creation {
             return Err(CoreError::validation(format!(
-                "不支援建立 {} 載入器伺服器",
+                "Creating servers with loader {} is not supported",
                 request.loader_type.descriptor().display_name
             )));
         }

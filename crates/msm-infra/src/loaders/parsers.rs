@@ -23,10 +23,10 @@ pub(crate) fn make_loader_entry(
 
 pub fn parse_paper_versions(json: &str) -> CoreResult<Vec<String>> {
     let root: Value = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Paper 清單失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse Paper manifest: {e}")))?;
     let versions_val = root
         .get("versions")
-        .ok_or_else(|| CoreError::http("Paper 回應缺少 versions 欄位"))?;
+        .ok_or_else(|| CoreError::http("Paper response is missing versions field"))?;
     let mut versions = Vec::new();
     if let Some(groups) = versions_val.as_object() {
         let mut seen = std::collections::HashSet::new();
@@ -52,7 +52,7 @@ pub fn parse_paper_versions(json: &str) -> CoreResult<Vec<String>> {
         versions.sort_unstable_by(|a, b| compare_mc_desc(a, b));
         versions.dedup();
     } else {
-        return Err(CoreError::http("Paper versions 欄位格式錯誤"));
+        return Err(CoreError::http("Invalid Paper versions field format"));
     }
     Ok(versions)
 }
@@ -89,7 +89,7 @@ fn extract_paper_download(build_elem: &Value) -> Option<(String, Option<String>)
 
 pub fn parse_paper_fill_v3_builds(json: &str) -> CoreResult<Vec<PaperBuildDownload>> {
     let arr: Vec<Value> = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Paper builds 失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse Paper builds: {e}")))?;
     let mut builds: Vec<(u64, PaperBuildDownload)> = Vec::new();
     for item in arr {
         let Some(id_num) = item.get("id").and_then(Value::as_u64) else {
@@ -125,11 +125,11 @@ pub fn parse_paper_builds(json: &str) -> CoreResult<Vec<String>> {
             .map(|list| list.into_iter().map(|b| b.build_id).collect());
     }
     let root: Value = serde_json::from_str(trimmed)
-        .map_err(|e| CoreError::http(format!("解析 Paper builds 失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse Paper builds: {e}")))?;
     let mut builds: Vec<String> = root
         .get("builds")
         .and_then(Value::as_array)
-        .ok_or_else(|| CoreError::http("Paper 回應缺少 builds 陣列"))?
+        .ok_or_else(|| CoreError::http("Paper response is missing builds array"))?
         .iter()
         .filter_map(|v| {
             v.as_u64().map(|n| n.to_string()).or_else(|| {
@@ -144,8 +144,11 @@ pub fn parse_paper_builds(json: &str) -> CoreResult<Vec<String>> {
 }
 
 pub fn parse_fabric_game_versions(json: &str) -> CoreResult<Vec<String>> {
-    let items: Vec<Value> = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Fabric/Quilt MC 版本清單失敗：{e}")))?;
+    let items: Vec<Value> = serde_json::from_str(json).map_err(|e| {
+        CoreError::http(format!(
+            "Failed to parse Fabric/Quilt Minecraft versions: {e}"
+        ))
+    })?;
     Ok(items
         .into_iter()
         .filter(|item| item.get("stable").and_then(Value::as_bool).unwrap_or(false))
@@ -169,8 +172,9 @@ pub(crate) fn is_safe_version_token(raw: &str) -> bool {
 }
 
 pub fn parse_fabric_loader_versions(json: &str) -> CoreResult<Vec<String>> {
-    let items: Vec<Value> = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Fabric/Quilt 載入器版本失敗：{e}")))?;
+    let items: Vec<Value> = serde_json::from_str(json).map_err(|e| {
+        CoreError::http(format!("Failed to parse Fabric/Quilt loader versions: {e}"))
+    })?;
     let mut stable = Vec::new();
     let mut other = Vec::new();
     for item in items {
@@ -206,11 +210,11 @@ pub fn parse_fabric_loader_versions(json: &str) -> CoreResult<Vec<String>> {
 
 pub fn parse_forge_mc_versions(json: &str) -> CoreResult<Vec<String>> {
     let root: Value = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Forge promotions 失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse Forge promotions: {e}")))?;
     let promos = root
         .get("promos")
         .and_then(Value::as_object)
-        .ok_or_else(|| CoreError::http("Forge promotions 缺少 promos 物件"))?;
+        .ok_or_else(|| CoreError::http("Forge promotions is missing promos object"))?;
     let mut versions: Vec<String> = promos
         .keys()
         .filter_map(|k| {
@@ -230,11 +234,11 @@ pub fn parse_forge_loader_entries(
     mc_version: &str,
 ) -> CoreResult<Vec<CachedLoaderVersion>> {
     let root: Value = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 Forge promotions 失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse Forge promotions: {e}")))?;
     let promos = root
         .get("promos")
         .and_then(Value::as_object)
-        .ok_or_else(|| CoreError::http("Forge promotions 缺少 promos 物件"))?;
+        .ok_or_else(|| CoreError::http("Forge promotions is missing promos object"))?;
     let mc = mc_version.trim();
     let rec = promos
         .get(&format!("{mc}-recommended"))
@@ -294,11 +298,11 @@ pub fn parse_forge_loader_entries(
 
 pub fn parse_neoforge_versions(json: &str) -> CoreResult<Vec<String>> {
     let root: Value = serde_json::from_str(json)
-        .map_err(|e| CoreError::http(format!("解析 NeoForge 版本清單失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to parse NeoForge version list: {e}")))?;
     let mut versions: Vec<String> = root
         .get("versions")
         .and_then(Value::as_array)
-        .ok_or_else(|| CoreError::http("NeoForge 回應缺少 versions 陣列"))?
+        .ok_or_else(|| CoreError::http("NeoForge response is missing versions array"))?
         .iter()
         .filter_map(Value::as_str)
         .filter(|v| is_safe_version_token(v))

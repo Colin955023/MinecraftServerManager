@@ -17,10 +17,14 @@ impl ServersRootRelocator {
         let exact_old = normalize_exact_servers_root_path(&old_root.to_string_lossy());
         let normalized_new = normalize_servers_root_path(&new_root.to_string_lossy());
         if normalized_new.as_os_str().is_empty() {
-            return Err(CoreError::validation("新伺服器根目錄不可為空"));
+            return Err(CoreError::validation(
+                "New servers root directory cannot be empty",
+            ));
         }
         if normalized_new.is_file() {
-            return Err(CoreError::validation("目標路徑已存在且為檔案"));
+            return Err(CoreError::validation(
+                "Target path already exists and is a file",
+            ));
         }
         let old_norm = strip_extended_length_prefix(&exact_old.to_string_lossy())
             .replace('/', "\\")
@@ -31,14 +35,20 @@ impl ServersRootRelocator {
             .trim_end_matches('\\')
             .to_ascii_lowercase();
         if old_norm == new_norm {
-            return Err(CoreError::validation("新伺服器根目錄不可與原目錄相同"));
+            return Err(CoreError::validation(
+                "New servers root directory cannot be the same as the current directory",
+            ));
         }
         if !exact_old.as_os_str().is_empty() {
             if SafeFileSystem::is_strict_descendant(&normalized_new, &exact_old) {
-                return Err(CoreError::validation("新伺服器根目錄不可位於原目錄內部"));
+                return Err(CoreError::validation(
+                    "New servers root directory cannot be inside the current directory",
+                ));
             }
             if SafeFileSystem::is_strict_descendant(&exact_old, &normalized_new) {
-                return Err(CoreError::validation("新伺服器根目錄不可包含原目錄"));
+                return Err(CoreError::validation(
+                    "New servers root directory cannot contain the current directory",
+                ));
             }
         }
         Ok(())
@@ -50,9 +60,11 @@ impl ServersRootRelocator {
         Self::validate_target(&exact_old, &normalized_new)?;
         if normalized_new.is_dir() {
             let mut entries = fs::read_dir(&normalized_new)
-                .map_err(|e| CoreError::io(format!("讀取目標目錄失敗：{e}")))?;
+                .map_err(|e| CoreError::io(format!("Failed to read target directory: {e}")))?;
             if entries.next().is_some() {
-                return Err(CoreError::validation("目標資料夾不是空的，無法遷移資料"));
+                return Err(CoreError::validation(
+                    "Target folder is not empty; cannot relocate data",
+                ));
             }
         }
         let stable_old = SafeFileSystem::resolve_stable_directory(&exact_old, false)?;
@@ -76,14 +88,14 @@ impl ServersRootRelocator {
                 if msm_win32::is_reparse_point(src_dir).unwrap_or(true) {
                     rollback_moved_dirs(&moved_pairs, Some(&new_registry_path));
                     return Err(CoreError::validation(format!(
-                        "拒絕遷移符號連結或 Junction 伺服器目錄：{}",
+                        "Refusing to relocate symlink or junction server directory: {}",
                         src_dir.display()
                     )));
                 }
                 if dst_dir.exists() {
                     rollback_moved_dirs(&moved_pairs, Some(&new_registry_path));
                     return Err(CoreError::validation(format!(
-                        "目標伺服器目錄已存在，中止遷移：{}",
+                        "Target server directory already exists; relocation aborted: {}",
                         dst_dir.display()
                     )));
                 }
@@ -214,7 +226,7 @@ fn rollback_moved_dirs(
 fn move_directory_fallback(src: &Path, dst: &Path) -> CoreResult<()> {
     if msm_win32::is_reparse_point(src).unwrap_or(true) {
         return Err(CoreError::validation(format!(
-            "拒絕搬移符號連結或 Junction 目錄：{}",
+            "Refusing to move symlink or junction directory: {}",
             src.display()
         )));
     }
@@ -224,7 +236,7 @@ fn move_directory_fallback(src: &Path, dst: &Path) -> CoreResult<()> {
     let entries = SafeFileSystem::enumerate_tree_bounded(src, 100_000, 64)?;
     if entries.iter().any(|e| e.is_reparse_point) {
         return Err(CoreError::validation(format!(
-            "跨磁碟遷移中止：來源目錄包含符號連結或 Junction：{}",
+            "Cross-volume relocation aborted: source directory contains symlink or junction: {}",
             src.display()
         )));
     }
@@ -243,6 +255,7 @@ fn move_directory_fallback(src: &Path, dst: &Path) -> CoreResult<()> {
         }
         return Err(err);
     }
-    fs::remove_dir_all(src).map_err(|e| CoreError::io(format!("移除舊目錄失敗：{e}")))?;
+    fs::remove_dir_all(src)
+        .map_err(|e| CoreError::io(format!("Failed to remove old directory: {e}")))?;
     Ok(())
 }

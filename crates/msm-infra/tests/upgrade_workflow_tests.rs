@@ -167,7 +167,7 @@ fn upgrade_reports_partial_rollback_when_restore_backup_fails() {
             Ok(false)
         }
         fn restore_backup(&self, _config: &ServerConfig, _backup_zip: &Path) -> CoreResult<()> {
-            Err(msm_core::CoreError::backup("磁碟空間不足"))
+            Err(msm_core::CoreError::backup("Insufficient disk space"))
         }
     }
 
@@ -191,11 +191,17 @@ fn upgrade_reports_partial_rollback_when_restore_backup_fails() {
     )
     .unwrap_err();
     let msg = err.to_string();
-    assert!(msg.contains("自動回復未完全成功"), "實際訊息：{msg}");
-    assert!(msg.contains("磁碟空間不足"), "實際訊息：{msg}");
+    assert!(
+        msg.contains("auto-rollback was incomplete"),
+        "actual message: {msg}"
+    );
+    assert!(
+        msg.contains("Insufficient disk space"),
+        "actual message: {msg}"
+    );
     assert!(
         msg.contains(&backup_zip.display().to_string()),
-        "應包含備份檔路徑：{msg}"
+        "should include backup file path: {msg}"
     );
 }
 
@@ -219,7 +225,7 @@ fn upgrade_skips_rollback_when_verify_process_kill_fails() {
         }
         fn verify_server_boots(&self, _server_dir: &Path) -> CoreResult<bool> {
             Err(msm_core::CoreError::process(
-                "驗證行程未確認退出：強制終止失敗：Access denied",
+                "Verification process exit unconfirmed: force-kill failed: Access denied",
             ))
         }
         fn restore_backup(&self, _config: &ServerConfig, _backup_zip: &Path) -> CoreResult<()> {
@@ -249,7 +255,7 @@ fn upgrade_skips_rollback_when_verify_process_kill_fails() {
     .unwrap_err();
     assert!(
         !hooks.restored.load(Ordering::SeqCst),
-        "驗證行程未能確認終止時禁止執行備份回復"
+        "must not restore backup when verification process exit is unconfirmed"
     );
-    assert!(err.to_string().contains("已中止自動回復"));
+    assert!(err.to_string().contains("auto-rollback aborted"));
 }

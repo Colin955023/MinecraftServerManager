@@ -16,9 +16,17 @@ pub fn load_properties_text(server_dir: &Path) -> CoreResult<String> {
 }
 
 pub fn save_properties_text(server_dir: &Path, raw_text: &str) -> CoreResult<usize> {
+    save_properties_text_for_language(server_dir, raw_text, crate::i18n::is_english_active())
+}
+
+pub fn save_properties_text_for_language(
+    server_dir: &Path,
+    raw_text: &str,
+    is_english: bool,
+) -> CoreResult<usize> {
     let parsed = PropertiesDocumentCodec::parse(raw_text);
     let count = parsed.len();
-    ServerPropertiesStore::save(server_dir, &parsed, true)?;
+    ServerPropertiesStore::save_for_language(server_dir, &parsed, true, is_english)?;
     Ok(count)
 }
 

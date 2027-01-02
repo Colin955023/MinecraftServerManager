@@ -125,7 +125,7 @@ impl ManagedProcess {
                     thread::sleep(Duration::from_millis(20));
                 }
                 return Err(CoreError::process(format!(
-                    "等待子行程結束逾時（超過 {} 秒），已強制終止",
+                    "Timed out waiting for child process to exit (exceeded {}s); process was force-terminated",
                     timeout.as_secs()
                 )));
             }
@@ -190,30 +190,32 @@ impl ManagedProcessPort for ManagedProcess {
 
     fn write_stdin_line(&self, line: &str) -> CoreResult<()> {
         if line.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0')) {
-            return Err(CoreError::validation("子行程指令不可包含換行或空字元"));
+            return Err(CoreError::validation(
+                "Child process command cannot contain newline or null characters",
+            ));
         }
         let mut guard = self
             .stdin
             .lock()
-            .map_err(|_| CoreError::process("子行程標準輸入鎖異常"))?;
+            .map_err(|_| CoreError::process("Child process stdin lock is poisoned"))?;
         let Some(stdin) = guard.as_mut() else {
-            return Err(CoreError::process("子行程標準輸入已關閉"));
+            return Err(CoreError::process("Child process stdin is closed"));
         };
         stdin
             .write_all(line.as_bytes())
             .and_then(|_| stdin.write_all(b"\n"))
             .and_then(|_| stdin.flush())
-            .map_err(|e| CoreError::process(format!("寫入子行程指令失敗：{e}")))
+            .map_err(|e| CoreError::process(format!("Failed to write child process command: {e}")))
     }
 
     fn try_wait(&self) -> CoreResult<Option<i32>> {
         let mut child = self
             .child
             .lock()
-            .map_err(|_| CoreError::process("子行程鎖異常"))?;
+            .map_err(|_| CoreError::process("Child process lock is poisoned"))?;
         let status = child
             .try_wait()
-            .map_err(|e| CoreError::process(format!("檢查子行程狀態失敗：{e}")))?;
+            .map_err(|e| CoreError::process(format!("Failed to poll child process status: {e}")))?;
         Ok(status.map(|s| s.code().unwrap_or(-1)))
     }
 
@@ -221,10 +223,10 @@ impl ManagedProcessPort for ManagedProcess {
         let mut child = self
             .child
             .lock()
-            .map_err(|_| CoreError::process("子行程鎖異常"))?;
+            .map_err(|_| CoreError::process("Child process lock is poisoned"))?;
         child
             .kill()
-            .map_err(|e| CoreError::process(format!("終止子行程失敗：{e}")))
+            .map_err(|e| CoreError::process(format!("Failed to terminate child process: {e}")))
     }
 }
 
@@ -247,7 +249,10 @@ impl ProcessRunner {
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
             .map_err(|e| {
-                CoreError::process(format!("於終端機視窗啟動 {} 失敗：{e}", program.display()))
+                CoreError::process(format!(
+                    "Failed to launch {} in a new console window: {e}",
+                    program.display()
+                ))
             })?;
         let deadline = Instant::now() + timeout;
         loop {
@@ -258,7 +263,7 @@ impl ProcessRunner {
                         let _ = child.kill();
                         let _ = child.wait();
                         return Err(CoreError::process(format!(
-                            "等待 {} 結束逾時（超過 {} 秒），已強制終止",
+                            "Timed out waiting for {} to exit (exceeded {}s); process was force-terminated",
                             program.display(),
                             timeout.as_secs()
                         )));
@@ -267,7 +272,7 @@ impl ProcessRunner {
                 }
                 Err(e) => {
                     return Err(CoreError::process(format!(
-                        "檢查 {} 執行狀態失敗：{e}",
+                        "Failed to check exit status of {}: {e}",
                         program.display()
                     )));
                 }
@@ -302,7 +307,10 @@ impl ProcessRunner {
         }
 
         let mut child = cmd.spawn().map_err(|e| {
-            CoreError::process(format!("啟動行程 {} 失敗：{e}", spec.program.display()))
+            CoreError::process(format!(
+                "Failed to spawn process {}: {e}",
+                spec.program.display()
+            ))
         })?;
         let pid = child.id();
 

@@ -746,17 +746,10 @@ impl ServerMonitorSession {
             self.pending_warnings.push(msg);
         }
 
-        let start_line = if is_en {
-            format!(
-                "[System] Server started (PID {pid}, Java: {}), waiting for ready signal...",
-                prepared.java_display
-            )
-        } else {
-            format!(
-                "[System] 已啟動伺服器（PID {pid}，Java：{}），等待就緒訊號...",
-                prepared.java_display
-            )
-        };
+        let start_line = format!(
+            "[System] Server started (PID {pid}, Java: {}), waiting for ready signal...",
+            prepared.java_display
+        );
         self.ingest_lines(&[start_line]);
         Ok(pid)
     }
@@ -870,11 +863,7 @@ impl ServerMonitorSession {
             );
             self.pending_warnings.push(msg);
         }
-        let kill_line = if is_en {
-            format!("[System] Server process force-stopped (PID={pid})")
-        } else {
-            format!("[System] 已強制終止伺服器行程（PID={pid}）")
-        };
+        let kill_line = format!("[System] Server process force-stopped (PID={pid})");
         self.ingest_lines(&[kill_line]);
         self.is_ready = false;
         self.memory_mb = 0;
@@ -1106,11 +1095,7 @@ impl ServerMonitorSession {
             );
             self.pending_warnings.push(msg);
         }
-        let stop_line = if is_en {
-            format!("[System] Server stopped (exit code {exit_code})")
-        } else {
-            format!("[System] 伺服器已停止（結束代碼 {exit_code}）")
-        };
+        let stop_line = format!("[System] Server stopped (exit code {exit_code})");
         self.ingest_lines(&[stop_line]);
         delta.state_changed = true;
         delta.players_changed = true;

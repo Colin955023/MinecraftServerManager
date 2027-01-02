@@ -250,7 +250,7 @@ pub fn save_cached_versions(path: &Path, versions: &[CachedLoaderVersion]) -> Co
     let mut normalized = versions.to_vec();
     sort_and_dedup_cached_versions(&mut normalized);
     let json = serde_json::to_vec(&normalized)
-        .map_err(|e| CoreError::config(format!("序列化版本快取失敗：{e}")))?;
+        .map_err(|e| CoreError::config(format!("Failed to serialize version cache: {e}")))?;
     SafeFileSystem::write_atomic(path, &json)
 }
 
@@ -387,7 +387,7 @@ pub(super) fn save_unified_builds(path: &Path, data: &UnifiedLoaderBuildsFile) -
         by_mc_version: by_mc_out,
     };
     let json = serde_json::to_vec(&root)
-        .map_err(|e| CoreError::config(format!("序列化統一建置快取失敗：{e}")))?;
+        .map_err(|e| CoreError::config(format!("Failed to serialize unified build cache: {e}")))?;
     SafeFileSystem::write_atomic(path, &json)
 }
 
@@ -400,11 +400,11 @@ pub fn consolidate_all_legacy_loader_caches(cache_dir: &Path) {
 
 pub fn format_loader_version_display(entry: &CachedLoaderVersion) -> String {
     match entry.channel.as_deref() {
-        Some("recommended+latest") => format!("{}（建議／最新）", entry.version),
-        Some("recommended") => format!("{}（建議）", entry.version),
-        Some("latest") => format!("{}（最新）", entry.version),
-        Some("stable") => format!("{}（穩定）", entry.version),
-        Some("prerelease") => format!("{}（預發行）", entry.version),
+        Some("recommended+latest") => format!("{} (Recommended / Latest)", entry.version),
+        Some("recommended") => format!("{} (Recommended)", entry.version),
+        Some("latest") => format!("{} (Latest)", entry.version),
+        Some("stable") => format!("{} (Stable)", entry.version),
+        Some("prerelease") => format!("{} (Pre-release)", entry.version),
         _ => entry.version.clone(),
     }
 }
@@ -412,6 +412,8 @@ pub fn format_loader_version_display(entry: &CachedLoaderVersion) -> String {
 pub fn strip_loader_version_label(display: &str) -> &str {
     let trimmed = display.trim();
     if let Some((ver, _)) = trimmed.split_once('（') {
+        ver.trim()
+    } else if let Some((ver, _)) = trimmed.split_once(" (") {
         ver.trim()
     } else {
         trimmed

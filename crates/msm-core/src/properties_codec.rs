@@ -198,14 +198,6 @@ fn append_escaped_char(out: &mut String, ch: char, escape_separators: bool) {
 pub struct ServerPropertiesValidator;
 
 impl ServerPropertiesValidator {
-    pub fn validate_property(
-        key: &str,
-        value: &str,
-        default_value: Option<&str>,
-    ) -> Result<(), String> {
-        Self::validate_property_for_language(key, value, default_value, false)
-    }
-
     pub fn validate_property_for_language(
         key: &str,
         value: &str,

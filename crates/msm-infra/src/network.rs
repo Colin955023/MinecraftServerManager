@@ -129,15 +129,6 @@ pub struct NetworkProbeService;
 
 impl NetworkProbeService {
     #[must_use]
-    pub fn probe_with_options_blocking(
-        configured_server_ip: Option<&str>,
-        port: u16,
-        filter: NetworkFilterMode,
-    ) -> ServerNetworkStatus {
-        Self::probe_with_options_blocking_for_language(configured_server_ip, port, filter, false)
-    }
-
-    #[must_use]
     pub fn probe_with_options_blocking_for_language(
         configured_server_ip: Option<&str>,
         port: u16,
@@ -199,14 +190,6 @@ impl NetworkProbeService {
             filter,
             is_english,
         ))
-    }
-
-    pub async fn probe_with_options(
-        configured_server_ip: Option<&str>,
-        port: u16,
-        filter: NetworkFilterMode,
-    ) -> ServerNetworkStatus {
-        Self::probe_with_options_for_language(configured_server_ip, port, filter, false).await
     }
 
     pub async fn probe_with_options_for_language(

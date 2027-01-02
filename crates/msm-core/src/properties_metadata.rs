@@ -813,11 +813,6 @@ impl ServerPropertiesMetadata {
     }
 
     #[must_use]
-    pub fn description_of(key: &str) -> String {
-        Self::description_of_for_language(key, false)
-    }
-
-    #[must_use]
     pub fn description_of_for_language(key: &str, is_english: bool) -> String {
         Self::find(key).map_or_else(
             || {

@@ -109,13 +109,6 @@ pub enum UpdateCheckStatus {
     UpdateAvailable(AvailableUpdateInfo),
 }
 
-pub fn evaluate_release_check(
-    current_version: &str,
-    release_json: &str,
-) -> CoreResult<UpdateCheckStatus> {
-    evaluate_release_check_in_dir(current_version, release_json, None)
-}
-
 pub fn evaluate_release_check_in_dir(
     current_version: &str,
     release_json: &str,

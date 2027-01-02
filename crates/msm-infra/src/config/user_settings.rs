@@ -161,7 +161,7 @@ impl SettingsManager {
                 }
                 Err(err) => {
                     let msg = err.to_string();
-                    let is_sharing = msg.contains("os error 32") || msg.contains("另一個程序使用");
+                    let is_sharing = msg.contains("os error 32");
                     if !is_sharing || attempt == 7 {
                         last_err = Some(err);
                         break;
@@ -174,7 +174,7 @@ impl SettingsManager {
             Some(bytes) => bytes,
             None => {
                 return Err(
-                    last_err.unwrap_or_else(|| CoreError::io("讀取 user_settings.json 失敗"))
+                    last_err.unwrap_or_else(|| CoreError::io("Failed to read user_settings.json"))
                 );
             }
         };
@@ -198,7 +198,7 @@ impl SettingsManager {
                 );
                 let backup_note = match SafeFileSystem::preserve_corrupt_file(&self.file_path) {
                     Ok(bad_path) => {
-                        format!("原檔已備份至 {}", bad_path.display())
+                        format!("original file backed up to {}", bad_path.display())
                     }
                     Err(preserve_err) => {
                         crate::logging::AppLogger::error_with_detail(
@@ -206,12 +206,12 @@ impl SettingsManager {
                             "Failed to back up corrupt user_settings.json to .bad",
                             &preserve_err,
                         );
-                        format!("且備份 .bad 失敗：{preserve_err}")
+                        format!("backing up to .bad also failed: {preserve_err}")
                     }
                 };
                 if let Ok(mut guard) = LAST_SETTINGS_LOAD_WARNING.lock() {
                     *guard = Some(format!(
-                        "user_settings.json 損毀無法解析，已重設為預設設定（{backup_note}）。"
+                        "user_settings.json is corrupt and was reset to defaults ({backup_note})."
                     ));
                 }
                 Ok(UserSettings::default())
@@ -221,7 +221,7 @@ impl SettingsManager {
 
     pub fn save(&self, settings: &UserSettings) -> CoreResult<()> {
         let json = serde_json::to_vec_pretty(settings)
-            .map_err(|e| CoreError::config(format!("序列化使用者設定失敗：{e}")))?;
+            .map_err(|e| CoreError::config(format!("Failed to serialize user settings: {e}")))?;
         SafeFileSystem::write_atomic(&self.file_path, &json)
     }
 }

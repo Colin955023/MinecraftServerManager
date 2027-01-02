@@ -132,7 +132,7 @@ fn read_list<T: DeserializeOwned>(
         Ok(bytes) => bytes,
         Err(err) if required_for_editing => {
             return Err(CoreError::config(format!(
-                "無法讀取玩家設定檔「{file_name}」：{err}"
+                "Failed to read player config file \"{file_name}\": {err}"
             )));
         }
         Err(_) => return Ok(Vec::new()),
@@ -147,7 +147,7 @@ fn read_list<T: DeserializeOwned>(
             let _ = SafeFileSystem::preserve_corrupt_file(&path);
             if required_for_editing {
                 Err(CoreError::config(format!(
-                    "玩家設定檔 {file_name} 格式損毀，已另存新檔為 .bad：{err}"
+                    "Player config file {file_name} is corrupted and has been saved as .bad: {err}"
                 )))
             } else {
                 Ok(Vec::new())
@@ -158,7 +158,7 @@ fn read_list<T: DeserializeOwned>(
 
 fn write_list<T: Serialize>(server_dir: &Path, file_name: &str, items: &[T]) -> CoreResult<()> {
     let json = serde_json::to_vec_pretty(items)
-        .map_err(|e| CoreError::config(format!("序列化 {file_name} 失敗：{e}")))?;
+        .map_err(|e| CoreError::config(format!("Failed to serialize {file_name}: {e}")))?;
     SafeFileSystem::write_atomic(&server_dir.join(file_name), &json)
 }
 

@@ -99,18 +99,20 @@ fn github_updater_enforces_immutable_trust_sha256_and_pe_validation() {
     }
   ]
 }"#;
-    let info = AppUpdateService::check_release_json("2.3.3", release_json)
+    let info = AppUpdateService::check_release_json_for_language("2.3.3", release_json, false)
         .unwrap()
         .expect("應偵測到可用新版本");
     assert_eq!(info.tag_name, "v3.0.0");
     assert!(
-        AppUpdateService::check_release_json("3.0.0", release_json)
+        AppUpdateService::check_release_json_for_language("3.0.0", release_json, false)
             .unwrap()
             .is_none()
     );
 
     let mutable_json = release_json.replace("\"immutable\": true", "\"immutable\": false");
-    assert!(AppUpdateService::check_release_json("2.3.3", &mutable_json).is_err());
+    assert!(
+        AppUpdateService::check_release_json_for_language("2.3.3", &mutable_json, false).is_err()
+    );
 
     let sha = AppUpdateService::parse_sha256_text(&format!(
         "{}  MinecraftServerManager.exe\n",
@@ -166,7 +168,7 @@ fn trusted_asset_redirect_hosts_includes_release_assets() {
 
 #[test]
 fn release_page_trust_policy_and_null_release_fields_are_handled_safely() {
-    use msm_infra::updater::{DEFAULT_RELEASE_PAGE_URL, clean_release_notes};
+    use msm_infra::updater::{DEFAULT_RELEASE_PAGE_URL, clean_release_notes_for_language};
 
     assert!(GitHubReleaseTrustPolicy::is_trusted_release_page_url(
         "https://github.com/Colin955023/MinecraftServerManager/releases"
@@ -192,9 +194,12 @@ fn release_page_trust_policy_and_null_release_fields_are_handled_safely() {
         );
     }
 
-    assert_eq!(clean_release_notes("  \r\n===\r\n  "), "（無更新紀錄）");
     assert_eq!(
-        clean_release_notes("\r\n===\r\n修正 A\r\n\r\n修正 B\r\n===\r\n"),
+        clean_release_notes_for_language("  \r\n===\r\n  ", false),
+        "（無更新紀錄）"
+    );
+    assert_eq!(
+        clean_release_notes_for_language("\r\n===\r\n修正 A\r\n\r\n修正 B\r\n===\r\n", false),
         "修正 A\n\n修正 B"
     );
 
@@ -216,7 +221,7 @@ fn release_page_trust_policy_and_null_release_fields_are_handled_safely() {
     }
   ]
 }"#;
-    let info = AppUpdateService::check_release_json("3.0.0", null_fields_json)
+    let info = AppUpdateService::check_release_json_for_language("3.0.0", null_fields_json, false)
         .expect("null body/html_url should deserialize")
         .expect("update should be available");
     assert_eq!(info.release_notes, "（無更新紀錄）");

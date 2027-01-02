@@ -414,7 +414,7 @@ impl ServerInspector {
         }
 
         let mut entries: Vec<_> = fs::read_dir(servers_root)
-            .map_err(|e| msm_core::CoreError::io(format!("讀取伺服器存放區失敗：{e}")))?
+            .map_err(|e| msm_core::CoreError::io(format!("Failed to read servers directory: {e}")))?
             .flatten()
             .collect();
         entries.sort_unstable_by_key(|e| e.file_name());
@@ -449,7 +449,7 @@ impl ServerInspector {
             let Ok(server_name) = ServerName::parse(folder_name) else {
                 report
                     .skipped
-                    .push(format!("{folder_name}（名稱不符規則）"));
+                    .push(format!("{folder_name} (invalid server name)"));
                 continue;
             };
 
@@ -461,7 +461,7 @@ impl ServerInspector {
             if !has_valid_files {
                 report
                     .skipped
-                    .push(format!("{folder_name}（非有效伺服器目錄）"));
+                    .push(format!("{folder_name} (not a valid server directory)"));
                 continue;
             }
 
@@ -471,7 +471,7 @@ impl ServerInspector {
             let Ok(mc_version) = MinecraftVersion::parse(&mc_str) else {
                 report
                     .skipped
-                    .push(format!("{folder_name}（版本無效：{mc_str}）"));
+                    .push(format!("{folder_name} (invalid version: {mc_str})"));
                 continue;
             };
 

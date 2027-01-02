@@ -37,14 +37,14 @@ impl ServerImportWorkflow {
             .is_some()
         {
             return Err(CoreError::validation(format!(
-                "伺服器名稱已存在：{}，請改用其他名稱以避免覆寫既有設定",
+                "Server name already exists: {}. Choose a different name to avoid overwriting existing settings.",
                 name.as_str()
             )));
         }
         let dest_dir = stable_root.join(name.as_str());
         if dest_dir.exists() {
             return Err(CoreError::validation(format!(
-                "伺服器目錄已存在：{}",
+                "Server directory already exists: {}",
                 dest_dir.display()
             )));
         }
@@ -63,7 +63,7 @@ impl ServerImportWorkflow {
     where
         F: Fn(i32, &str),
     {
-        on_progress(5, "正在準備匯入環境...");
+        on_progress(5, "Preparing import environment...");
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
         let stable_source = SafeFileSystem::resolve_stable_directory(source_dir, false)?;
         let dest_dir = Self::ensure_import_target_available(&stable_root, &name)?;
@@ -72,7 +72,7 @@ impl ServerImportWorkflow {
                 || SafeFileSystem::is_same_or_descendant(&dest_dir, &stable_source)
             {
                 return Err(CoreError::validation(
-                    "遷移模式拒絕刪除包含目標伺服器根目錄的上層資料夾",
+                    "Move mode refuses to delete a parent directory containing the target servers root",
                 ));
             }
             for srv in ServerRegistryStore::new(&stable_root).get_all()? {
@@ -82,7 +82,7 @@ impl ServerImportWorkflow {
                         || SafeFileSystem::is_same_or_descendant(&stable_source, srv_path))
                 {
                     return Err(CoreError::validation(format!(
-                        "遷移模式的來源不可與已註冊的伺服器「{}」目錄重疊",
+                        "Move mode source overlaps registered server '{}'",
                         srv.name().as_str()
                     )));
                 }
@@ -90,7 +90,7 @@ impl ServerImportWorkflow {
         }
         SafeFileSystem::resolve_stable_directory(&dest_dir, true)?;
         let import_res = (|| -> CoreResult<ImportServerResult> {
-            on_progress(10, "正在複製伺服器檔案...");
+            on_progress(10, "Copying server files...");
             SafeFileSystem::copy_tree_bounded_with_progress(
                 &stable_source,
                 &dest_dir,
@@ -98,11 +98,14 @@ impl ServerImportWorkflow {
                 64,
                 |done, total| {
                     let pct = map_progress(done, total, 10, 68, 40);
-                    on_progress(pct, &format!("正在複製伺服器檔案 ({done}/{total})..."));
+                    on_progress(pct, &format!("Copying server files ({done}/{total})..."));
                 },
             )?;
 
-            on_progress(75, "正在偵測核心與設定啟動腳本...");
+            on_progress(
+                75,
+                "Detecting server core and configuring startup script...",
+            );
             let mut result = Self::finalize_imported_dir(
                 &stable_root,
                 &dest_dir,
@@ -112,15 +115,15 @@ impl ServerImportWorkflow {
                 String::new(),
             )?;
             if transfer_mode == ImportTransferMode::Move {
-                on_progress(92, "正在移除原來源資料夾...");
+                on_progress(92, "Removing original source folder...");
                 let (_, note) =
                     Self::remove_source_after_move(&stable_source, &dest_dir, &stable_root);
                 result.transfer_note = match (result.transfer_note.take(), note) {
-                    (Some(a), Some(b)) => Some(format!("{a}；{b}")),
+                    (Some(a), Some(b)) => Some(format!("{a}; {b}")),
                     (a, b) => a.or(b),
                 };
             }
-            on_progress(100, "伺服器匯入完成！");
+            on_progress(100, "Server import complete!");
             Ok(result)
         })();
         if import_res.is_err()
@@ -151,7 +154,7 @@ impl ServerImportWorkflow {
     where
         F: Fn(i32, &str),
     {
-        on_progress(5, "正在準備解壓縮環境...");
+        on_progress(5, "Preparing extraction environment...");
         let stable_root = SafeFileSystem::resolve_stable_directory(servers_root, true)?;
         let dest_dir = Self::ensure_import_target_available(&stable_root, &name)?;
 
@@ -164,10 +167,10 @@ impl ServerImportWorkflow {
                 .as_nanos()
         ));
         let res = (|| -> CoreResult<ImportServerResult> {
-            on_progress(10, "正在解壓縮伺服器封存檔...");
+            on_progress(10, "Extracting server archive...");
             if !zip_path.is_file() {
                 return Err(CoreError::io(format!(
-                    "壓縮檔不存在：{}",
+                    "Archive file does not exist: {}",
                     zip_path.display()
                 )));
             }
@@ -176,10 +179,10 @@ impl ServerImportWorkflow {
                 &staging,
                 |extracted, total| {
                     let pct = map_progress(extracted, total, 10, 62, 35);
-                    on_progress(pct, &format!("正在解壓縮檔案 ({pct}%)..."));
+                    on_progress(pct, &format!("Extracting files ({pct}%)..."));
                 },
             )?;
-            on_progress(66, "正在整理伺服器目錄結構...");
+            on_progress(66, "Organizing server directory...");
             let effective_root = unwrap_single_nested_dir(&staging);
             if let Err(err) = fs::rename(&effective_root, &dest_dir) {
                 crate::AppLogger::warn_with_detail(
@@ -199,11 +202,14 @@ impl ServerImportWorkflow {
                     64,
                     |done, total| {
                         let pct = map_progress(done, total, 66, 76, 70);
-                        on_progress(pct, &format!("正在搬移檔案 ({done}/{total})..."));
+                        on_progress(pct, &format!("Moving files ({done}/{total})..."));
                     },
                 )?;
             }
-            on_progress(80, "正在偵測核心與設定啟動腳本...");
+            on_progress(
+                80,
+                "Detecting server core and configuring startup script...",
+            );
             let mut imported = Self::finalize_imported_dir(
                 &stable_root,
                 &dest_dir,
@@ -213,14 +219,14 @@ impl ServerImportWorkflow {
                 String::new(),
             )?;
             if transfer_mode == ImportTransferMode::Move {
-                on_progress(94, "正在移除原來源壓縮檔...");
+                on_progress(94, "Removing original archive...");
                 let (_, note) = Self::remove_source_after_move(zip_path, &dest_dir, &stable_root);
                 imported.transfer_note = match (imported.transfer_note.take(), note) {
-                    (Some(a), Some(b)) => Some(format!("{a}；{b}")),
+                    (Some(a), Some(b)) => Some(format!("{a}; {b}")),
                     (a, b) => a.or(b),
                 };
             }
-            on_progress(100, "伺服器匯入完成！");
+            on_progress(100, "Server import complete!");
             Ok(imported)
         })();
         let _ = fs::remove_dir_all(&staging);
@@ -248,7 +254,10 @@ impl ServerImportWorkflow {
         if msm_win32::fs_handle::is_reparse_point(source_path).unwrap_or(true) {
             return (
                 false,
-                Some("安全保護：拒絕移除符號連結或無法確認的原來源".to_owned()),
+                Some(
+                    "Safety guard: refused to remove symlink or unverified original source"
+                        .to_owned(),
+                ),
             );
         }
         let canonical_src =
@@ -261,7 +270,10 @@ impl ServerImportWorkflow {
         {
             return (
                 false,
-                Some("安全保護：已保留原來源，避免刪除伺服器目標目錄".to_owned()),
+                Some(
+                    "Safety guard: kept original source to avoid deleting server target directory"
+                        .to_owned(),
+                ),
             );
         }
         let res = if source_path.is_dir() {
@@ -278,7 +290,7 @@ impl ServerImportWorkflow {
                         source_path.display()
                     ),
                 );
-                (true, Some("已於遷移後移除原來源檔案".to_owned()))
+                (true, Some("Removed original source after move".to_owned()))
             }
             Err(err) => {
                 crate::logging::AppLogger::warn(
@@ -291,7 +303,7 @@ impl ServerImportWorkflow {
                 (
                     false,
                     Some(format!(
-                        "伺服器已匯入，但原來源刪除失敗（可能正被佔用）：{err}"
+                        "Server imported, but failed to delete original source (it may be in use): {err}"
                     )),
                 )
             }
@@ -363,7 +375,9 @@ impl ServerImportWorkflow {
                 .minecraft_version
                 .as_deref()
                 .and_then(|raw| MinecraftVersion::parse(raw).ok())
-                .unwrap_or_else(|| MinecraftVersion::parse("1.21.4").expect("預設版本合法")),
+                .unwrap_or_else(|| {
+                    MinecraftVersion::parse("1.21.4").expect("default version is valid")
+                }),
         };
         let memory_max_mb = detected
             .memory_max_mb
@@ -446,7 +460,7 @@ impl ServerImportWorkflow {
                             "Unified start script verification failed; keeping original start script",
                             &err,
                         );
-                        script_note = Some(format!("原始啟動腳本已保留：{err}"));
+                        script_note = Some(format!("Kept original startup script: {err}"));
                     }
                 }
                 Err(err) => {
@@ -455,7 +469,7 @@ impl ServerImportWorkflow {
                         "Failed to write managed start_server.bat",
                         &err,
                     );
-                    script_note = Some(format!("啟動腳本更新失敗：{err}"));
+                    script_note = Some(format!("Failed to update startup script: {err}"));
                 }
             }
         }
@@ -523,7 +537,7 @@ impl ServerImportWorkflow {
                     ) {
                         Ok(client) => client,
                         Err(err) => {
-                            record_err(format!("建立 MRPack 下載用戶端失敗：{err}"));
+                            record_err(format!("Failed to create MRPack download client: {err}"));
                             return;
                         }
                     };
@@ -548,7 +562,8 @@ impl ServerImportWorkflow {
                             }
                             Ok(false) => {
                                 record_err(
-                                    "模組包累積下載大小超過安全上限 (4 GiB)，已中止下載".to_owned(),
+                                    "Modpack cumulative download size exceeded safety limit (4 GiB); aborted"
+                                        .to_owned(),
                                 );
                                 break;
                             }
@@ -567,7 +582,7 @@ impl ServerImportWorkflow {
             && let Some(msg) = g.as_deref()
         {
             return Err(CoreError::http(format!(
-                "模組包資源未完整下載（{ok_count}/{}）：{msg}",
+                "Modpack resources incomplete ({ok_count}/{}): {msg}",
                 entries.len()
             )));
         }
@@ -590,9 +605,12 @@ fn download_single_mrpack_entry(
     use std::sync::atomic::Ordering;
 
     let rel = SafeFileSystem::sanitize_relative_path(&entry.path, false)
-        .map_err(|_| format!("拒絕不安全的模組包路徑：{}", entry.path))?;
+        .map_err(|_| format!("Refused unsafe modpack path: {}", entry.path))?;
     if crate::servers::mrpack::is_protected_override_path(&entry.path, loader_type) {
-        return Err(format!("拒絕寫入受保護的模組包路徑：{}", entry.path));
+        return Err(format!(
+            "Refused to write protected modpack path: {}",
+            entry.path
+        ));
     }
     let target = stable_dest.join(rel);
     if let Some(parent) = target.parent() {
@@ -600,7 +618,7 @@ fn download_single_mrpack_entry(
     }
     if entry.file_size > max_single_file_bytes {
         return Err(format!(
-            "拒絕下載超過單檔上限 (256 MiB) 的模組包檔案：{}（{} bytes）",
+            "Refused to download modpack file exceeding single-file limit (256 MiB): {} ({} bytes)",
             entry.path, entry.file_size
         ));
     }
@@ -667,7 +685,7 @@ fn download_single_mrpack_entry(
         "mrpack",
         format!("Failed to download {}: {last_err}", entry.path),
     );
-    Err(format!("下載 {} 失敗：{last_err}", entry.path))
+    Err(format!("Failed to download {}: {last_err}", entry.path))
 }
 
 fn unwrap_single_nested_dir(dir: &Path) -> PathBuf {

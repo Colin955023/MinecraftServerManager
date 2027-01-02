@@ -71,13 +71,6 @@ impl UiLanguage {
             Self::En => ", ",
         }
     }
-
-    pub const fn as_code(self) -> &'static str {
-        match self {
-            Self::ZhTw => "zh-TW",
-            Self::En => "en",
-        }
-    }
 }
 
 pub fn set_active_language(lang: UiLanguage) {

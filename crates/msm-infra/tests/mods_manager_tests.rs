@@ -81,8 +81,8 @@ fn scans_jars_toggles_enabled_and_exports_four_formats() {
     .unwrap();
 
     let txt = fs::read_to_string(&out_txt).unwrap();
-    assert!(txt.contains("# 模組清單"));
-    assert!(txt.contains("[啟用] Fabric <API> (0.100.0)"));
+    assert!(txt.contains("# Mod List"));
+    assert!(txt.contains("[Enabled] Fabric <API> (0.100.0)"));
     assert!(
         fs::read_to_string(&out_json)
             .unwrap()

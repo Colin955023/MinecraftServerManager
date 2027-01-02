@@ -64,10 +64,11 @@ fn load_server_rows_with_cache(
         let list = match list_servers_with_size_cache(user_dir, root, &cache.borrow()) {
             Ok(list) => list,
             Err(err) => {
+                let lang = msm_app::i18n::active_language();
                 show_toast(
                     window,
-                    msm_app::i18n::tr_active("讀取伺服器清單失敗", "Failed to Load Server List"),
-                    &err.to_string(),
+                    lang.tr("讀取伺服器清單失敗", "Failed to Load Server List"),
+                    &msm_app::i18n::format_core_error(&err, lang),
                     ToastSeverity::Error,
                 );
                 Vec::new()

@@ -217,19 +217,6 @@ impl JvmOptionPolicy {
         })
     }
 
-    pub fn recommended_jvm_args_details(
-        java_major: Option<u32>,
-        memory_max_mb: u32,
-        loader_type: LoaderKind,
-    ) -> Vec<(&'static str, &'static str)> {
-        Self::recommended_jvm_args_details_for_language(
-            java_major,
-            memory_max_mb,
-            loader_type,
-            false,
-        )
-    }
-
     pub fn recommended_jvm_args_details_for_language(
         java_major: Option<u32>,
         memory_max_mb: u32,

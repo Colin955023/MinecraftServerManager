@@ -1,37 +1,37 @@
-# 貢獻者行為準則
+# Contributor Code of Conduct
 
-**繁體中文** | [English](docs/CODE_OF_CONDUCT.en.md)
+**English** | [繁體中文](docs/CODE_OF_CONDUCT.zh-TW.md)
 
-## 我們的承諾
+## Our Pledge
 
-為建立開放、友善且互相尊重的專案環境，我們承諾無論年齡、外貌、身心障礙、種族、性別認同、經驗程度、教育背景、國籍、宗教或政治立場，參與本專案與社群的所有成員都能享有免於騷擾的交流體驗。
+To foster an open, welcoming, and respectful project environment, we pledge to make participation in our project and community a harassment-free experience for everyone, regardless of age, appearance, disability, ethnicity, gender identity, level of experience, education, nationality, religion, or political affiliation.
 
-## 行為標準
+## Our Standards
 
-有助於營造正面環境的行為包括：
+Examples of behavior that contributes to a positive environment include:
 
-- 以尊重與同理心與他人溝通
-- 理性看待不同觀點與技術意見
-- 接受具建設性的程式碼審查與回饋
-- 專注於對專案與使用者最有益的解法
+- Communicating with empathy and respect
+- Respecting differing viewpoints and technical opinions
+- Gracefully accepting constructive code review and feedback
+- Focusing on what is best for the project and its users
 
-不可接受的行為包括：
+Examples of unacceptable behavior include:
 
-- 具騷擾、歧視、人身攻擊或貶抑性質的言論與行為
-- 故意挑釁、謾罵或惡意干擾討論
-- 未經當事人同意公開他人隱私資訊（例如地址、電子郵件或其他個人資料）
-- 其他在專業開源協作場合中被合理視為不當的行為
+- Harassing, discriminatory, insulting, or derogatory comments or conduct
+- Trolling, verbal abuse, or deliberate disruption of discussions
+- Publishing others' private information (such as physical or email addresses) without explicit permission
+- Other conduct that could reasonably be considered inappropriate in a professional open-source setting
 
-## 適用範圍
+## Scope
 
-本準則適用於本儲存庫內的所有互動空間（包含 Issues、Pull Requests、Discussions 與程式碼審查），以及代表本專案參與公開場合時的言行。
+This Code of Conduct applies within all repository spaces (including Issues, Pull Requests, Discussions, and code reviews), as well as in public spaces when an individual is representing the project.
 
-## 執行與回報
+## Enforcement and Reporting
 
-專案維護者有權針對違反本準則的留言、Commit、Issue、討論或 Pull Request 進行移除、編輯或拒絕，並於必要時限制違規者的參與權限。
+Project maintainers reserve the right to remove, edit, or reject comments, commits, issues, discussions, or pull requests that violate this Code of Conduct, and may restrict participation when necessary.
 
-若遇到或目擊違反本準則的行為，請透過 GitHub 聯絡儲存庫維護者，所有回報皆會以保密且審慎的方式處理。
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the repository maintainers via GitHub. All reports will be handled confidentially and with care.
 
-## 來源聲明
+## Attribution
 
-本行為準則改編自 [Contributor Covenant 2.1 版](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html)。
+This Code of Conduct is adapted from the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html).

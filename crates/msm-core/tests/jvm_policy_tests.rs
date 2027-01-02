@@ -155,3 +155,34 @@ fn argfile_policy_allows_classpath_flags_but_blocks_execution_options() {
     ));
     assert!(!JvmOptionPolicy::is_command_execution_option("-pipe"));
 }
+
+#[test]
+fn recommended_jvm_args_details_for_language_returns_localized_descriptions() {
+    let zh = JvmOptionPolicy::recommended_jvm_args_details_for_language(
+        Some(21),
+        4096,
+        LoaderKind::Paper,
+        false,
+    );
+    let en = JvmOptionPolicy::recommended_jvm_args_details_for_language(
+        Some(21),
+        4096,
+        LoaderKind::Paper,
+        true,
+    );
+    assert!(!zh.is_empty());
+    assert_eq!(zh.len(), en.len());
+    for ((zh_flag, _), (en_flag, en_desc)) in zh.iter().zip(en.iter()) {
+        assert_eq!(zh_flag, en_flag);
+        assert!(
+            !en_desc.trim().is_empty(),
+            "English description should not be empty for {en_flag}"
+        );
+        assert!(
+            !en_desc
+                .chars()
+                .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            "English JVM description should not contain CJK: {en_desc}"
+        );
+    }
+}

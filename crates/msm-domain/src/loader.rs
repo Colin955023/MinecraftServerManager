@@ -291,8 +291,4 @@ impl LoaderKind {
     pub const fn content_kind(self) -> ContentKind {
         self.descriptor().content_kind
     }
-
-    pub const fn content_term(self) -> &'static str {
-        self.descriptor().content_term
-    }
 }

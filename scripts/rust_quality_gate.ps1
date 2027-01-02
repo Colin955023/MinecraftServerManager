@@ -1,6 +1,8 @@
 ﻿#Requires -Version 7.1
+[CmdletBinding()]
 param(
-    [switch]$Coverage
+    [switch]$Coverage,
+    [switch]$Fix
 )
 
 Set-StrictMode -Version Latest
@@ -9,15 +11,9 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib\Common.ps1")
 Initialize-ScriptEnvironment
 
-function Invoke-Checked([string]$Label, [scriptblock]$Command)
-{
-    $global:LASTEXITCODE = 0
-    & $Command
-    if ($LASTEXITCODE -ne 0)
-    {
-        throw "$Label failed with exit code $LASTEXITCODE."
-    }
-}
+$isGitHubActions = ($env:GITHUB_ACTIONS -eq 'true')
+$isCi = ($isGitHubActions -or $env:CI -eq 'true')
+$runAutoFix = ($Fix -and -not $isCi)
 
 $repoRoot = Get-RepoRoot
 Push-Location $repoRoot
@@ -31,7 +27,7 @@ try
     }
     if ($Coverage) { $requiredTools["cargo-llvm-cov"] = "cargo-llvm-cov (install cargo-llvm-cov and llvm-tools-preview)" }
     else { $requiredTools["cargo-nextest"] = "cargo-nextest (e.g., cargo install --locked cargo-nextest)" }
-    if ($env:GITHUB_ACTIONS -ne 'true')
+    if (-not $isGitHubActions)
     {
         $requiredTools["node"] = "node (required for website JS syntax check)"
         $requiredTools["betterleaks"] = "betterleaks (e.g., winget install Betterleaks.Betterleaks)"
@@ -47,15 +43,7 @@ try
         throw ("Missing required tool(s): " + ($missingRequired -join "; "))
     }
 
-    if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true')
-    {
-        Write-Host "[1/6] Checking formatting (cargo fmt)..." -ForegroundColor Cyan
-        Invoke-Checked "cargo fmt --check" { cargo fmt --all -- --check }
-
-        Write-Host "[2/6] Checking code quality (cargo clippy --locked)..." -ForegroundColor Cyan
-        Invoke-Checked "cargo clippy" { cargo clippy --quiet --workspace --all-targets --locked -- -D warnings }
-    }
-    else
+    if ($runAutoFix)
     {
         Write-Host "[1/6] Formatting code (cargo fmt --all)..." -ForegroundColor Cyan
         Invoke-Checked "cargo fmt" { cargo fmt --all }
@@ -65,15 +53,24 @@ try
         Invoke-Checked "cargo fmt" { cargo fmt --all }
         Invoke-Checked "cargo clippy" { cargo clippy --quiet --workspace --all-targets --locked -- -D warnings }
     }
+    else
+    {
+        Write-Host "[1/6] Checking formatting (cargo fmt --check)..." -ForegroundColor Cyan
+        Invoke-Checked "cargo fmt --check" { cargo fmt --all -- --check }
+
+        Write-Host "[2/6] Checking code quality (cargo clippy --locked)..." -ForegroundColor Cyan
+        Invoke-Checked "cargo clippy" { cargo clippy --quiet --workspace --all-targets --locked -- -D warnings }
+    }
 
     Write-Host "[3/6] Checking unused dependencies (cargo machete) and licenses/bans/sources (cargo deny)..." -ForegroundColor Cyan
     Invoke-Checked "cargo machete" { cargo machete }
+    # Advisories are intentionally audited separately via cargo-audit in CI.
     Invoke-Checked "cargo deny" { cargo deny check --hide-inclusion-graph licenses bans sources }
 
     if ($Coverage)
     {
-        Write-Host "[4/6] Running tests and coverage (cargo llvm-cov --locked)..." -ForegroundColor Cyan
-        $covJson = Join-Path $repoRoot "target\llvm-cov-summary.json"
+        Write-Host "[4/6] Running tests, doctests, and coverage (cargo llvm-cov --locked)..." -ForegroundColor Cyan
+        $covJson = Join-Path ([System.IO.Path]::GetTempPath()) ("msm-llvm-cov-" + [Guid]::NewGuid().ToString("N") + ".json")
         try
         {
             Invoke-Checked "cargo llvm-cov" { cargo llvm-cov --quiet --workspace --locked --no-report }
@@ -90,15 +87,23 @@ try
                     $groups[$crateName].Count += [int]$f.summary.lines.count
                 }
             }
-            $thresholds = @{ "msm-domain" = 80.0; "msm-core" = 80.0; "msm-infra" = 60.0 }
+            $thresholds = [ordered]@{ "msm-domain" = 80.0; "msm-core" = 80.0; "msm-infra" = 60.0 }
             $failed = $false
+            foreach ($reqCrate in $thresholds.Keys)
+            {
+                if (-not $groups.Contains($reqCrate))
+                {
+                    Write-Host ("  {0,-12} MISSING from coverage report [FAIL >= {1}%]" -f $reqCrate, $thresholds[$reqCrate]) -ForegroundColor Red
+                    $failed = $true
+                }
+            }
             foreach ($name in ($groups.Keys | Sort-Object))
             {
                 $g = $groups[$name]
                 $pct = if ($g.Count -gt 0) { ($g.Covered * 100.0) / $g.Count } else { 0.0 }
                 $reqText = ""
                 $color = "Gray"
-                if ($thresholds.ContainsKey($name))
+                if ($thresholds.Contains($name))
                 {
                     $min = $thresholds[$name]
                     if ($pct -lt $min) { $reqText = " [BELOW ${min}%]"; $color = "Red"; $failed = $true }
@@ -114,11 +119,13 @@ try
         {
             Remove-Item -LiteralPath $covJson -Force -ErrorAction SilentlyContinue
         }
+        Invoke-Checked "cargo test --doc" { cargo test --doc --workspace --locked }
     }
     else
     {
-        Write-Host "[4/6] Running tests (cargo nextest run --locked)..." -ForegroundColor Cyan
+        Write-Host "[4/6] Running tests (cargo nextest run --locked) and doctests..." -ForegroundColor Cyan
         Invoke-Checked "cargo nextest" { cargo nextest run --workspace --locked --status-level fail --final-status-level fail }
+        Invoke-Checked "cargo test --doc" { cargo test --doc --workspace --locked }
     }
 
     Write-Host "[5/6] Checking version consistency and website JS syntax..." -ForegroundColor Cyan
@@ -129,7 +136,7 @@ try
     {
         throw "CHANGELOG.md is missing a non-empty section for v$version."
     }
-    $indexFiles = @("website\index.html", "website\en\index.html")
+    $indexFiles = @("website\index.html")
     foreach ($relIndex in $indexFiles)
     {
         $indexPath = Join-Path $repoRoot $relIndex
@@ -151,13 +158,17 @@ try
             }
         }
     }
-    if ($env:GITHUB_ACTIONS -eq 'true')
+    if ($isGitHubActions)
     {
         Write-Host "Version consistency passed (v$version); CI website JS check is handled by the betterleaks job." -ForegroundColor DarkGray
     }
     else
     {
         $jsFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "website\assets\js") -Filter "*.js" -Recurse -File | Sort-Object FullName)
+        if ($jsFiles.Count -eq 0)
+        {
+            throw "No JavaScript files found under website\assets\js."
+        }
         foreach ($file in $jsFiles)
         {
             Invoke-Checked "JavaScript syntax check ($($file.Name))" { node --check $file.FullName }
@@ -166,7 +177,7 @@ try
     }
 
     Write-Host "[6/6] Scanning for secrets (betterleaks)..." -ForegroundColor Cyan
-    if ($env:GITHUB_ACTIONS -eq 'true')
+    if ($isGitHubActions)
     {
         Write-Host "CI runs full history scanning in the dedicated betterleaks job; skipping duplicate scan." -ForegroundColor DarkGray
     }

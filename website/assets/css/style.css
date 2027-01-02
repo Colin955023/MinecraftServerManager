@@ -1,5 +1,9 @@
 @layer reset, base, theme, components, utilities;
 
+html[data-site-lang="zh-TW"]:not([data-i18n-ready]) body {
+  opacity: 0;
+}
+
 @property --fade-start {
   syntax: "<length>";
   inherits: false;

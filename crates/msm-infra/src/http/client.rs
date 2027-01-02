@@ -38,7 +38,7 @@ pub(crate) fn shared_runtime() -> CoreResult<&'static tokio::runtime::Runtime> {
         .thread_name("msm-http")
         .enable_all()
         .build()
-        .map_err(|e| CoreError::http(format!("建立非同步執行環境失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to build async runtime: {e}")))?;
     Ok(SHARED_HTTP_RUNTIME.get_or_init(|| rt))
 }
 
@@ -63,7 +63,7 @@ impl Resolve for PublicIpDnsResolver {
             if addrs.is_empty() {
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    format!("主機 {host} 未解析到任何位址"),
+                    format!("Host {host} did not resolve to any address"),
                 ))
                     as Box<dyn std::error::Error + Send + Sync>);
             }
@@ -71,7 +71,7 @@ impl Resolve for PublicIpDnsResolver {
                 if !HttpUrlPolicy::is_public_ip(addr.ip()) {
                     return Err(Box::new(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
-                        format!("主機 {host} 解析到非公開位址：{}", addr.ip()),
+                        format!("Host {host} resolved to non-public address: {}", addr.ip()),
                     ))
                         as Box<dyn std::error::Error + Send + Sync>);
                 }
@@ -94,7 +94,7 @@ fn shared_http_client() -> CoreResult<&'static Client> {
         .pool_idle_timeout(Duration::from_secs(90))
         .pool_max_idle_per_host(6)
         .build()
-        .map_err(|e| CoreError::http(format!("建立共用 HTTP 用戶端失敗：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Failed to build shared HTTP client: {e}")))?;
     Ok(SHARED_HTTP_CLIENT.get_or_init(|| client))
 }
 
@@ -132,16 +132,18 @@ impl HttpDownloadClient {
         for hop in 0..=MAX_REDIRECT_HOPS {
             let host = current
                 .host_str()
-                .ok_or_else(|| CoreError::http("網址缺少主機名稱"))?
+                .ok_or_else(|| CoreError::http("URL is missing a host name"))?
                 .to_owned();
 
             if self.breaker.is_open(&host) {
-                return Err(CoreError::http(format!("主機 {host} 暫時熔斷中")));
+                return Err(CoreError::http(format!(
+                    "Host {host} is temporarily circuit-broken"
+                )));
             }
             self.pacer.wait_if_needed(&host).await;
             ensure_ip_literal_public(&host)?;
             if current.scheme() != "https" {
-                return Err(CoreError::http("僅允許 HTTPS 連線"));
+                return Err(CoreError::http("Only HTTPS connections are allowed"));
             }
 
             let send_fut = self
@@ -165,12 +167,14 @@ impl HttpDownloadClient {
                 }
                 Ok(Err(err)) => {
                     self.breaker.record_failure(&host);
-                    return Err(CoreError::http(format!("連線至 {host} 失敗：{err}")));
+                    return Err(CoreError::http(format!(
+                        "Failed to connect to {host}: {err}"
+                    )));
                 }
                 Err(_) => {
                     self.breaker.record_failure(&host);
                     return Err(CoreError::http(format!(
-                        "連線至 {host} 逾時（等待回應標頭超過 {} 秒）",
+                        "Connection to {host} timed out (waiting for response headers exceeded {}s)",
                         self.timeout.as_secs()
                     )));
                 }
@@ -178,27 +182,29 @@ impl HttpDownloadClient {
 
             if is_redirect_status(response.status()) {
                 if hop == MAX_REDIRECT_HOPS {
-                    return Err(CoreError::http("重導向次數超過安全上限"));
+                    return Err(CoreError::http("Redirect count exceeded safety limit"));
                 }
                 let loc = response
                     .headers()
                     .get(LOCATION)
                     .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| CoreError::http("重導向回應缺少 Location 標頭"))?;
+                    .ok_or_else(|| {
+                        CoreError::http("Redirect response is missing Location header")
+                    })?;
                 current = resolve_redirect_url(current.as_str(), loc, allowed_hosts)?;
                 continue;
             }
 
             if !response.status().is_success() {
                 return Err(CoreError::http(format!(
-                    "伺服器回應錯誤狀態碼：{}",
+                    "Server returned error status: {}",
                     response.status()
                 )));
             }
             return Ok(response);
         }
 
-        Err(CoreError::http("重導向次數超過安全上限"))
+        Err(CoreError::http("Redirect count exceeded safety limit"))
     }
 }
 
@@ -213,16 +219,18 @@ impl HttpDownloadClient {
         let parsed = TrustedHostPolicy::validate_https_url(url, allowed_hosts)?;
         let host = parsed
             .host_str()
-            .ok_or_else(|| CoreError::http("網址缺少主機名稱"))?
+            .ok_or_else(|| CoreError::http("URL is missing a host name"))?
             .to_owned();
         self.runtime.block_on(async {
             if self.breaker.is_open(&host) {
-                return Err(CoreError::http(format!("主機 {host} 暫時熔斷中")));
+                return Err(CoreError::http(format!(
+                    "Host {host} is temporarily circuit-broken"
+                )));
             }
             self.pacer.wait_if_needed(&host).await;
             ensure_ip_literal_public(&host)?;
             if parsed.scheme() != "https" {
-                return Err(CoreError::http("僅允許 HTTPS 連線"));
+                return Err(CoreError::http("Only HTTPS connections are allowed"));
             }
 
             let send_fut = self
@@ -245,23 +253,25 @@ impl HttpDownloadClient {
                 }
                 Ok(Err(err)) => {
                     self.breaker.record_failure(&host);
-                    return Err(CoreError::http(format!("POST 連線至 {host} 失敗：{err}")));
+                    return Err(CoreError::http(format!(
+                        "POST connection to {host} failed: {err}"
+                    )));
                 }
                 Err(_) => {
                     self.breaker.record_failure(&host);
                     return Err(CoreError::http(format!(
-                        "POST 連線至 {host} 逾時（等待回應標頭超過 {} 秒）",
+                        "POST connection to {host} timed out (waiting for response headers exceeded {}s)",
                         self.timeout.as_secs()
                     )));
                 }
             };
             if !resp.status().is_success() {
                 return Err(CoreError::http(format!(
-                    "伺服器回應錯誤狀態碼：{}",
+                    "Server returned error status: {}",
                     resp.status()
                 )));
             }
-            self.read_response_text_bounded(resp, max_bytes, "POST 回應")
+            self.read_response_text_bounded(resp, max_bytes, "POST response")
                 .await
         })
     }
@@ -280,23 +290,24 @@ impl HttpDownloadClient {
         while let Some(chunk) = match tokio::time::timeout(self.timeout, resp.chunk()).await {
             Ok(Ok(chunk)) => chunk,
             Ok(Err(err)) => {
-                return Err(CoreError::http(format!("讀取{label}失敗：{err}")));
+                return Err(CoreError::http(format!("Failed to read {label}: {err}")));
             }
             Err(_) => {
                 return Err(CoreError::http(format!(
-                    "讀取{label}逾時（閒置超過 {} 秒未收到資料）",
+                    "Reading {label} timed out (idle for over {}s without data)",
                     self.timeout.as_secs()
                 )));
             }
         } {
             if (out.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
                 return Err(CoreError::http(format!(
-                    "{label}大小超過上限 {max_bytes} 位元組"
+                    "{label} size exceeds limit of {max_bytes} bytes"
                 )));
             }
             out.extend_from_slice(&chunk);
         }
-        String::from_utf8(out).map_err(|e| CoreError::http(format!("{label}非有效 UTF-8：{e}")))
+        String::from_utf8(out)
+            .map_err(|e| CoreError::http(format!("{label} is not valid UTF-8: {e}")))
     }
 
     pub fn download_to_file(
@@ -325,7 +336,7 @@ impl HttpDownloadClient {
             None,
             Some(HashAlgorithm::Sha256),
         )?
-        .ok_or_else(|| CoreError::http("串流下載未回傳 SHA-256 雜湊結果"))
+        .ok_or_else(|| CoreError::http("Streaming download did not return a SHA-256 digest"))
     }
 
     fn download_internal(
@@ -345,7 +356,9 @@ impl HttpDownloadClient {
                 .write(true)
                 .create_new(true)
                 .open(&temp_path)
-                .map_err(|e| CoreError::http(format!("建立下載暫存檔失敗：{e}")))?;
+                .map_err(|e| {
+                    CoreError::http(format!("Failed to create temporary download file: {e}"))
+                })?;
             let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
 
             let effective_alg = verify.map(|(alg, _)| alg).or(compute_alg);
@@ -355,11 +368,11 @@ impl HttpDownloadClient {
                 let maybe_chunk = match tokio::time::timeout(self.timeout, resp.chunk()).await {
                     Ok(Ok(chunk)) => chunk,
                     Ok(Err(err)) => {
-                        return Err(CoreError::http(format!("下載串流失敗：{err}")));
+                        return Err(CoreError::http(format!("Download stream failed: {err}")));
                     }
                     Err(_) => {
                         return Err(CoreError::http(format!(
-                            "下載串流逾時（閒置超過 {} 秒未收到資料）",
+                            "Download stream timed out (idle for over {}s without data)",
                             self.timeout.as_secs()
                         )));
                     }
@@ -370,24 +383,27 @@ impl HttpDownloadClient {
                 total = total.saturating_add(chunk.len() as u64);
                 if total > max_bytes {
                     return Err(CoreError::http(format!(
-                        "下載檔案大小超過上限 {max_bytes} 位元組"
+                        "Downloaded file size exceeds limit of {max_bytes} bytes"
                     )));
                 }
-                writer
-                    .write_all(&chunk)
-                    .map_err(|e| CoreError::http(format!("寫入下載暫存檔失敗：{e}")))?;
+                writer.write_all(&chunk).map_err(|e| {
+                    CoreError::http(format!("Failed to write temporary download file: {e}"))
+                })?;
                 if let Some(h) = hasher.as_mut() {
                     h.update(&chunk);
                 }
             }
-            writer
-                .flush()
-                .map_err(|e| CoreError::http(format!("沖寫下載暫存檔失敗：{e}")))?;
-            let file = writer
-                .into_inner()
-                .map_err(|e| CoreError::http(format!("完成下載暫存檔寫入失敗：{e}")))?;
-            file.sync_all()
-                .map_err(|e| CoreError::http(format!("同步下載暫存檔失敗：{e}")))?;
+            writer.flush().map_err(|e| {
+                CoreError::http(format!("Failed to flush temporary download file: {e}"))
+            })?;
+            let file = writer.into_inner().map_err(|e| {
+                CoreError::http(format!(
+                    "Failed to finish writing temporary download file: {e}"
+                ))
+            })?;
+            file.sync_all().map_err(|e| {
+                CoreError::http(format!("Failed to sync temporary download file: {e}"))
+            })?;
             drop(file);
 
             let actual_hex = hasher.map(StreamingHasher::finalize_hex);
@@ -395,13 +411,13 @@ impl HttpDownloadClient {
                 && !actual.eq_ignore_ascii_case(expected.trim())
             {
                 return Err(CoreError::http(format!(
-                    "下載檔案雜湊驗證失敗（預期 {}，實際 {}）",
+                    "Downloaded file hash mismatch (expected {}, actual {})",
                     expected.trim(),
                     actual
                 )));
             }
             replace_file_atomic(&stable_dest, &temp_path)
-                .map_err(|e| CoreError::http(format!("替換目標檔案失敗：{e}")))?;
+                .map_err(|e| CoreError::http(format!("Failed to replace target file: {e}")))?;
             Ok(actual_hex)
         });
 
@@ -416,7 +432,7 @@ impl HttpPort for HttpDownloadClient {
     fn get_text(&self, url: &str, allowed_hosts: &[&str], max_bytes: u64) -> CoreResult<String> {
         self.runtime.block_on(async {
             let resp = self.send_get_with_redirects(url, allowed_hosts).await?;
-            self.read_response_text_bounded(resp, max_bytes, "回應內容")
+            self.read_response_text_bounded(resp, max_bytes, "response body")
                 .await
         })
     }
@@ -452,7 +468,7 @@ pub fn copy_stream_verified<R: Read>(
             .write(true)
             .create_new(true)
             .open(&temp_path)
-            .map_err(|e| CoreError::http(format!("建立暫存檔失敗：{e}")))?;
+            .map_err(|e| CoreError::http(format!("Failed to create temporary file: {e}")))?;
         let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
         let mut hasher = StreamingHasher::new(expectation.algorithm);
         let mut buf = [0u8; 64 * 1024];
@@ -461,41 +477,42 @@ pub fn copy_stream_verified<R: Read>(
         loop {
             let n = reader
                 .read(&mut buf)
-                .map_err(|e| CoreError::http(format!("讀取串流失敗：{e}")))?;
+                .map_err(|e| CoreError::http(format!("Failed to read stream: {e}")))?;
             if n == 0 {
                 break;
             }
             total = total.saturating_add(n as u64);
             if total > expectation.max_bytes {
                 return Err(CoreError::http(format!(
-                    "檔案大小超過上限 {} 位元組",
+                    "File size exceeds limit of {} bytes",
                     expectation.max_bytes
                 )));
             }
             writer
                 .write_all(&buf[..n])
-                .map_err(|e| CoreError::http(format!("寫入暫存檔失敗：{e}")))?;
+                .map_err(|e| CoreError::http(format!("Failed to write temporary file: {e}")))?;
             hasher.update(&buf[..n]);
         }
 
         let file = writer
             .into_inner()
-            .map_err(|e| CoreError::http(format!("沖寫暫存檔緩衝失敗：{e}")))?;
+            .map_err(|e| CoreError::http(format!("Failed to flush temporary file buffer: {e}")))?;
         file.sync_all()
-            .map_err(|e| CoreError::http(format!("同步暫存檔失敗：{e}")))?;
+            .map_err(|e| CoreError::http(format!("Failed to sync temporary file: {e}")))?;
         drop(file);
 
         let actual_hex = hasher.finalize_hex();
         if !actual_hex.eq_ignore_ascii_case(expectation.expected_hex.trim()) {
             return Err(CoreError::http(format!(
-                "雜湊驗證失敗（預期 {}，實際 {}）",
+                "Hash verification failed (expected {}, actual {})",
                 expectation.expected_hex.trim(),
                 actual_hex
             )));
         }
 
-        replace_file_atomic(&stable_dest, &temp_path)
-            .map_err(|e| CoreError::http(format!("原子替換目標檔失敗：{e}")))?;
+        replace_file_atomic(&stable_dest, &temp_path).map_err(|e| {
+            CoreError::http(format!("Failed to atomically replace target file: {e}"))
+        })?;
         Ok(actual_hex)
     })();
 
@@ -512,13 +529,20 @@ pub fn compute_hex_digest(algorithm: HashAlgorithm, data: &[u8]) -> String {
 }
 
 pub fn compute_file_hash_hex(path: &Path, algorithm: HashAlgorithm) -> CoreResult<String> {
-    let mut file = std::fs::File::open(path)
-        .map_err(|e| CoreError::io(format!("開啟檔案計算雜湊失敗 ({})：{e}", path.display())))?;
+    let mut file = std::fs::File::open(path).map_err(|e| {
+        CoreError::io(format!(
+            "Failed to open file for hashing ({}): {e}",
+            path.display()
+        ))
+    })?;
     let mut hasher = StreamingHasher::new(algorithm);
     let mut buf = [0u8; 64 * 1024];
     loop {
         let n = file.read(&mut buf).map_err(|e| {
-            CoreError::io(format!("讀取檔案計算雜湊失敗 ({})：{e}", path.display()))
+            CoreError::io(format!(
+                "Failed to read file for hashing ({}): {e}",
+                path.display()
+            ))
         })?;
         if n == 0 {
             break;
@@ -585,7 +609,9 @@ fn ensure_ip_literal_public(host: &str) -> CoreResult<()> {
     if let Ok(ip) = host.parse::<IpAddr>()
         && !HttpUrlPolicy::is_public_ip(ip)
     {
-        return Err(CoreError::http(format!("拒絕連線至非公開 IP：{ip}")));
+        return Err(CoreError::http(format!(
+            "Rejected connection to non-public IP: {ip}"
+        )));
     }
     Ok(())
 }
@@ -598,6 +624,6 @@ pub fn resolve_redirect_url(
     let base = TrustedHostPolicy::validate_https_url(current_url, allowed_hosts)?;
     let next = base
         .join(location)
-        .map_err(|e| CoreError::http(format!("重導向網址無效：{e}")))?;
+        .map_err(|e| CoreError::http(format!("Invalid redirect URL: {e}")))?;
     TrustedHostPolicy::validate_https_url(next.as_str(), allowed_hosts)
 }

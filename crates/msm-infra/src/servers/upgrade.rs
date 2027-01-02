@@ -10,7 +10,7 @@ pub fn is_server_ready_line(line: &str) -> bool {
     line.contains("Done (") || line.contains("Done in ")
 }
 
-const UNCONFIRMED_VERIFICATION_EXIT: &str = "驗證行程未確認退出";
+const UNCONFIRMED_VERIFICATION_EXIT: &str = "Verification process exit unconfirmed";
 
 fn terminate_and_confirm_exit(
     process: &dyn ManagedProcessPort,
@@ -24,10 +24,10 @@ fn terminate_and_confirm_exit(
         return match process.try_wait() {
             Ok(Some(_)) => Ok(()),
             Ok(None) => Err(CoreError::process(format!(
-                "{UNCONFIRMED_VERIFICATION_EXIT}：強制終止失敗：{kill_err}"
+                "{UNCONFIRMED_VERIFICATION_EXIT}: force-kill failed: {kill_err}"
             ))),
             Err(wait_err) => Err(CoreError::process(format!(
-                "{UNCONFIRMED_VERIFICATION_EXIT}：強制終止失敗（{kill_err}），且無法查詢行程狀態（{wait_err}）"
+                "{UNCONFIRMED_VERIFICATION_EXIT}: force-kill failed ({kill_err}) and process status check failed ({wait_err})"
             ))),
         };
     }
@@ -39,14 +39,14 @@ fn terminate_and_confirm_exit(
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(err) => {
                 return Err(CoreError::process(format!(
-                    "{UNCONFIRMED_VERIFICATION_EXIT}：強制終止後無法查詢行程狀態：{err}"
+                    "{UNCONFIRMED_VERIFICATION_EXIT}: failed to query process status after force-kill: {err}"
                 )));
             }
         }
     }
 
     Err(CoreError::process(format!(
-        "{UNCONFIRMED_VERIFICATION_EXIT}：強制終止後 {} 秒仍未退出",
+        "{UNCONFIRMED_VERIFICATION_EXIT}: process still running {}s after force-kill",
         timeout.as_secs()
     )))
 }
@@ -92,7 +92,7 @@ impl ServerUpgradeWorkflow {
         if let Err(err) = hooks.apply_new_core(current, &target_mc, target_loader_ver) {
             let rollback_note = rollback_upgrade(hooks, &registry, current, &backup_path);
             return Err(CoreError::backup(format!(
-                "套用新核心失敗（{rollback_note}）：{err}"
+                "Failed to apply new core ({rollback_note}): {err}"
             )));
         }
 
@@ -100,7 +100,7 @@ impl ServerUpgradeWorkflow {
         if let Err(err) = registry.set(&updated) {
             let rollback_note = rollback_upgrade(hooks, &registry, current, &backup_path);
             return Err(CoreError::config(format!(
-                "更新伺服器清單失敗（{rollback_note}）：{err}"
+                "Failed to update server registry ({rollback_note}): {err}"
             )));
         }
 
@@ -111,7 +111,7 @@ impl ServerUpgradeWorkflow {
             Ok(false) => {
                 let rollback_note = rollback_upgrade(hooks, &registry, current, &backup_path);
                 Err(CoreError::process(format!(
-                    "新核心啟動驗證未偵測到就緒訊息（{rollback_note}）"
+                    "New core boot verification did not detect ready signal ({rollback_note})"
                 )))
             }
             Err(err) => {
@@ -126,13 +126,13 @@ impl ServerUpgradeWorkflow {
                         &err,
                     );
                     return Err(CoreError::process(format!(
-                        "新核心啟動驗證失敗且無法確認終止驗證行程（已中止自動回復以免損毀資料；請手動結束 Java 行程後以備份 {} 復原）：{err_text}",
+                        "New core boot verification failed and verification process termination could not be confirmed (auto-rollback aborted to prevent data corruption; stop Java manually and restore from backup {}): {err_text}",
                         backup_path.display()
                     )));
                 }
                 let rollback_note = rollback_upgrade(hooks, &registry, current, &backup_path);
                 Err(CoreError::process(format!(
-                    "新核心啟動驗證失敗（{rollback_note}）：{err_text}"
+                    "New core boot verification failed ({rollback_note}): {err_text}"
                 )))
             }
         }
@@ -148,7 +148,7 @@ fn rollback_upgrade(
     let mut errors = Vec::new();
     if let Err(rerr) = hooks.restore_backup(original, backup_path) {
         crate::logging::AppLogger::error_with_detail("upgrade", "Failed to restore backup", &rerr);
-        errors.push(format!("回復備份失敗：{rerr}"));
+        errors.push(format!("backup restore failed: {rerr}"));
     }
     if let Err(rerr) = registry.set(original) {
         crate::logging::AppLogger::error_with_detail(
@@ -156,15 +156,15 @@ fn rollback_upgrade(
             "Failed to restore server registry",
             &rerr,
         );
-        errors.push(format!("回復清單失敗：{rerr}"));
+        errors.push(format!("registry restore failed: {rerr}"));
     }
     if errors.is_empty() {
-        "已自動回復至升級前備份".to_owned()
+        "automatically rolled back to pre-upgrade backup".to_owned()
     } else {
         format!(
-            "自動回復未完全成功，請手動確認並以備份 {} 復原（{}）",
+            "auto-rollback was incomplete; please verify and restore manually from backup {} ({})",
             backup_path.display(),
-            errors.join("；")
+            errors.join("; ")
         )
     }
 }
@@ -347,7 +347,7 @@ impl UpgradeHooks for RealUpgradeHooks {
                     proc.join_output_readers_timeout(Duration::from_secs(3));
                     termination?;
                     return Err(CoreError::process(format!(
-                        "檢查升級驗證行程狀態失敗，已確認行程退出：{err}"
+                        "Failed to query upgrade verification process status; process exit confirmed: {err}"
                     )));
                 }
             };
@@ -364,7 +364,7 @@ impl UpgradeHooks for RealUpgradeHooks {
                 proc.join_output_readers_timeout(Duration::from_secs(3));
                 termination?;
                 return Err(CoreError::process(format!(
-                    "升級驗證伺服器已就緒，但無法送出 stop 指令；已確認行程退出：{err}"
+                    "Upgrade verification server became ready, but failed to send stop command; process exit confirmed: {err}"
                 )));
             }
             let stop_deadline = Instant::now() + Duration::from_secs(30);
@@ -390,7 +390,7 @@ impl UpgradeHooks for RealUpgradeHooks {
                         proc.join_output_readers_timeout(Duration::from_secs(3));
                         termination?;
                         return Err(CoreError::process(format!(
-                            "檢查已就緒驗證行程狀態失敗，已確認行程退出：{err}"
+                            "Failed to query ready verification process status; process exit confirmed: {err}"
                         )));
                     }
                 }
@@ -400,7 +400,7 @@ impl UpgradeHooks for RealUpgradeHooks {
             proc.join_output_readers_timeout(Duration::from_secs(3));
             termination?;
             return Err(CoreError::process(
-                "驗證伺服器已就緒，但 30 秒內未能完成優雅停止（已強制終止並確認退出）",
+                "Verification server became ready, but did not stop gracefully within 30s (force-killed and exit confirmed)",
             ));
         }
 
@@ -415,7 +415,7 @@ impl UpgradeHooks for RealUpgradeHooks {
         let file_name = backup_zip
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| CoreError::backup("回復備份檔名無效"))?;
+            .ok_or_else(|| CoreError::backup("Invalid rollback backup filename"))?;
         let backup_dir = backup_zip.parent().unwrap_or(&self.backup_root);
         crate::servers::ServerBackupService::new(&self.servers_root).restore_backup(
             config.name().as_str(),

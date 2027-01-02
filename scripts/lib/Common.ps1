@@ -4,6 +4,72 @@ Set-StrictMode -Version Latest
 
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
+function Invoke-Checked
+{
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Label,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$Command
+    )
+
+    $global:LASTEXITCODE = 0
+    & $Command
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw "$Label failed with exit code $LASTEXITCODE."
+    }
+}
+
+function Get-CargoTargetDir
+{
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$RepoRoot
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RepoRoot))
+    {
+        $RepoRoot = Get-RepoRoot
+    }
+
+    try
+    {
+        $prevLoc = Get-Location
+        try
+        {
+            Set-Location -LiteralPath $RepoRoot
+            $metaRaw = cargo metadata --format-version 1 --no-deps 2>$null
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($metaRaw))
+            {
+                $meta = $metaRaw | ConvertFrom-Json
+                if ($meta.target_directory)
+                {
+                    return [string]$meta.target_directory
+                }
+            }
+        }
+        finally
+        {
+            Set-Location -LiteralPath $prevLoc
+        }
+    }
+    catch
+    {
+        Write-Verbose "cargo metadata target_directory lookup failed: $($_.Exception.Message)"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($env:CARGO_TARGET_DIR))
+    {
+        return [System.IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
+    }
+
+    return Join-Path $RepoRoot "target"
+}
+
 function Get-RepoRoot
 {
     [CmdletBinding()]

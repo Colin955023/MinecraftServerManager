@@ -33,14 +33,14 @@ impl ServerBackupService {
     ) -> CoreResult<PathBuf> {
         if backup_dir.as_os_str().is_empty() {
             return Err(CoreError::backup(
-                "未指定備份目標路徑。備份必須存放於伺服器目錄以外之外部資料夾。",
+                "Backup destination path is not specified. Backups must be stored in an external folder outside the server directory.",
             ));
         }
         let stable_server = SafeFileSystem::resolve_stable_directory(server_dir, false)?;
         let stable_backup = SafeFileSystem::resolve_stable_directory(backup_dir, true)?;
         if SafeFileSystem::is_same_or_descendant(&stable_backup, &stable_server) {
             return Err(CoreError::backup(
-                "備份目錄必須位於伺服器目錄以外之外部資料夾",
+                "Backup directory must be an external folder outside the server directory",
             ));
         }
         Ok(stable_backup)
@@ -55,7 +55,7 @@ impl ServerBackupService {
         let root_check = if self.servers_root.exists() {
             SafeFileSystem::resolve_stable_directory(&self.servers_root, false).map_err(|err| {
                 CoreError::backup(format!(
-                    "無法驗證伺服器根目錄安全性（{}）：{err}",
+                    "Failed to verify servers root safety ({}): {err}",
                     self.servers_root.display()
                 ))
             })?
@@ -64,7 +64,7 @@ impl ServerBackupService {
         };
         if SafeFileSystem::is_same_or_descendant(&stable_backup, &root_check) {
             return Err(CoreError::backup(
-                "備份路徑不得位於伺服器根目錄 (servers/) 或其子目錄內，請選擇其他儲存位置",
+                "Backup path cannot be inside the servers root directory (servers/) or its subdirectories; choose another location",
             ));
         }
         Ok(stable_backup)
@@ -81,7 +81,7 @@ impl ServerBackupService {
             let app_check = if app_data_dir.exists() {
                 SafeFileSystem::resolve_stable_directory(app_data_dir, false).map_err(|err| {
                     CoreError::backup(format!(
-                        "無法驗證程式資料目錄安全性（{}）：{err}",
+                        "Failed to verify app data directory safety ({}): {err}",
                         app_data_dir.display()
                     ))
                 })?
@@ -90,7 +90,7 @@ impl ServerBackupService {
             };
             if SafeFileSystem::is_same_or_descendant(&stable_backup, &app_check) {
                 return Err(CoreError::backup(
-                    r"備份路徑嚴禁位於程式資料目錄（%LOCALAPPDATA%\Programs\MinecraftServerManager）內，請選擇其他外部磁碟或資料夾",
+                    r"Backup path must not be inside the app data directory (%LOCALAPPDATA%\Programs\MinecraftServerManager); choose an external drive or folder",
                 ));
             }
         }
@@ -159,7 +159,7 @@ impl ServerBackupService {
         };
         if config_only && backup_entries.is_empty() {
             return Err(CoreError::backup(
-                "找不到可備份的伺服器設定檔（如 server.properties、ops.json、config/）",
+                "No server configuration files found to back up (e.g. server.properties, ops.json, config/)",
             ));
         }
         match get_disk_free_space_bytes(&stable_backup) {
@@ -167,7 +167,7 @@ impl ServerBackupService {
                 let need_mb = estimated_bytes.div_ceil(1024 * 1024);
                 let free_mb = free_bytes / (1024 * 1024);
                 return Err(CoreError::backup(format!(
-                    "目標磁碟可用空間不足（需要約 {need_mb} MB，目前僅剩 {free_mb} MB），已中止備份"
+                    "Insufficient free disk space on target drive (requires ~{need_mb} MB, only {free_mb} MB available); backup aborted"
                 )));
             }
             Ok(_) => {}
@@ -210,7 +210,7 @@ impl ServerBackupService {
         }
 
         if config_only {
-            // 設定備份不納入完整備份輪替，避免覆蓋或擠掉完整世界備份
+            // Exclude config-only backups from full backup rotation to avoid pruning full world backups.
         } else if !critical_skipped.is_empty() {
             crate::AppLogger::warn(
                 "backup",
@@ -241,9 +241,10 @@ impl ServerBackupService {
         }
         let mut files: Vec<(PathBuf, u64, Option<SystemTime>, Option<u64>)> = Vec::new();
         for entry in fs::read_dir(backup_dir)
-            .map_err(|e| CoreError::backup(format!("讀取備份目錄失敗：{e}")))?
+            .map_err(|e| CoreError::backup(format!("Failed to read backup directory: {e}")))?
         {
-            let entry = entry.map_err(|e| CoreError::backup(format!("列舉備份檔失敗：{e}")))?;
+            let entry = entry
+                .map_err(|e| CoreError::backup(format!("Failed to enumerate backup files: {e}")))?;
             let path = entry.path();
             let meta = entry.metadata().ok();
             if !meta.as_ref().is_some_and(fs::Metadata::is_file) {
@@ -284,22 +285,27 @@ impl ServerBackupService {
         backup_dir: &Path,
     ) -> CoreResult<()> {
         let safe_name = SafeFileSystem::sanitize_single_file_name(backup_file_name)
-            .map_err(|_| CoreError::backup("備份檔名無效或包含非法路徑字元"))?;
+            .map_err(|_| CoreError::backup("Invalid backup filename or illegal path characters"))?;
         if !is_backup_file_for_server(server_name, &safe_name) {
-            return Err(CoreError::backup("備份檔名不屬於此伺服器或副檔名錯誤"));
+            return Err(CoreError::backup(
+                "Backup filename does not belong to this server or has an invalid extension",
+            ));
         }
         let stable_backup = SafeFileSystem::resolve_stable_directory(backup_dir, false)?;
         let target = SafeFileSystem::resolve_under_root(&stable_backup, &safe_name)?;
         if !target.is_file() {
-            return Err(CoreError::backup(format!("找不到備份檔案：{safe_name}")));
+            return Err(CoreError::backup(format!(
+                "Backup file not found: {safe_name}"
+            )));
         }
         if msm_win32::is_reparse_point(&target).unwrap_or(true) {
             return Err(CoreError::backup(format!(
-                "拒絕刪除符號連結或無效備份檔案：{safe_name}"
+                "Refusing to delete symlink or invalid backup file: {safe_name}"
             )));
         }
         clear_readonly_attribute(&target);
-        fs::remove_file(&target).map_err(|e| CoreError::backup(format!("刪除備份失敗：{e}")))?;
+        fs::remove_file(&target)
+            .map_err(|e| CoreError::backup(format!("Failed to delete backup: {e}")))?;
         Ok(())
     }
 
@@ -313,14 +319,14 @@ impl ServerBackupService {
         let _sleep_guard = SleepInhibitor::acquire();
         if backup_dir.as_os_str().is_empty() {
             return Err(CoreError::backup(
-                "未指定備份資料夾路徑。備份必須位於伺服器目錄以外之外部資料夾。",
+                "Backup folder path is not specified. Backups must be stored in an external folder outside the server directory.",
             ));
         }
         let backup_file_name = SafeFileSystem::sanitize_single_file_name(backup_file_name)
-            .map_err(|_| CoreError::backup("備份檔名不可包含路徑分隔字元"))?;
+            .map_err(|_| CoreError::backup("Backup filename cannot contain path separators"))?;
         if !is_backup_file_for_server(server_name, &backup_file_name) {
             return Err(CoreError::backup(format!(
-                "拒絕還原非該伺服器之備份檔：{backup_file_name}"
+                "Refusing to restore backup belonging to a different server: {backup_file_name}"
             )));
         }
 
@@ -329,7 +335,7 @@ impl ServerBackupService {
         let backup_path = stable_backup.join(&backup_file_name);
         if !backup_path.is_file() {
             return Err(CoreError::backup(format!(
-                "找不到備份檔：{backup_file_name}"
+                "Backup file not found: {backup_file_name}"
             )));
         }
 
@@ -639,7 +645,7 @@ fn restore_config_only_backup(
             let rel = &entry.relative_path;
             let rel_str = rel
                 .to_str()
-                .ok_or_else(|| CoreError::backup("設定備份檔路徑包含無效 UTF-8 字元"))?;
+                .ok_or_else(|| CoreError::backup("Config backup path contains invalid UTF-8"))?;
             let dst = SafeFileSystem::resolve_under_root(stable_server, rel_str)?;
             if let Some(parent) = dst.parent() {
                 SafeFileSystem::resolve_stable_directory(parent, true)?;
@@ -647,7 +653,7 @@ fn restore_config_only_backup(
             if dst.is_file() {
                 if msm_win32::is_reparse_point(&dst).unwrap_or(true) {
                     return Err(CoreError::backup(format!(
-                        "拒絕覆寫符號連結或重新剖析點：{}",
+                        "Refusing to overwrite symlink or reparse point: {}",
                         rel.display()
                     )));
                 }
@@ -656,12 +662,15 @@ fn restore_config_only_backup(
                     SafeFileSystem::resolve_stable_directory(bak_parent, true)?;
                 }
                 fs::copy(&dst, &bak).map_err(|err| {
-                    CoreError::backup(format!("備份原設定檔失敗 ({}): {err}", rel.display()))
+                    CoreError::backup(format!(
+                        "Failed to back up existing config file ({}): {err}",
+                        rel.display()
+                    ))
                 })?;
                 overwritten_rel.push(rel.clone());
             } else if dst.exists() {
                 return Err(CoreError::backup(format!(
-                    "目標路徑並非一般檔案，拒絕覆寫：{}",
+                    "Target path is not a regular file; refusing to overwrite: {}",
                     rel.display()
                 )));
             } else {
@@ -669,7 +678,10 @@ fn restore_config_only_backup(
             }
             clear_readonly_attribute(&dst);
             fs::copy(&entry.full_path, &dst).map_err(|err| {
-                CoreError::backup(format!("還原設定檔失敗 ({}): {err}", rel.display()))
+                CoreError::backup(format!(
+                    "Failed to restore config file ({}): {err}",
+                    rel.display()
+                ))
             })?;
         }
         Ok(())
@@ -954,7 +966,7 @@ fn merge_missing_files(
     }
     if copy_failures > 0 {
         return Err(CoreError::backup(format!(
-            "還原已完成但有 {copy_failures} 個現場診斷檔案回寫失敗，保留現場診斷暫存目錄：{}",
+            "Restore completed, but {copy_failures} diagnostic file(s) failed to copy back; keeping staging directory: {}",
             source_dir.display()
         )));
     }
@@ -963,10 +975,11 @@ fn merge_missing_files(
 
 fn move_children(src: &Path, dst: &Path, skip_name: Option<&str>) -> CoreResult<()> {
     SafeFileSystem::resolve_stable_directory(dst, true)?;
-    for entry in fs::read_dir(src)
-        .map_err(|e| CoreError::backup(format!("讀取目錄失敗 {}：{e}", src.display())))?
-    {
-        let entry = entry.map_err(|e| CoreError::backup(format!("列舉項目失敗：{e}")))?;
+    for entry in fs::read_dir(src).map_err(|e| {
+        CoreError::backup(format!("Failed to read directory {}: {e}", src.display()))
+    })? {
+        let entry =
+            entry.map_err(|e| CoreError::backup(format!("Failed to enumerate entry: {e}")))?;
         let name = entry.file_name();
         if let Some(skip) = skip_name
             && name.to_string_lossy().eq_ignore_ascii_case(skip)
@@ -991,14 +1004,14 @@ fn move_children(src: &Path, dst: &Path, skip_name: Option<&str>) -> CoreResult<
                     &err,
                 );
                 return Err(CoreError::backup(format!(
-                    "搬移前無法清理既有目標 {}（可能正被佔用）：{err}",
+                    "Failed to clean up existing target {} before move (it may be in use): {err}",
                     to.display()
                 )));
             }
         }
         fs::rename(&from, &to).map_err(|e| {
             CoreError::backup(format!(
-                "搬移 {} 至 {} 失敗（若目標原本存在，請確認磁碟狀態後人工復原）：{e}",
+                "Failed to move {} to {} (verify disk state and recover manually if target existed): {e}",
                 from.display(),
                 to.display()
             ))

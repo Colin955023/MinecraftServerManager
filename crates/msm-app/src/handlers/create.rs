@@ -618,7 +618,7 @@ fn register_create_form_callbacks(ctx: &super::AppContext<'_>) {
                 show_toast(
                     &w,
                     lang.tr("已拒絕開啟外部連結", "External link blocked"),
-                    &err.to_string(),
+                    &msm_app::i18n::format_core_error(&err, lang),
                     ToastSeverity::Warning,
                 );
             }
@@ -1670,7 +1670,7 @@ fn prompt_import_eula_or_java(
                         show_toast(
                             win,
                             lang.tr("寫入 EULA 失敗", "Failed to write EULA"),
-                            &err.to_string(),
+                            &msm_app::i18n::format_core_error(&err, lang),
                             ToastSeverity::Warning,
                         );
                         prompt_missing_java_after_import(

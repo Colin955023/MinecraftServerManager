@@ -46,10 +46,12 @@ impl ProcessInspectorPort for Win32ProcessInspector {
     }
 
     fn query_resources(&self, pid: u32) -> CoreResult<ProcessResourceSnapshot> {
-        let mem = query_process_memory(pid)
-            .map_err(|e| CoreError::process(format!("查詢行程 {pid} 記憶體失敗：{e}")))?;
-        let times = query_process_times(pid)
-            .map_err(|e| CoreError::process(format!("查詢行程 {pid} CPU 時間失敗：{e}")))?;
+        let mem = query_process_memory(pid).map_err(|e| {
+            CoreError::process(format!("Failed to query memory for process {pid}: {e}"))
+        })?;
+        let times = query_process_times(pid).map_err(|e| {
+            CoreError::process(format!("Failed to query CPU times for process {pid}: {e}"))
+        })?;
         Ok(ProcessResourceSnapshot {
             working_set_bytes: mem.working_set_bytes,
             private_working_set_bytes: mem.private_working_set_bytes,
@@ -78,7 +80,7 @@ impl ProcessInspectorPort for Win32ProcessInspector {
                     || err.kind() == io::ErrorKind::PermissionDenied
                 {
                     return Err(CoreError::process(format!(
-                        "無權限查詢行程 {pid}，已取消終止"
+                        "Permission denied while querying process {pid}; termination cancelled"
                     )));
                 }
                 return Ok(true);
@@ -95,7 +97,7 @@ impl ProcessInspectorPort for Win32ProcessInspector {
 
         let status = cmd
             .status()
-            .map_err(|e| CoreError::process(format!("執行 taskkill 失敗：{e}")))?;
+            .map_err(|e| CoreError::process(format!("Failed to run taskkill: {e}")))?;
         Ok(status.success())
     }
 }
