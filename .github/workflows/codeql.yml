@@ -24,7 +24,7 @@ jobs:
   analyze:
     name: CodeQL (${{ matrix.language }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       security-events: write
       contents: read
@@ -36,27 +36,62 @@ jobs:
           - language: rust
             build-mode: none
             os: windows-latest
+            timeout: 60
           - language: actions
             build-mode: none
             os: ubuntu-latest
+            timeout: 30
           - language: javascript-typescript
             build-mode: none
             os: ubuntu-latest
+            timeout: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.language == 'rust' && 2 || 1 }}
+
+      - name: Decide whether to run Rust scan
+        id: rust_gate
+        if: matrix.language == 'rust'
+        run: |
+          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') {
+              "run=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              exit 0
+          }
+          $changed = @(git diff --name-only HEAD^1 HEAD)
+          if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Failed to diff PR changes; defaulting to running full Rust scan."
+              "run=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              exit 0
+          }
+          $needsRust = $false
+          foreach ($f in $changed) {
+              if ($f -match '^(crates/|tests/|Cargo\.toml$|Cargo\.lock$|\.cargo/|\.github/codeql/|\.github/workflows/codeql\.yml$)') {
+                  $needsRust = $true
+                  break
+              }
+          }
+          if ($needsRust) {
+              "run=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+              Write-Host "No Rust/Cargo/CodeQL changes in this PR; skipping heavy Rust scan (master push & weekly schedule still run full scan)."
+              "run=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
 
       - name: Initialize CodeQL
+        if: matrix.language != 'rust' || steps.rust_gate.outputs.run == 'true'
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          dependency-caching: true
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis
+        if: matrix.language != 'rust' || steps.rust_gate.outputs.run == 'true'
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{ matrix.language }}"
