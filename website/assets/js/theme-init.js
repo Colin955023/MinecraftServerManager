@@ -9,15 +9,7 @@ try {
     const value = String(raw || "").trim().toLowerCase();
     if (!value) return "";
     if (value === "en" || value.startsWith("en-")) return "en";
-    if (
-      value === "zh-tw" ||
-      value === "zh-hk" ||
-      value === "zh-mo" ||
-      value.startsWith("zh-tw-") ||
-      value.startsWith("zh-hk-") ||
-      value.startsWith("zh-mo-") ||
-      value.startsWith("zh-hant")
-    ) {
+    if (value === "zh" || value.startsWith("zh-")) {
       return "zh-TW";
     }
     return "";
